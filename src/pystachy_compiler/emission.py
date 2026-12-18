@@ -50,6 +50,34 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
     # marks: the selectors that compiling the program again with may avoid this error, which no
     # other retry below explains (templates.py's selector_fail)
     said = msg  # (as a declaration's deferred error spells it: bad_declaration)
+    gen_err_retry(self, msg, marks)
+    if len(self.making) > 0:
+        # an error in a template's function: say which call made it compile
+        for i in range(len(self.making) - 1, -1, -1):
+            msg += ("; " if i < len(self.making) - 1 else " (") + self.making[i]
+        msg += ")"
+    if self.hint_has(FLOATAT):
+        # (an error of a pass after a join of a location annotated float, which may come of the
+        # union it holds now: float_takes)
+        msg += f" (note: what is annotated float and was given an int at {self.hint(FLOATAT)} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
+    if self.hint_has(MEMBERAT):
+        # (and of one annotated int or str, given an enum member: ann_takes)
+        at = self.hint(MEMBERAT).split("|")
+        kept = "an int" if at[1] == "int" else "a str"
+        msg += f" (note: what is annotated {at[1]} and was given a member of {short(at[2])} at {at[0]} holds {at[1]} | {short(at[2])}, as CPython's does; its .value there keeps it {kept})"
+    if "opt[" in msg or "union[" in msg:
+        msg = optnames(unionnames(msg))
+    for name in self.recursive:
+        # (a recursive alias's edge is the alias, as typestr writes it; the message may quote the
+        # program's text, getattr(o, "rec[1]"), which only an alias's own name could match)
+        msg = msg.replace("rec[" + name + "]", short(name))
+    fail(msg, self.line, self.making, bad_declaration(self, said) if diagnostics.FALLBACK else 0)
+
+
+def gen_err_retry(self, msg: str, marks: dict[str, str] | None) -> None:
+    # what an error msg here asks for before it is reported, raised: an attempt declined, or the
+    # function, the pass or the program compiled again otherwise, which may avoid the error.
+    # It returns where nothing may, for gen_err to report the error
     if self.xtry != "":
         key = f"narrow:{self.fnkey(self.curfn)}:" if self.curfn is not None else ""
         if key != "" and self.xtry.startswith(key):
@@ -112,27 +140,19 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
             self.selectors[key] = marks[key]
         raise NeedSelectors()
     bfamily_retry(self)
-    if len(self.making) > 0:
-        # an error in a template's function: say which call made it compile
-        for i in range(len(self.making) - 1, -1, -1):
-            msg += ("; " if i < len(self.making) - 1 else " (") + self.making[i]
-        msg += ")"
-    if self.hint_has(FLOATAT):
-        # (an error of a pass after a join of a location annotated float, which may come of the
-        # union it holds now: float_takes)
-        msg += f" (note: what is annotated float and was given an int at {self.hint(FLOATAT)} holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)"
-    if self.hint_has(MEMBERAT):
-        # (and of one annotated int or str, given an enum member: ann_takes)
-        at = self.hint(MEMBERAT).split("|")
-        kept = "an int" if at[1] == "int" else "a str"
-        msg += f" (note: what is annotated {at[1]} and was given a member of {short(at[2])} at {at[0]} holds {at[1]} | {short(at[2])}, as CPython's does; its .value there keeps it {kept})"
-    if "opt[" in msg or "union[" in msg:
-        msg = optnames(unionnames(msg))
-    for name in self.recursive:
-        # (a recursive alias's edge is the alias, as typestr writes it; the message may quote the
-        # program's text, getattr(o, "rec[1]"), which only an alias's own name could match)
-        msg = msg.replace("rec[" + name + "]", short(name))
-    fail(msg, self.line, self.making, bad_declaration(self, said) if diagnostics.FALLBACK else 0)
+
+
+def gen_err_ends(self, msg: str) -> bool:
+    # whether an error msg here, outside an attempt, would end the compilation, for a conversion
+    # that is made only there (conversions.py's union of classes as their base class), so that a
+    # program that compiled without it compiles as before: it raises what the error would ask
+    # for (gen_err_retry), and is False where the driver would start the program again instead
+    # (fail), which the error that the caller then reports makes it do
+    gen_err_retry(self, msg, None)
+    if diagnostics.TRIAL:
+        return False
+    cause = bad_declaration(self, msg) if diagnostics.FALLBACK else 0
+    return (cause == 0 or diagnostics.fallback_file(cause) == "") and diagnostics.fallback_file(self.line) == ""
 
 
 def bad_declaration(self, msg: str) -> int:

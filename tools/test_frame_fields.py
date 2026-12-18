@@ -79,6 +79,9 @@ NOT_RESET = {
 # the package), which program preparation fills from the load before any code compiles.
 # uninferred says the attempt started with no fact inferred from code, and admitted_here that its
 # admission ran again in place (program.py's gen_admit_program): both are the attempt's (attempt_gen, prepare).
+# latebase and basereads are admission's record of the classes that wait for a base an import
+# cycle's module declares first, and of the names such bases read (program.py's late_classes and
+# base_reads): prep_admit fills them before any function compiles, gen_admission_back empties them.
 # selectors is the driver's record of templates keyed by literal arguments: every pass reads it, and
 # only an error that would end the compilation extends it (gen_err, NeedSelectors).
 # weakcls and idseen say what makes a local's object's lifetime observable (weakly referenced
@@ -87,12 +90,14 @@ NOT_RESET = {
 # fholes names the fields that scan_fields left with no type yet, and fkk the holes of the empty
 # containers stored to each so far, which its first fill decides (field_hole_fill): a field is its
 # class's, whichever function fills it first. fklog_key and fklog_old are fkk's undo log.
+# latelog_ci, latelog_key and latelog_old are the undo log of each class's late fields' states
+# (ClassInfo.flate, late_state), which are the program's as the classes are.
 PROGRAM = """
     pipeline normal normalizing normalfact classes tmpl compiling utags specdone funcs aliases imports fglobals mvars gtypes globs gcroots
     consts fieldnames bconsts tconsts tconstdata lconsts strs bstrs strvals vnodes cmexit rtfns opfxs source_lines fns fll callsites summaries xcls xvals
     xmods xsigs xctors xtypes exctree eh opts reds lazy lazyat wake called gflag ocls ocmp hcls one
     xobj impg wide nokey nonereads noneglobalpending attrvals attrown hints newhints hintread hintscan hintn hintwhere joinspans joinreplays replaying materialized dynwlog reclog_f reclog_field reclog_j reclog_old clslog_ci clslog_key clslog_old pendlog_key pendlog_old scalog_f scalog_old ftlog_ci ftlog_key ftlog_old lklog_f lklog_old rflog_d rflog_ref rflog_was rflog_item rflog_count final xnot newx declined_here wanted_here undo_names undo_types undo_kinds undo_holes undo_holetypes undo_holeops undo_optypes undo_closed compiled_fns compiled_ret compiled_noret compiled_node compiled_scalar compiled_only instfns instkeys instwho instsize xwant newwant ncand retseen
-    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named uninferred admitted_here tlate newlate tbases ntag cnodes hooks chooks flagged unraised
+    template_instances template_retained retainers unsupported hierarchies deferred_hierarchies noadmit admitted_named latebase basereads uninferred admitted_here tlate newlate tbases ntag cnodes hooks chooks flagged unraised
     noneglobals intglobals abcsets declflag intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
@@ -106,7 +111,7 @@ PROGRAM = """
     genplain rdpass
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
-    selectors fholes fkk fklog_key fklog_old
+    selectors fholes fkk fklog_key fklog_old latelog_ci latelog_key latelog_old
     ifaces itabs ifgeneric ifnodes ifmods ifmade ifspecs ifbad
 """.split()
 # Gen's fields that hold a module's state, one lowering's, or one operation's, which the operation
@@ -150,6 +155,9 @@ SCOPED = {
     "whole": "static() for the if at this line (fills): static_whole saves, sets and restores it",
     "unsure": "a type not known yet left static_whole's test undecided: read right after",
     "scanning": "properties whose setters scan_fields scans: a recursion guard",
+    "lazyspec": "set around gen_late_fields' reading of one late store, which compiles nothing",
+    "scanlater": "statements after the stores whose setters scan_fields scans: pushed and truncated around each",
+    "scanme": "the receiver names of scanlater's statements: pushed and truncated with it",
     "resolving": "aliases that alias_ann expands: a cycle check, pushed and popped",
     "unaliased": "the node count of the annotation unalias expands: reset per expansion",
     "convedge": "the block convert_at's conversion ends in: set there, read right after as the phi's edge",

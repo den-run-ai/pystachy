@@ -31,7 +31,7 @@ import sys
 
 from src.pystachy_compiler.diagnostics import LINES
 from src.pystachy_compiler.machine_ir import WORD_READS
-from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSTATE,
+from src.pystachy_compiler.specs import (CONTAINER_HEADERS, GENCLEAN, GENCMD, GENDONE, GENEXC, GENNAME, GENNEW, GENRET, GENRETP, GENRUN, GENSEND, GENSTATE,
                                          GENVAL, GENVALP, OP_TEMPS, RTRECORDS, RTSYM, RUNTIME, rt_record_offset)
 from src.pystachy_compiler.utils import PhaseTimes, atomic_dict, atomic_list, generator_slots, is_tuple, lt, numeric_identity, rtll, rtsig, rtsym, tslots
 from wasm.wasi_abi import LIBC_WRAPPERS
@@ -1362,12 +1362,18 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
 def release_generator_frame(block: Block, m: Module, start: int, end: int) -> None:
     # A generator that finishes or is dropped holds none of its objects, as lowering's
     # release_frame: the value it yielded last (a promoting int's word and a number's identity box
-    # too) and its frame's words from start to end, its slots and the values it saved there
+    # too), the value sent and exception thrown into it last, and its frame's words from start to
+    # end, its slots and the values it saved there
     frame_store(block, "%wasm.value", Operand("int", "0"))
     if "promoting" in m.attrs:
         frame_store(block, "%wasm.value.hi", Operand("int", "0"))
     if identity_word(m) >= 0:
         frame_store(block, "%wasm.identity", Operand("int", "0"))
+    if "protocol" in m.attrs:
+        for word in [GENSEND, GENEXC]:
+            address = f"%wasm.release.{block.label}.{word}"
+            frame_address(block, address, word)
+            frame_store(block, address, Operand("int", "0"))
     for word in range(start, end):
         address = f"%wasm.release.{block.label}.{word}"
         frame_address(block, address, word)

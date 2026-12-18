@@ -329,6 +329,42 @@ final:
         self.assertIn(("%wasm.value", "0"), released)
         self.assertIn(b"__indirect_function_table", emit(source))
 
+    def test_finished_generator_clears_what_was_sent_and_thrown(self):
+        # In a module with send() and throw() (protocol), the value sent and the exception thrown
+        # into a generator last are released with its frame, as lowering's release_frame clears
+        # them: a send() whose step raised skips its own clearing of GENSEND
+        source = """module complete protocol plain=[gen[int]] {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @generator() -> gen[int] coroutine {
+entry:
+  gen.start (str @name) -> initial
+initial:
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> final
+final:
+  ~%t3 ~%t4 = gen.ret (%slot 4)
+}
+"""
+        m = T.parse(source)
+        functions = T.generator_functions(m, {}, set())
+        resume = [fn for fn in functions if fn.name.startswith("@wasm.resume.")][0]
+        done = [b for b in resume.blocks if any(i.op == "mach.store" and i.args[0].v == "%wasm.state"
+                                                 and i.args[1].v == str(T.GENDONE) for i in b.code)]
+        self.assertEqual(len(done), 1)
+        stores = [(i.args[0].v, i.args[1].v) for i in done[0].code if i.op == "mach.store"]
+        released = stores[stores.index(("%wasm.state", str(T.GENDONE))):]
+        words = {int(a.rsplit(".", 1)[1]) for a, v in released if a.startswith("%wasm.release.") and v == "0"}
+        self.assertIn(T.GENSEND, words)
+        self.assertIn(T.GENEXC, words)
+        plain = T.parse(source.replace(" protocol", ""))
+        resume = [fn for fn in T.generator_functions(plain, {}, set()) if fn.name.startswith("@wasm.resume.")][0]
+        names = {i.args[0].v for b in resume.blocks for i in b.code if i.op == "mach.store"}
+        self.assertNotIn(f"%wasm.release.{done[0].label}.{T.GENSEND}", names)  # (no such word there)
+
     def test_generator_drops_call_a_closing_helper_where_cleanup_can_run(self):
         producer = """function @left() -> gen[int] coroutine {
 entry:

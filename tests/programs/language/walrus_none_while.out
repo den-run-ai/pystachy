@@ -1,0 +1,66 @@
+item 3
+item 2
+item 1
+drain None
+body 1
+body 2
+bound first 3
+condition first 3
+body 1
+body 2
+else 3
+with else 3
+1
+2
+3
+display 3
+None
+None
+None
+cleared 3
+None
+None
+None
+both arms 3
+literal skip 3
+None
+None
+None
+filter first 3
+dead clause 3
+None
+None
+None
+generator filter 3
+literal values 3
+unused generator 3
+unused items 3
+truth only 3
+None
+runs once 1
+None
+body 2
+leaves once 2
+1
+2
+3
+star first 3
+closure 3
+None
+None
+None
+stays None None
+int 2
+int 3
+narrowed 3
+generator 3
+[1, 2]
+None
+1
+2
+annotated 3
+7
+1
+2
+given 3
+[exit 0]

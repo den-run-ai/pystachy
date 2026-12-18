@@ -25,6 +25,7 @@ These programs can compile and run with different results, errors or timing of e
 | `int ** negative int` | `ValueError`; `0 ** -1` still raises `ZeroDivisionError`. |
 | An `int` for a `float` parameter | The function is [compiled for the `int`](typing.md#int-arguments-for-float-parameters), so where CPython computes with the `int` its body follows the two rows above: `w * h` of `2**40` and `2**40` raises `OverflowError`, and `base ** exp` of `10` and `-3` raises `ValueError`. Earlier releases rejected these calls at compile time ([deviation](../../tests/deviations/int_for_float_int_ops.py)). |
 | Negative float to a fractional power | `ValueError`; CPython returns a complex number. |
+| `typing.cast()` to an unbound alias | [`cast(T, v)`](typing.md#typingcast) does not check that a type alias, `NewType` or type variable named by `T` is bound where the call runs; CPython raises `NameError` when its statement, or the import that binds it there, has not run yet ([deviation](../../tests/deviations/typing_cast_alias_unbound.py)). A class is checked. |
 | `complex` identity | Each imaginary literal, operation and `complex()` of a number makes a new object; CPython shares a module's equal constants, so `x = 1j; y = 1j; x is y` is true there ([deviation](../../tests/deviations/complex_identity.py)). A NaN part hashes as a NaN does (below). |
 | `None` as `complex` in a union | A `complex` that holds `None`, stored where a union without `None` is declared, raises `TypeError`; CPython stores `None`, which mypy rejects ([deviation](../../tests/deviations/complex_union_none.py)). |
 | NaN identity | Unboxed NaNs have no identity, including inside scalar union boxes and, where no module opts in to dynamic `Any`, a NaN boxed into `object` storage ([deviation](../../tests/deviations/object_nan_identity.py)): `nan in [nan]` is false. Container equality and sorting treat a shared NaN as distinct values. `hash(nan)` is 0, rather than an identity hash. |
@@ -44,9 +45,9 @@ raises only after the whole expression is evaluated
 holds: `bytes(b)`, a slice and a method's result are copies, and two names of one bytearray share
 its changes. It has CPython's constructor forms, items, slices (read, assigned and deleted, with
 steps; a generator assigned to one is read as CPython reads it), `append`, `extend`, `insert`,
-`pop`, `remove`, `reverse`, `+`, `+=`, `*`, comparisons with `bytes` and bytearrays on either side,
-and the methods `bytes` has here. Rejected as the program compiles: `bytes + bytearray` and
-`int * bytearray` (reflected operators), `bytes | bytearray` annotations, `%` formatting, `title()`,
+`pop`, `remove`, `reverse`, `+`, `+=`, `*` (`int * bytearray` too), comparisons with `bytes` and
+bytearrays on either side, and the methods `bytes` has here. Rejected as the program compiles:
+`bytes + bytearray` (a reflected operator), `bytes | bytearray` annotations, `%` formatting, `title()`,
 `istitle()` and `expandtabs()` (which `bytes` lacks too), a `range(...)` passed to `extend()` and a
 `range()`, `map()`, `filter()` or `reversed()` assigned to a slice (pass `list(...)`), and a
 bytearray given to `struct`, a file or another library function, which take `bytes(b)`. There is no
@@ -227,6 +228,11 @@ applies. Bytes case methods remain ASCII-only.
   ([test](../../tests/deviations/classvar_unbindable_subclass.py),
   [test](../../tests/deviations/classvar_unbindable_factory.py),
   [test](../../tests/deviations/classvar_unbindable_closure.py)).
+  A builtin method descriptor such as `str.lower`, made by a call and read through an object
+  whose class is not a `str`: CPython raises `TypeError` (descriptor 'lower' for 'str' objects
+  doesn't apply to a 'C' object) at the read itself, so code between the read and a call does not
+  run. Pystachy raises the same `TypeError` only when the method read is called, after its
+  arguments ([test](../../tests/deviations/classvar_descriptor_read.py)).
 - **Missing return:** a value-returning function reaching its end raises
   `RuntimeError`. Supported optional returns and templates returning objects or
   optional values return `None`; see [typing](typing.md#function-and-method-templates).
@@ -639,9 +645,8 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 Other rejections:
 
 - **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
-  literals; an empty field of a class in an imported module, or one read
-  before code that fills it; empty template returns whose default `list[int]` /
-  `dict[int, int]` type does not fit and whose context supplies none. See
+  literals; an empty field read before code that fills it; empty template returns whose
+  default `list[int]` / `dict[int, int]` type does not fit and whose context supplies none. See
   [inference](typing.md#variables-and-empty-containers) and
   [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
@@ -957,7 +962,8 @@ See [user exception classes](semantics.md#user-exception-classes) and
 ### Builtins
 
 - **Iterator wrappers:** nested `enumerate`, `zip` or `reversed` wrappers; `zip(strict=...)`.
-  Materialize the inner iterator first. `reversed(range(...))` works.
+  Materialize the inner iterator first. `reversed(range(...))` works, and so does
+  `enumerate(zip(...))` in a `for` loop or a comprehension.
 - **Ranges:** ordering, attribute assignment, non-int/bool membership, non-int indexing /
   `index` / `count`, equality with optional nonranges, `dir` and `vars`.
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception

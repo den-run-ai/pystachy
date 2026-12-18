@@ -14,7 +14,7 @@ class Node:
 
 
 class Holder:
-    def __init__(self, g: Generator[Node, int, Node], node: Node) -> None:
+    def __init__(self, g: Generator[Node, str, Node], node: Node) -> None:
         self.g = g
         self.node = node
 
@@ -27,14 +27,14 @@ def churn() -> int:
     return len(junk)
 
 
-def returning(refs: list[weakref.ref[Node]]) -> Generator[Node, int, Node]:
+def returning(refs: list[weakref.ref[Node]]) -> Generator[Node, str, Node]:
     n = Node()
     refs.append(weakref.ref(n))
     yield Node()
     return n
 
 
-def catching(refs: list[weakref.ref[Node]]) -> Generator[Node, int, Node]:
+def catching(refs: list[weakref.ref[Node]]) -> Generator[Node, str, Node]:
     n = Node()
     refs.append(weakref.ref(n))
     try:
@@ -44,16 +44,16 @@ def catching(refs: list[weakref.ref[Node]]) -> Generator[Node, int, Node]:
     return Node()
 
 
-def sent(refs: list[weakref.ref[Node]]) -> Generator[Node, int, Node]:
+def sent(refs: list[weakref.ref[Node]]) -> Generator[Node, str, Node]:
     n = Node()
     refs.append(weakref.ref(n))
     got = yield Node()
-    if got == 1:
+    if got == "one":
         return n
     return Node()
 
 
-def delegating(refs: list[weakref.ref[Node]]) -> Generator[Node, int, Node]:
+def delegating(refs: list[weakref.ref[Node]]) -> Generator[Node, str, Node]:
     r = yield from returning(refs)
     if r is None:  # (r is the inner generator's return value, held until this one returns)
         print("no value")
@@ -83,7 +83,7 @@ def run(case: str, refs: list[weakref.ref[Node]]) -> Holder:
         h = Holder(sent(refs), Node())
         next(h.g)
         try:
-            h.g.send(1)
+            h.g.send("one")
         except StopIteration:
             print("stopped")
         return h
@@ -114,7 +114,7 @@ def deep(case: str, refs: list[weakref.ref[Node]], depth: int) -> Holder:
     return run(case, refs)
 
 
-def finish(g: Generator[Node, int, Node], depth: int) -> int:
+def finish(g: Generator[Node, str, Node], depth: int) -> int:
     if depth > 0:
         n = finish(g, depth - 1)
         return n + 1

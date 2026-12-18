@@ -1,4 +1,5 @@
-# a class template whose field no call can type: an error only where the program makes an object
+# a class template whose field only its first compiled store types (what __neg__ returns), beside one
+# whose parameter types it (tests/programs/classes/class_template_mod.py)
 
 
 class _Neg:
@@ -8,7 +9,7 @@ class _Neg:
 
 class Never:
     def __init__(self, v):
-        self.v = -_Neg()  # (what __neg__ returns types no field, as for unary_neg_method)
+        self.v = -_Neg()
 
 
 class Fine:

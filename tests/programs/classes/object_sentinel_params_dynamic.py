@@ -1,7 +1,9 @@
 # pystachy: dynamic-any
-# With dynamic Any, a module's sentinel annotated Final[Any] holds a dynamic value, for which a
-# sentinel parameter's specialization cannot decide p is _dummy: the test runs at run time, and a
-# store in its branch keeps the parameter's own type.
+# With dynamic Any, a module's sentinel annotated Final[Any] holds a dynamic value. A call that leaves
+# a sentinel parameter out, or passes the sentinel, gives it the sentinel as an object, as without the
+# directive, so its specialization decides p is _dummy, and a store in its branch gives the
+# parameter the stored value's type (object_sentinel_any_store_dynamic.py has one that tests it at
+# run time).
 from typing import Any, Final
 
 _dummy: Final[Any] = object()

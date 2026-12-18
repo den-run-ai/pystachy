@@ -84,7 +84,8 @@ def gen_uop(self, v: Val, op: str) -> Val:
         return self.refl_union_str(v, "__str__")  # (each class's: reflection.py)
     calls = op == "truth" and is_union(unopt(v.t)) and all([m in ["int", "float", "bool", "str"] or is_list(m) or is_dict(m) or is_callable(m) for m in umembers(unopt(v.t))])
     objects = self.object_union(v.t) and op != "len"  # (each member's own, an object's by its methods; repr() too)
-    if not self.value_union(v.t) and not calls and not objects and not self.tuple_union(v.t):
+    refs = op == "truth" and self.reference_union(v.t)  # (A | B: None is false, then each class's own truth)
+    if not self.value_union(v.t) and not calls and not objects and not refs and not self.tuple_union(v.t):
         if len([m for m in umembers(unopt(v.t)) if is_callable(m)]) > 0:
             self.err("a union that holds a Callable requires narrowing with isinstance() or callable() first")
         self.err("closed reference union operations require narrowing with isinstance() first")
@@ -93,7 +94,7 @@ def gen_uop(self, v: Val, op: str) -> Val:
         self.notnone(v, "TypeError: object of type 'NoneType' has no len()")
     end = self.label()
     ph = Ins("phi", t, "")
-    if (is_opt(v.t) or (objects and v.v not in self.nn)) and op != "len":
+    if (is_opt(v.t) or ((objects or refs) and v.v not in self.nn)) and op != "len":
         arm = self.label()
         self.incoming(ph, "false" if op == "truth" else self.sconst("None"), self.cur)
         self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, end, arm)
@@ -562,6 +563,8 @@ def gen_to_union(self, v: Val, t: str, what: str) -> Val:
         if len(bases) != 1:
             if self.join_hint(t, v.t):
                 return Val("undef", t)  # (see join_hint)
+            if v.held != "" and len([m for m in ms if m in self.classes and (v.held == m or self.derives(v.held, m))]) == 1:
+                return self.coerce(Val(v.v, v.held), t, what)  # (a local's object, of a class that fits: specs.py's HELD)
             hint = self.join_spent(t, v.t)
             if hint == "" and self.curfn.ll in self.guessed:
                 hint = f" (perhaps because {self.guessed[self.curfn.ll]})"
@@ -649,6 +652,35 @@ def gen_class_union(self, v: Val, nt: str) -> Val:
             self.br(end)
     self.place(end)
     return Val(self.phi(ph), nt).identity(v)
+
+def gen_union_base(self, v: Val, t: str) -> Val:
+    # v, a union of classes' objects (or that | None), as a value of class t (or t | None) that
+    # each member derives from: the object its box holds, selected by the box's tag as a method
+    # call selects its member (umethod), and None where the box is null, as a class's value is
+    members = umembers(unopt(v.t))
+    u = Val(v.v, unopt(v.t))
+    end = self.label()
+    ph = Ins("phi", t, "")
+    if is_opt(v.t) or v.v not in self.nn:
+        some = self.label()
+        self.incoming(ph, "null", self.cur)
+        self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, end, some)
+        self.place(some)
+    tag = self.mload('int', v.v)
+    for i in range(len(members)):
+        hit = self.label()
+        miss = self.label() if i + 1 < len(members) else ""
+        if miss != "":
+            self.cbr(self.num_cmp('==', Val(tag, "int"), Val(str(self.utag(members[i])), "int")).v, hit, miss)
+        else:
+            self.br(hit)
+        self.place(hit)
+        self.incoming(ph, self.uget(u, members[i]).v, self.cur)
+        self.br(end)
+        if miss != "":
+            self.place(miss)
+    self.place(end)
+    return Val(self.phi(ph), t).identity(v)
 
 def gen_unarrowed(self, v: Val) -> str:
     # the hint for an error about value v that only some of its types support, where it is a

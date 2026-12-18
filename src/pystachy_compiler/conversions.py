@@ -340,6 +340,8 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         # Only where this error ends the pass: one that another hint or a declined comparison
         # retries (err) may not be the program's, and must not change what its annotations mean
         self.newhints["abstract-sets"] = "1"
+    if v.held != "" and self.widens(v.held, t):
+        return self.coerce(Val(v.v, v.held), t, what)  # (a local's object, of a class that fits: specs.py's HELD)
     hint = " (write a float literal like 1.0, or use float())" if t == "float" and v.t == "int" else ""
     if t == COMPLEXC and v.t in ["int", "float", "bool", BIG]:
         hint = " (write a complex literal like 2+0j, or use complex())"
@@ -363,7 +365,18 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         # (builtin_bases.py: a list knows no class, so the object's would be lost there)
         kind = self.bkind(unopt(v.t))
         hint = f": an object of a class that derives from {kind} is not stored or passed as a {kind} yet, where it would lose its class (declare {short(unopt(v.t))} there, leave a parameter unannotated, or copy the items with {kind}(...))"
-    self.err(f"expected {typestr(t)}, got {typestr(v.t)}{hint}")
+    msg = f"expected {typestr(t)}, got {typestr(v.t)}{hint}"
+    if self.reference_union(v.t) and unopt(t) in self.classes and not self.is_iface(unopt(t)) and not self.xtry.startswith("narrow:") and all([m in self.classes and self.derives(m, unopt(t)) for m in umembers(unopt(v.t))]):
+        # a union of classes' objects where a class that each derives from is expected: the
+        # object its box holds, and None where it holds none, as a class's value may be. Only
+        # where this error would end the compilation (err_ends), so that what compiled without
+        # the conversion compiles as it did: the error still declines an isinstance(x, (A, B))
+        # narrowing that a function does not need, and still asks for one not yet tried, with
+        # which the variable may hold the union. An attempt of another kind, a comparison's
+        # specialization, converts as the code around it does
+        if self.xtry != "" or self.err_ends(msg):
+            return self.union_base(v, t)
+    self.err(msg)
     return v
 
 def gen_fset_unboxes(self, et: str) -> bool:
@@ -392,6 +405,20 @@ def ends_in_id(d: str) -> bool:
     return j > 0 and len(d) - j >= 3 and d[j - 1] in "OPH"
 
 
+def union_ordering(self, t: str, use: str) -> bool:
+    # is use an ordering (<, <=, >, >=, with == before it for a sequence's items) of union t (or
+    # t | None) that runtime.py's opv performs by the members its two values hold: numbers (int,
+    # float, bool) by their values, a str, a list or a dict as that member orders (a dict raises
+    # CPython's TypeError), and any other pair, None included, CPython's TypeError. Two values
+    # of one kind are read with one member's descriptor, so there is one list member at most,
+    # and one dict (json.JSONValue's members: list[JSONValue], dict[str, JSONValue])
+    ops = use.split()
+    if len([op for op in ops if op in ORDOP]) == 0 or not all([op in ORDOP or op == "==" for op in ops]):
+        return False
+    ms = umembers(unopt(t))
+    return all([m in ["int", "float", "bool", "str"] or is_list(m) or is_dict(m) for m in ms]) and len([m for m in ms if is_list(m)]) <= 1 and len([m for m in ms if is_dict(m)]) <= 1
+
+
 def gen_plain_desc(self, t: str, use: str) -> str:
     # (t's own constructor is no recursive alias's, though its parts may hold one: see gen_rec_desc)
     if bfamily(self, t) != "":
@@ -405,8 +432,9 @@ def gen_plain_desc(self, t: str, use: str) -> str:
             self.ocmp[t] = True
         return f"O{self.ocls[t]:03d}"
     if is_union(unopt(t)):
-        # (a union of numbers also orders, as runtime.py's opv compares its members' values)
-        if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t)) or (self.num_union(unopt(t)) and all([op in ORDOP or op == "==" for op in use.split()]))):
+        # (a union of numbers also orders, as runtime.py's opv compares its members' values, and
+        # so does a union of values that union_ordering admits)
+        if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t)) or (self.num_union(unopt(t)) and all([op in ORDOP or op == "==" for op in use.split()])) or union_ordering(self, t, use)):
             self.err("closed union operations require narrowing with isinstance() first")
         members = umembers(unopt(t))
         d = "U" + str(len(members)) + ":"
@@ -542,10 +570,10 @@ def gen_rec_desc_body(self, t: str, use: str, active: dict[str, int], offset: in
     if is_opt(t):
         return "?" + gen_rec_desc_body(self, unopt(t), use, active, offset + 1)
     if is_union(t):
-        if use != "repr" and use != "==":
+        if use != "repr" and use != "==" and not union_ordering(self, t, use):
             self.err("recursive value ordering requires narrowing with isinstance() first")
         # (as gen_desc's unions: the runtime compares and prints only these members by descriptor)
-        if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t))):
+        if not ((use == "repr" and (self.value_union(t) or self.tuple_union(t))) or (use == "==" and self.ueq_type(t)) or union_ordering(self, t, use)):
             self.err("closed union operations require narrowing with isinstance() first")
         ms = umembers(t)
         out = "U" + str(len(ms)) + ":"

@@ -1,0 +1,9 @@
+[[3], [4, 5, 6], [9, 10], [12, 13], [14, 20, 21]] 7 5
+[1] False [] []
+True True 104 [4, 5, 6]
+True c None [('m', 12)]
+5 errors ErrorInfo True
+[3, 4, 9, 12, 14] 62
+0 True 1
+True True origin ['o.py', 'm.py:1,2']
+[exit 0]

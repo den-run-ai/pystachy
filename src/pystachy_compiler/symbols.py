@@ -87,6 +87,7 @@ class FnInfo:
         self.dtypes: list[str] = []  # the type of each default value evaluated at def time
         self.sentinels: dict[str, str] = {}  # a parameter p: T = S of a module's sentinel S = object(): S, by parameter (declare_fn)
         self.sentann: dict[str, str] = {}  # and T, the type that a given argument takes
+        self.seqs: list[str] = []  # the parameters annotated Sequence[T], or that | None: each takes a tuple of T's as it is (seq_parameter)
         self.bad = ""  # why a template cannot be compiled (it is an error only if a call needs it)
         self.infer = False  # a template's function: its first return statement decides its return type
         self.rctx = ""  # a caller's result context, only for fresh return displays and forwarding calls
@@ -119,6 +120,12 @@ class FnInfo:
         self.tvbparams: list[int] = []
         self.tvbclass: list[str] = []
         self.tvbpos: list[int] = []
+        # a method of a generic class G that returns G's own type variable (class Query(Visitor[T]):
+        # def query(self, xs) -> T): G, and that variable's position among G's, which a receiver
+        # whose class derives from G[..., X, ...] binds where a recursive call needs the return
+        # type before a return statement gives it (tv_self)
+        self.tvself = ""
+        self.tvselfpos = 0
         # Original generic annotations remain inference hints for ordinary calls. A local
         # annotation or an otherwise-unbound stored Callable may ask for their lexical
         # bindings. The instance owns them; a closure retains its defining instance.
@@ -226,6 +233,9 @@ class ClassInfo:
         self.fdefault: dict[str, Node] = {}
         self.fnone: dict[str, Node] = {}  # field -> the value of __init__ that gave it its first value, None (Gen.none_field)
         self.fguess: dict[str, bool] = {}  # the fields whose type __init__'s values gave them (not annotations: Gen.join_hint)
+        self.fdeferred: dict[str, Node] = {}  # field -> the value of __init__ whose syntax shows no type: its first compiled store types it (FIELDVAR: Gen.deferred_field_store)
+        self.flate: dict[str, str] = {}  # the fields a method other than __init__ assigns first: "" until a store of one is compiled, "s" then, else where a reflection read it as absent (Gen.late_fields)
+        self.setscans: dict[str, bool] = {}  # the properties whose setters scan_fields has scanned for these fields: a chained target of one is not scanned again
         self.fann: dict[str, bool] = {}  # the fields annotated float, int or str, which hold an int or an enum member too once given one (unions.ann_takes)
         self.slots: list[str] = []  # literal __slots__, including inherited slots
         self.slotlimit = False  # every ordinary base and this class omit an instance dict
@@ -274,6 +284,9 @@ class ClassInfo:
         self.specargs: list[str] = []
         self.specgiven: dict[str, str] = {}
         self.specnamed = False
+        # a specialization whose __init__ makes the empty list or dict that the call gave a
+        # parameter (fresh_param): those parameters, and the kind of display, "list" or "dict"
+        self.fresh: dict[str, str] = {}
         # a specialization of a generic class (Gen.tparams): the types its type variables are bound
         # to, by the call that made it (Gen.bind); a TypeVarTuple's is a tuple type of its types
         self.tvars: dict[str, str] = {}
@@ -299,6 +312,13 @@ def plain_alias(st: Node, name: str) -> bool:
     return st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[0].s != name and st.kids[1].kind == "name" and st.kids[1].s == name
 
 
+# names a class body binds that CPython does not keep as given where it makes the class: it wraps
+# a function bound to __init_subclass__ or __class_getitem__ in classmethod() (and to __new__ in
+# staticmethod()), the class body's own code stores __static_attributes__ last, and type() raises
+# TypeError for a function bound to __qualname__ or __classcell__. No method_alias() binds them
+CLASS_MADE_NAMES = ["__init_subclass__", "__class_getitem__", "__new__", "__static_attributes__", "__qualname__", "__classcell__"]
+
+
 def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
     # statement d of class ci's body is name = m, after def m there: CPython binds the function
     # object m to name too (__rmul__ = __mul__), so name is another name of method m. Only of an
@@ -315,7 +335,7 @@ def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
     m = ci.methods.get(src, None)
     if m is None or m.cls != ci.name or m.deco != "" or m.prop or m.acc != "" or m.name == "__init__" or m.name == "__new__":
         return False
-    if name in ci.methods or (name.startswith("__") and not name.endswith("__")):
+    if name in ci.methods or (name.startswith("__") and not name.endswith("__")) or name in CLASS_MADE_NAMES:
         return False
     at = -1
     end = -1

@@ -259,7 +259,7 @@ types (`tests/programs/inference/dynany_widen.py`).
 | Storage | Widening rule |
 | --- | --- |
 | Locals and unannotated parameters | A later dynamic store widens the binding. For example, `total = 0; total += x` widens `total` when `x` is `Any`, while a separate `count += 1` stays an `int`. |
-| Inferred return type | Returns of an `int` and an `Any` value give `Any`. |
+| Inferred return type | Returns of an `int` and an `Any` value give `Any`, also in a module that does not opt in where an opted-in caller's `Any` arguments reach the function (lib's `random.vonmisesvariate()`, `tests/programs/inference/dynany_typed_return_widen.py`); its other storage keeps its type. |
 | Fields | A class method's visible assignment of `Any` determines the field's dynamic type before readers compile. Recognized sources include declared parameters, fields and returns, dynamic container items, and arithmetic on them. |
 | Module variables | Module-code assignments can widen them when the source is visibly dynamic: a known `Any` variable, loop item, container item, arithmetic, dynamic attribute or method result, or a call declared to return `Any`. |
 | Locals first assigned `None` | A later `Any` store widens them even if that store never executes (`tests/programs/inference/dynany_none_first.py`). |
@@ -786,6 +786,10 @@ and `isinstance()` follow CPython
 `standin_iterator_type_module.py`). A user generator function with the same name as one of
 these stays a `generator` (`tests/programs/generators/dynany_generator_standin_names.py`).
 In other programs, `type()` of one is `generator`.
+
+The class of a builtin container's iterator, such as `type(iter([]))` or `type(iter(range(0)))`,
+held as an `Any` value and called raises CPython's `TypeError` (`cannot create 'list_iterator'
+instances`), whatever its arguments (`tests/programs/inference/dynany_iterator_class_call.py`).
 
 ### Unsupported protocols and errors
 
@@ -1322,7 +1326,8 @@ rejects: no method can return `NotImplemented`, so the first one that runs gives
   comparison/hash callbacks and observe their mutations. Dictionary/set stores still check
   the declared element type; a query that equals an existing int need not be an int itself.
   Other typed container queries may still unbox the item as the container's item type,
-  raising `TypeError` where CPython would answer `False`.
+  raising `TypeError` where CPython would answer `False`. An unhashable query of `str`, `float`
+  or `bytes` keys is hashed first, as CPython's, which raises its `unhashable type` error.
 
 - `dict.keys()`, `values()` and `items()` of an `Any` dict give lists, as the typed ones do.
 
@@ -1480,8 +1485,15 @@ can still need an explicit `list[Any]` destination.
 
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
   slice object, which Pystachy does not have (typed code rejects the slice at compile time). A
-  bytearray's slice reads its bytes, but assigning to or deleting a slice of a bytearray held in
-  `Any` raises `TypeError`, as for any value but a list.
+  slice of a list or a bytearray held in `Any` is read, assigned and deleted as CPython's is: a
+  bytearray's bounds are converted again after it copies the value (any value but another
+  bytearray) and checks each item, one at a time, as CPython converts them; a number (a class
+  with `__index__`, `__int__` or `__float__` too) raises CPython's `TypeError`. An object held in
+  `Any` whose class can neither be iterated nor taken as a number raises `TypeError: 'C' object
+  is not iterable` there, where CPython says `cannot convert 'C' object to bytearray`, and the
+  items of `map()` or `filter()` are all taken before the first is checked, where CPython stops
+  at the first that is not a byte.
+  Assigning to or deleting another value's slice raises `TypeError`.
 
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the

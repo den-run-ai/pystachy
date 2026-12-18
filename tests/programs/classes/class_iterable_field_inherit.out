@@ -1,0 +1,13 @@
+Base [1, 2] 3 ['q'] [0.5] [[1, 2], [1, 2], [3]]
+False [9] [1, 2] True
+Sub [13, 14] 7 ['a', 'b'] [1.5] [[3, 4], [1, 2], [3]]
+True None (3, 4) True
+Keeps [0, 1] 1 ['k'] [2.0, 4.0] [[0, 1], [1, 2], [3]]
+True None range(0, 2) True
+[6] 1 [5] {'span': [5], 'names': 'ab', 'weights': (1.5,), 'extra': None, 'rows': [[5], [1, 2], (3,)], 'add': 1} True
+True False False True True
+100 101 [7]
+stop
+100 17
+[] [8, 9]
+[exit 0]

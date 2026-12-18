@@ -17,7 +17,7 @@ from src.pystachy_compiler.diagnostics import shown
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import local_class, short
 from src.pystachy_compiler.syntax import Node, mentions, mk, put_chk, put_mchk
-from src.pystachy_compiler.specs import NONEVAR
+from src.pystachy_compiler.specs import FIELDVAR, NONEVAR
 from src.pystachy_compiler.utils import is_const, numeric_identity
 
 
@@ -570,10 +570,11 @@ def gen_fl_fields(self, ci: ClassInfo) -> None:
             if not checked and not shadowed and f not in fl.unsafe and ci.name + "." + f not in self.cvars:
                 ci.fsure[f] = True  # (only hasattr tests its flag: no read finds it unassigned)
     # Identity boxes follow flags so subclasses can embed this complete prefix. A
-    # provisional None field reserves a slot: later inference can make it numeric.
+    # provisional None field, or one its first compiled store types (FIELDVAR), reserves a
+    # slot: later inference can make it numeric.
     if self.class_identity(ci):
         for f in ci.fields:
-            if not f.startswith(" ") and f not in ci.fbox and (numeric_identity(ci.ftypes[f]) or ci.ftypes[f] == NONEVAR):
+            if not f.startswith(" ") and f not in ci.fbox and (numeric_identity(ci.ftypes[f]) or ci.ftypes[f] == NONEVAR or ci.ftypes[f] == FIELDVAR):
                 ci.fbox[f] = len(ci.fields) + ci.nflag + ci.nbox
                 ci.nbox += 1
 
@@ -789,11 +790,14 @@ def gen_fl_stmt(self, fl: Flow, n: Node) -> None:
         self.fl_stmts(fl, n.kids[2].kids)
         fl.join(then, mark)
     elif k == "while" or k == "for":
-        self.fl_expr(fl, n.kids[0] if k == "while" else n.kids[1])
+        if k == "for":
+            self.fl_expr(fl, n.kids[1])  # (evaluated once, before the body runs)
         dels: dict[str, bool] = {}
         deleted(n.kids[2 if k == "for" else 1].kids, dels)
         for nm in dels:
             fl.drop(nm)  # (a del in the body may run before a read in the next pass)
+        if k == "while":
+            self.fl_expr(fl, n.kids[0])  # (evaluated before each pass, so after the body's del)
         mark = len(fl.log)
         btrue = fl.btrue
         bjoin = fl.bjoin
@@ -820,6 +824,10 @@ def gen_fl_stmt(self, fl: Flow, n: Node) -> None:
         fl.bwas = bwas
         fl.bnew = bnew
         fl.unb = unb
+        if k == "while":
+            for nm in dels:
+                fl.drop(nm)  # (a break may follow the body's del of a name that the test's := bound)
+            mark = len(fl.log)
         if n.kids[-1].s == "else":
             # (after the loop only what was assigned before it is surely assigned, less what
             # the else block unbinds: the loop is left at its end or, from a break, in a state

@@ -3,9 +3,9 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -34,6 +34,7 @@ from src.pystachy_compiler.specs import (
     IRT,
     ITERS,
     MODATTRS,
+    HELD,
     NONEVAR,
     COMPLEXC,
     COMPLEXS,
@@ -271,18 +272,45 @@ def gen_callable_narrow(self, t: str, truth: bool) -> str:
     nt = self.union_type(keep)
     return nt if not nt.startswith("!") and nt != t else ""
 
-def gen_forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, str]:
+def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool = False) -> dict[str, str]:
     # narrowed as it was before expressions es that may not run, or run in a loop, and whose
-    # narrowing is not kept (pre), less the names a := in them may have bound since
+    # narrowing is not kept (pre), less the names a := in them may have bound since. With
+    # guarded, such a name keeps a fact that says only that an object of its class or protocol
+    # is not None: each use of that value tests None at run time and raises as CPython does, so
+    # the programs that read the name there before es were looked at compile as they did; and a
+    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value. So does
+    # one that each := binds to a variable of the type the fact gives it (x := v): it holds a
+    # value of that type before and after. A variable that es bind more than once does not
+    # count: two for clauses may give one name two types, of which ltype has the last
     w: dict[str, bool] = {}
     for e in es:
-        walrus_names(e, w)
+        if guarded:
+            walrus_changes(e, w)
+        else:
+            walrus_names(e, w)
     if len(w) == 0:
         return pre
     out: dict[str, str] = {}
     for nm in pre:
-        if nm not in w:
+        if nm.startswith(HELD):
+            if nm[len(HELD) :] not in w:
+                out[nm] = pre[nm]  # (what a name that was not bound again still holds)
+            continue
+        t = self.ltype.get(nm, "")
+        if nm not in w or (guarded and is_opt(t) and unopt(t) == pre[nm] and (pre[nm] in self.classes or self.is_iface(pre[nm]))):
             out[nm] = pre[nm]
+        elif guarded:
+            vs: dict[str, bool] = {}
+            same = True
+            for e in es:
+                same = walrus_sources(e, nm, vs) and same
+            for v in vs:
+                often = 0
+                for e in es:
+                    often += binds_count(e, v)
+                same = same and often <= 1 and self.ltype.get(v, "") == pre[nm]
+            if same:
+                out[nm] = pre[nm]
     return out
 
 def gen_narrowable(self, name: str) -> bool:
@@ -304,20 +332,25 @@ def gen_narrow_by(self, test: Node, truth: bool) -> dict[str, str]:
 def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # a loop: what it binds (in body, and its target tgt) may be None on its later passes, and
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
-    # the loop's start: its body runs again after what it does: unions.py's path_void.)
+    # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
+    # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...),
+    # but for x := x, which leaves x the value it was (walrus_changes)
     self.path_void()
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         collect(body, names)
-        deleted(body, names)
+        deleted(body, names, True)
         tn: list[str] = []
         names_in(tgt, tn)
         for nm in tn:
             names[nm] = True
+        walrus_changes(tgt, names)
         self.narrowed = dict(self.narrowed)
         for nm in names:
             if nm in self.narrowed:
                 del self.narrowed[nm]
+            if HELD + nm in self.narrowed:
+                del self.narrowed[HELD + nm]
     return dict(self.narrowed)
 
 # ---- tests the static types decide
@@ -515,6 +548,8 @@ def gen_has(self, t: str, a: str) -> int:
             self.err(f"hasattr() of '{a}' on an object of a class deriving from a class of collections.abc is not supported (ABCMeta gives it attributes of its own)")
         if opaque_class(ci, self.libdir) and self.curfn.mod != ci.mod and a not in ci.methods and (a in ci.ftypes or a in HASATTR["obj"].split() or a in ["__orig_bases__", "__parameters__", "__type_params__"]):
             return 0  # (the module's own fields: CPython's object has none, nor a __dict__ or the attributes of a Python class)
+        if self.late_absent(ci, a):
+            return 0  # (a field no compiled store assigns yet: Gen.late_fields)
         if a in ci.fflag and t + "." + a not in self.cvars:
             return -2
         if a in ci.methods or a in ci.ftypes:
@@ -1205,7 +1240,7 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
     if not held and self.idhere() and n.kind != "int" and self.scalar_read_index(n):
         fn.build.scalar_reads = True
     try:
-        return self.ival(n, msg, True, recv, recvnone)
+        return self.ival(n, msg, True, recv, recvnone, True)
     finally:
         fn.build.scalar_reads = held
 
@@ -1281,7 +1316,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         # field. Evaluate the read's operand before raising; earlier exceptions,
         # untaken branches and cleanup retain their normal control flow.
         o = self.expr(n.kids[0], "")
-        self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{n.kids[1].s}'"))
+        self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{n.kids[1].s}'"))
         return Val("undef", n.s)
     if k == "val":
         return self.vnodes[int(n.s)]  # (a value computed already: see vnode)
@@ -1508,7 +1543,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
                     missingtype = comparison_property_type(self, canonical, n.s)
                 if missingtype != "":
                     self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{n.s}'")
-                    self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{n.s}'"))
+                    self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{n.s}'"))
                     return Val("undef", missingtype)
         if o.t == "dyn":
             return self.dyn_getattr(o, n.s)  # (its box's class's attribute: dynamic.py)
@@ -1965,7 +2000,7 @@ def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool
             self.cshadowed[shadow] = True
             self.global_var(shadow, h.ftypes[a])
             self.global_var(shadow + ".set", "bool")
-            if is_callable(h.ftypes[a]):
+            if is_callable(unopt(h.ftypes[a])):
                 self.global_var(shadow + ".bound", RTPTR)
             if numeric_identity(h.ftypes[a]) and self.class_identity(h):
                 self.global_var(shadow + ".box", "dyn")
@@ -2083,13 +2118,14 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) 
         self.class_slot(ci, a)  # declares the slot and its absent/present flag
         slot = shadow
     self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
-    if is_callable(ci.ftypes[a]) and ci.name + "." + a in self.cvars:
+    if is_callable(unopt(ci.ftypes[a])) and ci.name + "." + a in self.cvars:
         # Only the initializer can use the class body's source information.
         # A subsequent store of an unknown callback clears the binding code.
+        # (An optional Callable's function binds as the Callable's; None has no code.)
         ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
-        code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        code = self.bound_callback_code(ci.name, unopt(ci.ftypes[a]), ft, prefix)
         if code == "null":
-            code = self.unbound_callback_code(ci.name, ci.ftypes[a], ft)  # (one that raises where binding does not compile)
+            code = self.unbound_callback_code(ci.name, unopt(ci.ftypes[a]), ft)  # (one that raises where binding does not compile)
         self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
@@ -3977,7 +4013,7 @@ def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
             # t[i] of a variable i: the item there, of the items' type or their union, or
             # CPython's IndexError past either end
             o = self.unwrap(o, sub)
-            at = self.as_int(i)
+            at = self.as_int(self.big_index(i, i))  # (past 64 bits, CPython's IndexError: bigints.py)
             at = Val(self.select(self.num_cmp('<', at, Val('0', "int")).v, Val(self.scalar('add', [at, Val(str(len(ts)), "int")]), "int"), at), "int")
             msg = Val(self.sconst("tuple index out of range"), "str").v
             return self.pick(o, [self.num_cmp('==', at, Val(str(x), "int")) for x in range(len(ts))], "IndexError", msg, f"indexing a {typestr(t)} with a variable index", want)
@@ -4002,6 +4038,8 @@ def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
         ik = self.expr(n.kids[1], keyt)
         self.stkkey = self.nokey
         self.notnone(o, sub)
+        if t == BYTEARRAYC:
+            ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
         return self.protocol(o, "__getitem__", [ik])
     self.err(f"'{tname(t) if is_gen(t) else t}' object is not subscriptable")
     return o
@@ -4264,7 +4302,9 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     self.lcs.append(res)
     self.lct.append(elem(want) if is_list(want) and kind == "list" and "?" not in want else want if is_dict(want) and kind == "dict" and "?" not in want else selem(want) if is_set(want) and kind != "list" and kind != "dict" and "?" not in want else "")
     self.lcsoft.append(resultsoft)
-    pre = self.narrowed  # (its variables are its own: the loop binds no outer local, but by :=)
+    # (its variables are its own: the loop binds no outer local, but by :=. A copy: what the loop
+    # learns of its variables goes to the dict it has, which is this one where it holds no fact)
+    pre = dict(self.narrowed)
     share = self.compshare
     self.compshare = {}
     own: list[str] = []
@@ -4534,6 +4574,9 @@ def gen_ifexp(self, n: Node, want: str, resultsoft: bool = False, kept: list[str
         t = self.class_join(a.t, b.t, want)  # (objects of two classes of one hierarchy: of their base)
     if e1 != "" and e2 != "" and a.t != b.t and want == "" and self.is_iface(self.iter_join(a.t, b.t)):
         t = self.iter_join(a.t, b.t)  # (distinct iterators: each boxed in its arm as their Iterator[T], interfaces.py)
+    wface = unopt(want)
+    if e1 != "" and e2 != "" and a.t != b.t and t == a.t and self.is_iface(wface) and a.t in self.classes and not self.is_iface(a.t) and ((b.t in self.classes and not self.is_iface(b.t) and not self.derives(b.t, a.t)) or b.t == wface):
+        t = wface  # (objects of classes the first's type cannot hold, or the second already the protocol's value, where one is expected: each boxed as it in its arm, interfaces.py)
     ph = Ins("phi", t, "")
     if e1 != "":
         a = self.convert_at(a, t, e1)  # (an int as an int | None: its box, made there)
@@ -5729,14 +5772,14 @@ def gen_inherit_contains(self, op: str, a: Val, b: Val) -> Val:
             hit = self.truth(self.call_fn(ci.methods["__contains__"], [obj, a], [], direct=True))
             result = Val(hit if op == "in" else self.scalar('xor', [Val(hit, 'bool'), Val('true', 'bool')]), "bool")
         elif "__iter__" in ci.methods or "__getitem__" in ci.methods:
-            items = self.obj_iterator(obj, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{short(ci.name)}' is not iterable")
+            items = self.obj_iterator(obj, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{own_name(ci.name)}' is not iterable")
             if is_gen(items.t):
                 hit = self.gen_contains(a, items).v  # (an __iter__ that yields)
                 result = Val(hit if op == "in" else self.scalar('xor', [Val(hit, 'bool'), Val('true', 'bool')]), "bool")
             else:
                 result = self.cmp2(op, a, items) if is_list(items.t) else self.iter_in(op, a, items)
         else:
-            self.raise_("TypeError", self.sconst(f"argument of type '{short(ci.name)}' is not iterable"))
+            self.raise_("TypeError", self.sconst(f"argument of type '{own_name(ci.name)}' is not iterable"))
         if not self.term:
             self.incoming(ph, result.v, self.cur)
             self.br(end)
@@ -7349,6 +7392,23 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         elif is_set(b.t):
             if selem(b.t) == "int" and a.t == "dyn":
                 return self.num_cmp(">=" if op == "in" else "<", Val(self.int_key_entry(b, a), "int"), Val("0", "int"))
+            if a.t == "dyn" and selem(b.t) in ["str", "float", "bytes"]:
+                # (a set held in Any, which CPython looks up as the frozenset of its items: no str,
+                # float or bytes key, where dkey would hash it and raise its unhashable TypeError)
+                isset = self.label()
+                other = self.label()
+                end = self.label()
+                ph = Ins("phi", "int", "")
+                self.cbr(self.dyn_test(a, ["set[dyn]"]), isset, other)
+                self.place(isset)
+                self.incoming(ph, "0", self.cur)
+                self.br(end)
+                self.place(other)
+                s = self.to_slot(self.dkey(a, selem(b.t)))
+                self.incoming(ph, self.rt("pys_set_has", "i64", [f"ptr {b.v}", f"i64 {s}"], self.key_fx(selem(b.t))), self.cur)
+                self.br(end)
+                self.place(end)
+                return self.num_cmp('!=' if op == 'in' else '==', Val(self.phi(ph), "int"), Val('0', "int"))
             s = self.to_slot(self.dkey(a, selem(b.t)))
             r = self.rt("pys_set_has", "i64", [f"ptr {b.v}", f"i64 {s}"], self.key_fx(selem(b.t)))
         else:
@@ -7701,6 +7761,8 @@ def gen_dict_view_has(self, op: str, view: str, a: Val, n: Node) -> Val:
     if view == "keys" or not pair or BIG in kt or held(d.t) != d.t or self.dict_bigkey(d.t):
         # (an Any value is converted to the item type as before, not compared with each item:
         # CPython looks a key up by its hash, and an item only where it is a pair, #2052)
+        if view == "keys" and a.t == "dyn" and kt in ["str", "float", "bytes"]:
+            dyn_key_hash(self, a, kt)
         return self.cmp2(op, a, self.method(d, view, [], resultsoft=True), a.t != "dyn")
     k = self.tget(a, 0)
     v = self.tget(a, 1)

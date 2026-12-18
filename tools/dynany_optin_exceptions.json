@@ -44,6 +44,104 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/777"
     },
     {
+      "case": "tests/programs/inference/field_late_generic_ann_called.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_generic_ann_called.py:20: error: 'P' object has no attribute 'z' (compiling P.put(Q-1) for the call at tests/programs/inference/field_late_generic_ann_called.py:32)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_generic_ann_called.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_generic_ann_called.py:20: error: 'P' object has no attribute 'z' (compiling P.put(Q-1) for the call at tests/programs/inference/field_late_generic_ann_called.py:32)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_generic_ann_read.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_generic_ann_read.py:26: error: 'P' object has no attribute 'q' (compiling P.put_q(Q-1) for the call at tests/programs/inference/field_late_generic_ann_read.py:33)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_generic_ann_read.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_generic_ann_read.py:26: error: 'P' object has no attribute 'q' (compiling P.put_q(Q-1) for the call at tests/programs/inference/field_late_generic_ann_read.py:33)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_helper_unrun.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_helper_unrun.py:31: error: 'Q' object has no attribute 'm' (compiling Q.later() for the call at tests/programs/inference/field_late_helper_unrun.py:37)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_helper_unrun.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_helper_unrun.py:31: error: 'Q' object has no attribute 'm' (compiling Q.later() for the call at tests/programs/inference/field_late_helper_unrun.py:37)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_rejoin_d1.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_rejoin_d1.py:13: error: 'Box' object has no attribute 'last' (compiling Box.fill(int) for the call at tests/programs/inference/field_late_rejoin_d1.py:21)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_rejoin_d1.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_rejoin_d1.py:13: error: 'Box' object has no attribute 'last' (compiling Box.fill(int) for the call at tests/programs/inference/field_late_rejoin_d1.py:21)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_rejoin_d3.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_rejoin_d3.py:13: error: 'Box' object has no attribute 'last' (compiling Box.fill3(int) for the call at tests/programs/inference/field_late_rejoin_d3.py:19; compiling Box.fill2(int) for the call at tests/programs/inference/field_late_rejoin_d3.py:25; compiling Box.fill1(int) for the call at tests/programs/inference/field_late_rejoin_d3.py:33)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_rejoin_d3.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_rejoin_d3.py:13: error: 'Box' object has no attribute 'last' (compiling Box.fill3(int) for the call at tests/programs/inference/field_late_rejoin_d3.py:19; compiling Box.fill2(int) for the call at tests/programs/inference/field_late_rejoin_d3.py:25; compiling Box.fill1(int) for the call at tests/programs/inference/field_late_rejoin_d3.py:33)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_reset.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_reset.py:18: error: 'Game' object has no attribute 'score' (compiling Game.reset() for the call at tests/programs/inference/field_late_reset.py:15; compiling Game.__init__(int) for the call at tests/programs/inference/field_late_reset.py:28)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_reset.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_reset.py:18: error: 'Game' object has no attribute 'score' (compiling Game.reset() for the call at tests/programs/inference/field_late_reset.py:15; compiling Game.__init__(int) for the call at tests/programs/inference/field_late_reset.py:28)",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_setup.py",
+      "mode": "jit",
+      "diagnostic": "tests/programs/inference/field_late_setup.py:41: error: 'Counter' object has no attribute 'n'",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
+      "case": "tests/programs/inference/field_late_setup.py",
+      "mode": "aot",
+      "diagnostic": "tests/programs/inference/field_late_setup.py:41: error: 'Counter' object has no attribute 'n'",
+      "reason": "A field that only a method other than __init__ assigns is declared only for a class of a module that does not opt into dynamic Any; under the opt-in its store is rejected, as on main.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/118"
+    },
+    {
       "case": "tests/programs/inference/static_module.py",
       "mode": "jit",
       "diagnostic": "tests/programs/inference/static_module.py:1: error: '# pystachy: static' and '# pystachy: dynamic-any' cannot both apply to a module: static rejects the Any values that dynamic-any makes",

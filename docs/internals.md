@@ -194,6 +194,12 @@ syntax, so it may still reach code that never compiles (a loop over `()`); the a
 it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
 narrowing or class boxes, the program is compiled from the start without its admissions,
 which that compilation reports as before.
+A class body's `Iterable[X]` field takes the opposite order. The first
+compilation rejects the annotation as before. An error that it would report, once no trial
+or fallback takes it, starts a second compilation from the start instead (`diagnostics.Again`),
+in which the field is a [stored interface](language/typing.md#protocols-and-stored-interfaces)
+(`ITERFIELDS`, `gen_iter_field_class`) and which reports what it finds. A program that
+compiles is therefore compiled once, to the IR it had (`tools/test_iter_field_retry.py`).
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet
@@ -632,7 +638,8 @@ falls back on its caller's exception state.
 
 A generator that finishes holds none of its frame's objects, as CPython clears a finished frame,
 though the generator object may stay reachable. `gen.ret`, and a `raise` or `throw` that leaves
-its landing block (immediate `finished`), clear the value it yielded last and every frame word
+its landing block (immediate `finished`), clear the value it yielded last, the value sent and the
+exception thrown into it last (in a program with `send()` or `throw()`), and every frame word
 past the promise up to `coro.size` (LLVM's spills and the slots kept there), addressed from the
 handle. Destroying one that has not finished (`gen.drop`) goes through `coro.release`, which
 clears the same words, then `coro.cleanup`. Wasm-TIR clears its frame words at the same points,

@@ -52,6 +52,8 @@ from src.pystachy_compiler.bigints import (
     gen_big_hash as bigints_big_hash,
     gen_big_float as bigints_big_float,
     gen_big_narrow as bigints_big_narrow,
+    gen_big_index as bigints_big_index,
+    gen_big_byte as bigints_big_byte,
     gen_big_parse as bigints_big_parse,
     gen_big_item as bigints_big_item,
     gen_big_tuple_hash as bigints_big_tuple_hash,
@@ -284,6 +286,8 @@ from src.pystachy_compiler.interfaces import (
     ITab,
     gen_iface_adapter as interfaces_iface_adapter,
     gen_iface_ann as interfaces_iface_ann,
+    gen_iter_field_ann as interfaces_iter_field_ann,
+    gen_iter_field_class as interfaces_iter_field_class,
     gen_iface_box as interfaces_iface_box,
     gen_iface_call as interfaces_iface_call,
     gen_iface_cmp as interfaces_iface_cmp,
@@ -373,6 +377,7 @@ from src.pystachy_compiler.unions import (
     gen_to_union as unions_to_union,
     gen_narrow_val as unions_narrow_val,
     gen_class_union as unions_class_union,
+    gen_union_base as unions_union_base,
     gen_unarrowed as unions_unarrowed,
     gen_path_key as unions_path_key,
     gen_path_void as unions_path_void,
@@ -695,6 +700,8 @@ from src.pystachy_compiler.containers import (
     gen_hash_classes as containers_hash_classes,
     gen_hash_desc as containers_hash_desc,
     gen_hash_kind as containers_hash_kind,
+    gen_hash_items as containers_hash_items,
+    gen_hash_union as containers_hash_union,
     gen_hash_value as containers_hash_value,
     gen_hashable as containers_hashable,
     gen_iter_elem as containers_iter_elem,
@@ -735,6 +742,7 @@ from src.pystachy_compiler.containers import (
     gen_store_key as containers_store_key,
     gen_supdate as containers_supdate,
     gen_to_str as containers_to_str,
+    gen_union_hash as containers_union_hash,
 )
 from src.pystachy_compiler.conversions import (
     gen_num_cast as conversions_num_cast,
@@ -821,6 +829,12 @@ from src.pystachy_compiler.declarations import (
     gen_field_type as declarations_field_type,
     gen_none_field as declarations_none_field,
     gen_none_field_store as declarations_none_field_store,
+    gen_deferred_field_store as declarations_deferred_field_store,
+    gen_deferred_field as declarations_deferred_field,
+    gen_late_absent as declarations_late_absent,
+    gen_late_fields as declarations_late_fields,
+    gen_late_state as declarations_late_state,
+    gen_late_store as declarations_late_store,
     gen_hole_field as declarations_hole_field,
     gen_hole_early as declarations_hole_early,
     gen_field_lookahead as declarations_field_lookahead,
@@ -852,6 +866,7 @@ from src.pystachy_compiler.declarations import (
     gen_iter_ann as declarations_iter_ann,
     gen_tv_plan as declarations_tv_plan,
     gen_tv_bound as declarations_tv_bound,
+    gen_tv_self as declarations_tv_self,
     gen_tv_through as declarations_tv_through,
     gen_iter_item as declarations_iter_item,
     gen_join as declarations_join,
@@ -887,6 +902,7 @@ from src.pystachy_compiler.declarations import (
     gen_typing_forms as declarations_typing_forms,
     gen_typing_name as declarations_typing_name,
     gen_typing_ref as declarations_typing_ref,
+    gen_seq_ann as declarations_seq_ann,
     gen_seq_default as declarations_seq_default,
     gen_unalias as declarations_unalias,
     gen_unalias_all as declarations_unalias_all,
@@ -912,6 +928,7 @@ from src.pystachy_compiler.emission import (
     gen_converts as emission_converts,
     gen_deref as emission_deref,
     gen_err as emission_err,
+    gen_err_ends as emission_err_ends,
     gen_guard as emission_guard,
     gen_hole as emission_hole,
     gen_decide_hole as emission_decide_hole,
@@ -1465,7 +1482,7 @@ from src.pystachy_compiler.pipeline import (
     gen_typed_program as pipeline_typed_program,
     gen_program as pipeline_program,
 )
-from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.specs import FIELDVAR, IROPS
 from src.pystachy_compiler.statements import (
     gen_augassign as statements_augassign,
     gen_callable_guard as statements_callable_guard,
@@ -1561,6 +1578,8 @@ from src.pystachy_compiler.templates import (
     gen_bind as templates_bind,
     gen_constructor_unions as templates_constructor_unions,
     gen_fn_sig as templates_fn_sig,
+    gen_fresh_again as templates_fresh_again,
+    gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
     gen_generic_ann as templates_generic_ann,
@@ -1661,6 +1680,7 @@ from src.pystachy_compiler.variables import (
     gen_scope_names as variables_scope_names,
     gen_sets as variables_sets,
     gen_slice_assign as variables_slice_assign,
+    gen_slice_change as variables_slice_change,
     gen_slice_check as variables_slice_check,
     gen_slice_store as variables_slice_store,
     gen_slice_target as variables_slice_target,
@@ -1915,6 +1935,9 @@ class Gen:
         self.lklog_old: list[str] = []
         self.fklog_key: list[str] = []  # fields whose holes' tokens changed (fkk), and what they held ("\x00": none; set_fkk)
         self.fklog_old: list[str] = []
+        self.latelog_ci: list[ClassInfo] = []  # late fields whose state changed (flate), and what it was (late_state)
+        self.latelog_key: list[str] = []
+        self.latelog_old: list[str] = []
         # reflection records whose name or field table was attached, with the slots it held (set_refl)
         self.rflog_d: list[Data] = []
         self.rflog_ref: list[int] = []
@@ -2002,6 +2025,15 @@ class Gen:
         # Program-wide names only: retained by fresh-Gen retries, never speculative layouts.
         self.hierarchies: dict[str, bool] = {}
         self.deferred_hierarchies: dict[str, bool] = {}
+        # the classes that wait for a class that an import cycle's module declares first, their
+        # base or a generic base's type argument, or for a class that waits so, with the name
+        # that reads it in their bases: left out until a use requests them (program.late_chain),
+        # then admitted after it (program.late_classes); prep_admit's, as unsupported is
+        self.latebase: dict[str, Node] = {}
+        # the imported modules' classes whose statements check the classes their bases name
+        # where they run, with those names' nodes (statements' base_bound): all of them, in a
+        # program where prep_admit admitted a class of latebase; prep_admit's too
+        self.basereads: dict[str, list[Node]] = {}
         # admit_named_hierarchies: whether an earlier attempt's admissions failed (then it admits
         # nothing), and whether this pass admitted (the driver then compiles the passes after it
         # as a trial)
@@ -2193,6 +2225,12 @@ class Gen:
         self.ntdflts: dict[str, str] = {}  # the type of each one's _field_defaults, once its global is declared (nt_defaults)
         self.hasfrozen = False  # a @dataclass(frozen=True) class: except clauses list dataclasses.FrozenInstanceError
         self.scanning: dict[str, bool] = {}  # the properties whose setters scan_fields is scanning (C.x)
+        self.lazyspec = False  # set while gen_late_fields reads a late store: a class not yet made raises Unmade (specialize, member_spec, iface_of)
+        # the statements that run after each store whose setter scan_fields is scanning, outermost
+        # first (those of its method that follow it, or a chained assignment's that follow it),
+        # and the name of the object each of those methods assigns fields of (its first parameter)
+        self.scanlater: list[Node] = []
+        self.scanme: list[str] = []
         # "C.x": class attribute x of plain class C, which the program assigns through the class
         # (C.x = v, cls.x += 1): a global that objects read until they assign x (see cvar_stores)
         self.cvars: dict[str, bool] = {}
@@ -2330,6 +2368,12 @@ class Gen:
 
     def big_narrow(self, v: Val) -> Val:
         return bigints_big_narrow(self, v)
+
+    def big_index(self, v: Val, of: Val) -> Val:
+        return bigints_big_index(self, v, of)
+
+    def big_byte(self, v: Val) -> Val:
+        return bigints_big_byte(self, v)
 
     def big_parse(self, s: Val, base: Val) -> Val:
         return bigints_big_parse(self, s, base)
@@ -3334,6 +3378,9 @@ class Gen:
     def err(self, msg: str, marks: dict[str, str] | None = None) -> None:
         return emission_err(self, msg, marks)
 
+    def err_ends(self, msg: str) -> bool:
+        return emission_err_ends(self, msg)
+
     def save(self) -> Frame:
         return emission_save(self)
 
@@ -3762,6 +3809,9 @@ class Gen:
     def typing_ref(self, n: Node) -> str:
         return declarations_typing_ref(self, n)
 
+    def seq_ann(self, a: Node) -> bool:
+        return declarations_seq_ann(self, a)
+
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)
 
@@ -3812,6 +3862,9 @@ class Gen:
 
     def tv_bound(self, f: FnInfo, ts: list[str]) -> str:
         return declarations_tv_bound(self, f, ts)
+
+    def tv_self(self, f: FnInfo, ts: list[str]) -> str:
+        return declarations_tv_self(self, f, ts)
 
     def tv_through(self, c: str, g: str, k: int) -> str:
         return declarations_tv_through(self, c, g, k)
@@ -3904,7 +3957,8 @@ class Gen:
         return declarations_guess_args(self, init, args, f)
 
     def guess(self, e: Node, f: FnInfo) -> str:
-        return declarations_guess(self, e, f)
+        t = declarations_guess(self, e, f)
+        return "" if FIELDVAR in t else t  # (a field whose type no store has decided yet: unknown here)
 
     def guess_iter(self, a: Node, f: FnInfo) -> str:
         return declarations_guess_iter(self, a, f)
@@ -3947,6 +4001,24 @@ class Gen:
 
     def none_field_store(self, o: Val, name: str, v: Val) -> None:
         return declarations_none_field_store(self, o, name, v)
+
+    def deferred_field_store(self, o: Val, name: str, v: Val) -> None:
+        return declarations_deferred_field_store(self, o, name, v)
+
+    def deferred_field(self, cls: str, name: str) -> None:
+        return declarations_deferred_field(self, cls, name)
+
+    def late_fields(self, ci: ClassInfo) -> None:
+        return declarations_late_fields(self, ci)
+
+    def late_absent(self, ci: ClassInfo, name: str) -> bool:
+        return declarations_late_absent(self, ci, name)
+
+    def late_store(self, ci: ClassInfo, name: str) -> None:
+        return declarations_late_store(self, ci, name)
+
+    def late_state(self, ci: ClassInfo, name: str, state: str) -> None:
+        return declarations_late_state(self, ci, name, state)
 
     def hole_field(self, x: Node) -> str:
         return declarations_hole_field(self, x)
@@ -4118,6 +4190,12 @@ class Gen:
 
     def iface_ann(self, a: Node) -> Node:
         return interfaces_iface_ann(self, a)
+
+    def iter_field_ann(self, a: Node) -> bool:
+        return interfaces_iter_field_ann(self, a)
+
+    def iter_field_class(self, st: Node) -> None:
+        interfaces_iter_field_class(self, st)
 
     def iface_of(self, c: str, ts: list[str]) -> str:
         return interfaces_iface_of(self, c, ts)
@@ -4457,6 +4535,9 @@ class Gen:
 
     def slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
         return variables_slice_store(self, o, bnd, v)
+
+    def slice_change(self, o: Val, bnd: list[str], written: list[Val], v: Val | None) -> None:
+        return variables_slice_change(self, o, bnd, written, v)
 
     def slice_assign(self, t: Node, g: Node) -> None:
         return variables_slice_assign(self, t, g)
@@ -5429,8 +5510,8 @@ class Gen:
     def iterable(self, v: Val, msg: str="TypeError: 'NoneType' object is not iterable") -> Val:
         return statements_iterable(self, v, msg)
 
-    def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='') -> Val:
-        return statements_ival(self, n, none, index, recv, recvnone)
+    def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='', sub: bool=False) -> Val:
+        return statements_ival(self, n, none, index, recv, recvnone, sub)
 
     def range_args(self, args: list[Node]) -> list[str]:
         return statements_range_args(self, args)
@@ -5483,8 +5564,8 @@ class Gen:
     def narrow_by(self, test: Node, truth: bool) -> dict[str, str]:
         return expressions_narrow_by(self, test, truth)
 
-    def forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, str]:
-        return expressions_forget_walrus(self, pre, es)
+    def forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool = False) -> dict[str, str]:
+        return expressions_forget_walrus(self, pre, es, guarded)
 
     def forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
         return expressions_forget(self, body, tgt)
@@ -6400,8 +6481,14 @@ class Gen:
     def tests(self, ns: list[Node], p: str) -> bool:
         return calls_tests(self, ns, p)
 
-    def specialize(self, c: str, ts: list[str], given: dict[str, str], named: bool, lits: dict[str, Node], factory: bool = False) -> str:
-        return templates_specialize(self, c, ts, given, named, lits, factory)
+    def specialize(self, c: str, ts: list[str], given: dict[str, str], named: bool, lits: dict[str, Node], factory: bool = False, fresh: dict[str, str] | None = None) -> str:
+        return templates_specialize(self, c, ts, given, named, lits, factory, fresh)
+
+    def fresh_param(self, f: FnInfo, j: int, e: Node) -> str:
+        return templates_fresh_param(self, f, j, e)
+
+    def fresh_again(self, c: str) -> None:
+        templates_fresh_again(self, c)
 
     def factory_types(self, ts: list[str]) -> list[str]:
         return templates_factory_types(self, ts)
@@ -6872,6 +6959,15 @@ class Gen:
     def hashable(self, t: str) -> bool:
         return containers_hashable(self, t)
 
+    def hash_union(self, t: str) -> bool:
+        return containers_hash_union(self, t)
+
+    def hash_items(self, t: str) -> bool:
+        return containers_hash_items(self, t)
+
+    def union_hash(self, v: Val) -> Val:
+        return containers_union_hash(self, v)
+
     def dkey(self, k: Val, kt: str) -> Val:
         return containers_dkey(self, k, kt)
 
@@ -7003,6 +7099,9 @@ class Gen:
 
     def class_union(self, v: Val, nt: str) -> Val:
         return unions_class_union(self, v, nt)
+
+    def union_base(self, v: Val, t: str) -> Val:
+        return unions_union_base(self, v, t)
 
     def narrow_val(self, v: Val, nt: str) -> Val:
         return unions_narrow_val(self, v, nt)

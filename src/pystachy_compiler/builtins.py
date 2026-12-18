@@ -14,6 +14,7 @@ from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.reflection import VARS_USES, hook_of
 from src.pystachy_compiler.bigints import held, narrow_type, search_type
 from src.pystachy_compiler.specs import (
+    is_excname,
     ARITY,
     BIG,
     BIGLL,
@@ -54,6 +55,7 @@ from src.pystachy_compiler.specs import (
     RANGES,
     TYPESMOD,
     TYPESUSE,
+    TYPING,
     UCALLS,
     VERSIONINFO,
     VTUPLE_ITEMS,
@@ -63,6 +65,7 @@ from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
 from src.pystachy_compiler.variables import inferred_container_item
 from src.pystachy_compiler.utils import (
     is_clsval,
+    is_const,
     atomic_dict,
     atomic_list,
     bool_for_int,
@@ -581,6 +584,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val(self.rt("pys_ascii", "ptr", [f"ptr {rtext.v}"]), "str") if name == "ascii" else rtext
     if name == "bytes":
         return self.bytes_(args)
+    if name == "typing.cast":
+        return typing_cast(self, args, want, resultsoft)
     if name == "tuple":
         if len(args) > 1 or any(a.kind == "kw" for a in args):
             self.err("tuple() takes zero or one positional iterable argument")
@@ -1119,8 +1124,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # (an iterator object's or a generator's items, added as they come)
         item = made_var("__item", self.line)
         return self.reduce(name, [mk("listcomp", "gen", self.line, [item, item, self.vnode(vals[0])]), self.vnode(vals[1])], vals[1].t)
-    if name == "sum" and len(vals) > 0 and is_list(vals[0].t) and self.num_union(elem(vals[0].t)) and (len(vals) == 1 or vals[1].t == "int" or vals[1].t == "float"):
-        # (a list of a union's numbers: added as they come, see sum_union_item)
+    if name == "sum" and len(vals) > 0 and is_list(vals[0].t) and (self.num_union(elem(vals[0].t)) or sum_values(self, elem(vals[0].t))) and (len(vals) == 1 or vals[1].t == "int" or vals[1].t == "float"):
+        # (a list of a union's numbers, or of a value union's: added as they come, see sum_union_item)
         item = made_var("__item", self.line)
         return self.reduce(name, [mk("listcomp", "gen", self.line, [item, item, self.vnode(vals[0])])] + [self.vnode(v) for v in vals[1:]], vals[1].t if len(vals) == 2 else "")
     if (name == "sum" or name == "math.prod") and len(vals) == 2 and (vals[0].t in self.classes or is_tuple(vals[0].t) or is_dict(vals[0].t) or is_gen(vals[0].t)):
@@ -1214,6 +1219,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals = [self.big_opt_narrow(v) for v in vals]  # (the others take an int | None's 64-bit int: bigints.py)
     if name == "os.path.relpath" and len(vals) == 1:
         vals = vals + [Val(self.sconst("."), "str")]  # (start is os.curdir where it is not given)
+    if (name == "os.path.commonpath" or name == "os.path.commonprefix") and len(vals) == 1 and (vals[0].t == "vtuple[str]" or (is_tuple(vals[0].t) and len(targs(vals[0].t)) > 0 and all([t == "str" for t in targs(vals[0].t)]))):
+        vals = [self.as_list(vals[0], name)]  # (a tuple of paths: its items as a list)
     key = f"{name}({','.join([v.t for v in vals])})"
     asked = key  # (math's calls convert their arguments below; a rejection names them as given)
     if self.rtmode and name.startswith("_rt."):
@@ -1250,6 +1257,14 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val("null", "None")
     if (name == "os.fspath" or name == "os.path.normcase") and len(vals) == 1 and vals[0].t == "str":
         return vals[0]  # a str path is its own file system path, and posixpath's normcase() of it
+    if (name == "os.fsdecode" or name == "os.fsencode") and len(vals) == 1 and (vals[0].t == "str" or vals[0].t == "bytes"):
+        # os.fsdecode() of a str and os.fsencode() of bytes return the argument. The other is in the
+        # file system encoding, taken as UTF-8 with surrogateescape (CPython's on POSIX wherever
+        # the locale's encoding is UTF-8, and under the C and POSIX locales, which it coerces)
+        if (vals[0].t == "str") == (name == "os.fsdecode"):
+            return vals[0]
+        codec = [f"ptr {vals[0].v}", f"ptr {self.sconst('utf-8')}", f"ptr {self.sconst('surrogateescape')}"]
+        return Val(self.rt("pys_bytes_decode", "ptr", codec), "str") if name == "os.fsdecode" else Val(self.rt("pys_str_encode", "ptr", codec), "bytes")
     if (name == "os.getenv" or name == "os.environ.get") and (len(vals) == 1 or (len(vals) == 2 and vals[1].t == "None")):
         # without a default the result is the variable's value or None
         return Val(self.rt("pys_getenv", "ptr", [f"ptr {self.coerce(vals[0], 'str', f'argument 1 of {name}()').v}", "ptr null"], "", "opt[str]"), "opt[str]")
@@ -2197,11 +2212,40 @@ def gen_neumaier(self, acc: str, comp: str, x: str) -> None:
     self.mstore('float', t, acc)
 
 
+def sum_values(self, t: str) -> bool:
+    # is t a closed value union (or one | None) with numbers among its members, as json.JSONValue
+    # is: sum() adds its numbers as a union of numbers' (sum_union_item), and its other members
+    # and None raise CPython's TypeError there (sum_type_error)
+    ms = umembers(unopt(t)) if is_union(unopt(t)) else []
+    return self.value_union(t) and COMPLEXC not in ms and len([m for m in ms if m in ["int", "float", "bool"]]) > 0
+
+
+def sum_type_error(self, r: Reduce, m: str) -> None:
+    # CPython's TypeError where sum() adds a value of type name m that is no number: the sum so
+    # far is an int, or a float once a float came (or the start is one)
+    fl = self.label()
+    il = self.label()
+    self.cbr(self.mload('bool', r.isf), fl, il)
+    self.place(fl)
+    self.raise_("TypeError", self.sconst(f"unsupported operand type(s) for +: 'float' and '{m}'"))
+    self.place(il)
+    self.raise_("TypeError", self.sconst(f"unsupported operand type(s) for +: 'int' and '{m}'"))
+
+
 def gen_sum_union_item(self, r: Reduce, v: Val) -> None:
     # an item of a union's numbers added to its sum as CPython adds it: while no float came, an
     # int (or a bool) to the int sum exactly (an overflow raises, as in a sum of ints), and a float
     # to the int sum made a float, which starts the float sum (CPython's int + float); then a float
-    # by Neumaier's step, and an int as a float, not compensated
+    # by Neumaier's step, and an int as a float, not compensated. A value union's other members,
+    # and None, raise (sum_values)
+    if is_opt(v.t):
+        none = self.label()
+        some = self.label()
+        self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, none, some)
+        self.place(none)
+        sum_type_error(self, r, "NoneType")
+        self.place(some)
+        v = Val(v.v, unopt(v.t))
     members = umembers(v.t)
     end = self.label()
     for j in range(len(members)):
@@ -2212,6 +2256,11 @@ def gen_sum_union_item(self, r: Reduce, v: Val) -> None:
         else:
             self.cbr(self.utest(v, [members[j]], False), hit, miss)
         self.place(hit)
+        if members[j] not in ["int", "float", "bool"]:
+            sum_type_error(self, r, tname(members[j]))
+            if miss != "":
+                self.place(miss)
+            continue
         x = self.uget(v, members[j])
         ints = self.label()
         floats = self.label()
@@ -2241,7 +2290,7 @@ def gen_sum_union_end(self, r: Reduce) -> Val:
     # from a float start, an int where no item is a float, else an int | float
     if r.stt == "float":
         return Val(self.comp_end(r.facc, r.comp), "float")
-    if "float" not in umembers(r.t):
+    if "float" not in umembers(unopt(r.t)):
         return Val(self.mload('int', r.acc), "int")
     ut = self.union_type(["int", "float"])
     ints = self.label()
@@ -2287,7 +2336,7 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
             r.t = BIG  # (ints added past 64 bits, as CPython adds them: bigints.py)
         elif r.name == "sum" and v.t == BIG:
             r.t = "int"  # (to a float start: as 64-bit ints, as builtins take them)
-        if r.name == "sum" and v.t != "int" and v.t != "bool" and v.t != "float" and v.t != BIG and not self.num_union(v.t) and v.t != "dyn":
+        if r.name == "sum" and v.t != "int" and v.t != "bool" and v.t != "float" and v.t != BIG and not self.num_union(v.t) and not (sum_values(self, v.t) and r.stt in ["", "int", "float"]) and v.t != "dyn":
             self.err(f"unsupported call sum(list[{v.t}]{',' + r.stt if r.stt != '' else ''})")
         if r.name == "math.prod":
             r.acc = self.alloca(r.stt, "")
@@ -2295,7 +2344,7 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
             r.acc = self.alloca(BIG, "")
         elif r.name == "sum" and v.t == "dyn":
             self.dyn_sum_slots(r)
-        elif r.name == "sum" and self.num_union(v.t):
+        elif r.name == "sum" and (self.num_union(v.t) or sum_values(self, v.t)):
             r.acc = self.alloca("int", "")
             r.facc = self.alloca("float", "")
             r.comp = self.alloca("float", "")
@@ -2843,6 +2892,207 @@ def gen_reverse_val(self, r: Val, name: str) -> str:
         self.err(f"{name}() argument 'reverse' must be a bool, not {tname(r.t)}")
     return self.scalar_cast('zext', Val(self.truth(r), 'bool'), 'int')
 
+CASTBUILTINS = "int float bool str bytes list dict set frozenset tuple type object complex bytearray range".split()
+# typing's generics that take one argument, and two: CPython raises TypeError for another number
+CASTONE = "Optional List Set FrozenSet Sequence MutableSequence Iterable Iterator Collection Deque Type AbstractSet MutableSet Reversible Container Final ClassVar".split()
+CASTTWO = "Dict Mapping MutableMapping DefaultDict OrderedDict Callable".split()
+# typing's names that are no type argument of typing's generics, nor a member of a union, where
+# CPython checks that each is a type (TypeError)
+CASTBARE = "ClassVar Final Union Optional Concatenate TypeGuard TypeIs Unpack Required NotRequired ReadOnly Literal Annotated Generic Protocol TYPE_CHECKING".split()
+# typing's names that CPython 3.13 takes bare as a member of a union and as a type argument of
+# each of typing's generics: its classes, aliases and the special forms that are types. Its
+# functions (cast, overload), NamedTuple, TypedDict and NoDefault raise TypeError in a union
+CASTARG = ("AbstractSet Any AnyStr AsyncContextManager AsyncGenerator AsyncIterable AsyncIterator Awaitable BinaryIO ByteString Callable "
+           "ChainMap Collection Container ContextManager Coroutine Counter DefaultDict Deque Dict ForwardRef FrozenSet Generator Hashable IO "
+           "ItemsView Iterable Iterator KeysView List LiteralString Mapping MappingView Match MutableMapping MutableSequence MutableSet Never "
+           "NewType NoReturn OrderedDict ParamSpec ParamSpecArgs ParamSpecKwargs Pattern Reversible Self Sequence Set Sized SupportsAbs "
+           "SupportsBytes SupportsComplex SupportsFloat SupportsIndex SupportsInt SupportsRound Text TextIO Tuple Type TypeAlias TypeAliasType "
+           "TypeVar TypeVarTuple ValuesView").split()
+CASTUSE = "typing.cast() is only supported with a type as its first argument: a class, a builtin type, typing's names, their subscripts and '|' of them, or a string"
+
+def cast_typing(self, n: Node) -> str:
+    # the name of typing's (or collections.abc's) that name or attribute n is bound to where the
+    # call runs, or "": only an import binds one there. from __future__ import annotations
+    # lets an annotation name one that nothing imports, which a call's argument cannot (NameError)
+    if n.kind == "attr":
+        return self.typing_attr(n)
+    p = self.imported(n.s) if n.kind == "name" else ""
+    return p[p.rfind(".") + 1 :] if p.startswith("typing.") or p.startswith("collections.abc.") else ""
+
+def cast_member(t: str) -> str:
+    # why typing's name t is no member of a union and no type argument, or ""
+    if t in CASTARG:
+        return ""
+    if t in CASTBARE:
+        return f"typing.{t} is no type argument and no member of a union: CPython may raise TypeError where typing.cast() builds it"
+    return f"typing.{t} is no type: CPython may raise TypeError where typing.cast() builds a union of it or its subscript"
+
+def cast_form(self, n: Node, arg: bool, seen: list[str]) -> str:
+    # why Pystachy does not compile n, typing.cast()'s first argument or a part of it, or "".
+    # With arg, n is an argument of one of typing's generics or a member of a union, which
+    # CPython checks is a type (only CASTARG's names are; Final[...] and ClassVar[...] are none).
+    # CPython builds it when the call runs, before it reads the value: the names of types that
+    # are bound there, their subscripts and their unions, which run none of the program's code.
+    # A string is not evaluated (Loader.qcast keeps the type it spells as its kid). seen: the
+    # type aliases being looked through
+    k = n.kind
+    if k == "str" or k == "None":
+        return ""
+    if k == "name":
+        s = n.s
+        if s in self.ltype:
+            return f"{CASTUSE} ('{short(s)}' is a variable)"
+        if s in self.classes or is_excname(s):
+            return ""
+        if s in self.typevars or s in self.taliases:
+            # (which no code checks where the call reads it: its statement, or the import that
+            # binds it here, may not have run yet, where CPython raises NameError: a deviation,
+            # docs/language/compatibility.md)
+            if arg and s in self.tvtuples:
+                return f"TypeVarTuple '{short(s)}' is no member of a union and no type argument: CPython may raise TypeError where typing.cast() builds it"
+            if arg and s in self.taliases and self.taliases[s].kind == "assign" and self.taliases[s].kids[1].kind != "call" and s not in seen:
+                # (a member or an argument is what the alias holds, which must be a type too:
+                # CV = ClassVar[int] is none. A NewType, whose value is a call, is one)
+                return cast_form(self, self.taliases[s].kids[1], True, seen + [s])
+            return ""
+        if s in CASTBUILTINS and not self.bound(s) and self.imported(s) == "":
+            return ""
+        t = cast_typing(self, n)
+        if t != "":
+            return cast_member(t) if arg else ""
+        if short(s) in TYPING and not self.bound(s):
+            return f"name '{short(s)}' is not defined where typing.cast() reads it (CPython raises NameError): import it from typing, or quote the type"
+        if s in self.tmpl or s in self.unsupported:
+            return f"typing.cast() to class {short(s)}, which Pystachy does not compile as a class of one layout, is only supported quoted: cast(\"{short(s)}\", v)"
+        return f"{CASTUSE} (not '{short(s)}')"
+    if k == "attr":
+        t = self.typing_attr(n)
+        if t != "":
+            return cast_member(t) if arg else ""
+        t = self.ann(n)
+        return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
+    if k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr"):
+        b = n.kids[0]
+        xs = n.kids[1].kids if n.kids[1].kind == "tuple" else [n.kids[1]]
+        tn = cast_typing(self, b)
+        if tn == "" and b.kind == "name" and short(b.s) in TYPING and not self.bound(b.s) and b.s not in self.classes and b.s not in self.taliases:
+            return f"name '{short(b.s)}' is not defined where typing.cast() reads it (CPython raises NameError): import it from typing, or quote the type"
+        if tn == "Literal":
+            return "" if all([is_const(x) or x.kind == "None" for x in xs]) else f"{CASTUSE} (Literal[...] of what is no constant)"
+        builtin = b.kind == "name" and b.s in ["list", "dict", "set", "frozenset", "tuple", "type"] and not self.bound(b.s) and self.imported(b.s) == ""
+        if builtin:
+            # (a builtin's subscript checks nothing: list[int, str] and tuple[..., int] are built)
+            for x in xs:
+                for y in x.kids if x.kind == "list" else [x]:
+                    why = "" if y.kind == "ellipsis" else cast_form(self, y, False, seen)
+                    if why != "":
+                        return why
+            return ""
+        if tn != "":
+            # one of typing's generics, which checks the number of its arguments and that each is
+            # a type: only those whose rules are known here are built unquoted
+            raises = "CPython raises TypeError where typing.cast() builds it"
+            if (tn in CASTONE and len(xs) != 1) or (tn in CASTTWO and len(xs) != 2):
+                return f"typing.{tn}[...] takes {'one argument' if tn in CASTONE else 'two arguments'}: {raises}"
+            if tn == "Annotated":
+                # (a type and metadata, which is any value: constants run no code)
+                if len(xs) < 2:
+                    return f"typing.Annotated[...] takes a type and metadata: {raises}"
+                if not all([is_const(x) or x.kind == "None" for x in xs[1:]]):
+                    return f"{CASTUSE} (Annotated[...] metadata that is no constant)"
+                return cast_form(self, xs[0], True, seen)
+            if tn not in CASTONE and tn not in CASTTWO and tn != "Tuple" and tn != "Union":
+                return f"typing.cast() to typing.{tn}[...] is only supported quoted, as CPython may raise TypeError where typing.cast() builds it: cast(\"{tn}[...]\", v)"
+            if tn == "Union" and len(xs) == 0:
+                return f"typing.Union[()] has no types: {raises}"
+            if tn == "Callable" and xs[0].kind != "list" and xs[0].kind != "ellipsis" and self.imported_ref(b).startswith("collections.abc."):
+                # (typing.Callable takes any type first; collections.abc's checks)
+                return f"collections.abc.Callable[...] takes a list of types or ... first: {raises}"
+            if arg and (tn == "Final" or tn == "ClassVar"):
+                return f"typing.{tn}[...] is no type argument and no member of a union: CPython may raise TypeError where typing.cast() builds it"
+            for i in range(len(xs)):
+                # (CPython 3.13 checks each argument but Callable's first: no special form bare,
+                # no Final[...] or ClassVar[...]; ... and a list of types are taken anywhere)
+                for y in xs[i].kids if xs[i].kind == "list" else [xs[i]]:
+                    why = "" if y.kind == "ellipsis" else cast_form(self, y, xs[i].kind != "list" and not (tn == "Callable" and i == 0), seen)
+                    if why != "":
+                        return why
+            return ""
+        # (a generic class of the program, a generic alias: as an annotation names it, each
+        # argument a type as typing's generics take one)
+        for x in xs:
+            for y in x.kids if x.kind == "list" else [x]:
+                why = "" if y.kind == "ellipsis" else cast_form(self, y, x.kind != "list", seen)
+                if why != "":
+                    return why
+        t = self.ann(n)
+        return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
+    if k == "binop" and n.s == "|":
+        if n.kids[0].kind == "None" and n.kids[1].kind == "None":
+            return "None | None raises TypeError where typing.cast() builds it"
+        for x in n.kids:
+            if x.kind == "str":
+                return "a string in a union raises TypeError where typing.cast() builds it: quote the whole type"
+            why = cast_form(self, x, True, seen)
+            if why != "":
+                return why
+        return ""
+    return CASTUSE
+
+def cast_reads(self, n: Node) -> None:
+    # the names n, typing.cast()'s first argument, reads where the call runs: a class as
+    # isinstance()'s second argument reads it (isinst_reads), whose statement may not have run,
+    # and a name that an import binds, which may not have run either (NameError). A string
+    # reads none
+    if n.kind == "name":
+        if n.s in self.classes:
+            self.isinst_reads(n)
+        else:
+            self.modchk(n)
+    elif n.kind != "str":
+        for x in n.kids:
+            cast_reads(self, x)
+
+def cast_object(n: Node) -> bool:
+    # does type n name object: Gen.ann would make the program's values dynamic for it
+    return (n.kind == "name" and n.s == "object") or any([cast_object(x) for x in n.kids])
+
+def typing_cast(self, args: list[Node], want: str, resultsoft: bool) -> Val:
+    # typing.cast(T, v): v itself, as CPython returns it, whatever T says: it is neither checked
+    # nor converted (#509). T is a type for checkers. Here it types what v leaves open (an empty
+    # display, a call that makes a container), and it is the type of the result where v is a
+    # value of T as it is: an object as one of a base class, a T as a T | None, a member as its
+    # union, any value as Any. Otherwise the result has v's own type, as the value has
+    if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        self.err("typing.cast() takes a type and a value by position: cast(T, v)")
+    why = cast_form(self, args[0], False, [])
+    if why != "":
+        self.err(why)
+    cast_reads(self, args[0])
+    form = args[0]
+    t = ""
+    if form.kind == "str":
+        t = "!" if len(form.kids) != 1 else ""
+        form = form.kids[0] if len(form.kids) == 1 else form
+    if t == "" and not cast_object(form):
+        t = self.ann(form)
+    if t.startswith("!") or t == "None":
+        t = ""
+    open_ = args[1].kind in ["list", "dict", "set", "tuple", "listcomp", "dictcomp", "setcomp", "call"]
+    held = unopt(t)
+    v = self.expr(args[1], t if open_ and (is_list(held) or is_dict(held) or is_set(held) or is_tuple(held) or is_vtuple(held)) else want, resultsoft=resultsoft)
+    if t == "" or v.t == t:
+        return v
+    if t == "dyn":
+        return self.coerce(v, t)  # (an Any value of a module that compiles Any so: its box)
+    if "?" in v.t and (is_list(held) or is_dict(held) or is_set(held)):
+        return self.coerce(v, t)  # (an empty container that nothing has typed yet)
+    if self.widens(v.t, t):
+        return Val(v.v, t).identity(v)
+    if v.t != "None" and ((is_union(held) and v.t in umembers(held)) or (is_sopt(t) and v.t == held)):
+        return self.coerce(v, t)  # (the box an annotated variable of that type would hold it in)
+    return v
+
 def gen_parse_expr(self, text: str) -> Node:
     return Parser(Lexer(text, self.line).run()).test()
 
@@ -3201,6 +3451,21 @@ def gen_pwrite(self, fd: str, fv: str, s: str, fo: Val) -> None:
     else:
         self.rt("pys_write", "void", [f"ptr {s}", f"i64 {fd}"])
 
+def special_builtin(t: str, m: str) -> bool:
+    # is x.m() of a builtin value of type t the builtin that m names: repr(x) for x.__repr__(),
+    # and so on for str(), len(), hash() and bool(). Only where the type defines m: a number has
+    # no __len__, a str no __bool__ (its truth is its length), and a list's or dict's __hash__
+    # is None, which CPython reports as not callable
+    scalar = t in ["int", "bool", "float", "str", "bytes", BIG]
+    if m == "__repr__" or m == "__str__":
+        return scalar or t == "exc" or t == "None" or is_list(t) or is_dict(t) or is_tuple(t) or is_vtuple(t)
+    if m == "__len__":
+        return t in ["str", "bytes"] or is_list(t) or is_dict(t) or is_tuple(t) or is_vtuple(t)
+    if m == "__hash__":
+        return scalar or is_tuple(t) or is_vtuple(t)
+    return m == "__bool__" and t in ["int", "bool", "float", BIG]
+
+
 def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> Val:
     # (first: s.split(...)[0], which index() asks for: only the first part, a str)
     # o.m(x) as a statement, whose value is dropped: the call that statements.py compiles as the
@@ -3275,6 +3540,26 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         return self.bytes_method(o, m, args)
     if (o.t == "str" or o.t == "bytes") and m == "replace" and len(args) == 3 and args[2].kind == "kw" and args[2].s == "count":
         args = args[:2] + [args[2].kids[0]]  # (count may be given by name, as of Python 3.13)
+    if (o.t == "str" or o.t == "bytes") and m in ["split", "rsplit", "splitlines", "expandtabs"] and len(args) > 0 and args[-1].kind == "kw":
+        # sep and maxsplit, keepends and tabsize may be given by name. Named in the order of the
+        # parameters, after the positional ones, they become positional, with None for a sep
+        # that maxsplit alone follows; another order, which the arguments are evaluated in, a
+        # repeated or another name stay rejected below
+        names = ["sep", "maxsplit"] if m == "split" or m == "rsplit" else ["keepends"] if m == "splitlines" else ["tabsize"]
+        npos = len([a for a in args if a.kind != "kw"])
+        pos = args[:npos]
+        at = npos
+        for a in args[npos:]:
+            if a.kind != "kw" or a.s not in names[at:]:
+                pos = []
+                break
+            while names[at] != a.s:
+                pos.append(mk("None", "", a.line, []))  # (only sep precedes another parameter)
+                at += 1
+            pos.append(a.kids[0])
+            at += 1
+        if len(pos) > 0:
+            args = pos
     if ((o.t == "bytes" and m == "decode") or (o.t == "str" and m == "encode")) and len(args) > 0 and args[-1].kind == "kw":
         # encoding and errors may be given by name. Named in that order they become positional, with
         # encoding's default (UTF-8) before errors alone; another order, which the arguments are
@@ -3338,6 +3623,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         base = "int"
         o = self.as_int(o)
     key = base + "." + m
+    if key not in METHODS and len(args) == 0 and special_builtin(o.t, m):
+        return self.builtin(m[2:-2], [self.vnode(o)], "")  # (x.__repr__() is repr(x))
     if key not in METHODS and o.t == "exc":
         self.err(f"BaseException.{m}() is not supported (of a builtin exception, str(e), repr(e) and formatting are)")
     if key not in METHODS:

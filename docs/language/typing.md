@@ -24,7 +24,7 @@ unsupported forms, see [compatibility](compatibility.md).
 | `type[object]`, `type` | The class object of any class: an ordinary class of the program or a builtin class |
 | `TextIO` | Text files |
 | `IO[str]` | Native text files and, when imported, the shipped `io.StringIO` |
-| `Generator[Y, S, R]`; `Iterator[T]` or `Iterable[T]` as a generator function's return | Generator objects that yield `Y` (any generator function's) and take `S` from `send()`; see [generators](semantics.md#generators). Elsewhere `Iterator[T]` and `Iterable[T]` type nothing ([iterators](semantics.md#iterators)), but in a protocol's methods |
+| `Generator[Y, S, R]`; `Iterator[T]` or `Iterable[T]` as a generator function's return | Generator objects that yield `Y` (any generator function's) and take `S` from `send()`; see [generators](semantics.md#generators). Elsewhere `Iterator[T]` and `Iterable[T]` type nothing ([iterators](semantics.md#iterators)), but in a protocol's methods and, for `Iterable[T]`, in a class body's field declarations ([stored interfaces](#protocols-and-stored-interfaces)) |
 | `typing.Protocol` classes | Objects of any class that defines the protocol's methods ([stored interfaces](#protocols-and-stored-interfaces)) |
 
 A `bytes` value comes from a literal (`b"\x00ab"`, `rb"..."`), `bytes()` (empty, `bytes(n)` zero
@@ -99,7 +99,15 @@ typed by their class or the union. An object key may be `None`. Floats, NamedTup
 elements. `hash()` gives CPython's results for ints, floats, `None`, objects with `__hash__`,
 frozensets and tuples and NamedTuples of these; a str's and an object's identity hash differ from CPython's,
 which change from run to run, but are equal for equal strs and for the same object. A union of
-`int`, `float`, `bool` and `str` members hashes as its member does, also as a tuple's item.
+`int`, `float`, `bool` and `str` members hashes as its member does, also as a tuple's item. So
+does a union that holds objects of the program's classes, alone or beside those members
+(`Point | int | str`, also one that may be `None`): `hash()` is the object's class's, as for a
+value of that class ([union](../../tests/programs/classes/union_object_hash.py),
+[tuple items](../../tests/programs/classes/union_object_hash_tuple.py),
+[classes alone](../../tests/programs/classes/union_reference_hash.py)). A union that holds a
+NamedTuple, an exception or a `complex` beside an object, and a tuple of such unions that may
+be `None`, need narrowing first
+([error test](../../tests/errors/classes/union_namedtuple_hash.py)).
 
 `Optional[T]`, `None | T` and `Union[T, None]` are equivalent. Repeated members of
 `Union[...]` collapse: `Union[T, T, None]` is optional and `Union[T]` is `T`.
@@ -128,9 +136,44 @@ The supported `collections.abc` annotations use concrete container types:
 | `Set[T]` | `set[T]`, or an abstract set (below) once the program gives one a frozenset |
 | `Callable[[A, B], R]` | The same `Callable` as `typing` |
 
-These types are invariant: a tuple or string is not a `Sequence` here. `isinstance()` and
+These types are invariant: a string is not a `Sequence` here, and a tuple is one only as a
+call's argument (below). `isinstance()` and
 `issubclass()` with `collections.abc`'s classes answer as CPython's do, by the value's type
-([`collections.abc`](../../lib/compatibility.md#collectionsabc)). A `Sequence[T]` parameter's
+([`collections.abc`](../../lib/compatibility.md#collectionsabc)).
+
+A call may give a `Sequence[T]` parameter (also `Sequence[T] | None`) a tuple of `T`s, of a fixed
+or a run-time length, or a list of objects of a subclass of `T`. The function then compiles
+again for that argument, as a function without annotations does for its argument types, so its
+body reads the argument itself: `tuple(xs)` is the tuple, `isinstance(xs, tuple)` is true and a
+list stays the caller's list
+([tuples](../../tests/programs/generics/sequence_tuple_argument.py),
+[constructors](../../tests/programs/generics/sequence_tuple_constructor.py),
+[subclass lists](../../tests/programs/generics/sequence_subclass_list.py),
+[nested functions](../../tests/programs/generics/sequence_tuple_nested.py)).
+A fixed tuple of objects of different classes converts to a `tuple[T, ...]`, a
+[new object](compatibility.md#functions-and-object-identity). Code that needs the list is a
+compile-time error naming the call: storing the tuple in a field that also holds a list,
+returning it as a `Sequence[T]`, or adding a `T` to a subclass's list
+([stored](../../tests/errors/generics/sequence_tuple_argument_stored.py),
+[returned](../../tests/errors/generics/sequence_tuple_argument_returned.py),
+[appended](../../tests/errors/generics/sequence_subclass_list_append.py),
+[extended](../../tests/errors/generics/sequence_subclass_list_extend.py)).
+Functions, constructors, nested functions and the methods of a class that has no base or
+subclass among the program's classes compile again, also as a bound method's or a `partial`'s
+value ([values](../../tests/programs/generics/sequence_tuple_values.py)). The list only is taken
+by the methods of a class in a hierarchy, static and class methods, generators, operators
+(`v == (1, 2)`), a default other than the empty tuple below, `Union[Sequence[T], None]` and a
+value typed `Callable[[Sequence[T]], R]`
+([overridden](../../tests/errors/generics/sequence_tuple_argument_virtual.py),
+[static](../../tests/errors/generics/sequence_tuple_argument_static.py),
+[`Callable`](../../tests/errors/generics/sequence_tuple_argument_callable.py),
+[default](../../tests/errors/generics/sequence_tuple_argument_default.py),
+[`Union`](../../tests/errors/generics/sequence_tuple_argument_union.py)).
+A call through an [`Any` value](../dynamic-any.md#the-typeddynamic-contract) converts its
+argument to the list, so a tuple raises the annotation's `TypeError` there
+([test](../../tests/deviations/sequence_tuple_argument_any.py)).
+
+A `Sequence[T]` parameter's
 empty tuple default, `= ()`, is an empty list where the function only reads the parameter's
 items: it loops over it, tests membership (last in a chain) or truth, or passes it as the
 iterable that `len()`, `sorted()`, `sum()` and similar builtins read, but never indexes, compares,
@@ -313,6 +356,41 @@ top level, or for a name that another statement also binds, are unsupported, as 
 annotation whose aliases expand to more than 65,536 nodes (aliases that each name the one
 before twice).
 
+### `typing.cast()`
+
+`cast(T, v)` returns `v` itself, as CPython's does: nothing is checked or converted, so
+`cast(str, 7) + 1` is `8` and `cast(float, 1)` stays an `int`
+([test](../../tests/programs/inference/typing_cast.py)). `T` is a type for checkers. Here it
+types what `v` leaves open, an empty display or a call that makes a container
+(`cast(list[float], [])`, `cast("dict[str, int | None]", dict.fromkeys(names))`), and it is the
+type of the result where `v` is a value of `T` as it is: an object as one of a base class, a
+`T` as `T | None`, a member as its union. In a module that compiles `Any` dynamically,
+`cast(Any, v)` is `v` as an `Any` value, as an annotated variable holds it
+([test](../../tests/programs/inference/dynany_typing_cast.py)). Otherwise the result keeps the
+type of `v`: a cast to a derived class does not make the value one, and reading the derived
+class's attribute from it stays an
+[error](../../tests/errors/inference/typing_cast_narrow.py).
+
+CPython builds `T` when the call runs, before it reads `v`. `T` is a class, a builtin type,
+one of typing's names, a type alias, a `NewType` or a type variable, a subscript or a `|` of
+these, or a string, which is not evaluated and may name what is not bound yet. A class whose
+statement has not run raises `NameError`, as `isinstance()`'s does
+([test](../../tests/programs/inference/typing_cast_target.py)). What would run the program's
+code or raise is rejected: a variable or a call as `T`, a string inside a `|`, the wrong
+number of arguments for one of typing's generics, and what CPython 3.13 takes as no type
+argument: a special form without a subscript (`List[Optional]`), `Final[...]` or `ClassVar[...]`
+inside another form, also behind a type alias. In a `|` or as a type argument, typing's names
+that are no types (`cast | int`, `NamedTuple | None`) and a `TypeVarTuple` are rejected too;
+its classes, aliases, a `NewType` and a type variable are members
+([test](../../tests/programs/inference/typing_cast_members.py),
+[error](../../tests/errors/inference/typing_cast_union_function.py)). One of typing's names
+must be imported: `from __future__ import annotations` defers annotations, not a call's
+argument, so CPython raises `NameError` for `cast(List[int], v)` where nothing imports `List`
+([error](../../tests/errors/inference/typing_cast_future_unimported.py)). Subscripts of
+typing's other names (`TypeGuard[int]`, `Generator[int, None, None]`) are supported quoted only
+([forms](../../tests/programs/inference/typing_cast_forms.py),
+[error](../../tests/errors/inference/typing_cast_final_arity.py)). The arguments are positional.
+
 ### Recursive value aliases (prototype)
 
 A module-level PEP 695 alias may define a closed recursive union:
@@ -405,13 +483,14 @@ may obtain its type from a later operation when that operation's item type is kn
 In a template, only code that runs for the selected argument types contributes to inference.
 If a local container is never filled, its use context may supply its type.
 
-A field of a main-module class works the same way when the class assigns it an unannotated
-`[]`, `{}`, `set()` or list of `None` items: the first fill of the field that the program
-compiles (`append`, `insert`, `extend`, `add` or item assignment, through `self` or another
-object of the class) types it, also from a later method or function. A read that needs the
+A field of a class, of the main module or an imported one, works the same way when the class
+assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
+field that the program compiles (`append`, `insert`, `extend`, `add` or item assignment,
+through `self` or another object of the class) types it, also from a later method or function. A read that needs the
 type before any code fills the field, or a fill with an empty display, is rejected; annotate the
 field then (`self.items: list[int] = []`)
 ([test](../../tests/programs/classes/field_empty_list_fill.py),
+[test](../../tests/programs/imports/field_import_holes.py),
 [rejection](../../tests/errors/inference/field_empty_list_unfilled.py)).
 A fill whose own operands fill the field first is checked against the type that inner fill gave
 it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These do not type a
@@ -482,6 +561,28 @@ An assignment that may restore `None` ends the narrowing; loop assignments are c
 throughout the body. Comprehensions have their own variables. Globals and fields are not
 narrowed, because calls can change them: copy to a local and test it.
 `isinstance(x, object)` does not narrow, since `None` is also an object.
+
+A local or parameter declared with a class keeps that type when an assignment gives it an
+object of a derived class, so `[x]` is still a list of the declared class. Where the derived
+class is required (an argument, a return value, a store), the variable is taken as the class it
+was assigned:
+
+```python
+def describe(item: Type) -> str:
+    item = get_proper_type(item)  # a ProperType, which derives from Type
+    return proper_name(item)  # takes a ProperType
+```
+
+This lasts as an assignment's narrowing does: to the variable's next assignment, to a loop or a
+`try` statement that assigns it, and not at all for a variable that a `nonlocal` closure assigns.
+Branches keep it where each gives the variable the same class. A method or attribute that only
+the derived class has still needs an `isinstance()` test
+([test](../../tests/programs/inference/assigned_subclass.py);
+rejected: [loop](../../tests/errors/inference/assigned_subclass_loop.py),
+[branch](../../tests/errors/inference/assigned_subclass_branch.py),
+[`try`](../../tests/errors/inference/assigned_subclass_try.py),
+[closure](../../tests/errors/inference/assigned_subclass_nonlocal.py),
+[method](../../tests/errors/inference/assigned_subclass_method.py)).
 
 Containers are invariant: `list[T]` cannot be passed as `list[T | None]`.
 Some comparisons and concatenations can combine reference-based optional item types,
@@ -602,7 +703,8 @@ functions with a scalar-union argument (`abs()`, `round()`, `int()`, `float()`, 
 the tag. Each operand and argument is evaluated once, in CPython's order. Unions with a str
 member order, add and call methods by the member too
 ([operations on closed unions](#operations-on-closed-unions)); lists of numeric union items
-also order and sum, as described above. Recursive JSON-shaped types use the
+also order and sum, as described above, and so do lists of a union of numbers, a str, one list
+type and one dict type. Recursive JSON-shaped types use the
 [bounded recursive alias form](#recursive-value-aliases-prototype). Arbitrary `Any`,
 runtime compilation and speculative type assumptions are out of scope.
 Boxing may allocate; this feature expands supported programs and makes no performance
@@ -877,7 +979,8 @@ doc["count"] = 2
 | `for k, x in v.items()`, `keys()`, `values()` | the dict | `AttributeError` |
 | `v.method(...)` | each member whose type has the method | `AttributeError: 'int' object has no attribute 'upper'` |
 | `+ - * / // %`, unary `+ -`, `x += y`, `o[k] *= n` | each pair of types that has the operation | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` |
-| `< <= > >=` | numbers with numbers, strs with strs | `TypeError: '<' not supported between instances of 'str' and 'int'` |
+| `< <= > >=`, `min()`, `max()`, `sorted()` | numbers with numbers, strs with strs, lists with lists (item by item) | `TypeError: '<' not supported between instances of 'str' and 'int'` |
+| `sum()` of such values | the numbers | `TypeError: unsupported operand type(s) for +: 'int' and 'str'` |
 | `x in v`, `x not in v` | list, dict or str | `TypeError: argument of type 'int' is not iterable` |
 | `int(v)`, `float(v)`, `abs(v)`, `round(v)`, `ord(v)`, `chr(v)` | the types the builtin takes | the builtin's `TypeError` |
 
@@ -900,10 +1003,11 @@ or a str, raise CPython's error for arguments the selected type does not take.
 
 Narrowing is still needed for:
 
-- the ordering of two values that may both be lists, whose items are the union's;
+- orderings, and `min()`, `max()` and `sorted()` of the union's values, where the union holds
+  two list types, two dict types, or a member that is no number, str, list or dict;
 - `**`, bit operations and shifts;
-- `reversed()`, `str.join()` of a union value, and `sum()`, `min()`, `max()` and
-  `sorted()` of the union's values;
+- `reversed()`, `str.join()` of a union value, and `sum()` of the union's values where no
+  member is a number;
 - `is` where both operands may hold a number or a str (`held is rows` is compiled for a list
   `rows`: a number or str is never that list);
 - methods of unions that hold two list types or two dict types, objects or tuples.
@@ -999,7 +1103,9 @@ unions. A tagged box retains the original object or file pointer: passing throug
 storage preserves object identity, mutation and file position. The box and referenced
 object remain reachable through normal GC roots. As with other Pystachy class types,
 a union containing a class permits `None`; method calls on it raise `AttributeError`
-before evaluating their arguments.
+before evaluating their arguments. A truth test of the union (`if u:`, `not u`, `and`, `or`,
+`bool(u)`) is false for `None` and otherwise the object's own, by `__bool__` or else `__len__`,
+and leaves out `None` where it holds.
 
 Method calls dispatch on the union member and use ordinary native class dispatch
 within that member's family. Every member must declare the requested method, and
@@ -1010,6 +1116,12 @@ whose type holds its objects: `Base | Child` and `datetime | date` are the base 
 `Base | Child | Other` is `Base | Other`. `isinstance()` checks the actual subclass; narrowing to
 a whole declared member is supported, while narrowing a base member to a subclass is not yet
 implemented.
+
+A union whose members all derive from one class is taken where that class is expected, as an
+argument, a return value, an annotated variable, a field, a list's item or a dict's value: the
+object it holds, the same object, or `None`. A tuple's item is not converted. Neither is a
+variable that `isinstance(x, (A, B))` narrowed to a union: where it goes as the base class, its
+function is compiled without that narrowing.
 
 Reference unions cannot mix with exception types. Container members are limited to a
 `list` or `dict` together with subclasses of that same container type, as described under
@@ -1071,8 +1183,9 @@ that the tag selects performs it:
 A `None` value raises CPython's `TypeError` there, or is `None`'s own text and truth. A `str`
 member has no arithmetic to select, and members whose results have no union (two differently
 typed tuples from `divmod()`) are rejected: narrow first. So are a method call, an attribute,
-`hash()`, `callable()` where a member's class or one derived from
-it defines `__call__`, and use as a set element, a dict key or in `sorted()`.
+`callable()` where a member's class or one derived from
+it defines `__call__`, and use as a set element, a dict key or in `sorted()`. `hash()` is its
+member's, an object's by its class ([supported types](#supported-types)).
 `is` and `is not` compare such a value with an object, as in `key.fileobj is sock` for a
 `Socket | int` field: the same object or not, and never a number or str. Where both operands
 may hold a number or str, as two `Socket | int` values may, `is` is rejected, because the
@@ -1105,6 +1218,10 @@ class Square:
 shapes: list[Shape] = [Square(2.0), Circle(1.0)]  # Circle defines area() too
 print(sum(s.area() for s in shapes))
 ```
+
+Where a protocol is expected, a conditional expression may give objects of such classes
+(`return Square(2.0) if big else Circle(1.0)` in a function that returns `Shape`): each arm's
+object becomes the protocol's value ([test](../../tests/programs/classes/protocol_ifexp_arms.py)).
 
 A protocol's methods and properties need annotated parameters and results. Calls through the
 protocol pass and return these types for every implementation. A protocol method passes an
@@ -1224,6 +1341,36 @@ interfaces too: a `def __iter__(self) -> Iterator[int]` accepts lists, tuples, r
 dictionaries, sets, generators and objects with `__iter__` alike
 ([test](../../tests/programs/classes/protocol_iterable.py)).
 
+A class body's field declared `Iterable[X]` (`span: Iterable[int]`), also
+through a type alias of its module, assigned or declared
+([spellings](../../tests/programs/classes/class_iterable_field_alias.py),
+[`TypeAlias`](../../tests/programs/classes/class_iterable_field_alias_string.py),
+[`type`](../../tests/programs/classes/class_iterable_field_type_statement.py),
+[bound later](../../tests/programs/classes/class_iterable_field_forward_alias.py)), or of
+another module
+([rebound](../../tests/programs/classes/class_iterable_field_module_alias.py),
+[imported](../../tests/programs/classes/class_iterable_field_from_alias.py),
+[qualified](../../tests/programs/classes/class_iterable_field_qualified_alias.py),
+[chained](../../tests/programs/classes/class_iterable_field_chained_alias.py)), holds the same
+stored interface: the object stored, not a copy, whatever its type
+([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
+that class's `__init__`, and of a subclass's, take the interface too, so the class is no
+[class template](#class-templates), annotations can name it and it keeps its base
+([inheritance](../../tests/programs/classes/class_iterable_field_inherit.py),
+[bases](../../tests/programs/classes/class_iterable_field_base.py),
+[secondary bases](../../tests/programs/classes/class_iterable_field_secondary.py),
+[imported](../../tests/programs/classes/class_iterable_field_import.py)). Such a field was an
+unsupported annotation, so it is read this way only in a second compilation, which a program
+that declares one and was rejected gets: a program that compiled is compiled once, as
+before, including one that leaves an imported class with such a field unused. The second
+compilation reports its own errors. A dataclass, a `NamedTuple`, a generic class, an exception
+class and a class that derives from a builtin type keep the earlier rule. So do an
+`Iterable[Any]` field and an `Iterator[X]` field, which holds a generator. As for a
+protocol's value, `isinstance()` with a builtin class and `type()` of the field's value are
+compilation errors. So are an empty `()` or `[]` stored without an item type, `a or b` whose
+operands have different types (annotate the parameter as the field), and an `Any` value
+stored into the field.
+
 A protocol's value is its object, whose class only the run time knows: these operations run
 as the object's class runs them, each by an entry of the object's table that compiles the
 operation for its implementation.
@@ -1334,6 +1481,20 @@ get their types.
 A parameter passed as `None` can be reinitialized with a statically determined type,
 including `if value is None: value = default` when the specialization resolves that branch.
 Assignments that require incompatible types across runtime branches or loops are rejected.
+A `while` test that reads such a parameter before a `:=` in the test gives it a value reads
+`None` on the first pass and that value on later ones, which run a second copy of the test
+([test](../../tests/programs/language/walrus_none_while_again.py)). The loop's body follows
+either copy, so it knows only what both leave
+([stored types](../../tests/programs/language/walrus_none_while_facts.py),
+[attributes](../../tests/programs/language/walrus_none_while_attribute.py)).
+The second copy is rejected where it sets the parameter back to `None`
+([error](../../tests/errors/language/walrus_none_while_cleared.py)), gives it a value of
+another type ([error](../../tests/errors/language/walrus_none_while_type.py)) or gives
+another such parameter its first value
+([error](../../tests/errors/language/walrus_none_while_other.py)): annotate the parameter.
+A test that reads the parameter only after its `:=`, and one whose loop body always ends in
+`break`, `return` or `raise`, has one copy
+([test](../../tests/programs/language/walrus_none_while.py)).
 A template returning objects or optional values returns `None`
 when it falls through; a template that always raises can use the result type expected by
 its caller.
@@ -1605,6 +1766,17 @@ the same types share a specialization: `Box(1)` and `Box(2)` share one, while `B
 uses another. Methods compile when needed; non-template special methods compile when the
 specialization is created.
 
+An empty `[]` or `{}` argument for an unannotated parameter that `__init__` only stores, in a
+top-level `self.x = p`, is made by that statement instead, so the field takes its type from its
+first fill, as for `self.x = []` (`Node(pos, [])`;
+[test](../../tests/programs/classes/field_fresh_arg.py)). This applies to a main-module class
+without a decorator, base class, `__new__` or `__setattr__`, to a parameter without a default
+that the body names nowhere else, and where `x` is no property, method or class attribute; other
+cases still need an annotation ([rejection](../../tests/errors/inference/field_fresh_rebind.py)).
+Calling such an object's `__init__` again is rejected
+([rejection](../../tests/errors/inference/field_fresh_reinit.py)), and `Node(0, [])` and
+`Node(1, [5])` make objects of different specializations.
+
 When every initialized instance field has a concrete class-body annotation or an inline
 annotation before its first unannotated store in source order,
 constructor code can specialize without changing the class's layout. For example,
@@ -1617,7 +1789,8 @@ main module. Fixed-layout constructors also support ordinary inheritance, inheri
 initializers and `super().__init__`, including imported and aliased classes. All generic
 initializers in the hierarchy must meet the same storage rule. This path excludes
 explicit `Generic` classes, inferred fields, stored
-`Iterable`/`Iterator` fields, property stores, initialization delegated through `self`
+`Iterable`/`Iterator` fields (a class body that declares an `Iterable` one holds a
+[stored interface](#protocols-and-stored-interfaces) instead), property stores, initialization delegated through `self`
 (including aliases and helpers), callable-controlled constructor layouts,
 deferred string field annotations and fields annotated with a specialization of another
 class template.
@@ -1954,7 +2127,12 @@ as visitors are written (`def accept(self, visitor: RTypeVisitor[T]) -> T`), ret
 an argument whose class derives from `RTypeVisitor[str]`. That is decided before its body
 compiles, so a visitor's methods may call `accept()` again, and a field stored from
 `self.accept(TupleNameVisitor())` takes it too
-([test](../../tests/programs/classes/generic_visitor_postponed.py)). A variable annotated with
+([test](../../tests/programs/classes/generic_visitor_postponed.py)). A local of that method
+annotated with the type variable, `ret: T = visitor.visit_rtuple(self)`, is a `str` there as
+well ([test](../../tests/programs/classes/generic_visitor_local.py),
+[optional and union bindings](../../tests/programs/classes/generic_visitor_local_optional.py)); a visitor whose class
+binds nothing gives such a local no type
+([error test](../../tests/errors/classes/generic_visitor_local_unbound.py)). A variable annotated with
 the base holds any visitor, whose methods then dispatch to every visitor class and need one
 return type ([error test](../../tests/errors/classes/generic_visitor_base_variable.py)). A class
 derives from one specialization of a generic class whose `__init__` binds its type variables,
@@ -1978,6 +2156,27 @@ order they first appear, as PEP 484 says: mypy's `class TypeQuery(SyntheticTypeV
 also with an `__init__` of its own that names none of its type variables; one whose `__init__`
 names them is a class template
 ([error test](../../tests/errors/generics/generic_implicit_init.py)).
+
+A method of such a class that returns the class's own type variable, `def query_types(self,
+types: Iterable[Type]) -> T`, returns what its return statements give, as a method without a
+return annotation does. Where it calls itself before a return statement does, as a visitor's
+helpers do through `accept()`, the call returns what the receiver's class binds `T` to:
+`list[int]` for `class Collect(TypeQuery[list[int]])`, through each generic base in turn
+([visitor](../../tests/programs/classes/generic_visitor_query.py),
+[direct](../../tests/programs/classes/generic_self_typevar_recursive.py),
+[positions](../../tests/programs/classes/generic_self_typevar_positions.py)). The method's
+returns then give that type as an annotation would, each subclass its own
+([forwarded](../../tests/programs/classes/generic_self_typevar_forwarded.py),
+[optional and union bindings](../../tests/programs/classes/generic_self_typevar_optional.py)).
+A class that binds one type and returns another is compiled again returning what it returns,
+and a later return of another type joins the first; one that binds `bool` or `None` is not, and
+such a method needs a return annotation
+([rebound](../../tests/programs/classes/generic_self_typevar_rebound.py),
+[later return](../../tests/programs/classes/generic_self_typevar_later_return.py),
+[`bool`](../../tests/errors/classes/generic_self_typevar_bool.py),
+[`None`](../../tests/errors/classes/generic_self_typevar_none.py)). An object of the generic
+class itself binds nothing, so such a method needs a return statement before it calls itself
+([error test](../../tests/errors/classes/generic_self_typevar_unbound.py)).
 
 Function and class specializations share a limit of 4,096 per compilation. Additional
 nesting and size limits are listed in [compatibility](compatibility.md#templates-and-empty-containers).
@@ -2046,26 +2245,66 @@ false where it raises `AttributeError`, as in CPython.
 
 ## Fields, dataclasses and NamedTuples
 
-Fields come from class-body annotations or assignments to `self` in `__init__`. Their types can
-be inferred from parameters, literals, constructors, declared function or method results,
-function values, and supported container displays and operations, also through `and` and `or`
-when both operands have one type, or `a` without `None` has `b`'s or `b` is an empty list or
-dict display (`self.dirs = dirs or []`), and from a module global that one annotated assignment
-binds (`TABLE: Final[dict[str, Kind]] = {...}`), also through an item of one (`TABLE[key]`, a
-dict's value or a list's item). They can also come from the fields and properties of a
-parameter's object, or `self`'s, read through attributes (`arg.variable.name`),
+Fields come from class-body annotations or assignments to `self` in `__init__` (or, as below, in
+another method). Their types can be inferred from parameters, literals, constructors, declared
+function or method results, function values, and supported container displays and operations,
+also through `and` and `or` when both operands have one type, or `a` without `None` has `b`'s or
+`b` is an empty list or dict display (`self.dirs = dirs or []`), and from a module global that
+one annotated assignment binds (`TABLE: Final[dict[str, Kind]] = {...}`), also through an item
+of one (`TABLE[key]`, a dict's value or a list's item). They can also come from the fields and
+properties of a parameter's object, or `self`'s, read through attributes (`arg.variable.name`),
 `None if c else v`, and list comprehensions without conditions
 ([test](../../tests/programs/inference/field_comprehensions.py)). A tuple or list target in
 `__init__` (`self.a, self.b = v`) types its fields by the items of `v`, unless a method of the
 class assigns the field alone, whose value types it then
-([test](../../tests/programs/inference/field_tuple_targets.py)). A field that `__init__` sets
-to `None` takes `T | None` from the first other value the program gives it, or holds only
-`None` (see [optional values](#optional-values-and-narrowing)). When specializing a class
-template, a field can also use an ordinary generic function's inferred return type if its
-positional arguments and omitted defaults have known types. This uses normal function
-specialization and does not execute the helper or its defaults during inference. Keyword or
-unpacked arguments, local call targets, and helpers whose return is needed before class
-specialization still require an explicit field annotation.
+([test](../../tests/programs/inference/field_tuple_targets.py)). A field that `__init__` sets to
+`None` takes `T | None` from the first other value the program gives it, or holds only `None`
+(see [optional values](#optional-values-and-narrowing)). When specializing a class template, a
+field can also use an ordinary generic function's inferred return type if its positional
+arguments and omitted defaults have known types. This uses normal function specialization and
+does not execute the helper or its defaults during inference.
+
+In a class, of the main module or an imported one, a field that no rule here types (a helper
+called with a keyword argument, an operator method's result, a global bound to values of
+different types) takes the type of the value that the first store of it the program compiles
+gives it, as a variable's first assignment does, and later stores join it as for other inferred fields
+([test](../../tests/programs/inference/field_deferred_joins.py)). A class template's calls with
+different argument types make different specializations, whose fields each call's `__init__`
+types, and messages name such a specialization by those types, `Box(int)`
+([test](../../tests/programs/inference/field_deferred_template_args.py)). A read compiled before any
+store first compiles the functions and methods that store the field
+([test](../../tests/programs/inference/field_deferred_read_first.py)), also a specialization's
+`__init__` for the types of the call that made it, where a special method that the
+specialization compiles as it is made reads the field
+([test](../../tests/programs/inference/field_deferred_template.py)). Where none can, as where
+`__init__` reads the field, through a method, before it stores it, the read is rejected
+([rejection](../../tests/errors/inference/field_deferred_template_initread.py)). The value must
+have a type of its own at that store: a mix of types (`n or s` of an `int` and a `str`), or an
+object whose type only a later use gives (`defaultdict(set)`), is rejected; annotate the field
+then ([rejection](../../tests/errors/inference/field_boolop_mixed.py)). An imported module's
+class is compiled only where the program uses it, so a field of one that no store types is an error
+only there, as where a call through a base class's method compiles its override
+([test](../../tests/programs/imports/field_import_first_store.py),
+[test](../../tests/programs/imports/field_import_unused_mixed.py),
+[rejection](../../tests/errors/inference/field_import_mixed_store.py),
+[rejection](../../tests/errors/inference/field_import_dispatch_mixed.py)).
+
+In an ordinary class outside a hierarchy (no base class or subclass, and no `__slots__`,
+attribute hooks, dataclass or NamedTuple), a method other than `__init__` can
+assign a field first, as a `reset()` or `setup()` does (`self.score = 0`). The field is typed as
+one that `__init__` assigns, and an object lacks it until such a method runs, so a read before
+then raises `AttributeError`
+([test](../../tests/programs/inference/field_late_setup.py),
+[test](../../tests/programs/inference/field_late_reset.py)). Until the program compiles a
+store of the field, `hasattr()`, `getattr()` with a default, `dir()` and `vars()` read it as
+absent, as for an attribute that no code assigns
+([test](../../tests/programs/inference/field_late_unrun.py)); before they do, the class's
+methods that assign it and that are compiled whether called or not (no parameter or result
+whose type a call decides) are compiled
+([test](../../tests/programs/inference/field_late_rejoin_d3.py)). A store compiled after such
+a read is rejected; declare the field in the class body then (`z: int`)
+([rejection](../../tests/errors/inference/field_late_absent.py)). A store through another
+object (`node.z = v`) declares no field.
 
 A field can also be stored from a module constant: a global that one module-level assignment
 binds (`WIDTH = 8`, `HAVE_IMMORTAL: Final = sys.version_info >= (3, 12)`, or a from-import of
@@ -2074,11 +2313,12 @@ such a name), whose value types it as that value types it in its own module
 several module-level assignments bind, also in the branches of `if` statements, to values of
 one type ([test](../../tests/programs/inference/field_global_branches.py)). A global that
 values of different types or another kind of statement bind, or a constant of a module whose
-ints promote, still needs the field annotated. A constant of a module that opts in to dynamic
-`Any` types the field too, as `Any` where it holds an `Any` value
-([test](../../tests/programs/inference/dynany_field_constants.py)), unless its value reads a
-list, set or dict display whose items differ in type, which that module holds as `Any` values
-([rejection](../../tests/errors/inference/dynany_field_constant_mixed.py)).
+ints promote, types the field at its first compiled store, as above
+([test](../../tests/programs/inference/field_global_branches_differ.py)). A constant of a
+module that opts in to dynamic `Any` types the field too, as `Any` where it holds an `Any`
+value ([test](../../tests/programs/inference/dynany_field_constants.py)), and also where its
+value reads a list, set or dict display whose items differ in type, which that module holds as
+`Any` values ([test](../../tests/programs/inference/dynany_field_constant_mixed.py)).
 
 Construction requires `__init__` to return `None`. A different result raises a catchable
 `TypeError` after the initializer runs, including for inherited initializers, exception
@@ -2101,7 +2341,10 @@ A class-body assignment of a method defined earlier in the same body (`__rmul__ 
 `Any` ([test](../../tests/programs/classes/method_alias.py)). The method must be a plain instance
 method (no decorator or property). A subclass that defines either name again is rejected, as
 CPython would look each name up by itself
-([rejection](../../tests/errors/classes/method_alias_override_source.py)).
+([rejection](../../tests/errors/classes/method_alias_override_source.py)). Names that CPython
+changes where it makes the class are not aliases: it makes `__class_getitem__` and
+`__init_subclass__` classmethods, and replaces `__static_attributes__`
+([rejection](../../tests/errors/classes/method_alias_class_getitem.py)).
 
 A class attribute may hold a function (`encode = enc`, as CPython's `encodings` modules bind
 their codec functions). It is read and called through its class or a subclass
@@ -2219,7 +2462,9 @@ CPython's class scope does ([scope](../../tests/programs/classes/class_nested_sc
 `Outer.Inner` raises NameError until the outer class statement ends, as CPython's attribute is
 unbound until then ([test](../../tests/programs/classes/class_nested_unbound.py)). Under a
 private name, `__Inner`, the outer class binds `_Outer__Inner`, as CPython mangles it
-([test](../../tests/programs/classes/class_nested_private.py)). It may
+([test](../../tests/programs/classes/class_nested_private.py)). Errors about its objects name it
+`Inner`, as CPython's do, also through `Any` and protocols, while its repr and a property's
+errors give `Outer.Inner` ([test](../../tests/programs/classes/class_nested_names.py)). It may
 nest classes itself, name itself in a quoted annotation, be a dataclass, a `NamedTuple`, an
 enum class or an exception class, and other classes may derive from it
 ([test](../../tests/programs/classes/class_nested.py),

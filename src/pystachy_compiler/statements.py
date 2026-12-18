@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
-from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display, short_modulus
+from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.interfaces import iface_read
@@ -26,6 +26,7 @@ from src.pystachy_compiler.specs import (
     GLUE,
     MODULES,
     NONE_ITEM,
+    HELD,
     NONEVAR,
     OPTTYPES,
     ORDOP,
@@ -41,9 +42,9 @@ from src.pystachy_compiler.specs import (
     is_excname,
 )
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
-from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
+from src.pystachy_compiler.syntax import Node, has_kind, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
-from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
+from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, slice_iterator, slice_takes_iterator
 from src.pystachy_compiler.utils import (
     clsof,
     is_clsval,
@@ -68,6 +69,7 @@ from src.pystachy_compiler.utils import (
     none_key,
     lib_source,
     meet,
+    meet_copies,
     numeric_identity,
     same_kind,
     selem,
@@ -298,9 +300,10 @@ def gen_hidden(self, name: str, v: Val) -> str:
 def gen_dflt_fn(self, f: FnInfo) -> FnInfo:
     # the function whose def statement evaluates f's default values (hoist): f, but for a method
     # of a class template's specialization, the template's method, as each specialization's is
-    # the same def, whose defaults CPython evaluates once, when the class statement runs
+    # the same def, whose defaults CPython evaluates once, when the class statement runs (also
+    # where its __init__ has a body of its own: factory_body, fresh_body)
     o = self.classes[f.cls].origin if f.cls in self.classes else ""
-    if o != "" and f.name in self.classes[o].methods and (self.classes[o].methods[f.name].node is f.node or (f.name == "__init__" and "<factory>(" in self.classes[f.cls].speckey)):
+    if o != "" and f.name in self.classes[o].methods and (self.classes[o].methods[f.name].node is f.node or (f.name == "__init__" and ("<factory>(" in self.classes[f.cls].speckey or len(self.classes[f.cls].fresh) > 0))):
         return self.classes[o].methods[f.name]
     if f.clsuse and f.cls in self.classes:
         # a class method that names cls is a function of its own in each class that inherits it
@@ -353,7 +356,7 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     if fl not in h.fglob:
         self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
-        if is_callable(h.ftypes[fl]) and h.name + "." + fl in self.cvars:
+        if is_callable(unopt(h.ftypes[fl])) and h.name + "." + fl in self.cvars:
             self.global_var(h.fglob[fl] + ".bound", RTPTR)
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
@@ -439,6 +442,19 @@ def nested_bound(self, c: str) -> None:
     for x in self.gflag:
         if x.startswith(c + ".") and x in self.classes:
             self.mstore('bool', 'true', f'@g.{x}.def')
+
+
+def base_bound(self, n: Node) -> None:
+    # class statement n's, in a program where a class was admitted after the class that its
+    # bases name (Gen.basereads, of prep_admit: an import cycle's, #2152): CPython reads the
+    # bases where n runs, and finds a class unbound where the modules' code ran in another order
+    # than the loader read their imports in (a function's import, an import in a branch not
+    # taken). Each name of a compiled class, checked as a read of the class is (class_ready)
+    for b in self.basereads.get(n.s, []):
+        if b.s in self.classes:
+            self.modchk(b)
+            if (b.chk or self.foreign(b.s)) and b.s in self.gflag:
+                self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{b.s}.def'), 'bool'), Val('true', 'bool')]), self.unbound(b.s))
 
 
 def gen_hoist_class(self, ci: ClassInfo) -> None:
@@ -559,12 +575,53 @@ def gen_while_(self, n: Node) -> None:
     lp = Loop("while", l1, l2, l1, l3)
     self.fn.loops.append(lp)
     after = self.forget(n.kids[1].kids + [mk("expr", "", n.line, [n.kids[0]])], n.kids[1])  # (and what a := in its test binds)
+    # the parameters whose argument is None (nonevars) that a := in the test may give a value:
+    # a read of one before that is of the constant None, which is wrong from the second pass
+    # on, where it holds what the first pass's := gave it. So those passes run a second copy of
+    # the test (again), compiled where the parameter has its type, which the body and each
+    # continue go on to. There is no second pass where the test's literals make it false, or
+    # every pass of the body ends in a break, a return or a raise (body_leaves) and it has no
+    # continue
+    bound: dict[str, bool] = {}
+    walrus_names(n.kids[0], bound)
+    nones = [x for x in bound if x in self.nonevars and x not in self.ltype and x not in self.compvars]
     self.place(l1)
     self.cbr(self.cond(n.kids[0]), l2, l3)
-    self.place(l2)
-    self.narrow_by(n.kids[0], True)
+    body = n.kids[1].kids
+    once = literal_truth(n.kids[0]) == 0 or (body_leaves(body) and not has_kind(n.kids[1], "continue"))
+    again = False
+    for x in nones:
+        again = again or (x in self.ltype and not once and reads_before(n.kids[0], x, True) == 1)
+    if again:
+        # the second copy is code of the loop, which starts at its body (the first test runs
+        # once): it starts from what holds at each pass (after), without what the first copy
+        # read or remembered of its nodes (stmt_main), and gives no other parameter that is
+        # None its first value (branch). The body follows either copy, so it starts with what
+        # both leave (meet_copies); only the first, where the static types make the second
+        # false (static): its code never goes on to the body
+        self.narrow_by(n.kids[0], True)
+        first = self.narrowed
+        lp.head = l2
+        lp.step = self.label()
+        self.place(lp.step)
+        self.narrowed = dict(after)
+        self.preadn = []
+        self.preadv = []
+        self.preads = []
+        self.preadb = []
+        self.dmemo = []
+        self.branch += 1
+        never = self.static(n.kids[0]) == 0
+        self.cbr(self.cond(n.kids[0]), l2, l3)
+        self.branch -= 1
+        self.narrow_by(n.kids[0], True)
+        self.narrowed = first if never else meet_copies(first, self.narrowed)
+        self.place(l2)
+    else:
+        self.place(l2)
+        self.narrow_by(n.kids[0], True)
     brks = self.loop(n.kids[1].kids, lp)
-    self.br(l1)
+    self.br(lp.step)
     self.narrowed = after
     # after the loop: what holds where its test is false (never for while True) and at each
     # break that leaves it here (a loop with an else block breaks past it)
@@ -848,9 +905,9 @@ def gen_stmt_main(self, n: Node) -> None:
                 vs.append(self.expr(val.kids[i], self.target_type(t0.kids[i])))
             for i in range(len(vs)):
                 self.assign(t0.kids[i], vs[i])
-        elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and unopt(self.target_type(t0.kids[0], True)) != BYTEARRAYC:
-            # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's _setslice takes the
-            # iterator itself, below, and stops at its first item that is not a byte, as CPython)
+        elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and not slice_takes_iterator(self, t0.kids[0], val):
+            # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's store, or an Any
+            # value's that may be one, takes the iterator itself, below: slice_takes_iterator)
             self.slice_assign(t0, val)
         elif len(n.kids) == 2 and t0.kind == "slice" and val.kind == "list" and len(val.kids) == 0 and self.target_type(t0) == "":
             self.assign(t0, Val("null", "tuple[]"))  # (f()[a:b] = []: no item to type, as ())
@@ -874,7 +931,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 if len(self.fn.build.idbit) > 0 and self.id_quiet_copy(n):
                     self.fn.build.scalar_reads = True  # (x = y, where x's object is never observed: id_live)
                 try:
-                    v = self.expr(val, storage_want)
+                    v = self.expr(slice_iterator(self, val) if t0.kind == "slice" and len(n.kids) == 2 else val, storage_want)
                 finally:
                     self.fn.build.scalar_reads = quiet
             src = self.joinsrc
@@ -943,7 +1000,9 @@ def gen_stmt_main(self, n: Node) -> None:
             # field, an enum member for an int or str one, is the store's to take or reject: its
             # join, see join_hint)
             takes = t in ANNTYPES and ann_takes(self, t, v.t) and (n.kids[0].kind == "name" or n.kids[0].kind == "attr")
-            self.assign(n.kids[0], v if takes or (n.kids[0].kind == "name" and ((is_opt(t) and self.widens(v.t, t)) or (is_union(unopt(t)) and (self.widens(v.t, t) or self.boxes(v.t, t))))) else self.coerce(v, t))
+            # (and x: T = <an object of a class derived from T>, which a local x then holds: specs.py's HELD)
+            held = n.kids[0].kind == "name" and not self.is_global(n.kids[0].s) and t in self.classes and v.t in self.classes and v.t != t and self.derives(v.t, t)
+            self.assign(n.kids[0], v if takes or held or (n.kids[0].kind == "name" and ((is_opt(t) and self.widens(v.t, t)) or (is_union(unopt(t)) and (self.widens(v.t, t) or self.boxes(v.t, t))))) else self.coerce(v, t))
         if self.modlevel:
             self.ann_reads(n.kids[1])  # (module code's, which CPython evaluates after the value)
     elif k == "augassign":
@@ -1066,7 +1125,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 t = v.t
                 if self.optional(t) != t and self.optional(t) != "" and self.returned_none():
                     t = self.optional(t)  # after a return of None: T | None (before it calls itself)
-                if used != "" and used != t and not self.rtmode and "?" not in t:
+                if used != "" and used != t and not self.rtmode and ("?" not in t or self.tv_self(self.curfn, self.curfn.ptypes) == used):
                     v = self.recursed(v, t, used)
                     t = used
                 self.ret = t
@@ -1215,7 +1274,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 gone: list[Val] = []
                 o = self.slice_target(dt, bnd, "TypeError: 'NoneType' object does not support item deletion", None, None, gone)
                 if len(gone) > 0:
-                    self.protocol(o, "_delslice", gone)  # (a bytearray's)
+                    self.slice_change(o, bnd, gone, None)  # (a bytearray's, or an Any value's by its box)
                     continue
                 self.rt("pys_dyn_list_del_slice" if o.t == "dyn" else "pys_list_del_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {bnd[2]}"])
                 continue
@@ -1229,7 +1288,7 @@ def gen_stmt_main(self, n: Node) -> None:
             if o.t == "dyn":
                 self.dyn_delitem(o, self.expr(dt.kids[1], "dyn"))  # (by its box's type: dynamic.py)
             elif is_list(unopt(o.t)):
-                ix = self.ival(dt.kids[1], "", True, o, nodel)
+                ix = self.ival(dt.kids[1], "", True, o, nodel, True)
                 self.rt("pys_list_del", "void", [f"ptr {self.unwrap(o, nodel).v}", f"i64 {ix.v}"])
             elif is_dict(unopt(o.t)):
                 # del d[k] looks k up as d[k] does (dkey): a key that may be None raises
@@ -1263,6 +1322,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 # del o[k]: o.__delitem__(k)
                 ik = self.expr(dt.kids[1], self.argtype(o.t, "__delitem__", 1, f"'{tname(o.t)}' object doesn't support item deletion"))
                 self.notnone(o, nodel)
+                if unopt(o.t) == BYTEARRAYC:
+                    ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
                 self.protocol(o, "__delitem__", [ik])
             elif is_kw(o.t):
                 self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
@@ -1410,6 +1471,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 self.rt("pys_c_bind", "void", [f"ptr @ffi.fp.{xs}", f"ptr @ffi.lib.{xs}", f"ptr @ffi.sym.{xs}"])
         else:
             self.modchk(n)  # (CPython reads its identity decorators before its body runs: Loader.identity_decos)
+            base_bound(self, n)
             self.hoist_class(self.classes[n.s])
         if n.s in self.gflag and (k != "cdefaults" or "." not in n.s[n.s.rfind("$") + 1 :] or local_class(n.s)):
             self.mstore('bool', 'true', f'@g.{n.s}.def')
@@ -1482,10 +1544,14 @@ def gen_recursed(self, v: Val, t: str, used: str) -> Val:
     # the first return with a value of a template's function, v as a t, where a call of the
     # function made before that value was returned already took it to return used (templates.py's
     # instance: the annotation, in an instance whose argument is an int for a float parameter, a
-    # member or a container subclass). The code of that call reads a used, so no return may give
-    # it another type: the next pass compiles the function with t, as if annotated, before any
-    # call reads what it returns (a join's hint: see join_hint), and this return is dropped
-    if self.last_pass() or "?" in used:
+    # member or a container subclass; or what the receiver's class binds its generic class's type
+    # variable to, tv_self). The code of that call reads a used, so no return may give it
+    # another type: v as a used where the class's binding takes it as it is or boxed, as an
+    # annotation would; else the next pass compiles the function with t, as if annotated, before
+    # any call reads what it returns (a join's hint: see join_hint), and this return is dropped
+    if used == self.tv_self(self.curfn, self.curfn.ptypes) and (self.widens(t, used) or self.boxes(t, used) or ("?" in t and same_kind(t, used))):
+        return self.coerce(v, used)
+    if self.last_pass() or "?" in t or "?" in used:
         self.err(f"cannot infer what {short(self.curfn.name)}() returns: recursion already used {typestr(used)}, and it returns {typestr(t)}; annotate its return type")
     key = f"{self.fnkey(self.curfn)}|return"
     if key not in self.newhints:
@@ -1527,6 +1593,7 @@ def gen_del_name(self, n: Node) -> None:
     self.read(n)  # del of a name that is not bound raises as its read does
     self.nonecmp = False
     self.narrowed.pop(name, "")
+    self.narrowed.pop(HELD + name, "")
     if name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name not in self.ltype and name in self.gflag:
@@ -1685,15 +1752,18 @@ def gen_augassign(self, n: Node) -> None:
             ix = self.expr(t.kids[1], "int")
             indexed = ix.t == "dyn" or (ix.t in self.classes and "__index__" in self.classes[ix.t].methods)
             noindex = "TypeError: list indices must be integers or slices, not NoneType"
-            if indexed:
+            if indexed or ix.t == BIG:
                 o = self.unwrap(o, sub)
-            i = self.coerce(self.as_int(self.index_of(ix, noindex)), "int")
+            # (past 64 bits, where ints promote, CPython's IndexError: big_index)
+            got = self.dyn_index(ix, noindex, True) if ix.t == "dyn" else self.index_of(ix, noindex)
+            i = self.coerce(self.as_int(self.big_index(got, ix)), "int")
             o = self.unwrap(o, sub)
             cur = self.list_item(o, i)
             r = self.list_hold(self.inplace(op, cur, n.kids[1]), et)
             if indexed:
                 # (an object: CPython's store asks it for its __index__() again)
-                i = self.coerce(self.as_int(self.index_of(ix, noindex)), "int")
+                got = self.dyn_index(ix, noindex, True) if ix.t == "dyn" else self.index_of(ix, noindex)
+                i = self.coerce(self.as_int(self.big_index(got, ix)), "int")
             self.list_store(o, r, "set", i.v)
         elif is_dict(unopt(o.t)):
             # d[k] op= v stores k where d[k] has found it: k is looked up as d[k] does (dkey),
@@ -1747,8 +1817,13 @@ def gen_augassign(self, n: Node) -> None:
             self.stkkey = self.nokey
             self.argtype(o.t, "__setitem__", 1, f"'{tname(o.t)}' object does not support item assignment")
             self.notnone(o, sub)
+            if unopt(o.t) == BYTEARRAYC:
+                ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
             cur = self.protocol(o, "__getitem__", [ik])
-            self.protocol(o, "__setitem__", [ik, self.inplace(op, cur, n.kids[1])])
+            r = self.inplace(op, cur, n.kids[1])
+            if unopt(o.t) == BYTEARRAYC and r.t == BIG:
+                r = self.big_byte(r)
+            self.protocol(o, "__setitem__", [ik, r])
         elif is_kw(o.t):
             self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
         else:
@@ -2067,6 +2142,14 @@ def gen_iterarg(self, arg: IterArg | None) -> None:
         else:
             arg.value = self.expr(arg.node, "")
 
+def enum_zip(self, args: list[Node]) -> bool:
+    # whether args are those of enumerate(zip(a, ...)) or enumerate(zip(a, ...), start), which a
+    # for loop compiles as zip's loop with a count (gen_for_). Any other nesting is rejected
+    # there, and zip() of no argument, which that loop does not compile
+    if len(args) == 0 or len(args) > 2 or not self.iterator_call(args[0]) or args[0].kids[0].s != "zip" or len(args[0].kids) < 2:
+        return False
+    return len(args) == 1 or args[1].kind not in ["kw", "starred", "dstar"] or (args[1].kind == "kw" and args[1].s == "start")
+
 def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None:
     tgt = n.kids[0]
     it = n.kids[1]
@@ -2088,6 +2171,16 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
         if fn == "reversed" and len(args) == 1 and args[0].kind == "call" and args[0].kids[0].kind == "name" and args[0].kids[0].s == "range" and not self.bound("range"):
             self.for_rrange(tgt, self.range_args(args[0].kids[1:]), body, hide, arg)
             return
+        # enumerate(zip(a, ...)) and enumerate(zip(a, ...), start): zip's loop, whose rounds
+        # enumerate counts from start (for_seq's "enumerate+zip"). CPython evaluates start once
+        # zip() has made its iterators, so it is evaluated below, after them
+        counted = fn == "enumerate" and enum_zip(self, args)
+        cstart: Node | None = None
+        if counted:
+            if len(args) == 2:
+                cstart = args[1].kids[0] if args[1].kind == "kw" else args[1]
+            fn = "zip"
+            args = args[0].kids[1:]
         for a in args:
             if self.iterator_call(a) and (fn == "enumerate" or fn == "zip" or fn == "reversed") and not (a.kids[0].s == "range" and RANGEC in self.classes):
                 self.err(f"{a.kids[0].s}() cannot be nested in {fn}() here; make it a list first, list({a.kids[0].s}(...))")
@@ -2141,7 +2234,7 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
             seqs: list[Val] = []
             # (zip() makes its iterators in turn, and a dict's or a set's records its size then,
             # before a later operand's __iter__ runs, which may change it)
-            made = SeqStart() if len(evs) > 1 else None
+            made = SeqStart() if len(evs) > 1 or counted else None
             for k in range(len(evs)):
                 self.gencall = ""
                 seqs.append(self.iterable(evs[k], notit))
@@ -2150,10 +2243,15 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
                 if made is not None:
                     self.seq_start(seqs[-1], fn, made)
             owned = [seqs[k] for k in range(len(seqs)) if ownk[k] > 0]
+            first = "0"
+            if cstart is not None:
+                first = self.ival(cstart).v  # (CPython takes start's index too: a bool's, an object's __index__())
+                self.gencall = ""
+            mode = "enumerate+zip" if counted else fn
             if len(owned) > 0:
-                self.owned_loop(owned, len([k for k in ownk if k == 2]) > 0, tgt, seqs, fn, body, "0", hide, arg, made)
+                self.owned_loop(owned, len([k for k in ownk if k == 2]) > 0, tgt, seqs, mode, body, first, hide, arg, made)
             else:
-                self.for_seq(tgt, seqs, fn, body, "0", hide, arg, made)
+                self.for_seq(tgt, seqs, mode, body, first, hide, arg, made)
             for i in range(len(args)):
                 self.close_temp(args[i], seqs[i])
             return
@@ -2292,20 +2390,29 @@ def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not i
             self.err(f"cannot iterate over {typestr(v.t)}: its items have different types")
     return self.as_list(v, "iter")
 
-def gen_ival(self, n: Node, none: str = "", index: bool = True, recv: Val | None = None, recvnone: str = "") -> Val:
+def gen_ival(self, n: Node, none: str = "", index: bool = True, recv: Val | None = None, recvnone: str = "", sub: bool = False) -> Val:
     # an index, slice bound or range() argument: an int, or a bool used as one (as CPython does);
     # an int | None that is None raises none ("Kind: text"). With index, an object gives its
     # __index__() (enumerate()'s start too), which the sequence recv asks for: one that is None
-    # raises recvnone before the call
+    # raises recvnone before the call. sub: the index of a builtin sequence's subscript, which
+    # past 64 bits (where ints promote) raises CPython's IndexError (big_index), after recv's
     v = self.expr(n, "int")
     if is_sopt(v.t) and none != "":
         v = self.unwrap(v, none)
+    given = v
+    checked = False
     if index and (v.t == "dyn" or (v.t in self.classes and "__index__" in self.classes[v.t].methods)):
         if recv is not None and is_opt(recv.t):
             self.guard(self.ptr_cmp("==", recv, Val("null", "None")).v, recvnone)
+            checked = True
         # (an Any value that is no index raises the sequence's TypeError, which names its type)
         listed = v.t == "dyn" and recv is not None and is_list(unopt(recv.t))
-        v = self.index_of(v, none if none != "" else "TypeError: list indices must be integers or slices, not NoneType" if listed else "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        msg = none if none != "" else "TypeError: list indices must be integers or slices, not NoneType" if listed else "TypeError: 'NoneType' object cannot be interpreted as an integer"
+        v = self.dyn_index(v, msg, True) if sub and v.t == "dyn" else self.index_of(v, msg)
+    if sub and v.t == BIG:
+        if recv is not None and is_opt(recv.t) and not checked:
+            self.guard(self.ptr_cmp("==", recv, Val("null", "None")).v, recvnone)
+        v = self.big_index(v, given)
     return self.coerce(self.as_int(v), "int")
 
 def gen_range_args(self, args: list[Node]) -> list[str]:
@@ -2420,7 +2527,11 @@ def gen_for_seq(self, tgt: Node, seqs: list[Val], mode: str, body: list[Node], s
     # dict changed size; sets by slot, failing if the set changed size; an iterator object by
     # its __next__, whose StopIteration ends the loop (stop_catch). The loop ends at the first
     # exhausted sequence. made: the state of each iterator, taken as it was made (seq_start),
-    # else taken now
+    # else taken now. Mode "enumerate+zip" is zip's, whose target takes the pair of the round's
+    # count from start and zip's tuple, as enumerate(zip(...), start) gives it
+    counted = mode == "enumerate+zip"
+    if counted:
+        mode = "zip"
     ctr = self.alloca("int", "")
     self.mstore('int', '0', ctr)
     if made is None:
@@ -2540,7 +2651,20 @@ def gen_for_seq(self, tgt: Node, seqs: list[Val], mode: str, body: list[Node], s
         vals.append(Val(i if start == "0" else self.iop("+", i, start), "int"))
     for k in range(len(seqs) if not now else 0):
         vals.extend(self.seq_item(seqs[k], at[k], mode))
-    if len(vals) == 1 and mode != "zip":
+    if counted:
+        # (CPython assigns the count, then zip's items, as it unpacks the pair)
+        count = Val(i if start == "0" else self.iop("+", i, start), "int")
+        if (tgt.kind == "tuple" or tgt.kind == "list") and len(tgt.kids) == 2 and not starred_target(tgt):
+            self.assign(tgt.kids[0], count)
+            sub = tgt.kids[1]
+            if (sub.kind == "tuple" or sub.kind == "list") and len(sub.kids) == len(vals) and not starred_target(sub):
+                for k3 in range(len(vals)):
+                    self.assign(sub.kids[k3], vals[k3])
+            else:
+                self.assign(sub, self.tuple_(vals))
+        else:
+            self.assign(tgt, self.tuple_([count, self.tuple_(vals)]))
+    elif len(vals) == 1 and mode != "zip":
         moving = self.fn.build.idmove
         # A single generator result owns this private nullable companion.
         # Transfer it to one loop local as an ordinary lone assignment does.

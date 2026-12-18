@@ -15,7 +15,7 @@ from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, FIELDVAR, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.utils import (
     elem,
@@ -1108,6 +1108,8 @@ def gen_refl_has(self, c: str, a: str) -> str:
         ci = self.classes[c]
         if a in ci.methods and ci.methods[a].prop:
             return "p"
+        if self.late_absent(ci, a):
+            return "n"  # (a field no compiled store assigns yet: Gen.late_fields)
         if a in ci.fflag and c + "." + a not in self.cvars:
             return "f"
     h = self.has(c, a)
@@ -1266,7 +1268,7 @@ def gen_refl_getattr(self, args: list[Node], want: str, split: bool = False) -> 
                 self.br(end)
             continue
         if d.t == "" and (h == "n" or lf.c == "None"):
-            cn = "NoneType" if lf.c == "None" else short(lf.c)
+            cn = "NoneType" if lf.c == "None" else own_name(lf.c)
             self.raise_("AttributeError", self.sconst(f"'{cn}' object has no attribute '{a}'"))
             continue
         if d.t == "" and (h == "p" or h == "f"):
@@ -1707,6 +1709,8 @@ def gen_refl_names(self, c: str) -> list[list[str]]:
     for fl in ci.ftypes:
         if fl.startswith(" "):
             continue  # (the class tag)
+        if self.late_absent(ci, fl):
+            continue  # (a field no compiled store assigns yet: Gen.late_fields)
         if fl in ci.fdefault and (fl not in ci.fopts or c in self.nts):
             out[fl] = "c"
         elif fl in ci.fflag and c + "." + fl not in self.cvars:
@@ -1849,6 +1853,8 @@ def gen_refl_order(self, c: str) -> tuple[list[str], str]:
     for fl in ci.ftypes:
         if fl.startswith(" ") or fl in out or fl in ci.fextra:
             continue
+        if self.late_absent(ci, fl):
+            continue  # (a field no compiled store assigns yet: Gen.late_fields)
         if fl in ci.fdefault and (fl not in ci.fopts or c in self.nts):
             if self.refl_stored(fl):
                 return out, f" is not supported: its class attribute {fl} may be assigned through an object, which then holds it in its __dict__ (#486)"
@@ -3120,7 +3126,7 @@ def gen_refl_lookup(self, n: Node) -> RText:
         if d.t != "":
             self.mstore('int', '0', r.sel)
         else:
-            cn = "NoneType" if lf.c == "None" else short(lf.c)
+            cn = "NoneType" if lf.c == "None" else own_name(lf.c)
             m = self.rt("pys_str_add", "ptr", [f"ptr {self.sconst(chr(39) + cn + chr(39) + ' object has no attribute ' + chr(39))}", f"ptr {nv.v}"])
             m = self.rt("pys_str_add", "ptr", [f"ptr {m}", f"ptr {self.sconst(chr(39))}"])
             self.raise_("AttributeError", m)
@@ -3187,7 +3193,7 @@ def gen_refl_arm_text(self, r: RText, arm: RArm, conv: str) -> Val:
         q = short(f.cls if f.cls in self.classes else c)
         return Val(self.sconst(f"<bound method {q}.{arm.name} of <class '{self.refl_type_name(c, '__module__')}.{short(c)}'>>"), "str")
     how = self.refl_otext(c, arm.name)
-    cn = "NoneType" if c == "None" else short(c)
+    cn = "NoneType" if c == "None" else own_name(c)
     if how.startswith("="):
         text = how[1:]
         if conv == "repr" and (arm.name == "__module__" or arm.name == "__doc__") and text != "None":
@@ -3237,7 +3243,7 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
             self.err("setattr() of a run-time name on a frozen dataclass is not supported (#489)")
         names = self.refl_names(lf.c)
         idx = self.refl_find(lf.c, nv)
-        cn = short(lf.c)
+        cn = own_name(lf.c)
         for j in range(len(names)):
             nm = names[j][0]
             kind = names[j][1]
@@ -3396,6 +3402,7 @@ def gen_copy_clone(self, o: Val) -> Val:
     # none yet, as an assignment gives a binding's object to another (dyn_id_store: copying a
     # null box would let the two objects' crossings into Any make two objects of one value)
     ci = self.classes[o.t]
+    copy_typed(self, ci)
     self.fl_fields(ci)
     y = self.alloc_fixed(o.t)
     self.nn[y.v] = True
@@ -3405,14 +3412,23 @@ def gen_copy_clone(self, o: Val) -> Val:
             numbox[ci.fbox[fl]] = fl
     slots = [i for i in range(len(ci.fields))] + sorted(ci.fflag.values()) + sorted(ci.fbox.values())
     for i in slots:
-        if i in numbox:
-            continue
+        if i in numbox or (i < len(ci.fields) and self.late_absent(ci, ci.fields[i])):
+            continue  # (a field no compiled store assigns yet stays unassigned, as its flag says)
         t = ci.ftypes[ci.fields[i]] if i < len(ci.fields) else "dyn" if i in ci.fbox.values() else "bool"
         v = self.mem_load(Val(self.fgep(o, i), "&" + t))
         self.mem_store(Val(self.fgep(y, i), "&" + t), v)
     for i in sorted(numbox):
         self.copy_share(o, y, numbox[i])
     return y
+
+
+def copy_typed(self, ci: ClassInfo) -> None:
+    # the fields of class ci that no store has typed yet (FIELDVAR) typed before an object's
+    # copy reads them by their types, as a read of one is (deferred_field), but those that a
+    # method other than __init__ assigns first, which no object has until one is (late_absent)
+    for fl in ci.fields:
+        if ci.ftypes[fl] == FIELDVAR and not self.late_absent(ci, fl):
+            self.deferred_field(ci.name, fl)
 
 
 def gen_copy_share(self, o: Val, y: Val, fl: str) -> None:
@@ -3448,7 +3464,9 @@ def gen_copy_fields(self, y: Val, x: Val, memo: Val) -> None:
     # attribute; an object of __slots__ only gives a dict made first, of its assigned slots in
     # copyreg._slotnames's order (the derived class's first), which y holds
     ci = self.classes[y.t]
-    fields = [fl for fl in ci.fields if not fl.startswith(" ")]
+    copy_typed(self, ci)
+    # (not a field no compiled store assigns yet, which no object has: Gen.late_fields)
+    fields = [fl for fl in ci.fields if not fl.startswith(" ") and not self.late_absent(ci, fl)]
     hooks = False
     for fl in fields:
         if self.copy_own(ci.ftypes[fl], True) != 1 and self.copy_hooks(ci.ftypes[fl], {}):
@@ -3536,7 +3554,8 @@ def gen_copy_hooks(self, t: str, seen: dict[str, bool]) -> bool:
             if "__deepcopy__" in k.methods:
                 return True
             for fl in k.fields:
-                if not fl.startswith(" ") and self.copy_hooks(k.ftypes[fl], seen):
+                # (not a field that no object has: late_absent, as gen_copy_fields skips it)
+                if not fl.startswith(" ") and not self.late_absent(k, fl) and self.copy_hooks(k.ftypes[fl], seen):
                     return True
     return False
 
