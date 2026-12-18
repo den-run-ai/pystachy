@@ -3438,7 +3438,9 @@ class State:
         raise NotImplementedError('fine-grained dependencies')
 
     def update_fine_grained_deps(self, deps: dict[str, set[str]]) -> None:
-        raise NotImplementedError('fine-grained dependencies')
+        options = self.manager.options
+        if options.cache_fine_grained or options.fine_grained_incremental:
+            raise NotImplementedError('fine-grained dependencies')
 
     def suppressed_deps_opts(self) -> bytes:
         if not self.suppressed:
