@@ -15,7 +15,7 @@ from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, EMPTYFS, FIELDVAR, GLUE, HASATTR, ITERS, NONEVAR, OBJECTC, RANGEC, STANDIN_TYPES, TYPEMODS, is_excname
 from src.pystachy_compiler.syntax import Node, mk
 from src.pystachy_compiler.utils import (
     elem,
@@ -3396,6 +3396,7 @@ def gen_copy_clone(self, o: Val) -> Val:
     # none yet, as an assignment gives a binding's object to another (dyn_id_store: copying a
     # null box would let the two objects' crossings into Any make two objects of one value)
     ci = self.classes[o.t]
+    copy_typed(self, ci)
     self.fl_fields(ci)
     y = self.alloc_fixed(o.t)
     self.nn[y.v] = True
@@ -3413,6 +3414,14 @@ def gen_copy_clone(self, o: Val) -> Val:
     for i in sorted(numbox):
         self.copy_share(o, y, numbox[i])
     return y
+
+
+def copy_typed(self, ci: ClassInfo) -> None:
+    # the fields of class ci that no store has typed yet (FIELDVAR) typed before an object's
+    # copy reads them by their types, as a read of one is (deferred_field)
+    for fl in ci.fields:
+        if ci.ftypes[fl] == FIELDVAR:
+            self.deferred_field(ci.name, fl)
 
 
 def gen_copy_share(self, o: Val, y: Val, fl: str) -> None:
@@ -3448,6 +3457,7 @@ def gen_copy_fields(self, y: Val, x: Val, memo: Val) -> None:
     # attribute; an object of __slots__ only gives a dict made first, of its assigned slots in
     # copyreg._slotnames's order (the derived class's first), which y holds
     ci = self.classes[y.t]
+    copy_typed(self, ci)
     fields = [fl for fl in ci.fields if not fl.startswith(" ")]
     hooks = False
     for fl in fields:

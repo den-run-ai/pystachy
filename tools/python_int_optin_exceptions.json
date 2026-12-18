@@ -354,6 +354,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/inference/field_deferred_reflect.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/field_deferred_reflect.py:27: error: the values of vars() of B: int and str have no common type (int in a closed union is not supported (use scalar, list/dict or native class/file types))",
+      "reason": "vars combines promoting-int and str field values into a dict union without promoting-int storage.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/inference/field_deferred_reflect.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/inference/field_deferred_reflect.py:27: error: the values of vars() of B: int and str have no common type (int in a closed union is not supported (use scalar, list/dict or native class/file types))",
+      "reason": "vars combines promoting-int and str field values into a dict union without promoting-int storage.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/inference/mixed_union_operations.py",
       "mode": "jit",
       "category": "unsupported-storage",
