@@ -95,6 +95,7 @@ class NobindTests(unittest.TestCase):
 PYSCAN = r'''
 import importlib, inspect, json, sys
 found = {}
+quals = {}
 for path in json.loads(sys.argv[1]):
     mod, _, name = path.rpartition(".")
     try:
@@ -105,7 +106,9 @@ for path in json.loads(sys.argv[1]):
         ps = list(inspect.signature(o).parameters.values())
         fixed = all(p.kind == p.POSITIONAL_OR_KEYWORD and p.default is p.empty for p in ps)
         found[path] = len(ps) if fixed else -1
-print(json.dumps(found))
+        if o.__qualname__ != name:
+            quals[path] = o.__qualname__
+print(json.dumps([found, quals]))
 '''
 
 
@@ -119,9 +122,10 @@ class PyfuncsTests(unittest.TestCase):
             out = subprocess.run([sys.executable, "-I", "-c", PYSCAN, json.dumps(sorted(specs.MODFUNCS))], cwd=d,
                                  capture_output=True, text=True, check=True,
                                  env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")})
-        found = json.loads(out.stdout.splitlines()[-1])
+        found, quals = json.loads(out.stdout.splitlines()[-1])
         self.assertTrue("os.path.basename" in found and "os.path.normpath" not in found)
         self.assertEqual(found, specs.PYFUNCS, "update specs.PYFUNCS to CPython's Python functions")
+        self.assertEqual(quals, specs.PYQUALNAMES, "update specs.PYQUALNAMES to CPython's qualified names")
 
 
 if __name__ == "__main__":

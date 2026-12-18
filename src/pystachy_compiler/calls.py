@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, RANGEC, RTPTR
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -928,7 +928,7 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captur
         # (os.path.basename: a builtin here that CPython implements in Python, which takes no
         # defaults and binds, so that the bound call passes one argument more: CPython's TypeError)
         n = PYFUNCS[ft[5:-1]]
-        error = f"{ft[ft.rfind('.') + 1 : -1]}() takes {n} positional argument{'' if n == 1 else 's'} but {given} {'was' if given == 1 else 'were'} given"
+        error = f"{PYQUALNAMES.get(ft[5:-1], ft[ft.rfind('.') + 1 : -1])}() takes {n} positional argument{'' if n == 1 else 's'} but {given} {'was' if given == 1 else 'were'} given"
         return "null" if program_binds(self, "TypeError") else callable_adapter(self, cls, t, f"fn[m:{cls}.<{ft[3:-1]}>] " + t, error)
     else:
         return "null"
