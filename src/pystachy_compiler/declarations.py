@@ -2948,33 +2948,41 @@ def gen_late_fields(self, ci: ClassInfo) -> None:
         for st in mine:
             fs.append(f)
             sts.append(st)
-    for known in [True, False]:
-        # (the stores whose values show their types first: a parameter's, one store of several,
-        # leaves the field's type to the first store compiled, deferred_field_store)
-        for i in range(len(sts)):
-            f = fs[i]
-            st = sts[i]
-            if st.kind == "annassign" and self.ann_problem(st.kids[1], False) != "":
-                st = mk("assign", "", st.line, [st.kids[0], st.kids[2]])  # (an annotation Pystachy cannot read: its store's error, if compiled)
-            g = self.guess(st.kids[-1], f)
-            if known != (st.kind == "annassign" or (g != "" and not g.startswith("!") and g != "None" and "?" not in g)):
-                continue
-            names: list[str] = []
-            for tg in st.kids[:1] if st.kind == "annassign" else st.kids[:-1]:
-                late_targets(tg, f.params[0], names)
-            if len([x for x in names if x in t.methods or (x.startswith("__") and x.endswith("__"))]) > 0:
-                continue  # (a property's, whose setter the store runs, or a method's name)
-            had = [x for x in names if x in ci.ftypes]
-            if g.startswith("!"):
+    # (typed by their syntax, as a class's that no template makes, with no code compiled for
+    # them: a helper's or a template's value leaves its field to the first store compiled,
+    # deferred_field_store, as a method that the program never calls compiles nothing)
+    was = self.compiling
+    self.compiling = False
+    try:
+        for known in [True, False]:
+            # (the stores whose values show their types first: a parameter's, one store of
+            # several, leaves the field's type to the first store compiled, deferred_field_store)
+            for i in range(len(sts)):
+                f = fs[i]
+                st = sts[i]
+                if st.kind == "annassign" and self.ann_problem(st.kids[1], False) != "":
+                    st = mk("assign", "", st.line, [st.kids[0], st.kids[2]])  # (an annotation Pystachy cannot read: its store's error, if compiled)
+                g = self.guess(st.kids[-1], f)
+                if known != (st.kind == "annassign" or (g != "" and not g.startswith("!") and g != "None" and "?" not in g)):
+                    continue
+                names: list[str] = []
+                for tg in st.kids[:1] if st.kind == "annassign" else st.kids[:-1]:
+                    late_targets(tg, f.params[0], names)
+                if len([x for x in names if x in t.methods or (x.startswith("__") and x.endswith("__"))]) > 0:
+                    continue  # (a property's, whose setter the store runs, or a method's name)
+                had = [x for x in names if x in ci.ftypes]
+                if g.startswith("!"):
+                    for nm in names:
+                        if nm not in ci.ftypes:
+                            ci.fguess[nm] = True
+                            self.add_field(ci, nm, FIELDVAR)  # (a value of a call Pystachy cannot compile: its store's error, if compiled)
+                else:
+                    self.scan_fields(ci, f, [st], {})
                 for nm in names:
-                    if nm not in ci.ftypes:
-                        ci.fguess[nm] = True
-                        self.add_field(ci, nm, FIELDVAR)  # (a value of a call Pystachy cannot compile: its store's error, if compiled)
-            else:
-                self.scan_fields(ci, f, [st], {})
-            for nm in names:
-                if nm in ci.ftypes and nm not in had and nm not in ci.flate:
-                    ci.flate[nm] = ""
+                    if nm in ci.ftypes and nm not in had and nm not in ci.flate:
+                        ci.flate[nm] = ""
+    finally:
+        self.compiling = was
 
 
 def late_stores(ns: list[Node], me: str, out: list[Node]) -> None:
