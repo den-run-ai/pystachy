@@ -582,16 +582,7 @@ class TransformVisitor(NodeVisitor[Node]):
         )
 
     def visit_template_str_expr(self, node: TemplateStrExpr) -> TemplateStrExpr:
-        items: list[Expression | tuple[Expression, str, str | None, Expression | None]] = []
-        for item in node.items:
-            if isinstance(item, tuple):
-                value, source, conversion, format_spec = item
-                items.append(
-                    (self.expr(value), source, conversion, self.optional_expr(format_spec))
-                )
-            else:
-                items.append(self.expr(item))
-        return TemplateStrExpr(items)
+        raise NotImplementedError('t-strings')
 
     def visit_tuple_expr(self, node: TupleExpr) -> TupleExpr:
         return TupleExpr(self.expressions(node.items))
