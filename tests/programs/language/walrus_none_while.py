@@ -57,6 +57,13 @@ def both_arms(p=None) -> None:
     print("both arms", p)
 
 
+def literal_skip(p=None) -> None:
+    n = 0
+    while [False and print(p), True or print(p), 0 if True else print(p), (p := n + 1)] and n < 2:
+        n += 1
+    print("literal skip", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -111,6 +118,7 @@ with_else()
 display()
 cleared()
 both_arms()
+literal_skip()
 closure()
 stays_none()
 narrowed()

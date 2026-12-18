@@ -219,12 +219,29 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
             walrus_names(k, out)
 
 
+def literal_truth(e: Node) -> int:
+    # 1 or 0 where expression e is a literal whose truth its syntax gives (True, None, 0, "",
+    # and not of one), else -1
+    k = e.kind
+    if k == "True" or k == "False" or k == "None":
+        return 1 if k == "True" else 0
+    if k == "str":
+        return 1 if e.s != "" else 0
+    if k == "int" and e.s.isdigit():
+        return 1 if int(e.s) != 0 else 0
+    if k == "unary" and e.s == "not":
+        r = literal_truth(e.kids[0])
+        return r if r < 0 else 1 - r
+    return -1
+
+
 def reads_before(e: Node, x: str) -> int:
     # as expression e runs: 1 where it may read variable x before a := of x has run, 2 where a
     # := of x always runs before any read of it, else 0. A := in an operand that may not run
     # (of and, or or a chained comparison, or inside a comprehension) binds nothing for the
-    # reads after that operand; a conditional expression binds x where both its arms do. A
-    # lambda's body runs later
+    # reads after that operand; a conditional expression binds x where both its arms do. An
+    # operand that a literal decides (False and y, y if True else z) runs or does not, as the
+    # literal says. A lambda's body runs later
     k = e.kind
     if k == "name":
         return 1 if e.s == x else 0
@@ -232,8 +249,9 @@ def reads_before(e: Node, x: str) -> int:
         return 1 if reads_before(e.kids[0], x) == 1 else 2
     if k == "ifexp":
         r = reads_before(e.kids[0], x)
-        if r != 0:
-            return r
+        t = literal_truth(e.kids[0])
+        if r != 0 or t >= 0:
+            return r if r != 0 else reads_before(e.kids[1 if t == 1 else 2], x)
         a = reads_before(e.kids[1], x)
         b = reads_before(e.kids[2], x)
         return 1 if a == 1 or b == 1 else 2 if a == 2 and b == 2 else 0
@@ -242,8 +260,12 @@ def reads_before(e: Node, x: str) -> int:
     if k == "lambda":
         always = [p.kids[1] for p in e.kids[0].kids]
     elif k == "boolop":
-        always = e.kids[:1]
-        maybe = e.kids[1:]
+        t = literal_truth(e.kids[0])
+        if t < 0:
+            always = e.kids[:1]
+            maybe = e.kids[1:]
+        elif (t == 0) == (e.s == "and"):
+            always = e.kids[:1]  # (False and y, True or y: y never runs)
     elif k == "cmp":
         always = e.kids[:2]
         maybe = e.kids[2:]
