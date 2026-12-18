@@ -458,10 +458,7 @@ def build_inner(
 
     reports = None
     if options.report_dirs:
-        # Import lazily to avoid slowing down startup.
-        from mypy.report import Reports
-
-        reports = Reports(data_dir, options.report_dirs)
+        raise NotImplementedError("reports")
 
     source_set = BuildSourceSet(sources)
     cached_read = fscache.read
