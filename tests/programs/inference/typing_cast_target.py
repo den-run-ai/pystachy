@@ -21,11 +21,8 @@ def quoted(x: int) -> int:
 
 
 def parts(n: Node) -> int:
-    p = cast(Part, n)
-    q = cast(castdefs.Node, n)
-    r = cast(T, n)
     s = cast("Leaf | None", n)
-    return p.n + q.n + r.n + (s.n if s is not None else 0)
+    return cast(Part, n).n + cast(castdefs.Node, n).n + cast(T, n).n + (s.n if s is not None else 0)
 
 
 def below(x: int) -> int:
