@@ -3249,9 +3249,12 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
     # function is compiled again with that storage dynamic from the start (gen_function), as
     # CPython's variable holds whatever was assigned last. Not where something besides the code of
     # this compilation holds t: an annotation, a closure's cell, a generator's frame, a value of t
-    # that cannot be boxed as it is. True where it will be (this compilation's store unboxes)
+    # that cannot be boxed as it is. True where it will be (this compilation's store unboxes). A
+    # return also where the module compiles Any statically but this compilation is for Any
+    # arguments, which only an opted-in caller gives (lib's random.vonmisesvariate(mu, kappa)
+    # returns a float for a small kappa, else its Any mu's sum)
     f = self.curfn
-    if self.drying > 0 or self.modlevel or f.gen or not self.dyn_policy(f.node.line) or self.dyn_boxable(t) != "":
+    if self.drying > 0 or self.modlevel or f.gen or not (self.dyn_policy(f.node.line) or (name == "" and DYN in f.ptypes)) or self.dyn_boxable(t) != "":
         return False
     if name == "":
         if not f.infer:
