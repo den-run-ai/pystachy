@@ -5,6 +5,7 @@ from src.pystachy_compiler.analysis import none_display, walrus_names
 from src.pystachy_compiler.bigints import big_tree, held, narrow_type
 from src.pystachy_compiler.conversions import ends_in_id
 from src.pystachy_compiler.diagnostics import dynamic_program, int_lists, shown
+from src.pystachy_compiler.dynamic import dyn_key_hash
 from src.pystachy_compiler.frames import IterArg, SetArg
 from src.pystachy_compiler.ir import Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo
@@ -1269,6 +1270,8 @@ def gen_dkey(self, k: Val, kt: str) -> Val:
     # (a tuple of ints in the layout in which the dict holds it, key_hold: bigints.held)
     if none_key(kt):
         return self.none_dkey(k, kt)
+    if k.t == "dyn" and kt in ["str", "float", "bytes"]:
+        dyn_key_hash(self, k, kt)
     if is_tuple(unopt(k.t)) and held(narrow_type(kt)) != narrow_type(kt):
         return self.key_hold(k, narrow_type(kt))
     if is_tuple(k.t) and BIG in k.t and BIG not in kt:

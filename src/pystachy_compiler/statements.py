@@ -1215,7 +1215,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 gone: list[Val] = []
                 o = self.slice_target(dt, bnd, "TypeError: 'NoneType' object does not support item deletion", None, None, gone)
                 if len(gone) > 0:
-                    self.protocol(o, "_delslice", gone)  # (a bytearray's)
+                    self.slice_change(o, bnd, gone, None)  # (a bytearray's, or an Any value's by its box)
                     continue
                 self.rt("pys_dyn_list_del_slice" if o.t == "dyn" else "pys_list_del_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {bnd[2]}"])
                 continue

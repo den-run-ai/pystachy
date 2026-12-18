@@ -1322,7 +1322,8 @@ rejects: no method can return `NotImplemented`, so the first one that runs gives
   comparison/hash callbacks and observe their mutations. Dictionary/set stores still check
   the declared element type; a query that equals an existing int need not be an int itself.
   Other typed container queries may still unbox the item as the container's item type,
-  raising `TypeError` where CPython would answer `False`.
+  raising `TypeError` where CPython would answer `False`. An unhashable query of `str`, `float`
+  or `bytes` keys is hashed first, as CPython's, which raises its `unhashable type` error.
 
 - `dict.keys()`, `values()` and `items()` of an `Any` dict give lists, as the typed ones do.
 
@@ -1480,8 +1481,10 @@ can still need an explicit `list[Any]` destination.
 
 - A slice of an object through an `Any` value raises `TypeError`: its `__getitem__` would take a
   slice object, which Pystachy does not have (typed code rejects the slice at compile time). A
-  bytearray's slice reads its bytes, but assigning to or deleting a slice of a bytearray held in
-  `Any` raises `TypeError`, as for any value but a list.
+  slice of a list or a bytearray held in `Any` is read, assigned and deleted as CPython's is: a
+  bytearray's bounds are converted again where it copies the value first (any value but another
+  bytearray), as CPython converts them; assigning to or deleting another value's slice raises
+  `TypeError`.
 
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the

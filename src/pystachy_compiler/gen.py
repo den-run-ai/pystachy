@@ -1657,6 +1657,7 @@ from src.pystachy_compiler.variables import (
     gen_scope_names as variables_scope_names,
     gen_sets as variables_sets,
     gen_slice_assign as variables_slice_assign,
+    gen_slice_change as variables_slice_change,
     gen_slice_check as variables_slice_check,
     gen_slice_store as variables_slice_store,
     gen_slice_target as variables_slice_target,
@@ -4447,6 +4448,9 @@ class Gen:
 
     def slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
         return variables_slice_store(self, o, bnd, v)
+
+    def slice_change(self, o: Val, bnd: list[str], written: list[Val], v: Val | None) -> None:
+        return variables_slice_change(self, o, bnd, written, v)
 
     def slice_assign(self, t: Node, g: Node) -> None:
         return variables_slice_assign(self, t, g)
