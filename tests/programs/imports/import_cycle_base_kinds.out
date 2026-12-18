@@ -1,0 +1,4 @@
+caught x SubErr
+Q(x=1, y=2) True True
+3 tagged s True
+[exit 0]
