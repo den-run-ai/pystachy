@@ -1,0 +1,3 @@
+was 1
+NameError 1 name 'x' is not defined
+[exit 1]
