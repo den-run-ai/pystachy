@@ -90,5 +90,43 @@ class NobindTests(unittest.TestCase):
         self.assertFalse(specs.builtin_standin("__main__$heappush"))
 
 
+# The builtins here (specs.MODFUNCS) whose CPython counterpart is a Python function, with the
+# number of parameters it takes where none has a default or is variadic, else -1.
+PYSCAN = r'''
+import importlib, inspect, json, sys
+found = {}
+quals = {}
+for path in json.loads(sys.argv[1]):
+    mod, _, name = path.rpartition(".")
+    try:
+        o = getattr(importlib.import_module(mod), name)
+    except Exception:
+        continue
+    if inspect.isfunction(o):
+        ps = list(inspect.signature(o).parameters.values())
+        fixed = all(p.kind == p.POSITIONAL_OR_KEYWORD and p.default is p.empty for p in ps)
+        found[path] = len(ps) if fixed else -1
+        if o.__qualname__ != name:
+            quals[path] = o.__qualname__
+print(json.dumps([found, quals]))
+'''
+
+
+@unittest.skipUnless(sys.version_info[:2] == (3, 13), "PYFUNCS is checked against CPython 3.13")
+class PyfuncsTests(unittest.TestCase):
+    # specs.PYFUNCS: the builtins here that CPython implements in Python bind to an object they
+    # are read through as a class attribute, as a def does (posixpath.basename), and others do
+    # not (os.path.normpath, posix._path_normpath in CPython 3.13) (#2120)
+    def test_table_matches_cpython(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = subprocess.run([sys.executable, "-I", "-c", PYSCAN, json.dumps(sorted(specs.MODFUNCS))], cwd=d,
+                                 capture_output=True, text=True, check=True,
+                                 env={k: v for k, v in os.environ.items() if not k.startswith("PYTHON")})
+        found, quals = json.loads(out.stdout.splitlines()[-1])
+        self.assertTrue("os.path.basename" in found and "os.path.normpath" not in found)
+        self.assertEqual(found, specs.PYFUNCS, "update specs.PYFUNCS to CPython's Python functions")
+        self.assertEqual(quals, specs.PYQUALNAMES, "update specs.PYQUALNAMES to CPython's qualified names")
+
+
 if __name__ == "__main__":
     unittest.main()

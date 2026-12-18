@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -716,6 +716,19 @@ def gen_instance_callback(self, o: Val, name: str, v: Val) -> Val:
     ci = self.classes[o.t]
     if self.is_dc(ci.name):
         return v
+    if is_opt(v.t):
+        # (an optional Callable's: None as it is, a function bound as a Callable's)
+        ph = Ins("phi", v.t, "")
+        self.incoming(ph, v.v, self.cur)
+        some = self.label()
+        end = self.label()
+        self.cbr(self.ptr_cmp("==", v, Val("null", "None")).v, end, some)
+        self.place(some)
+        bound = self.instance_callback(o, name, Val(v.v, unopt(v.t)))
+        self.incoming(ph, bound.v, self.cur)
+        self.br(end)
+        self.place(end)
+        return Val(self.phi(ph), v.t)
     ft, prefix = self.callback_source(ci, name)
     t = bstorage_callable(self, v.t)
     if ft == "" or is_callable(ft) or callback_needs_env(self, ft):
@@ -733,7 +746,14 @@ def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = 
     # binds to the object (a def's function, a closure, an unbound method) but whose bound call
     # does not compile (bound_callback_code is null: neg(*args: int) cannot take the object). Its
     # call raises NotImplementedError where the plain function would run unbound (#2073).
-    binds = (ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir)) or ft.startswith("fn[c:") or ft.startswith("fn[u:")
+    binds = (ft.startswith("fn[f:") and not lib_standin(ft[5:-1], self.funcs, self.libdir)) or ft.startswith("fn[c:") or ft.startswith("fn[u:") or (ft.startswith("fn[b:") and ft[5:-1] in PYFUNCS)
+    key = f"fn[m:{cls}.<{ft[3:-1]}>!] {t}"
+    if ft.startswith("fn[u:") and descriptor_rejects(self, cls, ft) and not program_binds(self, "TypeError"):
+        # (str.lower in a class that is no str: CPython's method descriptor raises TypeError,
+        # naming the object's class, once the call's arguments are evaluated (#2116). The adapter
+        # reads that class as _f.__class__.__name__, the class of the object it is bound to)
+        held = ft[5:-1].split(".")
+        return callable_adapter(self, cls, t, key, f"descriptor '{held[1]}' for '{held[0]}' objects doesn't apply to a '", "", "TypeError", "' object")
     # (not where the program binds NotImplementedError where the adapter's raise would read it: a
     # def, class or module-level variable. A local here is not in the adapter's scope)
     if not binds or "NotImplementedError" in self.funcs or "NotImplementedError" in self.classes or "NotImplementedError" in self.mvars:
@@ -747,16 +767,36 @@ def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = 
     # (keyed "FT T" as every adapter is, with a source type no function value has: callback_body
     # skips it, callback_identity reads it as bound_callback_code's, and refl_callable_source
     # reads it as a method)
-    key = f"fn[m:{cls}.<{ft[3:-1]}>!] {t}"
     error = f"calling {typestr(ft)} bound to a '{short(cls)}' object (a function that a class attribute holds, which CPython binds) is not supported here"
     return callable_adapter(self, env, t, key, error, "", "NotImplementedError")
+
+
+def program_binds(self, name: str) -> bool:
+    # does a module of the program bind builtin name, which an adapter's body may read: a def,
+    # class or module-level variable of any module (module$name), as the adapter's module is the
+    # one compiling it (a local of the function compiling now is not in its scope)
+    for table in [list(self.funcs), list(self.classes), list(self.mvars)]:
+        for k in table:
+            if k == name or k.endswith("$" + name):
+                return True
+    return False
+
+
+def descriptor_rejects(self, cls: str, ft: str) -> bool:
+    # does builtin method descriptor ft (fn[u:str.lower]) apply to no object of class cls: none of
+    # cls and the classes deriving from it derives from its type (list.append for a list's)
+    held = ft[5:-1].split(".")
+    for ci in self.classes.values():
+        if (ci.name == cls or self.derives(ci.name, cls)) and self.bkind(ci.name) == held[0]:
+            return False
+    return True
 
 
 def gen_instance_bound(self, ci: ClassInfo, name: str) -> bool:
     # do ci's objects hold the function in class attribute name bound to them, as
     # instance_callback stores it where an instance assignment or a subclass's own function
     # needs it: through callback_dispatch, or an adapter that compiles
-    t = ci.ftypes.get(name, "")
+    t = unopt(ci.ftypes.get(name, ""))
     if self.is_dc(ci.name) or not is_callable(t):
         return False
     ft, prefix = self.callback_source(ci, name)
@@ -884,6 +924,12 @@ def gen_bound_callback_code(self, cls: str, t: str, ft: str, prefix: str, captur
         c = self.closures[int(ft[5 : ft.find(":", 5)])]
         f = c.f
         offset = 1
+    elif ft.startswith("fn[b:") and PYFUNCS.get(ft[5:-1], -1) >= 0 and PYFUNCS[ft[5:-1]] != given:
+        # (os.path.basename: a builtin here that CPython implements in Python, which takes no
+        # defaults and binds, so that the bound call passes one argument more: CPython's TypeError)
+        n = PYFUNCS[ft[5:-1]]
+        error = f"{PYQUALNAMES.get(ft[5:-1], ft[ft.rfind('.') + 1 : -1])}() takes {n} positional argument{'' if n == 1 else 's'} but {given} {'was' if given == 1 else 'were'} given"
+        return "null" if program_binds(self, "TypeError") else callable_adapter(self, cls, t, f"fn[m:{cls}.<{ft[3:-1]}>] " + t, error)
     else:
         return "null"
     if f.vartup != "":
@@ -941,11 +987,12 @@ def gen_bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> st
     self.place(check)
     self.cbr(self.ptr_cmp("==", Val(code, RTPTR), Val("null", "None")).v, indirect, hit)
     self.place(indirect)
-    resolved = self.callback_dispatch(o, Val(raw, t))
+    # (an optional Callable's function, not None here: bound as the Callable's)
+    resolved = self.callback_dispatch(o, Val(raw, unopt(t)))
     self.incoming(ph, resolved.v, self.cur)
     self.br(end)
     self.place(hit)
-    bound = callable_with_env(self, o, t, code)
+    bound = callable_with_env(self, o, unopt(t), code)
     self.incoming(ph, bound.v, self.cur)
     self.br(end)
     self.place(end)
@@ -1001,7 +1048,7 @@ def gen_adapter(self, ft: str, t: str) -> str:
     return callable_adapter(self, ft, t, ft + " " + t, "")
 
 
-def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "", exc: str = "TypeError") -> str:
+def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = "", exc: str = "TypeError", named: str = "") -> str:
     if key in self.adapters:
         return self.adapters[key]
     ts = targs(t)
@@ -1032,7 +1079,12 @@ def callable_adapter(self, ft: str, t: str, key: str, error: str, target: str = 
     call = mk("call", "", line, args)
     body = [mk("return", "", line, [call]) if ts[0] != "None" else mk("expr", "", line, [call])]
     if error != "":
-        raised = mk("call", "", line, [mk("name", exc, line, []), mk("str", error, line, [])])
+        message = mk("str", error, line, [])
+        if named != "":
+            # (error, the __name__ of the class of the object _f, then named: descriptor_rejects)
+            cname = mk("attr", "__name__", line, [mk("attr", "__class__", line, [mk("name", f.params[0], line, [])])])
+            message = mk("binop", "+", line, [mk("binop", "+", line, [message, cname]), mk("str", named, line, [])])
+        raised = mk("call", "", line, [mk("name", exc, line, []), message])
         body = [mk("raise", "", line, [raised])]
     f.node.kids = [mk("params", "-1,-1", line, []), mk("noann", "", line, []), mk("block", "", line, body)]
     self.making.append(f"making a {typestr(t)} of {typestr(ft)} at {where(line)}")
