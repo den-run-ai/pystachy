@@ -121,7 +121,8 @@ def report_parse_error(error: ParseError, errors: Errors) -> None:
         error_code = codes.error_codes.get(code_value) or codes.SYNTAX
     line_value = error["line"]
     column_value = error["column"]
-    assert isinstance(line_value, int) and isinstance(column_value, int)
+    assert isinstance(line_value, int) and not isinstance(line_value, bool)
+    assert isinstance(column_value, int) and not isinstance(column_value, bool)
     errors.report(line_value, column_value, message, blocker=is_blocker, code=error_code)
 
 
