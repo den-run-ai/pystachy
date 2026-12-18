@@ -286,43 +286,10 @@ class WorkerClient:
         self.connected = False
 
     def connect(self) -> None:
-        end_time = time.time() + WORKER_START_TIMEOUT
-        while True:
-            try:
-                data = read_status(self.status_file)
-            except BadStatus as exc:
-                last_exception = exc
-                if time.time() >= end_time:
-                    break
-                time.sleep(WORKER_START_INTERVAL)
-                continue
-            try:
-                pid, connection_name = data["pid"], data["connection_name"]
-                assert isinstance(pid, int), f"Bad PID: {pid}"
-                assert isinstance(connection_name, str), f"Bad connection name: {connection_name}"
-                if sys.platform != "win32":
-                    # Windows uses "wrapper processes" to run Python, so we cannot
-                    # verify PIDs reliably.
-                    assert pid == self.proc.pid, f"PID mismatch: {pid} vs {self.proc.pid}"
-                self.conn = IPCClient(connection_name, WORKER_CONNECTION_TIMEOUT)
-                self.connected = True
-                return
-            except Exception as exc:
-                last_exception = exc
-                break
-        print(f"Failed to establish connection with worker: {last_exception}")
+        raise NotImplementedError('parallel workers')
 
     def close(self) -> None:
-        if self.connected:
-            self.conn.close()
-        # Technically we don't need to wait, but otherwise we will get ResourceWarnings.
-        # Also, it is generally good to not leave some running worker processes behind.
-        try:
-            self.proc.wait(timeout=WORKER_SHUTDOWN_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            self.proc.terminate()
-        if os.path.isfile(self.status_file):
-            os.unlink(self.status_file)
+        raise NotImplementedError('parallel workers')
 
 
 def build_error(msg: str) -> None:
@@ -1065,36 +1032,7 @@ class BuildManager:
 
         Return (list, set) of states that were actually parsed (not cached).
         """
-        futures = []
-        # Use both list and a set to have more predictable order of errors,
-        # while also not sacrificing performance.
-        parallel_parsed_states: list[State] = []
-        parallel_parsed_states_set: set[State] = set()
-        # Use at least --num-workers if specified by user.
-        available_threads = max(get_available_threads(), self.options.num_workers)
-        # Overhead from trying to parallelize (small) blocking portion of
-        # parse_file_inner() results in no visible improvement with more than 8 threads.
-        # TODO: reuse thread pool and/or batch small files in single submit() call.
-        with ThreadPoolExecutor(max_workers=min(available_threads, 8)) as executor:
-            for state in states:
-                state.needs_parse = False
-                if state.id not in self.ast_cache:
-                    self.log(f"Parsing {state.xpath} ({state.id})")
-                    ignore_errors = state.ignore_all or state.options.ignore_errors
-                    if ignore_errors:
-                        self.errors.ignored_files.add(state.xpath)
-                    futures.append(executor.submit(state.parse_file_inner, state.source))
-                    parallel_parsed_states.append(state)
-                    parallel_parsed_states_set.add(state)
-                else:
-                    self.log(f"Using cached AST for {state.xpath} ({state.id})")
-                    state.tree, state.early_errors, source_hash = self.ast_cache[state.id]
-                    state.source_hash = source_hash
-
-            for fut in wait(futures).done:
-                fut.result()
-
-        return parallel_parsed_states, parallel_parsed_states_set
+        raise NotImplementedError('parallel workers')
 
     def post_parse_all(self, states: list[State]) -> None:
         for state in states:
@@ -1315,36 +1253,15 @@ class BuildManager:
 
     def broadcast(self, message: bytes) -> None:
         """Broadcast same message to all workers in parallel."""
-        t0 = time.time()
-        threads = []
-        for worker in self.workers:
-            thread = Thread(target=worker.conn.write_bytes, args=(message,))
-            thread.start()
-            threads.append(thread)
-        for thread in threads:
-            thread.join()
-        self.add_stats(broadcast_time=time.time() - t0)
+        raise NotImplementedError('parallel workers')
 
     def wait_ack(self) -> None:
         """Wait for an ack from all workers."""
-        for idx in range(len(self.workers)):
-            buf = self.receive_worker_message(idx)
-            assert read_tag(buf) == ACK_MESSAGE
+        raise NotImplementedError('parallel workers')
 
     def receive_worker_message(self, idx: int) -> ReadBuffer:
         """Receive a single message from a worker, with crash diagnostics."""
-        try:
-            return receive(self.workers[idx].conn)
-        except OSError as exc:
-            try:
-                # Give worker process a chance to actually terminate before reporting.
-                exit_code = self.workers[idx].proc.wait(timeout=WORKER_SHUTDOWN_TIMEOUT)
-            except TimeoutError:
-                exit_code = None
-            exit_status = f"exit code {exit_code}" if exit_code is not None else "still running"
-            raise OSError(
-                f"Worker {idx} disconnected before sending data ({exit_status})"
-            ) from exc
+        raise NotImplementedError('parallel workers')
 
     def submit(self, graph: Graph, sccs: list[SCC]) -> None:
         """Submit a stale SCC for processing in current process or parallel workers."""
@@ -1384,41 +1301,7 @@ class BuildManager:
         return int(self.size_in_queue * batch_frac)
 
     def submit_to_workers(self, graph: Graph, sccs: list[SCC] | None = None) -> None:
-        if sccs is not None:
-            for scc in sccs:
-                heappush(self.scc_queue, (-scc.size_hint, self.queue_order, scc))
-                self.size_in_queue += scc.size_hint
-                self.queue_order += 1
-        max_size_in_batch = self.max_batch_size()
-        while self.scc_queue and self.free_workers:
-            idx = self.free_workers.pop()
-            scc_batch = self.get_scc_batch(max_size_in_batch)
-            import_errors = {
-                mod_id: self.errors.recorded[path]
-                for scc in scc_batch
-                for mod_id in scc.mod_ids
-                if (path := graph[mod_id].xpath) in self.errors.recorded
-            }
-            t0 = time.time()
-            send(
-                self.workers[idx].conn,
-                SccRequestMessage(
-                    scc_ids=[scc.id for scc in scc_batch],
-                    import_errors=import_errors,
-                    mod_data={
-                        mod_id: (
-                            # Although workers don't really need to know about details
-                            # of dependencies, they will write cache, so we need to pass
-                            # suppressed_deps_opts() as part of module data.
-                            graph[mod_id].suppressed_deps_opts(),
-                            tree.raw_data if (tree := graph[mod_id].tree) else None,
-                        )
-                        for scc in scc_batch
-                        for mod_id in scc.mod_ids
-                    },
-                ),
-            )
-            self.add_stats(scc_requests_sent=1, scc_send_time=time.time() - t0)
+        raise NotImplementedError('parallel workers')
 
     def wait_for_done(self, graph: Graph) -> tuple[list[SCC], bool, dict[str, ModuleResult]]:
         """Wait for a stale SCC processing to finish.
@@ -1440,36 +1323,7 @@ class BuildManager:
     def wait_for_done_workers(
         self, graph: Graph
     ) -> tuple[list[SCC], bool, dict[str, ModuleResult]]:
-        if not self.scc_queue and len(self.free_workers) == len(self.workers):
-            return [], False, {}
-
-        done_sccs = []
-        results = {}
-        t0 = time.time()
-        ready = ready_to_read([w.conn for w in self.workers], WORKER_DONE_TIMEOUT)
-        t1 = time.time()
-        for idx in ready:
-            buf = self.receive_worker_message(idx)
-            assert read_tag(buf) == SCC_RESPONSE_MESSAGE
-            data = SccResponseMessage.read(buf)
-            if not data.is_interface:
-                # Mark worker as free after it finished checking implementation.
-                self.free_workers.add(idx)
-            if data.blocker is not None:
-                raise data.blocker
-            assert data.result is not None
-            results.update(data.result)
-            if data.is_interface:
-                done_sccs.extend([self.scc_by_id[scc_id] for scc_id in data.scc_ids])
-        self.add_stats(scc_wait_time=t1 - t0, scc_receive_time=time.time() - t1)
-        self.submit_to_workers(graph)  # advance after some workers are free.
-        return (
-            # Note that "done" means interface-ready in this context. This is what
-            # the caller should expect.
-            done_sccs,
-            bool(self.scc_queue) or len(self.free_workers) < len(self.workers),
-            results,
-        )
+        raise NotImplementedError('parallel workers')
 
     def is_transitive_scc_dep(self, from_scc_id: int, to_scc_id: int) -> bool:
         """Check if one SCC is a (transitive) dependency of another."""
