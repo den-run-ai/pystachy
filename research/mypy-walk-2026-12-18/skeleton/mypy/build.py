@@ -4502,7 +4502,7 @@ def process_graph(graph: Graph, manager: BuildManager) -> None:
                 if not dep_scc.not_ready_count:
                     not_ready.remove(dep_scc)
                     ready.append(dep_scc)
-    manager.trace(f"Transitive deps cache size: {sys.getsizeof(manager.transitive_deps_cache)}")
+    manager.trace(f"Transitive deps cache size: {len(manager.transitive_deps_cache)}")
 
 
 def process_results(results: dict[str, ModuleResult], graph: Graph, manager: BuildManager) -> None:
