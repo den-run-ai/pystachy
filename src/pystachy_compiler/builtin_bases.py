@@ -14,7 +14,7 @@ from src.pystachy_compiler.ir import FnInfo, Ins, Val
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import CONTAINER_HEADERS
 from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
-from src.pystachy_compiler.utils import elem, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, targs, typestr, umembers, unopt
+from src.pystachy_compiler.utils import elem, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, is_vtuple, targs, typestr, umembers, unopt
 
 # the special methods whose operations a class deriving from a container takes from it where it
 # defines none of them (Gen.bdecays): the others are an ordinary class's
@@ -201,6 +201,40 @@ def bparameter(self, f: FnInfo, j: int, t: str) -> bool:
     if f.gen or f.extern or f.export or f.pyexport or f.prop or f.acc != "" or f.deco != "" or len(f.node.kids) < 3:
         return False
     return j != f.vararg and j != f.kwarg
+
+
+def seq_parameter(self, f: FnInfo, j: int, t: str) -> bool:
+    # A Sequence[T] annotation compiles to list[T], and a tuple of T's is a Sequence[T] too.
+    # Compile the body for the tuple the call gives, of a fixed or a run-time length, as a
+    # template's is for an unannotated parameter: it reads the argument itself, as CPython's
+    # does, so tuple(p) is the argument and nothing copies it. Only a call's argument: a
+    # default, a stored function and a virtual or an interface call keep the list.
+    if j >= len(f.ptypes) or f.params[j] not in f.seqs or j == f.vararg or j == f.kwarg or len(f.node.kids) < 3:
+        return False
+    if f.gen or f.extern or f.export or f.pyexport or f.prop or f.acc != "" or f.deco != "":
+        return False
+    if is_opt(t) and not is_opt(f.ptypes[j]):
+        return False  # (what may be None, where the parameter takes none: coerce's error)
+    u = unopt(t)
+    item = elem(unopt(f.ptypes[j]))
+    if is_list(u):
+        # (a list of a subclass's objects, which no list[T] is: the body may not add a T to it)
+        return elem(u) in self.classes and item in self.classes and elem(u) != item and self.derives(elem(u), item) and not self.widens(u, unopt(f.ptypes[j]))
+    if is_vtuple(u):
+        return self.widens(targs(u)[0], item)
+    if not is_tuple(u) or not all(self.widens(x, item) for x in targs(u)):
+        return False
+    return all(x == targs(u)[0] for x in targs(u)) or seq_mixed(self, f, j, t) != ""
+
+
+def seq_mixed(self, f: FnInfo, j: int, t: str) -> str:
+    # A fixed tuple whose items are objects of different classes, which no loop steps through as
+    # it is: the tuple[T, ...] of a Sequence[T] parameter's T that it converts to, a new tuple
+    # as for a parameter annotated so, where each item's class derives from T; "" otherwise.
+    item = elem(unopt(f.ptypes[j]))
+    if not is_tuple(t) or item not in self.classes or all(x == targs(t)[0] for x in targs(t)):
+        return ""
+    return self.ctype("vtuple", [item]) if all(x in self.classes and self.derives(x, item) for x in targs(t)) else ""
 
 
 def bfamily(self, t: str) -> str:

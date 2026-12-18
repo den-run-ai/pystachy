@@ -1,0 +1,11 @@
+5 5 5 0 8
+tuple (1, 2) True False True True 2 [2, 1] (2,)
+tuple (1, 2) True False True True 2 [2, 1] (2,)
+list [1, 2] False True False True 2 [2, 1] [2]
+True True True False
+none 1[1] 2(1, 2) 2(1, 2) 2(1, 2) none 3(1, 2, 3) none
+z1 a,b2 c-d3 e4
+0 3 3 9
+12 3 ['a', 'b', 'c', 'd']
+16 8 21
+[exit 0]

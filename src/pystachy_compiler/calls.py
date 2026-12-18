@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts
-from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def
+from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import Rejoin, dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
@@ -2049,8 +2049,9 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     # that takes it as it is (ann_takes): an int (a promoting one too) or a bool for a float, the
     # member of an IntEnum, IntFlag or StrEnum class for an int or a str; a function's or an
     # ordinary method's, whose body then reads the argument, as CPython's does. A list/dict
-    # subclass likewise retains its class for a compatible container annotation.
-    if bparameter(self, f, j, t):
+    # subclass likewise retains its class for a compatible container annotation, and a tuple
+    # is the Sequence[T] it is (seq_parameter).
+    if bparameter(self, f, j, t) or seq_parameter(self, f, j, t):
         return True
     if f.ptypes[j] not in ANNTYPES or not ann_takes(self, f.ptypes[j], t) or j == f.vararg or j == f.kwarg or len(f.node.kids) < 3:
         return False
@@ -2204,7 +2205,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
                 # as a template's does (see instance). Not a protocol's method: its table's entries
                 # take the parameter's own type (iface_adapter), which the argument converts to
-                vals[j] = self.pcoerce(arg, "", f, j)
+                vals[j] = self.pcoerce(arg, seq_mixed(self, f, j, arg.t) if seq_parameter(self, f, j, arg.t) else "", f, j)
                 late = True
             else:
                 vals[j] = self.pcoerce(arg, pt, f, j)

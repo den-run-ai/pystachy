@@ -1586,6 +1586,21 @@ def gen_seq_default(self, p: Node, d: Node) -> bool:
     fns = [x for x in READS_ONLY_FNS if not self.bound(x) and x not in params and called_only(d.kids[2], x)]
     return only_reads_items(d.kids[2], p.s, fns)
 
+def gen_seq_ann(self, a: Node) -> bool:
+    # is annotation a Sequence[T], or that | None (Optional[Sequence[T]]), in a string too: the
+    # list[T] it compiles to (ann_base) is then what a call's list is, and a tuple of T's is the
+    # other Sequence[T] that a call may give (builtin_bases.py's seq_parameter)
+    if a.kind == "str":
+        return self.seq_ann(self.parse_expr(a.s))
+    if a.kind == "binop" and a.s == "|":
+        ms = [m for m in self.union_members(a, []) if m.kind != "None"]
+        return len(ms) == 1 and self.seq_ann(ms[0])
+    if a.kind != "index" or (a.kids[0].kind != "name" and a.kids[0].kind != "attr"):
+        return False
+    if self.typing_ref(a.kids[0]) == "Optional":
+        return self.seq_ann(a.kids[1])
+    return self.typing_ref(a.kids[0]) == "Sequence"
+
 def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     # a function or method. A module-level function with a parameter that has no annotation
     # is a template: a call compiles it, once per list of argument types, for those types
@@ -1858,6 +1873,8 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             f.ptypes.append("")  # (any type: the def statement evaluates its default, see hoist)
         else:
             f.ptypes.append(self.vtype(p.kids[0]))
+            if is_list(unopt(f.ptypes[-1])) and self.seq_ann(p.kids[0]):
+                f.seqs.append(p.s)  # (see seq_parameter)
     if int(marks[0]) == len(ps) and len(ps) > 0:
         f.posonly = len(f.params)  # def f(a, b, /)
     if (f.export or f.extern) and f.generic:
