@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -278,7 +278,10 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool =
     # guarded, such a name keeps a fact that says only that an object of its class or protocol
     # is not None: each use of that value tests None at run time and raises as CPython does, so
     # the programs that read the name there before es were looked at compile as they did; and a
-    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value
+    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value. So does
+    # one that each := binds to a variable of the type the fact gives it (x := v): it holds a
+    # value of that type before and after. A variable that es bind more than once does not
+    # count: two for clauses may give one name two types, of which ltype has the last
     w: dict[str, bool] = {}
     for e in es:
         if guarded:
@@ -296,6 +299,18 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool =
         t = self.ltype.get(nm, "")
         if nm not in w or (guarded and is_opt(t) and unopt(t) == pre[nm] and (pre[nm] in self.classes or self.is_iface(pre[nm]))):
             out[nm] = pre[nm]
+        elif guarded:
+            vs: dict[str, bool] = {}
+            same = True
+            for e in es:
+                same = walrus_sources(e, nm, vs) and same
+            for v in vs:
+                often = 0
+                for e in es:
+                    often += binds_count(e, v)
+                same = same and often <= 1 and self.ltype.get(v, "") == pre[nm]
+            if same:
+                out[nm] = pre[nm]
     return out
 
 def gen_narrowable(self, name: str) -> bool:
