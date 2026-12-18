@@ -1,0 +1,12 @@
+None
+arg 5
+5
+arg 5
+TypeError neg() takes 1 positional argument but 2 were given
+arg 6
+TypeError neg() takes 1 positional argument but 2 were given
+-3 8
+arg 5
+5
+None
+[exit 0]

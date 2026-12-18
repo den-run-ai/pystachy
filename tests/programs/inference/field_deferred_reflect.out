@@ -1,0 +1,9 @@
+{'v': 2, 's': 'n2', 'o': None}
+v 2
+s n2
+o None
+{'v': 2, 's': 'n2', 'o': None}
+n2 True
+2 n2 None
+{'v': 2, 's': 'n2', 'o': 10}
+[exit 0]

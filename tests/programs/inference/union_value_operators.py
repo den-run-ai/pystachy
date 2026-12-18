@@ -62,7 +62,7 @@ def pairs(doc: json.JSONValue) -> None:
 
 
 def scalar(v: json.JSONValue) -> int | float | str | None:
-    # (two values that may both be lists have no compiled ordering: one side is a scalar's)
+    # (one side of each ordering is a scalar's; recursive_alias_order.py orders lists with lists)
     if isinstance(v, bool):
         return None
     if isinstance(v, int):

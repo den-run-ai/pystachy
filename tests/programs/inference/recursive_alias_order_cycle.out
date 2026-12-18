@@ -1,0 +1,10 @@
+lengths differ RecursionError
+swapped RecursionError
+itself False True False True
+equal lengths RecursionError
+list RecursionError
+sorted RecursionError
+after True True False False
+shared True True False False
+deep True True False False
+[exit 0]

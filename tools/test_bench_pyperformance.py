@@ -82,6 +82,34 @@ class CensusTests(unittest.TestCase):
         self.assertTrue(source.endswith("if __name__ == \"__main__\":\n    a = 1\n    bench_x(a)\n"))
         compile(source, "bm_x.py", "exec")
 
+    def test_standins_precede_the_main_and_lines_are_kept(self):
+        source = bench.census_source(self.UPSTREAM, "bench_x(Args().n)",
+                                     "class Args:\n    def __init__(self) -> None:\n        self.n = 1\n")
+        lines = source.split("\n")
+        self.assertEqual(lines[5], "def bench_x(loops):")
+        self.assertLess(source.index("class Args:"), source.index("if __name__"))
+        self.assertTrue(source.endswith("if __name__ == \"__main__\":\n    bench_x(Args().n)\n"))
+        compile(source, "bm_x.py", "exec")
+
+    def test_chaos_standins_serve_its_main(self):
+        # The shape of bm_chaos's main: it records parsed arguments as runner metadata and has the
+        # runner time a method with them.
+        upstream = ("import pyperf\n\nDEFAULT_THICKNESS = 0.25\nDEFAULT_WIDTH = 256\nDEFAULT_HEIGHT = 256\n"
+                    "DEFAULT_ITERATIONS = 5000\nDEFAULT_RNG_SEED = 1234\nSEEN = []\n\n\n"
+                    "def create(w, h, iterations, filename, rng_seed):\n"
+                    "    SEEN.append((w, h, iterations, filename, rng_seed))\n\n\n"
+                    "def main(runner, args):\n"
+                    "    runner.metadata['chaos_thickness'] = args.thickness\n"
+                    "    runner.metadata['chaos_width'] = args.width\n"
+                    "    runner.bench_func('chaos', create, args.width, args.height, args.iterations,\n"
+                    "                      args.filename, args.rng_seed)\n\n\n"
+                    "if __name__ == \"__main__\":\n    runner = pyperf.Runner()\n")
+        source = bench.census_source(upstream, bench.CENSUS_CALLS["chaos"], bench.CENSUS_STANDINS["chaos"])
+        namespace = {"__name__": "__main__"}
+        exec(compile(source, "bm_chaos.py", "exec"), namespace)
+        self.assertEqual(namespace["SEEN"], [(256, 256, 5000, None, 1234)])
+        self.assertLessEqual(set(bench.CENSUS_STANDINS), set(bench.CENSUS_CALLS))
+
     def test_first_error_drops_the_chain_of_calls(self):
         output = ("bm_x.py:7: error: expected int, got float (compiling f(int) for the call at bm_x.py:9; "
                   "compiling g() for the call at bm_x.py:12)\nmore\n")

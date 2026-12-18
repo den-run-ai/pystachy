@@ -1,0 +1,45 @@
+target
+value 300
+bytearray ValueError byte must be in range(0, 256) bytearray(b'xyz')
+target
+value 300
+value 65
+list [300, 65]
+target
+index 0
+index 1
+value 66
+value 67
+index 0
+index 1
+bytearray bytearray(b'BCyz')
+target
+index 0
+index 1
+value 66
+value 67
+list [66, 67, 8, 9]
+target
+anyval 1
+bytearray TypeError 'str' object cannot be interpreted as an integer bytearray(b'xyz')
+target
+anyval 1
+anyval 2
+list ['a', 2]
+target
+bytearray bytearray(b'AByz')
+target
+bytearray bytearray(b'DCByz')
+target
+bytearray TypeError 'tuple' object cannot be interpreted as an integer
+target
+bytearray TypeError 'tuple' object cannot be interpreted as an integer
+target
+list [65, 66, 8, 9]
+target
+list [68, 67, 66, 8, 9]
+target
+list [(1, 3), (2, 4), 67, 66, 8, 9]
+target
+list [(0, 5), (2, 4), 67, 66, 8, 9]
+[exit 0]

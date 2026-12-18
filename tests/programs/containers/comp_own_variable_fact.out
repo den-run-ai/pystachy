@@ -1,0 +1,7 @@
+[2] TypeError: object of type 'NoneType' has no len()
+[2] 5
+[3, 3, 3, 3] TypeError: object of type 'NoneType' has no len()
+[3, 3, 3, 3] 5
+{2: 'ab'} {2} TypeError: object of type 'NoneType' has no len()
+{2: 'ab'} {2} 5
+[exit 0]
