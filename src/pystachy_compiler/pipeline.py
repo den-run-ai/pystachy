@@ -10,7 +10,7 @@ import sys
 from src.pystachy_compiler.callbacks import specialize_callbacks
 from src.pystachy_compiler.diagnostics import fail
 from src.pystachy_compiler.interfaces import Iface
-from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, one_nums_intact
+from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, OPERANDS, one_nums_intact, operands_intact
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.optimizations import call_counts
@@ -249,6 +249,9 @@ def gen_lower_program(self) -> str:
     timing_end(phase + ".lower", started)
     if not one_nums_intact():
         fail("internal error: an op changed the shared list of its number (one_num)", 0)
+    if not operands_intact():
+        fail("internal error: a pass changed an operand that ops share (ir.OPERANDS)", 0)
+    OPERANDS.clear()  # (the program's: the driver may compile another next)
     RENAMED.clear()  # (the program's classes': runtime.py, which the driver may compile next, has none)
     self.pipeline.complete("lower")
     return ir

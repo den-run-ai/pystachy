@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os
 from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
-from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, tmp_number, tmpname, one_num
+from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, rename_loops, tmp_number, tmpname, one_num
 from src.pystachy_compiler.ircheck import EffectSummaries
 from src.pystachy_compiler.specs import CANON_DEPTH, FXALL, FXBIT, LOOKUPS, NONEVAR, RAWW, REACH
 from src.pystachy_compiler.utils import is_list, is_opt, is_tuple, is_union, umembers
@@ -1623,9 +1623,10 @@ def gen_unionslots(self, fn: IFn) -> int:
         b.code = code
     for b in fn.blocks:
         for i in b.code:
-            for a in i.a:
-                if a.v in ren:
-                    a.v = ren[a.v]
+            for j in range(len(i.a)):
+                if i.a[j].v in ren:
+                    i.a[j] = i.a[j].renamed(ren[i.a[j].v])  # (a new Val: ir.OPERANDS)
+    rename_loops(fn, ren)
     for j in range(len(packed)):
         packed[j].v = packs[j]
     fn.slots = [s for s in fn.slots if s.k != 0 or f"%{s.s or 'h'}.{s.r[0]}" not in split]  # (its flag stays)

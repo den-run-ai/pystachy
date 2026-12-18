@@ -405,6 +405,22 @@ may obtain its type from a later operation when that operation's item type is kn
 In a template, only code that runs for the selected argument types contributes to inference.
 If a local container is never filled, its use context may supply its type.
 
+A field of a main-module class works the same way when the class assigns it an unannotated
+`[]`, `{}`, `set()` or list of `None` items: the first fill of the field that the program
+compiles (`append`, `insert`, `extend`, `add` or item assignment, through `self` or another
+object of the class) types it, also from a later method or function. A read that needs the
+type before any code fills the field, or a fill with an empty display, is rejected; annotate the
+field then (`self.items: list[int] = []`)
+([test](../../tests/programs/classes/field_empty_list_fill.py),
+[rejection](../../tests/errors/inference/field_empty_list_unfilled.py)).
+A fill whose own operands fill the field first is checked against the type that inner fill gave
+it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These do not type a
+field yet, and need its annotation: a fill through an alias (`xs = self.xs`), a chained
+assignment, a nested function or a comprehension; `extend` of a tuple or generator; `.get()`,
+`.clear()` and other methods before the first fill; and an empty display stored in it
+(`self.by[k] = []`, as for a local). A field belongs to the class that assigns it, so subclasses
+that fill it with different types are rejected.
+
 A global container can be typed by a function's first use, including a function in another
 module. From-imports and module-level aliases share that inferred type. Explicit annotations
 are useful when a closure fills an initially empty container, or inference depends on code
@@ -1413,9 +1429,15 @@ print(half(3), keep(3), keep(3.0))  # 1.5 3 3.0
 
 Where the return annotation is `float`, that compilation infers its result from its returns,
 so `keep(3)` is the `int` `3`. It has a template's limits: an augmented or conditional store
-of a `float` to the parameter, a store of the `int` into a `list[float]` and a recursive call
-before a return statement that returns the `int` are errors, which name the call and the
-parameter. Pass a `float` to compile the function as annotated. An `int | float` argument,
+of a `float` to the parameter, a store of the `int` into a `list[float]` and a first return
+statement that joins the `int` with a recursive call's result are errors, which name the call
+and the parameter. A recursive call before the first return statement is taken to return the
+annotation's `float`; where the function then returns the `int`, it is compiled again
+returning it, so the call's result is that `int`
+([test](../../tests/programs/numbers/int_for_float_recursive_use.py); a list subclass for a
+`list[float]` parameter likewise,
+[test](../../tests/programs/classes/builtin_subclass_recursive_result.py)).
+Pass a `float` to compile the function as annotated. An `int | float` argument,
 as a `float` field that was [given an `int`](#int-values-in-float-locations) is, compiles
 the function for the union in the same way.
 
