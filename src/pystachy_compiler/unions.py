@@ -1020,6 +1020,54 @@ def gen_narrows_paths(self, n: Node, truth: bool, out: dict[str, str]) -> None:
     else:
         self.narrows_leaf(n, truth, out)
 
+def match_subject(self, n: Node) -> None:
+    # n, a match statement's subject assignment (patterns.py's lower_matches), has just been
+    # compiled: where its subject is a Protocol's value read from an attribute path (match
+    # self.r:) or, in module code, from a module variable (match p:), a class pattern's case
+    # narrows that as well (gen_narrows) while nothing can have stored it since its read. The
+    # record is narrowed's entry "^" and the subject's name (which has a ".", as a path's key,
+    # so that an except clause starts without it: unnarrowed): the key of the path's fact (a
+    # module variable's is its name and ".@", which no attribute path has), and then the fact,
+    # of the subject's type
+    v = n.kids[1]
+    rec = ""
+    if v.kind == "attr":
+        key = self.path_key(v)
+        at = self.path_seen(v) if key != "" else -1
+        if at >= 0 and self.is_iface(self.preadv[at].t):
+            fv = self.preadv[at]
+            rec = key + "\t" + path_fact(fv.t, fv, self.preads[at], self.psess[len(self.psess) - 1], self.preadb[at])
+    elif v.kind == "name" and self.modlevel and self.globread(v.s) and self.is_iface(self.gtypes.get(v.s, "")):
+        # (the variable is read again where its case reads it: global_fact. A module's code has
+        # no slot of a class type, which would say that narrows has work to do: anyopt)
+        t = self.gtypes[v.s]
+        rec = v.s + ".@\t" + path_fact(t, Val("", t), self.pseq, self.psess[len(self.psess) - 1], self.cur)
+        self.anyopt = True
+    if rec != "":
+        self.narrowed = dict(self.narrowed)
+        self.narrowed["^" + n.kids[0].s] = rec
+
+def match_subject_fact(self, subject: str) -> list[str]:
+    # the record of match_subject for the subject variable named subject, split, where it is
+    # live here; else []
+    rec = self.narrowed.get("^" + subject, "")
+    if rec == "":
+        return []
+    ps = rec.split("\t")
+    return ps if self.path_live(ps[0], int(ps[4]), int(ps[5])) else []
+
+def global_fact(self, name: str, v: Val) -> Val:
+    # v, module variable name's value just read in module code, as of the class that a class
+    # pattern of a match statement's subject read from it proved its object of, where nothing
+    # can have stored it since (match_subject)
+    key = name + ".@"
+    if key not in self.narrowed:
+        return v
+    ps = self.narrowed[key].split("\t")
+    if ps[2] != v.t or not self.path_live(key, int(ps[3]), int(ps[4])):
+        return v
+    return self.narrow_val(v, ps[0])
+
 def gen_narrows_leaf(self, n: Node, truth: bool, out: dict[str, str]) -> None:
     # narrows, for a test that is no not/and/or: of an attribute path, if it is of one
     k = n.kind

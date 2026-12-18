@@ -2118,12 +2118,12 @@ def gen_hook(self, st: Node) -> None:
     self.hooks[st.s] = h
 
 def gen_path_of(self, n: Node) -> str:
-    # the dotted name an attribute chain spells (its first name qualified), or ""
+    # the dotted name an attribute chain spells (its first name qualified), or "" (each
+    # attribute's base once: a chain of n attributes takes n calls, not 2 ** n)
     if n.kind == "name":
         return n.s
-    if n.kind == "attr" and self.path_of(n.kids[0]) != "":
-        return self.path_of(n.kids[0]) + "." + n.s
-    return ""
+    base = self.path_of(n.kids[0]) if n.kind == "attr" else ""
+    return base + "." + n.s if base != "" else ""
 
 def gen_objects(self, t: str, use: int) -> bool:
     # may a value of type t be an object of one of the program's classes (use 2: or hold one)

@@ -1199,7 +1199,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
             elif f.gen:
                 self.err(f"cannot infer what {short(f.name)}() yields: it calls itself before its first yield; annotate its return type (-> Iterator[T])")
             elif f.ret != "":
-                g.ret = f.ret  # (an int for a float parameter, see below: the annotation, -> float)
+                g.ret = f.ret  # (an int for a float parameter, see below: the annotation, -> float; recursed)
             elif self.may_decline(f):
                 # (a comparison method that names NotImplemented returns that or a bool: a tree's
                 # __eq__, whose guard is decided here, compares its children first. The
