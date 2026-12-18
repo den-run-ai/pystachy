@@ -25,10 +25,10 @@ def optional(p=None) -> None:
 
 
 def fresh(p=None) -> None:
-    # a local that the test binds: a float on the first pass, an int on later ones
+    # a local that the test binds: a str on the first pass, an int on later ones
     n = 0
-    while [(y := (p if p is not None else 0.5)), (p := n + 1)] and n < 3:
-        print("fresh", y, y * 2)
+    while [(y := (p if p is not None else "start")), (p := n + 1)] and n < 3:
+        print("fresh", y, isinstance(y, str))
         n += 1
     print("fresh", y, p)
 

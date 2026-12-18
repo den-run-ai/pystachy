@@ -6,9 +6,9 @@ union 3 4
 None True
 None True
 optional None 4
-fresh 0.5 1.0
-fresh 1 2
-fresh 2 4
+fresh start True
+fresh 1 False
+fresh 2 False
 fresh 3 4
 leaves 1 2 2 True
 [exit 0]
