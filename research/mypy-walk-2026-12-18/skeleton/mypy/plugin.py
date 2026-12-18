@@ -243,7 +243,6 @@ class CheckerPluginInterface:
     def fail(
         self, msg: str | ErrorMessage, context: Context, *, code: ErrorCode | None = None
     ) -> ErrorInfo:
-        """Emit an error message at given location."""
         raise NotImplementedError
 
     @abstractmethod
@@ -317,7 +316,6 @@ class SemanticAnalyzerPluginInterface:
         code: ErrorCode | None = None,
         blocker: bool = False,
     ) -> None:
-        """Emit an error message at given location."""
         raise NotImplementedError
 
     @abstractmethod
@@ -408,7 +406,6 @@ class SemanticAnalyzerPluginInterface:
         no_progress: bool = False,
         type_param: bool = False,
     ) -> bool:
-        """Add node to global symbol table (or to nearest class if there is one)."""
         raise NotImplementedError
 
     @abstractmethod
@@ -418,10 +415,6 @@ class SemanticAnalyzerPluginInterface:
 
     @abstractmethod
     def defer(self, debug_context: Context | None = None, force_progress: bool = False) -> None:
-        """Call this to defer the processing of the current node.
-
-        This will request an additional iteration of semantic analysis.
-        """
         raise NotImplementedError
 
     @property

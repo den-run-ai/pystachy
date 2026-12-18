@@ -42,11 +42,19 @@ def sig(d):
     ks = sorted((x.arg, ast.unparse(x.annotation) if x.annotation else "") for x in a.kwonlyargs)
     return (ps, ks, bool(a.vararg), bool(a.kwarg), ast.unparse(d.returns) if d.returns else "", sorted(ast.unparse(x) for x in d.decorator_list if ast.unparse(x) not in ("abstractmethod", "override")))
 def header(path, d):
+    # the lines of d's def header, the last without a body that shares its line
     lines = srcs[path].split("\n")
-    end = d.body[0].lineno - 1
-    while end > d.lineno and (lines[end - 1].strip() == "" or lines[end - 1].strip().startswith("#")):
-        end -= 1
-    return d.lineno, end
+    first = d.body[0]
+    if first.lineno > d.lineno and not lines[first.lineno - 1].lstrip().startswith(")"):
+        end = first.lineno - 1
+        while end > d.lineno and (lines[end - 1].strip() == "" or lines[end - 1].strip().startswith("#")):
+            end -= 1
+        return lines[d.lineno - 1 : end]
+    out = lines[d.lineno - 1 : first.lineno]
+    seg = ast.get_source_segment(srcs[path], first)
+    assert out[-1].rstrip().endswith(seg), out[-1]
+    out[-1] = out[-1].rstrip()[: -len(seg)].rstrip()
+    return out
 edits = []
 for cname in names:
     path, n = classes[cname]
@@ -59,14 +67,25 @@ for cname in names:
 if apply:
     done = set()
     for bpath, bd, path, d in sorted(edits, key=lambda e: (e[0], -e[1].lineno)):
-        if (bpath, bd.lineno) in done:
+        if (bpath, bd.name, bd.lineno) in done:
             continue
-        done.add((bpath, bd.lineno))
-        s, e = header(path, d)
-        new = srcs[path].split("\n")[s - 1 : e]
+        # every def of that name in the base class (an overload group) becomes one abstract method
+        tree = ast.parse(srcs[bpath])
+        group = None
+        for c in ast.walk(tree):
+            if isinstance(c, ast.ClassDef):
+                ds = [x for x in c.body if isinstance(x, ast.FunctionDef) and x.name == bd.name]
+                if any(x.lineno == bd.lineno for x in ds):
+                    group = ds
+        start = min([x.lineno for x in group[0].decorator_list] + [group[0].lineno])
+        end = group[-1].end_lineno
+        decos = [ast.unparse(x) for x in d.decorator_list if ast.unparse(x) not in ("overload", "override")]
+        new = ["    @" + x for x in decos] + ["    @abstractmethod"] + header(path, d) + ["        raise NotImplementedError"]
         lines = srcs[bpath].split("\n")
-        bs, be = header(bpath, bd)
-        lines[bs - 1 : be] = new
+        lines[start - 1 : end] = new
         srcs[bpath] = "\n".join(lines)
+        ast.parse(srcs[bpath])
         open(bpath, "w").write(srcs[bpath])
-    print(f"aligned {len(done)} interface methods")
+        for x in group:
+            done.add((bpath, bd.name, x.lineno))
+    print(f"aligned {len(done)} interface defs")

@@ -228,17 +228,12 @@ class SemanticAnalyzerInterface(SemanticAnalyzerCoreInterface):
         no_progress: bool = False,
         type_param: bool = False,
     ) -> bool:
-        """Add node to the current symbol table."""
         raise NotImplementedError
 
     @abstractmethod
     def current_symbol_table(
         self, escape_comprehensions: bool = False, type_param: bool = False
     ) -> SymbolTable:
-        """Get currently active symbol table.
-
-        May be module, class, or local namespace.
-        """
         raise NotImplementedError
 
     @abstractmethod
@@ -254,7 +249,6 @@ class SemanticAnalyzerInterface(SemanticAnalyzerCoreInterface):
         no_progress: bool = False,
         type_param: bool = False,
     ) -> bool:
-        """Add symbol to the current symbol table."""
         raise NotImplementedError
 
     @abstractmethod
