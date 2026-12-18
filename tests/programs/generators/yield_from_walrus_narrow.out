@@ -1,0 +1,7 @@
+[70, 1, 2, 3, 3, 80, -1]
+[]
+[1, 2]
+AttributeError: 'NoneType' object has no attribute 'a'
+[0, -2]
+['n', "TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'", 's', 'TypeError: can only concatenate str (not "int") to str']
+[exit 0]

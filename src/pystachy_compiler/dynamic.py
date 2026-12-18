@@ -3800,6 +3800,19 @@ def gen_dyn_hash(self, v: Val) -> Val:
     return Val(self.rt("pys_dyn_hash", "i64", [f"ptr {v.v}"]), "int")
 
 
+def dyn_key_hash(self, k: Val, kt: str) -> None:
+    # (dkey's, dict_view_has's) an Any key k of another type than the keys' kt hashed first, as CPython hashes a key
+    # before it compares one: an unhashable value raises CPython's TypeError (unhashable type:
+    # 'list'), where converting it to kt would raise the boundary's (expected str, got list)
+    other = self.label()
+    end = self.label()
+    self.cbr(self.dyn_test(k, [kt]), end, other)
+    self.place(other)
+    self.dyn_hash(k)
+    self.br(end)
+    self.place(end)
+
+
 def gen_dyn_getitem(self, o: Val, k: Val) -> Val:
     gen_dyn_object_only(self, "a subscript", [o])
     f = self.dyn_dispatcher("getitem", [DYN, DYN], DYN, "__getitem__")
@@ -4432,6 +4445,11 @@ def gen_dyn_body(self, key: str) -> None:
                 # another class, whose reflected method then runs)
                 for s in [x for x in self.dynclasses if x != c and r in self.classes[x].methods]:
                     self.dyn_reflected(f, s, r, o, ps[1], "true")
+        if arith and c == BYTEARRAYC and dunder == "__mul__":
+            # (CPython's bytearray has no number methods: a right operand's __rmul__ runs first, for
+            # *= too, before the bytearray repeats by its count: bytearray_arm)
+            for s in [x for x in self.dynclasses if x != c and not self.derives(x, c) and r in self.classes[x].methods]:
+                self.dyn_reflected(f, s, r, o, ps[1], "true")
         self.dyn_arm(f, key, dunder, self.dyn_payload(o, c), ps[1:])
         if not self.term:
             self.br(rest)
@@ -4964,7 +4982,6 @@ def dyn_generator_close(self, handle: Val) -> None:
     # returns a value, or functions of one name return different types
     p = self.gen_promise(handle)
     s0 = self.mload("int", self.maddr("int", p, str(GENSTATE)))
-    self.gen_close(handle)
     rets: dict[str, str] = {}
     mixed: list[str] = []
     for x in [fn for fn in self.fns if fn.coro and fn.f.ret == handle.t]:
@@ -4973,6 +4990,8 @@ def dyn_generator_close(self, handle: Val) -> None:
             mixed.append(nm)
         rets[nm] = x.f.gret
     names = [nm for nm in rets if nm not in mixed and rets[nm] != "None" and rets[nm] != ""]
+    returned = len(names) > 0 and self.eh  # (read below, which forgets it, else forgotten there)
+    self.gen_close(handle, returned)
     if len(names) == 0 or not self.eh:
         self.ret_(self.dyn_box(Val("null", "None")))
         return
@@ -4992,6 +5011,7 @@ def dyn_generator_close(self, handle: Val) -> None:
         self.place(nxt)
     self.br(none)
     self.place(none)
+    self.gen_forget(p)
     self.ret_(self.dyn_box(Val("null", "None")))
 
 
@@ -5005,12 +5025,17 @@ def gen_dyn_reflected(self, f: FnInfo, c: str, r: str, a: Val, b: Val, ok: str) 
         # (lib's complex takes a number only, CPython's returning NotImplemented for another value,
         # whose TypeError the fallback raises: "a" + 1j concatenates no str)
         ok = self.scalar("and", [Val(ok, "bool"), Val(self.dyn_test(a, ["int", "bool", "float"]), "bool")])
+    if c == BYTEARRAYC and r == "__rmul__":
+        # (a str, a list or a tuple on the left repeats by its own count, which a bytearray is not:
+        # the fallback's TypeError)
+        ok = self.scalar("and", [Val(ok, "bool"), Val(self.scalar("xor", [Val(dyn_sequence(self, a), "bool"), Val("true", "bool")]), "bool")])
     self.cbr(tb.v if ok == "true" else self.scalar("and", [tb, Val(ok, "bool")]), hit, nxt)
     self.place(hit)
     x = self.dyn_payload(b, c)
     # (a complex number takes the number's float, as TO_COMPLEX converts it, also a promoting int
-    # too wide for the int its reflected method's parameter holds: lib/_pystachy_complex.py)
-    arg = self.dyn_float(a) if c == COMPLEXC else a
+    # too wide for the int its reflected method's parameter holds: lib/_pystachy_complex.py; a
+    # bytearray takes its count as CPython's sequence_repeat converts it: bytearray_count)
+    arg = self.dyn_float(a) if c == COMPLEXC else bytearray_count(self, a) if c == BYTEARRAYC and r == "__rmul__" else a
     self.dyn_return(f, self.expr(mk("call", "", self.line, [mk("attr", r, self.line, [self.vnode(x)]), self.vnode(arg)]), ""))
     self.place(nxt)
 
@@ -5138,6 +5163,8 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         return True
     if key == "callable":
         return "__call__" in ci.methods
+    if key == "number":
+        return c == COMPLEXC or any(m in ci.methods for m in NUMBER_SLOTS)
     if key == "truth":
         return "__bool__" in ci.methods or "__len__" in ci.methods
     if key == "lengthhint":
@@ -5267,6 +5294,9 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         dyn_iteration_arm(self, f, key, x)
         dyn_xtry_end(self, xouter)
         return
+    if x.t == BYTEARRAYC and (key in ["getitem", "setitem", "delitem"] or key in ["op" + str(BINOPS["*"]), "iop" + str(BINOPS["*"])]):
+        bytearray_arm(self, f, key, dunder, x, args)
+        return
     line = self.line
     xn = self.vnode(x)
     an = self.dyn_call_args(key, args) if key.startswith("call") else [self.vnode(a) for a in args]
@@ -5388,7 +5418,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             r = self.class_call(mk("name", x.t, line, []), key[5 : key.rfind(".")], an, "")
         else:
             r = self.expr(mk("call", "", line, [mk("attr", key[5 : key.rfind(".")], line, [xn])] + an), "")
-    elif key == "callable":
+    elif key == "callable" or key == "number":
         r = Val("true", "bool")
     elif key == "slice" and x.t == BYTEARRAYC:
         # a bytearray's slice: lib/_pystachy_bytearray.py's _getslice, of its bounds converted as
@@ -5447,6 +5477,98 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         r = self.dyn_fresh_items(r)
     self.dyn_return(f, r)
 
+
+def bytearray_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val]) -> None:
+    # a bytearray's item or repetition through Any: its index, a stored byte and a repeat count
+    # converted as CPython's bytearray converts them (an object's by its __index__(), the index
+    # before the byte; where ints promote, an index past 64 bits CPython's IndexError and a byte
+    # past them its ValueError, before either is narrowed), then the class's own method of the
+    # int (lib/_pystachy_bytearray.py)
+    if key in ["getitem", "setitem", "delitem"]:
+        an = [self.vnode(bytearray_index(self, args[0]))]
+        if key == "setitem":
+            an.append(self.vnode(bytearray_byte(self, self.dyn_index(args[1], "TypeError: 'NoneType' object cannot be interpreted as an integer", True))))
+        method = dunder
+    else:
+        an = [self.vnode(bytearray_count(self, args[0]))]
+        method = "__imul__" if key.startswith("iop") else "__mul__"
+    self.dyn_return(f, self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])] + an), ""))
+
+
+NUMBER_SLOTS = ["__index__", "__int__", "__float__"]
+
+
+def number_type(self, t: str) -> bool:
+    # is a value of static type t a number as CPython's PyNumber_Check takes one: an int, a bool, a
+    # float or a complex number, or an object of a class with __index__, __int__ or __float__
+    return t in ["int", "bool", "float", BIG, COMPLEXC] or (t in self.classes and any(m in self.classes[t].methods for m in NUMBER_SLOTS))
+
+
+def dyn_number(self, v: Val) -> str:
+    # i1: is Any value v a number as CPython's PyNumber_Check takes one (number_type), by its box:
+    # a class's object by its class, also one boxed after this test is compiled (the dispatcher's)
+    return self.dyn_call(self.dyn_dispatcher("number", [DYN], "bool", ""), [v]).v
+
+
+def bytearray_index(self, v: Val) -> Val:
+    # Any value v as a bytearray's item index, as CPython's PyNumber_AsSsize_t(v, IndexError)
+    # converts it: an int's value or an object's __index__() (dyn_index), one past 64 bits (where
+    # ints promote) its IndexError, which names v's type
+    i = self.dyn_index(v, "TypeError: bytearray indices must be integers or slices, not NoneType", True)
+    if i.t == BIG:
+        fits = self.label()
+        wide = self.label()
+        self.cbr(self.big_fits([i]), fits, wide)
+        self.place(wide)
+        self.raise_("IndexError", self.concat([Val(self.sconst("cannot fit '"), "str"), self.dyn_type_name(v), Val(self.sconst("' into an index-sized integer"), "str")]).v)
+        self.place(fits)
+        i = self.big_lo(i)
+    return i
+
+
+def bytearray_byte(self, x: Val) -> Val:
+    # int x checked to be a byte (ValueError), as CPython's _getbytevalue checks it: a promoting
+    # int (where the program's ints promote) before it is narrowed, so that one past 64 bits is
+    # out of range too rather than an OverflowError
+    if x.t == BIG:
+        self.guard(self.scalar("xor", [Val(self.big_fits([x]), "bool"), Val("true", "bool")]), "ValueError: byte must be in range(0, 256)")
+        x = self.big_lo(x)
+    low = self.num_cmp("<", x, Val("0", "int")).v
+    high = self.num_cmp(">", x, Val("255", "int")).v
+    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
+    return x
+
+
+def bytearray_count(self, v: Val) -> Val:
+    # Any value v as a bytearray's repeat count, as CPython's sequence_repeat takes it: an int's
+    # value, a bool's 0 or 1, an object's __index__() (repeat_count), else its TypeError
+    # (a bool's payload read as a bool, an int unboxed as dyn_index unboxes it: where a module
+    # promotes ints, the int test also takes a promoting int, which repeat_count has refused)
+    c = repeat_count(self, v)
+    isint = self.label()
+    other = self.label()
+    isbool = self.label()
+    bad = self.label()
+    end = self.label()
+    self.cbr(self.dyn_test(c, ["int"]), isint, other)
+    self.place(other)
+    self.cbr(self.dyn_test(c, ["bool"]), isbool, bad)
+    self.place(bad)
+    msg = self.concat([Val(self.sconst("can't multiply sequence by non-int of type '"), "str"), self.dyn_type_name(v), Val(self.sconst("'"), "str")])
+    self.raise_("TypeError", msg.v)
+    self.place(isbool)
+    flag = self.as_int(self.dyn_payload(c, "bool"))
+    flagged = self.cur
+    self.br(end)
+    self.place(isint)
+    number = self.dyn_unbox(c, "int")
+    numbered = self.cur
+    self.br(end)
+    self.place(end)
+    count = Ins("phi", "int", "")
+    self.incoming(count, flag.v, flagged)
+    self.incoming(count, number.v, numbered)
+    return Val(self.phi(count), "int")
 
 
 def dyn_round_arm(self, f: FnInfo, fm: FnInfo, x: Val, args: list[Val]) -> None:
@@ -6537,6 +6659,10 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.ret_(dyn_rounding(self, o, key, promote))
     elif key == "index":
         self.ret_(o)
+    elif key == "number":
+        # (a builtin value's PyNumber_Check: an int's, a bool's or a float's; an object of a class
+        # with __index__, __int__ or __float__, or a complex number, answers in its class's arm)
+        self.ret_(Val(self.dyn_test(o, ["int", "bool", "float"]), "bool"))
     elif key == "callable":
         kind = Val(self.mload("int", self.dyn_typeof(o)), "int")
         self.ret_(Val(self.scalar("or", [self.num_cmp("==", kind, Val(str(DK_FUNC), "int")),

@@ -227,7 +227,7 @@ class ClassInfo:
         self.fdefault: dict[str, Node] = {}
         self.fnone: dict[str, Node] = {}  # field -> the value of __init__ that gave it its first value, None (Gen.none_field)
         self.fguess: dict[str, bool] = {}  # the fields whose type __init__'s values gave them (not annotations: Gen.join_hint)
-        self.fdeferred: dict[str, bool] = {}  # the fields that their first compiled store types (FIELDVAR: Gen.deferred_field_store)
+        self.fdeferred: dict[str, Node] = {}  # field -> the value of __init__ whose syntax shows no type: its first compiled store types it (FIELDVAR: Gen.deferred_field_store)
         self.fann: dict[str, bool] = {}  # the fields annotated float, int or str, which hold an int or an enum member too once given one (unions.ann_takes)
         self.slots: list[str] = []  # literal __slots__, including inherited slots
         self.slotlimit = False  # every ordinary base and this class omit an instance dict
@@ -301,6 +301,13 @@ def plain_alias(st: Node, name: str) -> bool:
     return st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" and st.kids[0].s != name and st.kids[1].kind == "name" and st.kids[1].s == name
 
 
+# names a class body binds that CPython does not keep as given where it makes the class: it wraps
+# a function bound to __init_subclass__ or __class_getitem__ in classmethod() (and to __new__ in
+# staticmethod()), the class body's own code stores __static_attributes__ last, and type() raises
+# TypeError for a function bound to __qualname__ or __classcell__. No method_alias() binds them
+CLASS_MADE_NAMES = ["__init_subclass__", "__class_getitem__", "__new__", "__static_attributes__", "__qualname__", "__classcell__"]
+
+
 def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
     # statement d of class ci's body is name = m, after def m there: CPython binds the function
     # object m to name too (__rmul__ = __mul__), so name is another name of method m. Only of an
@@ -317,7 +324,7 @@ def method_alias(ci: ClassInfo, body: list[Node], d: Node) -> bool:
     m = ci.methods.get(src, None)
     if m is None or m.cls != ci.name or m.deco != "" or m.prop or m.acc != "" or m.name == "__init__" or m.name == "__new__":
         return False
-    if name in ci.methods or (name.startswith("__") and not name.endswith("__")):
+    if name in ci.methods or (name.startswith("__") and not name.endswith("__")) or name in CLASS_MADE_NAMES:
         return False
     at = -1
     end = -1
