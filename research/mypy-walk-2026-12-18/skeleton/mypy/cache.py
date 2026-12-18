@@ -1,3 +1,4 @@
+# pystachy: dynamic-any
 """
 This module contains high-level logic for fixed format serialization.
 
