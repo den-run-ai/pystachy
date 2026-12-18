@@ -9,6 +9,7 @@ from typing import Final, Literal, Protocol, overload
 from mypy_extensions import trait
 
 from mypy.errorcodes import LITERAL_REQ, ErrorCode
+from mypy.message_registry import ErrorMessage
 from mypy.nodes import (
     CallExpr,
     ClassDef,

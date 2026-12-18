@@ -79,7 +79,12 @@ from typing import (
 import mypy.checkexpr
 from mypy import errorcodes as codes, join, message_registry, nodes, operators
 from mypy.binder import ConditionalTypeBinder, Frame, get_declaration
-from mypy.checker_shared import CheckerScope, TypeCheckerSharedApi, TypeRange
+from mypy.checker_shared import (
+    CheckerScope,
+    ExpressionCheckerSharedApi,
+    TypeCheckerSharedApi,
+    TypeRange,
+)
 from mypy.checker_state import checker_state
 from mypy.checkmember import (
     MemberContext,
@@ -557,7 +562,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.assignment_expression_effect = 0
 
     @property
-    def expr_checker(self) -> mypy.checkexpr.ExpressionChecker:
+    def expr_checker(self) -> ExpressionCheckerSharedApi:
         return self._expr_checker
 
     @property
@@ -576,7 +581,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.binder = ConditionalTypeBinder(self.options)
         self._type_maps[1:] = []
         self._type_maps[0].clear()
-        self.expr_checker.reset()
+        self._expr_checker.reset()
         self.deferred_nodes = []
         self.partial_types = []
         self.inferred_attribute_types = None
@@ -984,7 +989,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             inner_type = get_proper_type(inner_type.upper_bound)
         if isinstance(inner_type, TypeType):
             inner_type = get_proper_type(
-                self.expr_checker.analyze_type_type_callee(inner_type.item, ctx)
+                self._expr_checker.analyze_type_type_callee(inner_type.item, ctx)
             )
 
         if isinstance(inner_type, FunctionLike):
@@ -2043,7 +2048,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         ):
             return
         forward_base = reverse_type.arg_types[1]
-        forward_type = self.expr_checker.analyze_external_member_access(
+        forward_type = self._expr_checker.analyze_external_member_access(
             forward_name, forward_base, context=defn
         )
         self.check_overlapping_op_methods(
@@ -2186,7 +2191,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if cls.has_readable_member(other_method):
             instance = fill_typevars(cls)
             typ2 = get_proper_type(
-                self.expr_checker.analyze_external_member_access(other_method, instance, defn)
+                self._expr_checker.analyze_external_member_access(other_method, instance, defn)
             )
             fail = False
             if isinstance(typ2, FunctionLike):
@@ -2844,7 +2849,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                         # _promote is a special type checking related construct.
                         continue
 
-                    dec = self.expr_checker.accept(decorator)
+                    dec = self._expr_checker.accept(decorator)
                     temp = self.temp_node(sig, context=decorator)
                     fullname = None
                     if isinstance(decorator, RefExpr):
@@ -2854,7 +2859,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     # (e.g. "class decorator must be a function that accepts a type."
                     old_allow_abstract_call = self.allow_abstract_call
                     self.allow_abstract_call = True
-                    sig, _ = self.expr_checker.check_call(
+                    sig, _ = self._expr_checker.check_call(
                         dec, [temp], [nodes.ARG_POS], defn, callable_name=fullname
                     )
                     self.allow_abstract_call = old_allow_abstract_call
@@ -2937,7 +2942,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             call_expr.line = defn.line
             call_expr.column = defn.column
             call_expr.end_line = defn.end_line
-            self.expr_checker.accept(call_expr, allow_none_return=True, always_allow_any=True)
+            self._expr_checker.accept(call_expr, allow_none_return=True, always_allow_any=True)
             # We are only interested in the first Base having __init_subclass__,
             # all other bases have already been checked.
             break
@@ -3346,7 +3351,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
             self.accept(s)
             # Clear expression cache after each statement to avoid unlimited growth.
-            self.expr_checker.expr_cache.clear()
+            self._expr_checker.expr_cache.clear()
 
     def should_report_unreachable_issues(self) -> bool:
         return (
@@ -3373,9 +3378,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             return True
         elif isinstance(s, ExpressionStmt):
             if isinstance(s.expr, CallExpr):
-                with self.expr_checker.msg.filter_errors(filter_revealed_type=True):
+                with self._expr_checker.msg.filter_errors(filter_revealed_type=True):
                     typ = get_proper_type(
-                        self.expr_checker.accept(
+                        self._expr_checker.accept(
                             s.expr, allow_none_return=True, always_allow_any=True
                         )
                     )
@@ -3419,7 +3424,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # Chained assignment (e.g. x = y = ...).
             # Make sure that rvalue type will not be reinferred.
             if not self.has_type(s.rvalue):
-                self.expr_checker.accept(s.rvalue)
+                self._expr_checker.accept(s.rvalue)
             rvalue = self.temp_node(self.lookup_type(s.rvalue), s)
             for lv in s.lvalues[:-1]:
                 with self.enter_final_context(s.is_final_def):
@@ -3439,7 +3444,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
     def check_type_alias_rvalue(self, s: AssignmentStmt) -> None:
         with self.msg.filter_errors():
-            alias_type = self.expr_checker.accept(s.rvalue)
+            alias_type = self._expr_checker.accept(s.rvalue)
         self.store_type(s.lvalues[-1], alias_type)
 
     def check_assignment(
@@ -3462,7 +3467,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     if lvalue_type:
                         signature = lvalue_type
                     else:
-                        signature = self.expr_checker.accept(rvalue)
+                        signature = self._expr_checker.accept(rvalue)
                     if signature:
                         if name == "__setattr__":
                             self.check_setattr_method(signature, lvalue)
@@ -3470,10 +3475,10 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                             self.check_getattr_method(signature, lvalue, name)
 
                 if name == "__slots__" and self.scope.active_class() is not None:
-                    typ = lvalue_type or self.expr_checker.accept(rvalue)
+                    typ = lvalue_type or self._expr_checker.accept(rvalue)
                     self.check_slots_definition(typ, lvalue)
                 if name == "__match_args__" and inferred is not None:
-                    typ = self.expr_checker.accept(rvalue)
+                    typ = self._expr_checker.accept(rvalue)
                     self.check_match_args(inferred, typ, lvalue)
                 if name == "__post_init__":
                     active_class = self.scope.active_class()
@@ -3486,7 +3491,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             if lvalue_type:
                 if isinstance(lvalue_type, PartialType) and lvalue_type.type is None:
                     # Try to infer a proper type for a variable with a partial None type.
-                    rvalue_type = self.expr_checker.accept(rvalue)
+                    rvalue_type = self._expr_checker.accept(rvalue)
                     if isinstance(get_proper_type(rvalue_type), NoneType):
                         # This doesn't actually provide any additional information -- multiple
                         # None initializers preserve the partial None type.
@@ -3524,7 +3529,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 elif (
                     isinstance(lvalue, MemberExpr) and lvalue.kind is None
                 ):  # Ignore member access to modules
-                    instance_type = self.expr_checker.accept(lvalue.expr)
+                    instance_type = self._expr_checker.accept(lvalue.expr)
                     rvalue_type, lvalue_type, infer_lvalue_type = self.check_member_assignment(
                         lvalue, instance_type, lvalue_type, rvalue, context=rvalue
                     )
@@ -3613,7 +3618,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
             if inferred:
                 type_context = self.get_variable_type_context(inferred, rvalue)
-                rvalue_type = self.expr_checker.accept(rvalue, type_context=type_context)
+                rvalue_type = self._expr_checker.accept(rvalue, type_context=type_context)
                 if not (
                     inferred.is_final
                     or inferred.is_index_var
@@ -3698,7 +3703,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         ):
             var = lvalue.node
         elif isinstance(lvalue, MemberExpr):
-            var = self.expr_checker.get_partial_self_var(lvalue)
+            var = self._expr_checker.get_partial_self_var(lvalue)
         if var is not None:
             typ = var.type
             assert isinstance(typ, PartialType)
@@ -3712,7 +3717,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             partial_types = self.find_partial_types(var)
             if partial_types is None:
                 return
-            rvalue_type = self.expr_checker.accept(rvalue)
+            rvalue_type = self._expr_checker.accept(rvalue)
             rvalue_type = get_proper_type(rvalue_type)
             if isinstance(rvalue_type, Instance):
                 if rvalue_type.type == typ.type and is_valid_inferred_type(
@@ -3761,7 +3766,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             if lvalue_node.is_inferred and not lvalue_node.explicit_self_type:
                 # Don't use partial types as context, similar to regular code path.
                 ctx = lvalue_node.type if not isinstance(lvalue_node.type, PartialType) else None
-                rvalue_type = self.expr_checker.accept(rvalue, ctx)
+                rvalue_type = self._expr_checker.accept(rvalue, ctx)
                 actual_lvalue_type = lvalue_node.type
                 lvalue_node.type = rvalue_type
             lvalue_type, _ = self.node_type_from_base(lvalue_node.name, lvalue_node.info, lvalue)
@@ -4048,7 +4053,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if not isinstance(lvalue, MemberExpr):
             return
 
-        inst = get_proper_type(self.expr_checker.accept(lvalue.expr))
+        inst = get_proper_type(self._expr_checker.accept(lvalue.expr))
         if isinstance(inst, TypeVarType) and inst.id.is_self():
             # Unwrap self type
             inst = get_proper_type(inst.upper_bound)
@@ -4108,7 +4113,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             if not isinstance(rv, StarExpr):
                 new_rvalues.append(rv)
                 continue
-            typ = get_proper_type(self.expr_checker.accept(rv.expr))
+            typ = get_proper_type(self._expr_checker.accept(rv.expr))
             if not isinstance(typ, TupleType):
                 new_rvalues.append(rv)
                 continue
@@ -4145,7 +4150,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             last_idx: int | None = None
             for idx_rval, rval in enumerate(self.flatten_rvalues(rvalue.items)):
                 if isinstance(rval, StarExpr):
-                    typs = get_proper_type(self.expr_checker.accept(rval.expr))
+                    typs = get_proper_type(self._expr_checker.accept(rval.expr))
                     if self.type_is_iterable(typs) and isinstance(typs, Instance):
                         if iterable_type is not None and iterable_type != self.iterable_item_type(
                             typs, rvalue
@@ -4166,7 +4171,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             iterable_end: int | None = None
             for i, rval in enumerate(rvalues):
                 if isinstance(rval, StarExpr):
-                    typs = get_proper_type(self.expr_checker.accept(rval.expr))
+                    typs = get_proper_type(self._expr_checker.accept(rval.expr))
                     if self.type_is_iterable(typs) and isinstance(typs, Instance):
                         if iterable_start is None:
                             iterable_start = i
@@ -4261,7 +4266,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
         # Infer the type of an ordinary rvalue expression.
         # TODO: maybe elsewhere; redundant.
-        rvalue_type = get_proper_type(rv_type or self.expr_checker.accept(rvalue))
+        rvalue_type = get_proper_type(rv_type or self._expr_checker.accept(rvalue))
 
         if isinstance(rvalue_type, TypeVarLikeType):
             rvalue_type = get_proper_type(rvalue_type.upper_bound)
@@ -4449,7 +4454,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 # Infer rvalue again, now in the correct type context.
                 lvalue_type = self.lvalue_type_for_inference(lvalues, rvalue_type)
                 reinferred_rvalue_type = get_proper_type(
-                    self.expr_checker.accept(rvalue, lvalue_type)
+                    self._expr_checker.accept(rvalue, lvalue_type)
                 )
 
                 if isinstance(reinferred_rvalue_type, TypeVarLikeType):
@@ -4641,15 +4646,15 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 inferred = lvalue.node
             else:
                 assert isinstance(lvalue, MemberExpr)
-                self.expr_checker.accept(lvalue.expr)
+                self._expr_checker.accept(lvalue.expr)
                 inferred = lvalue.def_var
         elif isinstance(lvalue, IndexExpr):
             index_lvalue = lvalue
         elif isinstance(lvalue, MemberExpr):
-            lvalue_type = self.expr_checker.analyze_ordinary_member_access(lvalue, True, rvalue)
+            lvalue_type = self._expr_checker.analyze_ordinary_member_access(lvalue, True, rvalue)
             self.store_type(lvalue, lvalue_type)
         elif isinstance(lvalue, NameExpr):
-            lvalue_type = self.expr_checker.analyze_ref_expr(lvalue, lvalue=True)
+            lvalue_type = self._expr_checker.analyze_ref_expr(lvalue, lvalue=True)
             if (
                 self.options.allow_redefinition
                 and isinstance(lvalue.node, Var)
@@ -4672,7 +4677,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         elif isinstance(lvalue, StarExpr):
             lvalue_type, _, _ = self.check_lvalue(lvalue.expr)
         else:
-            lvalue_type = self.expr_checker.accept(lvalue)
+            lvalue_type = self._expr_checker.accept(lvalue)
 
         return lvalue_type, index_lvalue, inferred
 
@@ -4917,7 +4922,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             self.msg.filter_errors(save_filtered_errors=True) as local_errors,
             self.local_type_map as type_map,
         ):
-            rvalue_type = self.expr_checker.accept(
+            rvalue_type = self._expr_checker.accept(
                 rvalue, type_context=preferred_context, always_allow_any=always_allow_any
             )
 
@@ -4950,7 +4955,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 self.msg.filter_errors(save_filtered_errors=True) as alt_local_errors,
                 self.local_type_map as alt_type_map,
             ):
-                alt_rvalue_type = self.expr_checker.accept(
+                alt_rvalue_type = self._expr_checker.accept(
                     rvalue, fallback_context, always_allow_any=always_allow_any
                 )
             if (
@@ -5004,7 +5009,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             ) and not self.simple_rvalue(rvalue)
 
             if not try_fallback or lvalue_type is None or is_typeddict_type_context(lvalue_type):
-                rvalue_type = self.expr_checker.accept(
+                rvalue_type = self._expr_checker.accept(
                     rvalue, type_context=lvalue_type, always_allow_any=always_allow_any
                 )
             else:
@@ -5139,7 +5144,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             return rvalue_type, set_lvalue_type, True
 
         with self.msg.filter_errors(filter_deprecated=True):
-            get_lvalue_type = self.expr_checker.analyze_ordinary_member_access(
+            get_lvalue_type = self._expr_checker.analyze_ordinary_member_access(
                 lvalue, is_lvalue=False
             )
 
@@ -5159,13 +5164,13 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         The lvalue argument is the base[index] expression.
         """
         self.try_infer_partial_type_from_indexed_assignment(lvalue, rvalue)
-        basetype = get_proper_type(self.expr_checker.accept(lvalue.base))
-        method_type = self.expr_checker.analyze_external_member_access(
+        basetype = get_proper_type(self._expr_checker.accept(lvalue.base))
+        method_type = self._expr_checker.analyze_external_member_access(
             "__setitem__", basetype, lvalue
         )
 
         lvalue.method_type = method_type
-        res_type, _ = self.expr_checker.check_method_call(
+        res_type, _ = self._expr_checker.check_method_call(
             "__setitem__",
             basetype,
             method_type,
@@ -5200,7 +5205,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if isinstance(lvalue.base, RefExpr) and isinstance(lvalue.base.node, Var):
             var = lvalue.base.node
         elif isinstance(lvalue.base, MemberExpr):
-            var = self.expr_checker.get_partial_self_var(lvalue.base)
+            var = self._expr_checker.get_partial_self_var(lvalue.base)
         if isinstance(var, Var):
             if isinstance(var.type, PartialType):
                 type_type = var.type.type
@@ -5216,8 +5221,8 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     or typename == "collections.defaultdict"
                 ):
                     # TODO: Don't infer things twice.
-                    key_type = self.expr_checker.accept(lvalue.index)
-                    value_type = self.expr_checker.accept(rvalue)
+                    key_type = self._expr_checker.accept(lvalue.index)
+                    value_type = self._expr_checker.accept(rvalue)
                     if (
                         is_valid_inferred_type(key_type, self.options)
                         and is_valid_inferred_type(value_type, self.options)
@@ -5252,7 +5257,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 # TaskGroups and their respective functions, but that's
                 # a lot of maintenance!
                 if isinstance(s.expr, CallExpr) and isinstance(s.expr.callee, MemberExpr):
-                    called_on = get_proper_type(self.expr_checker.accept(s.expr.callee.expr))
+                    called_on = get_proper_type(self._expr_checker.accept(s.expr.callee.expr))
                     is_a_taskgroup = isinstance(
                         called_on, Instance
                     ) and called_on.type.fullname.endswith(".TaskGroup")
@@ -5263,7 +5268,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         return None
 
     def visit_expression_stmt(self, s: ExpressionStmt) -> None:
-        expr_type = self.expr_checker.accept(s.expr, allow_none_return=True, always_allow_any=True)
+        expr_type = self._expr_checker.accept(s.expr, allow_none_return=True, always_allow_any=True)
         error_note_and_code = self.type_requires_usage(expr_type, s)
         if error_note_and_code:
             error_note, code = error_note_and_code
@@ -5290,7 +5295,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                 self.binder.frame_context(can_skip=False, discard=True),
             ):
                 typ = get_proper_type(
-                    self.expr_checker.accept(
+                    self._expr_checker.accept(
                         expr, type_ctx, allow_none_return=allow_none_func_call
                     )
                 )
@@ -5304,7 +5309,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         with self.msg.filter_errors(filter_deprecated=True, save_filtered_errors=True) as msg:
             with self.local_type_map as type_map:
                 alt_typ = get_proper_type(
-                    self.expr_checker.accept(expr, None, allow_none_return=allow_none_func_call)
+                    self._expr_checker.accept(expr, None, allow_none_return=allow_none_func_call)
                 )
         if not msg.has_new_errors() and is_subtype(alt_typ, type_ctx):
             self.store_types(type_map)
@@ -5359,7 +5364,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     typ = self.infer_context_dependent(s.expr, return_type, allow_none_func_call)
                 else:
                     typ = get_proper_type(
-                        self.expr_checker.accept(
+                        self._expr_checker.accept(
                             s.expr, return_type, allow_none_return=allow_none_func_call
                         )
                     )
@@ -5432,7 +5437,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         # Fall-through to the original frame is handled explicitly in each block.
         with self.binder.frame_context(can_skip=False, conditional_frame=True, fall_through=0):
             for e, b in zip(s.expr, s.body):
-                t = get_proper_type(self.expr_checker.accept(e))
+                t = get_proper_type(self._expr_checker.accept(e))
 
                 if isinstance(t, DeletedType):
                     self.msg.deleted_as_rvalue(t, s)
@@ -5465,13 +5470,13 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         if isinstance(s.lvalue, MemberExpr):
             # Special case, some additional errors may be given for
             # assignments to read-only or final attributes.
-            lvalue_type = self.expr_checker.visit_member_expr(s.lvalue, True)
+            lvalue_type = self._expr_checker.visit_member_expr(s.lvalue, True)
         else:
-            lvalue_type = self.expr_checker.accept(s.lvalue)
+            lvalue_type = self._expr_checker.accept(s.lvalue)
         inplace, method = infer_operator_assignment_method(lvalue_type, s.op)
         if inplace:
             # There is __ifoo__, treat as x = x.__ifoo__(y)
-            rvalue_type, _ = self.expr_checker.check_op(method, lvalue_type, s.rvalue, s)
+            rvalue_type, _ = self._expr_checker.check_op(method, lvalue_type, s.rvalue, s)
             if not is_subtype(rvalue_type, lvalue_type):
                 self.msg.incompatible_operator_assignment(s.op, s)
         else:
@@ -5482,7 +5487,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.check_final(s)
 
     def visit_assert_stmt(self, s: AssertStmt) -> None:
-        self.expr_checker.accept(s.expr)
+        self._expr_checker.accept(s.expr)
 
         if isinstance(s.expr, TupleExpr) and len(s.expr.items) > 0:
             self.fail(message_registry.MALFORMED_ASSERT, s)
@@ -5490,7 +5495,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         # If this is asserting some isinstance check, bind that type in the following code
         true_map, else_map = self.find_isinstance_check(s.expr)
         if s.msg is not None:
-            self.expr_checker.analyze_cond_branch(
+            self._expr_checker.analyze_cond_branch(
                 else_map, s.msg, None, suppress_unreachable_errors=False
             )
         self.push_type_map(true_map)
@@ -5504,7 +5509,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self.binder.unreachable()
 
     def type_check_raise(self, e: Expression, s: RaiseStmt, optional: bool = False) -> None:
-        typ = get_proper_type(self.expr_checker.accept(e))
+        typ = get_proper_type(self._expr_checker.accept(e))
         if isinstance(typ, DeletedType):
             self.msg.deleted_as_rvalue(typ, e)
             return
@@ -5522,7 +5527,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
         if isinstance(typ, FunctionLike):
             # https://github.com/python/mypy/issues/11089
-            self.expr_checker.check_call(typ, [], [], e)
+            self._expr_checker.check_call(typ, [], [], e)
 
         if (isinstance(typ, Instance) and typ.type.fullname in NOT_IMPLEMENTED_TYPE_NAMES) or (
             isinstance(e, CallExpr)
@@ -5631,7 +5636,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
     def check_except_handler_test(self, n: Expression, is_star: bool) -> Type:
         """Type check an exception handler test clause."""
-        typ = self.expr_checker.accept(n)
+        typ = self._expr_checker.accept(n)
 
         all_types: list[Type] = []
         test_types = self.get_types_from_except_handler(typ, n)
@@ -5730,7 +5735,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
 
     def analyze_async_iterable_item_type(self, expr: Expression) -> tuple[Type, Type]:
         """Analyse async iterable expression and return iterator and iterator item types."""
-        echk = self.expr_checker
+        echk = self._expr_checker
         iterable = echk.accept(expr)
         iterator = echk.check_method_call_by_name("__aiter__", iterable, [], [], expr)[0]
         awaitable = echk.check_method_call_by_name("__anext__", iterator, [], [], expr)[0]
@@ -5742,7 +5747,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
     def analyze_iterable_item_type(self, expr: Expression) -> tuple[Type, Type]:
         """Analyse iterable expression and return iterator and iterator item types."""
         iterator, iterable = self.analyze_iterable_item_type_without_expression(
-            self.expr_checker.accept(expr), context=expr
+            self._expr_checker.accept(expr), context=expr
         )
         int_type = self.analyze_range_native_int_type(expr)
         if int_type:
@@ -5753,7 +5758,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         self, type: Type, context: Context
     ) -> tuple[Type, Type]:
         """Analyse iterable type and return iterator and iterator item types."""
-        echk = self.expr_checker
+        echk = self._expr_checker
         iterable: Type
         iterable = get_proper_type(type)
         iterator = echk.check_method_call_by_name("__iter__", iterable, [], [], context)[0]
@@ -5832,9 +5837,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             c = CallExpr(m, [e.index], [nodes.ARG_POS], [None])
             c.line = s.line
             c.column = s.column
-            self.expr_checker.accept(c, allow_none_return=True)
+            self._expr_checker.accept(c, allow_none_return=True)
         else:
-            s.expr.accept(self.expr_checker)
+            s.expr.accept(self._expr_checker)
             for elt in flatten(s.expr):
                 if isinstance(elt, NameExpr):
                     self.binder.assign_type(
@@ -5893,7 +5898,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     self.fail(message_registry.MULTIPLE_OVERLOADS_REQUIRED, e)
                 continue
             non_trivial_decorator = True
-            dec = self.expr_checker.accept(d)
+            dec = self._expr_checker.accept(d)
             temp = self.temp_node(sig, context=d)
             fullname = None
             if isinstance(d, RefExpr):
@@ -5903,9 +5908,9 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             object_type: Type | None = None
             if fullname is None and isinstance(d, MemberExpr) and self.has_type(d.expr):
                 object_type = self.lookup_type(d.expr)
-                fullname = self.expr_checker.method_fullname(object_type, d.name)
+                fullname = self._expr_checker.method_fullname(object_type, d.name)
             self.check_for_untyped_decorator(e.func, dec, d)
-            sig, t2 = self.expr_checker.check_call(
+            sig, t2 = self._expr_checker.check_call(
                 dec, [temp], [nodes.ARG_POS], e, callable_name=fullname, object_type=object_type
             )
         if non_trivial_decorator:
@@ -6017,7 +6022,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
     def check_async_with_item(
         self, expr: Expression, target: Expression | None, infer_lvalue_type: bool
     ) -> Type:
-        echk = self.expr_checker
+        echk = self._expr_checker
         ctx = echk.accept(expr)
         obj = echk.check_method_call_by_name("__aenter__", ctx, [], [], expr)[0]
         obj = echk.check_awaitable_expr(
@@ -6036,7 +6041,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
     def check_with_item(
         self, expr: Expression, target: Expression | None, infer_lvalue_type: bool
     ) -> Type:
-        echk = self.expr_checker
+        echk = self._expr_checker
         ctx = echk.accept(expr)
         obj = echk.check_method_call_by_name("__enter__", ctx, [], [], expr)[0]
         if target:
@@ -6060,7 +6065,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         unwrapped_subject = collapse_walrus(s.subject)
         named_subject = self._make_named_statement_for_match(s, unwrapped_subject)
         with self.binder.frame_context(can_skip=False, fall_through=0):
-            subject_type = get_proper_type(self.expr_checker.accept(s.subject))
+            subject_type = get_proper_type(self._expr_checker.accept(s.subject))
 
             if isinstance(subject_type, DeletedType):
                 self.msg.deleted_as_rvalue(subject_type, s)
@@ -6077,7 +6082,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # The second pass narrows down the types and type checks bodies.
             unmatched_types: TypeMap = {s.subject: UninhabitedType()}
             for p, g, b in zip(s.patterns, s.guards, s.bodies):
-                current_subject_type = self.expr_checker.narrow_type_from_binder(
+                current_subject_type = self._expr_checker.narrow_type_from_binder(
                     named_subject, subject_type
                 )
                 pattern_type = self.pattern_checker.accept(p, current_subject_type)
@@ -6104,7 +6109,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
                     self.push_type_map(pattern_type.captures, from_assignment=False)
                     if g is not None:
                         with self.binder.frame_context(can_skip=False, fall_through=3):
-                            gt = get_proper_type(self.expr_checker.accept(g))
+                            gt = get_proper_type(self._expr_checker.accept(g))
 
                             if isinstance(gt, DeletedType):
                                 self.msg.deleted_as_rvalue(gt, s)
@@ -6242,7 +6247,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             self.check_typevar_defaults(o.alias_node.alias_tvars)
 
         with self.msg.filter_errors():
-            self.expr_checker.accept(o.value)
+            self._expr_checker.accept(o.value)
 
     def make_fake_typeinfo(
         self,
@@ -7903,7 +7908,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
             # Partial types are special, ignore them here.
             return None
         try:
-            aw_type = self.expr_checker.check_awaitable_expr(
+            aw_type = self._expr_checker.check_awaitable_expr(
                 typ, Context(), "", ignore_binder=True
             )
         except KeyError:
@@ -8599,7 +8604,7 @@ class TypeChecker(NodeVisitor[None], TypeCheckerSharedApi, SplittingVisitor):
         return not watcher.has_new_errors()
 
     def get_expression_type(self, node: Expression, type_context: Type | None = None) -> Type:
-        return self.expr_checker.accept(node, type_context=type_context)
+        return self._expr_checker.accept(node, type_context=type_context)
 
     def is_defined_in_stub(self, typ: Instance, /) -> bool:
         return self.modules[typ.type.module_name].is_stub

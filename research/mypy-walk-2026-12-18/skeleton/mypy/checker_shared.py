@@ -34,6 +34,7 @@ from mypy.types import (
     LiteralValue,
     Overloaded,
     PartialType,
+    ProperType,
     TupleType,
     Type,
     TypedDictType,
@@ -145,7 +146,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
 
     @property
     @abstractmethod
-    def expr_checker(self) -> mypy.checkexpr.ExpressionChecker:
+    def expr_checker(self) -> ExpressionCheckerSharedApi:
         raise NotImplementedError
 
     @abstractmethod
@@ -214,7 +215,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         operand_types: list[Type],
         expr_indices: list[int],
         narrowable_indices: AbstractSet[int],
-    ) -> tuple[TypeMap, TypeMap]:
+    ) -> tuple[dict[Expression, Type], dict[Expression, Type]]:
         raise NotImplementedError
 
     @abstractmethod
