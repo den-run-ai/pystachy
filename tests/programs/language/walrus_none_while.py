@@ -109,6 +109,14 @@ def unused_items(p=None) -> None:
     print("unused items", p)
 
 
+def truth_only(p=None) -> None:
+    # nor one that is only tested for truth: a filter, an operand that decides an and
+    n = 0
+    while ([i for i in range(1) if (print(p) for j in range(1))], len([(print(p) for j in range(1)) and (print(0) for j in range(1))]), (p := n + 1)) and n < 2:
+        n += 1
+    print("truth only", p)
+
+
 def runs_once(p=None) -> None:
     # a test that a literal makes false runs once, so its read is of None
     while [print(p), (p := 1)] and False:
@@ -197,6 +205,7 @@ generator_filter()
 literal_values()
 unused_generator()
 unused_items()
+truth_only()
 runs_once()
 leaves_once()
 star_first()

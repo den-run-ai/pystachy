@@ -300,8 +300,9 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
     # literal says; a comparison, a call or arithmetic may go either way. A comprehension's
     # clauses run before its element. A lambda's body runs later, and so does a generator
     # expression's past its first iterable: never, where its value is unused, which is where
-    # e's is only tested for truth (a while test, an operand of not, and their operands and
-    # the items of their displays and comprehensions)
+    # e's is only tested for truth (a while test, a condition, an operand of not or one that
+    # decides an and or an or) or is such a value's operand or its display's or comprehension's
+    # item
     k = e.kind
     if k == "name":
         return 1 if e.s == x else 0
@@ -324,11 +325,12 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
         always = [c for c in e.kids if c.kind != "kw" and c.kind != "dstar"] + [c for c in e.kids if c.kind == "kw" or c.kind == "dstar"]
     elif k == "boolop":
         t = literal_truth(e.kids[0])
-        if t < 0:
-            always = e.kids[:1]
-            maybe = e.kids[1:]
-        elif (t == 0) == (e.s == "and"):
-            always = e.kids[:1]  # (False and y, True or y: y never runs)
+        # (its first operand is the value only where it decides: a true one is never an and's)
+        r = reads_before(e.kids[0], x, unused or t == (1 if e.s == "and" else 0))
+        if r != 0 or (t >= 0 and (t == 0) == (e.s == "and")):
+            return r  # (False and y, True or y: y never runs)
+        r = reads_before(e.kids[1], x, unused)
+        return r if t >= 0 else 1 if r == 1 else 0
     elif k == "cmp":
         always = e.kids[:2]
         maybe = e.kids[2:]
@@ -344,15 +346,15 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
         # after the comprehension, whose loops may run no pass
         for c in e.kids[3:]:
             part = c.kids[1] if c.kind == "compfor" else c.kids[0] if c.kind == "compif" else c
-            r = reads_before(part, x, False)
+            r = reads_before(part, x, c.kind != "compfor")  # (a condition is only tested for truth)
             if r != 0:
                 return 1 if r == 1 else 0
             if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
                 return 0
         return 1 if reads_before(e.kids[0], x, unused) == 1 else 0  # (an unused list's items are unused)
-    # do the operands' values stay unused: those of not, and of an unused and, or, display or
-    # set or dict comprehension (a starred item is looped over: its own node passes that on)
-    sub = (k == "unary" and e.s == "not") or (unused and k in ["boolop", "tuple", "list", "set", "dict", "dictstar", "setcomp", "dictcomp"])
+    # do the operands' values stay unused: those of not, and of an unused display or set or
+    # dict comprehension (a starred item is looped over: its own node passes that on)
+    sub = (k == "unary" and e.s == "not") or (unused and k in ["tuple", "list", "set", "dict", "dictstar", "setcomp", "dictcomp"])
     for c in always:
         r = reads_before(c, x, sub)
         if r != 0:
