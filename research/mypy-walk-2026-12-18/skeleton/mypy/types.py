@@ -580,7 +580,7 @@ class TypeVarId:
         return TypeVarId(raw_id, meta_level)
 
     def __repr__(self) -> str:
-        return self.raw_id.__repr__()
+        return repr(self.raw_id)
 
     def __eq__(self, other: object) -> bool:
         # Although this call is not expensive (like UnionType or TypedDictType),
