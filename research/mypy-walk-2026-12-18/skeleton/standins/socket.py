@@ -1,3 +1,4 @@
+from __future__ import annotations
 # probe stand-in: throwing stub, not an implementation
 
 AF_ALG: int = 38
@@ -863,7 +864,38 @@ def sethostname(*args, **kwargs):
     raise NotImplementedError('socket.sethostname')
 
 class socket:
-    pass
+    def __init__(self, family: int = -1, type: int = -1) -> None:
+        raise NotImplementedError('socket.socket')
+
+    def recv(self, size: int) -> bytes:
+        raise NotImplementedError('socket.recv')
+
+    def sendall(self, data: bytes) -> None:
+        raise NotImplementedError('socket.sendall')
+
+    def close(self) -> None:
+        raise NotImplementedError('socket.close')
+
+    def setsockopt(self, level: int, optname: int, value: int) -> None:
+        raise NotImplementedError('socket.setsockopt')
+
+    def settimeout(self, value: float | None) -> None:
+        raise NotImplementedError('socket.settimeout')
+
+    def connect(self, address: str) -> None:
+        raise NotImplementedError('socket.connect')
+
+    def bind(self, address: str) -> None:
+        raise NotImplementedError('socket.bind')
+
+    def listen(self, backlog: int) -> None:
+        raise NotImplementedError('socket.listen')
+
+    def accept(self) -> tuple[socket, str]:
+        raise NotImplementedError('socket.accept')
+
+    def getsockname(self) -> str:
+        raise NotImplementedError('socket.getsockname')
 
 def socketpair(*args, **kwargs):
     raise NotImplementedError('socket.socketpair')
