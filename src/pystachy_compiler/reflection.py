@@ -3412,8 +3412,8 @@ def gen_copy_clone(self, o: Val) -> Val:
             numbox[ci.fbox[fl]] = fl
     slots = [i for i in range(len(ci.fields))] + sorted(ci.fflag.values()) + sorted(ci.fbox.values())
     for i in slots:
-        if i in numbox:
-            continue
+        if i in numbox or (i < len(ci.fields) and self.late_absent(ci, ci.fields[i])):
+            continue  # (a field no compiled store assigns yet stays unassigned, as its flag says)
         t = ci.ftypes[ci.fields[i]] if i < len(ci.fields) else "dyn" if i in ci.fbox.values() else "bool"
         v = self.mem_load(Val(self.fgep(o, i), "&" + t))
         self.mem_store(Val(self.fgep(y, i), "&" + t), v)
@@ -3424,9 +3424,10 @@ def gen_copy_clone(self, o: Val) -> Val:
 
 def copy_typed(self, ci: ClassInfo) -> None:
     # the fields of class ci that no store has typed yet (FIELDVAR) typed before an object's
-    # copy reads them by their types, as a read of one is (deferred_field)
+    # copy reads them by their types, as a read of one is (deferred_field), but those that a
+    # method other than __init__ assigns first, which no object has until one is (late_absent)
     for fl in ci.fields:
-        if ci.ftypes[fl] == FIELDVAR:
+        if ci.ftypes[fl] == FIELDVAR and not self.late_absent(ci, fl):
             self.deferred_field(ci.name, fl)
 
 
@@ -3464,7 +3465,8 @@ def gen_copy_fields(self, y: Val, x: Val, memo: Val) -> None:
     # copyreg._slotnames's order (the derived class's first), which y holds
     ci = self.classes[y.t]
     copy_typed(self, ci)
-    fields = [fl for fl in ci.fields if not fl.startswith(" ")]
+    # (not a field no compiled store assigns yet, which no object has: Gen.late_fields)
+    fields = [fl for fl in ci.fields if not fl.startswith(" ") and not self.late_absent(ci, fl)]
     hooks = False
     for fl in fields:
         if self.copy_own(ci.ftypes[fl], True) != 1 and self.copy_hooks(ci.ftypes[fl], {}):
