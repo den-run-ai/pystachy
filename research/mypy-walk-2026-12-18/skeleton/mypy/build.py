@@ -1344,10 +1344,7 @@ def read_plugins_snapshot(manager: BuildManager) -> dict[str, str] | None:
     )
     if snapshot is None:
         return None
-    if not isinstance(snapshot, dict):
-        manager.log(f"Could not load plugins snapshot: cache is not a dict: {type(snapshot)}")  # type: ignore[unreachable]
-        return None
-    return snapshot
+    raise NotImplementedError("plugins snapshot from the cache")
 
 
 def read_quickstart_file(
