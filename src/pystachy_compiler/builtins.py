@@ -3448,6 +3448,21 @@ def gen_pwrite(self, fd: str, fv: str, s: str, fo: Val) -> None:
     else:
         self.rt("pys_write", "void", [f"ptr {s}", f"i64 {fd}"])
 
+def special_builtin(t: str, m: str) -> bool:
+    # is x.m() of a builtin value of type t the builtin that m names: repr(x) for x.__repr__(),
+    # and so on for str(), len(), hash() and bool(). Only where the type defines m: a number has
+    # no __len__, a str no __bool__ (its truth is its length), and a list's or dict's __hash__
+    # is None, which CPython reports as not callable
+    scalar = t in ["int", "bool", "float", "str", "bytes", BIG]
+    if m == "__repr__" or m == "__str__":
+        return scalar or t == "exc" or t == "None" or is_list(t) or is_dict(t) or is_tuple(t) or is_vtuple(t)
+    if m == "__len__":
+        return t in ["str", "bytes"] or is_list(t) or is_dict(t) or is_tuple(t) or is_vtuple(t)
+    if m == "__hash__":
+        return scalar or is_tuple(t) or is_vtuple(t)
+    return m == "__bool__" and t in ["int", "bool", "float", BIG]
+
+
 def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> Val:
     # (first: s.split(...)[0], which index() asks for: only the first part, a str)
     # o.m(x) as a statement, whose value is dropped: the call that statements.py compiles as the
@@ -3585,6 +3600,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         base = "int"
         o = self.as_int(o)
     key = base + "." + m
+    if key not in METHODS and len(args) == 0 and special_builtin(o.t, m):
+        return self.builtin(m[2:-2], [self.vnode(o)], "")  # (x.__repr__() is repr(x))
     if key not in METHODS and o.t == "exc":
         self.err(f"BaseException.{m}() is not supported (of a builtin exception, str(e), repr(e) and formatting are)")
     if key not in METHODS:
