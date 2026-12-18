@@ -37,13 +37,13 @@ class SearchPaths:
         typeshed_path: tuple[str, ...],
     ) -> None:
         # where user code is found
-        self.python_path = tuple(map(os.path.abspath, python_path))
+        self.python_path: tuple[str, ...] = tuple([os.path.abspath(p) for p in python_path])
         # from $MYPYPATH or config variable
-        self.mypy_path = tuple(map(os.path.abspath, mypy_path))
+        self.mypy_path: tuple[str, ...] = tuple([os.path.abspath(p) for p in mypy_path])
         # from get_site_packages_dirs()
-        self.package_path = tuple(map(os.path.abspath, package_path))
+        self.package_path: tuple[str, ...] = tuple([os.path.abspath(p) for p in package_path])
         # paths in typeshed
-        self.typeshed_path = tuple(map(os.path.abspath, typeshed_path))
+        self.typeshed_path: tuple[str, ...] = tuple([os.path.abspath(p) for p in typeshed_path])
 
     def asdict(self) -> dict[str, tuple[str, ...]]:
         return {
