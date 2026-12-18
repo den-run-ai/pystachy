@@ -272,9 +272,12 @@ def gen_callable_narrow(self, t: str, truth: bool) -> str:
     nt = self.union_type(keep)
     return nt if not nt.startswith("!") and nt != t else ""
 
-def gen_forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, str]:
+def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool = False) -> dict[str, str]:
     # narrowed as it was before expressions es that may not run, or run in a loop, and whose
-    # narrowing is not kept (pre), less the names a := in them may have bound since
+    # narrowing is not kept (pre), less the names a := in them may have bound since. With
+    # guarded, such a name keeps a fact that says only that an object of its class or protocol
+    # is not None: each use of that value tests None at run time and raises as CPython does, so
+    # the programs that read the name there before es were looked at compile as they did
     w: dict[str, bool] = {}
     for e in es:
         walrus_names(e, w)
@@ -282,7 +285,12 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, st
         return pre
     out: dict[str, str] = {}
     for nm in pre:
-        if nm not in w and not (nm.startswith(HELD) and nm[len(HELD) :] in w):
+        if nm.startswith(HELD):
+            if nm[len(HELD) :] not in w:
+                out[nm] = pre[nm]  # (what a name that was not bound again still holds)
+            continue
+        t = self.ltype.get(nm, "")
+        if nm not in w or (guarded and is_opt(t) and unopt(t) == pre[nm] and (pre[nm] in self.classes or self.is_iface(pre[nm]))):
             out[nm] = pre[nm]
     return out
 

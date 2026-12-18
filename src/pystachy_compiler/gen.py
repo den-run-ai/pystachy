@@ -5461,8 +5461,8 @@ class Gen:
     def narrow_by(self, test: Node, truth: bool) -> dict[str, str]:
         return expressions_narrow_by(self, test, truth)
 
-    def forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, str]:
-        return expressions_forget_walrus(self, pre, es)
+    def forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool = False) -> dict[str, str]:
+        return expressions_forget_walrus(self, pre, es, guarded)
 
     def forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
         return expressions_forget(self, body, tgt)

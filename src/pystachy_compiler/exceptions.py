@@ -79,14 +79,21 @@ def gen_try_(self, n: Node) -> None:
     # at the end of each way that goes on (ends)
     hst = self.unnarrowed([n.kids[0].kids])
     fst = self.unnarrowed([n.kids[0].kids, orelse] + [h.kids[1].kids for h in hs])
-    # a clause whose classes values hold (catch_values, typed as where the clause runs, hst)
+    # a clause's expression may bind too, by := (except f(x := v):): clause j's runs after those
+    # of the clauses before it (hsts[j]) and its body after its own (hsts[j + 1]); F on the way
+    # out of an exception may follow any of them
+    hsts: list[dict[str, str]] = []
+    for j in range(len(hs) + 1):
+        hsts.append(self.forget_walrus(hst, [h.kids[0] for h in hs[:j]], True))
+    fst = self.forget_walrus(fst, [h.kids[0] for h in hs], True)
+    # a clause whose classes values hold (catch_values, typed as where the clause runs, hsts)
     # tests them at run time, "\2" for its set
     vals: list[bool] = []
     sets: list[str] = []
     before = self.narrowed
     for h in hs:
         self.line = h.line
-        self.narrowed = dict(hst)
+        self.narrowed = dict(hsts[len(vals)])
         vals.append(self.catch_values(h.kids[0]))
         self.narrowed = before
         sets.append("\x02" if vals[-1] else self.catches(h))
@@ -149,8 +156,9 @@ def gen_try_(self, n: Node) -> None:
                     self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{c.s}.def'), 'bool'), Val('true', 'bool')]), self.unbound(c.s))
             if vals[j]:
                 # the clause's expression, evaluated when an exception gets to the clause (where
-                # what held before the statement holds), then its classes tested in turn
-                self.narrowed = dict(hst)
+                # what held before the statement holds, but for what the clauses before it bound),
+                # then its classes tested in turn
+                self.narrowed = dict(hsts[j])
                 l = self.label()
                 nxt = self.label()
                 self.cbr(self.catch_test(e, h.kids[0]).v, l, nxt)
@@ -160,7 +168,7 @@ def gen_try_(self, n: Node) -> None:
                 nxt = self.label()
                 self.cbr(self.exc_match(e, sets[j]), l, nxt)
                 self.place(l)
-            self.narrowed = dict(hst)
+            self.narrowed = dict(hsts[j + 1])
             if h.s != "":
                 self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h))
             x = Exit("handler", old, self.handler)
