@@ -889,7 +889,7 @@ def gen_hidden_loop(self, loop: Node, own: list[str], names: list[str]) -> None:
         saved.append(self.ltype.get(nm, "") + " " + self.lreg.get(nm, ""))
         held.append(self.compvars.get(nm, 0))
         boxes.append(self.idbox.get(nm, ""))
-    pre = self.narrowed
+    pre = dict(self.narrowed)  # (a copy: the loop's own variables' facts go to the dict it has)
     share = self.compshare
     self.compshare = {}
     self.for_(loop, own)
