@@ -64,6 +64,13 @@ def literal_skip(p=None) -> None:
     print("literal skip", p)
 
 
+def filter_first(p=None) -> None:
+    n = 0
+    while ([print(p) for i in range(1) if (p := None) is None], (p := n + 1)) and n < 2:
+        n += 1
+    print("filter first", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -119,6 +126,7 @@ display()
 cleared()
 both_arms()
 literal_skip()
+filter_first()
 closure()
 stays_none()
 narrowed()

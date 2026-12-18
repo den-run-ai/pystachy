@@ -241,7 +241,7 @@ def reads_before(e: Node, x: str) -> int:
     # (of and, or or a chained comparison, or inside a comprehension) binds nothing for the
     # reads after that operand; a conditional expression binds x where both its arms do. An
     # operand that a literal decides (False and y, y if True else z) runs or does not, as the
-    # literal says. A lambda's body runs later
+    # literal says. A comprehension's clauses run before its element. A lambda's body runs later
     k = e.kind
     if k == "name":
         return 1 if e.s == x else 0
@@ -272,9 +272,21 @@ def reads_before(e: Node, x: str) -> int:
     elif k == "listcomp" or k == "asynccomp":
         names: list[str] = []
         comp_names(e, names)
-        always = e.kids[2:3]  # (its first iterable; the rest reads its own x, if it has one)
-        if x not in names:
+        r = reads_before(e.kids[2], x)  # (its first iterable; the rest reads its own x, if it has one)
+        if r != 0 or x in names:
+            return r
+        if e.s == "gen":
+            always = []  # (a generator expression's loops run when it is consumed)
             maybe = e.kids[:1] + e.kids[3:]
+        else:
+            # one pass of its loops, in the order it runs: the later clauses (a for clause's
+            # iterable, a condition), then the element. A := in it binds for the rest of that
+            # pass, not after the comprehension, whose loops may run no pass
+            for c in e.kids[3:] + e.kids[:1]:
+                r = reads_before(c.kids[1] if c.kind == "compfor" else c, x)
+                if r != 0:
+                    return 1 if r == 1 else 0
+            return 0
     for c in always:
         r = reads_before(c, x)
         if r != 0:
