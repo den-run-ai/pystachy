@@ -1321,7 +1321,11 @@ PLUGIN_SNAPSHOT_FILE: Final = "@plugins_snapshot.json"
 
 def write_plugins_snapshot(manager: BuildManager) -> None:
     """Write snapshot of versions and hashes of currently active plugins."""
-    snapshot = json_dumps(manager.plugins_snapshot)
+    snapshot = (
+        "{"
+        + ",".join([f'"{k}":"{v}"' for k, v in sorted(manager.plugins_snapshot.items())])
+        + "}"
+    ).encode("utf-8")
     if (
         not manager.metastore.write(PLUGIN_SNAPSHOT_FILE, snapshot)
         and manager.options.cache_dir != os.devnull
