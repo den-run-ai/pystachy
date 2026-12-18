@@ -92,17 +92,17 @@ class SemanticAnalyzerCoreInterface:
     @abstractmethod
     def fail(
         self,
-        msg: str,
+        msg: str | ErrorMessage,
         ctx: Context,
         serious: bool = False,
         *,
-        blocker: bool = False,
         code: ErrorCode | None = None,
+        blocker: bool = False,
     ) -> None:
         raise NotImplementedError
 
     @abstractmethod
-    def note(self, msg: str, ctx: Context, *, code: ErrorCode | None = None) -> None:
+    def note(self, msg: str, ctx: Context, code: ErrorCode | None = None) -> None:
         raise NotImplementedError
 
     @abstractmethod
@@ -218,12 +218,23 @@ class SemanticAnalyzerInterface(SemanticAnalyzerCoreInterface):
         raise NotImplementedError
 
     @abstractmethod
-    def add_symbol_table_node(self, name: str, symbol: SymbolTableNode) -> bool:
+    def add_symbol_table_node(
+        self,
+        name: str,
+        symbol: SymbolTableNode,
+        context: Context | None = None,
+        can_defer: bool = True,
+        escape_comprehensions: bool = False,
+        no_progress: bool = False,
+        type_param: bool = False,
+    ) -> bool:
         """Add node to the current symbol table."""
         raise NotImplementedError
 
     @abstractmethod
-    def current_symbol_table(self) -> SymbolTable:
+    def current_symbol_table(
+        self, escape_comprehensions: bool = False, type_param: bool = False
+    ) -> SymbolTable:
         """Get currently active symbol table.
 
         May be module, class, or local namespace.
@@ -239,6 +250,9 @@ class SemanticAnalyzerInterface(SemanticAnalyzerCoreInterface):
         module_public: bool = True,
         module_hidden: bool = False,
         can_defer: bool = True,
+        escape_comprehensions: bool = False,
+        no_progress: bool = False,
+        type_param: bool = False,
     ) -> bool:
         """Add symbol to the current symbol table."""
         raise NotImplementedError

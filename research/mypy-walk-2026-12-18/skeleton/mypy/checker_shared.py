@@ -108,6 +108,7 @@ class ExpressionCheckerSharedApi:
         arg_kinds: list[ArgKind],
         context: Context,
         original_type: Type | None = None,
+        self_type: Type | None = None,
     ) -> tuple[Type, Type]:
         raise NotImplementedError
 
@@ -144,7 +145,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
 
     @property
     @abstractmethod
-    def expr_checker(self) -> ExpressionCheckerSharedApi:
+    def expr_checker(self) -> mypy.checkexpr.ExpressionChecker:
         raise NotImplementedError
 
     @abstractmethod
@@ -180,13 +181,14 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         subtype: Type,
         supertype: Type,
         context: Context,
-        msg: str,
+        msg: str | ErrorMessage,
         subtype_label: str | None = None,
         supertype_label: str | None = None,
         *,
         notes: list[str] | None = None,
         code: ErrorCode | None = None,
         outer_context: Context | None = None,
+    ) -> bool:
     ) -> bool: ...
 
     @overload
@@ -232,7 +234,10 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         expr_type: Type,
         type_ranges: list[TypeRange] | None,
         ctx: Context,
-        default: None = None,
+        default: Type | None = None,
+        *,
+        consider_runtime_isinstance: bool = True,
+    ) -> tuple[Type | None, Type | None]:
     ) -> tuple[Type | None, Type | None]: ...
 
     @overload
@@ -260,7 +265,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         operand_types: list[Type],
         expr_indices: list[int],
         narrowable_indices: AbstractSet[int],
-    ) -> tuple[dict[Expression, Type] | None, dict[Expression, Type] | None]:
+    ) -> tuple[TypeMap, TypeMap]:
         raise NotImplementedError
 
     @abstractmethod
@@ -276,9 +281,7 @@ class TypeCheckerSharedApi(CheckerPluginInterface):
         raise NotImplementedError
 
     @abstractmethod
-    def iterable_item_type(
-        self, it: Instance | CallableType | TypeType | Overloaded, context: Context
-    ) -> Type:
+    def iterable_item_type(self, it: ProperType, context: Context) -> Type:
         raise NotImplementedError
 
     @abstractmethod

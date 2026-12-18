@@ -241,8 +241,8 @@ class CheckerPluginInterface:
 
     @abstractmethod
     def fail(
-        self, msg: str | ErrorMessage, ctx: Context, /, *, code: ErrorCode | None = None
-    ) -> ErrorInfo | None:
+        self, msg: str | ErrorMessage, context: Context, *, code: ErrorCode | None = None
+    ) -> ErrorInfo:
         """Emit an error message at given location."""
         raise NotImplementedError
 
@@ -310,12 +310,12 @@ class SemanticAnalyzerPluginInterface:
     @abstractmethod
     def fail(
         self,
-        msg: str,
+        msg: str | ErrorMessage,
         ctx: Context,
         serious: bool = False,
         *,
-        blocker: bool = False,
         code: ErrorCode | None = None,
+        blocker: bool = False,
     ) -> None:
         """Emit an error message at given location."""
         raise NotImplementedError
@@ -398,7 +398,16 @@ class SemanticAnalyzerPluginInterface:
         raise NotImplementedError
 
     @abstractmethod
-    def add_symbol_table_node(self, name: str, symbol: SymbolTableNode) -> Any:
+    def add_symbol_table_node(
+        self,
+        name: str,
+        symbol: SymbolTableNode,
+        context: Context | None = None,
+        can_defer: bool = True,
+        escape_comprehensions: bool = False,
+        no_progress: bool = False,
+        type_param: bool = False,
+    ) -> bool:
         """Add node to global symbol table (or to nearest class if there is one)."""
         raise NotImplementedError
 
@@ -408,7 +417,7 @@ class SemanticAnalyzerPluginInterface:
         raise NotImplementedError
 
     @abstractmethod
-    def defer(self) -> None:
+    def defer(self, debug_context: Context | None = None, force_progress: bool = False) -> None:
         """Call this to defer the processing of the current node.
 
         This will request an additional iteration of semantic analysis.
