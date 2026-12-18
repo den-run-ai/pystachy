@@ -1,0 +1,6 @@
+argument 0.125
+0.125 Decimal (1, 8)
+3 3.125 True True
+argument nan?
+InvalidOperation
+[exit 0]

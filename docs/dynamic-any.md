@@ -676,7 +676,26 @@ protocol dispatchers, callable adapters or unrelated object helpers. A declined
 initializer or helper discards the entire attempted compilation before the
 compiler retries; an unused unsupported factory therefore does not make another
 accepted path fail. Capturing a class as a value alone does not prepare its
-initializer. Classes with additional methods or inheritance still use the
+initializer.
+
+A class outside inheritance hierarchies that has other methods, or fields and
+parameters of its own type, is prepared in a whole-program trial instead
+([methods](../tests/programs/inference/dynany_class_construct_methods.py),
+[library classes](../tests/programs/inference/dynany_class_construct_library.py)).
+Its initializer and boxed layout can need its methods, new dispatchers and
+helpers, so the first complete attempt only records the classes whose
+construction through `Any` nothing prepared. The compiler then compiles the
+program again with their initializers prepared, keeping every adapter declined
+and function narrowed by that attempt; a class whose value a prepared
+initializer boxes is prepared in the same attempt
+([test](../tests/programs/inference/dynany_class_construct_chain.py)). A program
+that needs the last pass of joins starts no trial. If the trial declines anything else,
+needs new class boxes or fails, the compiler starts again from scratch and
+prepares none of them; such a class then raises `NotImplementedError` when it is
+selected, and the rest of the program compiles as it would without the trial
+([test](../tests/programs/inference/dynany_class_construct_fallback.py)). The
+initializer still needs a fixed, concretely annotated signature, a `None`
+return and defaults that bind. Classes with inheritance still use the
 existing-adapter path above.
 
 Outside these paths, an uncompiled initializer, a new nominal argument layout,

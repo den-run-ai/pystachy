@@ -6183,6 +6183,62 @@ def dyn_factory_candidate(self, c: str) -> bool:
     return all(t != "" and dyn_class_argument(self, t) for t in f.ptypes[1:]) and all(dyn_class_argument(self, ci.ftypes[a]) for a in ci.ftypes) and dyn_class_defaults(self, f, required)
 
 
+def dyn_wide_candidate(self, c: str) -> bool:
+    # A class that dyn_factory_candidate leaves out only for what preparing its initializer may
+    # wake (other methods, dunder attributes, fields or parameters of classes not yet boxed): its
+    # initializer is prepared in a whole-program trial (Gen.anyctors, the driver's factory_trial),
+    # which ends where anything declines or fails, as main compiles. The call's own arm checks the
+    # supplied arguments and omitted defaults (dyn_class_calls), as it does for any initializer
+    ci = self.classes[c]
+    if c in self.tmpl or ci.origin != "" or ci.bad != "" or ci.hook != "" or ci.exc != "" or ci.mod in GLUE or ci.node.line in ENUMCLASSES or c in self.nts or self.is_dc(c):
+        return False
+    if ci.base != "" or len(ci.roles) > 0 or ci.isrole or ci.tag != 0 or "__init__" not in ci.methods or "__init__" in ci.ftypes or "__init__" in ci.fdefault:
+        return False
+    f = ci.methods["__init__"]
+    if f.bad != "" or f.generic or f.prop or f.deco != "" or f.vararg >= 0 or f.kwarg >= 0 or f.pyexport or f.gen or f.ret not in ["", "None"]:
+        return False
+    if len(f.ptypes) == 0 or f.ptypes[0] != c or len(f.defaults) != len(f.params) or any(t == "" for t in f.ptypes[1:]):
+        return False
+    # (a call that its arm could serve: required parameters that take Any arguments, and omitted
+    # defaults that bind, as dyn_class_calls checks them for each call)
+    required = [j for j in range(len(f.params)) if f.defaults[j].kind == "noann"]
+    return all(dyn_wide_argument(self, f.ptypes[j], c) for j in required if j > 0) and dyn_class_defaults(self, f, required)
+
+
+def dyn_wide_argument(self, t: str, c: str) -> bool:
+    # dyn_class_argument, where c, whose instance layout a factory trial makes, takes boxes
+    if t == c:
+        return True
+    if is_opt(t):
+        return dyn_wide_argument(self, unopt(t), c)
+    if is_union(t):
+        return all(dyn_wide_argument(self, m, c) for m in umembers(t))
+    return dyn_class_argument(self, t)
+
+
+def dyn_wide_wanted(self, c: str) -> bool:
+    # whether c's construction through Any, which no attempt prepares (an initializer that the
+    # program compiles nowhere, or boxes of no instance layout), would be prepared by a factory
+    # trial (dyn_wide_candidate) that this compilation has not had
+    self.fact_read("anyctors")
+    self.fact_read("noanyctors")
+    if self.noanyctors or c in self.anyctors or c in self.newctors or self.xtry != "" or self.drying > 0:
+        return False
+    if (c in self.dynclasses and dyn_class_initializer(self, c) is not None) or dyn_factory_candidate(self, c):
+        return False
+    return dyn_wide_candidate(self, c) and not self.is_declined("protocol:constructor:" + c)
+
+
+def dyn_wide_pending(self) -> bool:
+    # whether classes that this attempt found for a factory trial (newctors) are still unprepared
+    # at its end: one that the attempt went on to prepare (an initializer it compiled later, a
+    # trial's class prepared in place) needs no trial of its own
+    for c in list(self.newctors):
+        if c in self.dynclasses and dyn_class_initializer(self, c) is not None:
+            del self.newctors[c]
+    return len(self.newctors) > 0
+
+
 def dyn_factory_work(self) -> list[list[str]]:
     # These append-only worklists can activate user bodies after function()
     # returns. Ordinary runtime scalar helpers do not; dynamic iteration's
@@ -6195,7 +6251,10 @@ def dyn_prepare_factory(self, c: str) -> None:
     # A failed candidate restarts the entire compilation through xtry/xnot.
     # save/restore alone is not a transaction for inference, helper registries
     # or lazy function calls. No failure may leave a half-prepared adapter.
-    if (c in self.dynclasses and dyn_class_initializer(self, c) is not None) or not dyn_factory_candidate(self, c):
+    self.fact_read("anyctors")
+    # (a factory trial's classes, and in a trial those this attempt found after it began: newctors)
+    wide = (c in self.anyctors or (len(self.anyctors) > 0 and c in self.newctors)) and not dyn_factory_candidate(self, c)
+    if (c in self.dynclasses and dyn_class_initializer(self, c) is not None) or not (dyn_factory_candidate(self, c) or (wide and dyn_wide_candidate(self, c))):
         return
     attempt = "protocol:constructor:" + c
     if self.is_declined(attempt):
@@ -6224,7 +6283,9 @@ def dyn_prepare_factory(self, c: str) -> None:
             for g in pending:
                 if g.ll not in self.compiled:
                     self.function(g, g.node.kids[2].kids)
-        if self.newhints != hints or dyn_factory_work(self) != work or not dyn_factory_candidate(self, c):
+        if self.newhints != hints or (not wide and (dyn_factory_work(self) != work or not dyn_factory_candidate(self, c))):
+            # (a factory trial's class may wake what its methods need: the trial ends where
+            # anything declines, as main compiles)
             self.err("factory-only class preparation needs additional inference or dynamic helpers")
         self.restore(fr)
         self.dyn_class_type(c)
@@ -7082,8 +7143,21 @@ def gen_dyn_dispatchers(self) -> bool:
     # Only a dynamic call needs instance adapters for class values. Capturing a
     # class or using it as a registry key alone does not prepare its constructor.
     if any(k.startswith("callv.") or k == "callpack" for k in self.dynfns):
+        self.fact_read("anyctors")
+        wanted: list[str] = []
         for c in [x for x in self.classes if "@pys.refl.c." + x in self.reflrecs]:
             dyn_prepare_factory(self, c)
+            if dyn_wide_wanted(self, c):
+                wanted.append(c)
+        for c in wanted:
+            # (the attempt ends asking for a factory trial once its dispatchers are done, so that
+            # the trial keeps what this attempt declined: program.py's gen_discover_code)
+            self.newctors[c] = True
+            if len(self.anyctors) > 0:
+                # (in a factory trial already, a class that a prepared initializer boxes is prepared
+                # in place, as the trial's own are, not in one more attempt for each such class;
+                # what it declines or fails ends the trial as theirs do)
+                dyn_prepare_factory(self, c)
     dyn_iteration_hooks(self)
     dyn_type_words(self)
     # Class values need no boxed instance. A later typevalue arm can expose a

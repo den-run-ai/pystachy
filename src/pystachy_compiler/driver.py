@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedFactories, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -153,6 +153,12 @@ class Facts:
         # parameters named (Gen.selectors): an attempt whose only other outcome was an error added
         # one (NeedSelectors), and each attempt after it keeps them, as it keeps the joins found
         self.selectors: dict[str, str] = {}
+        # The classes whose initializers a call of an Any value prepares though they have other
+        # methods (Gen.anyctors): an attempt that found one ended (NeedFactories), and the passes
+        # after it are a trial; if one fails, the program is compiled from the start preparing none
+        # (Facts.unprepared), as before
+        self.anyctors: dict[str, bool] = {}
+        self.noanyctors = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -181,7 +187,14 @@ class Facts:
         else:
             for k in g.newhints:
                 self.hints[k] = g.newhints[k]
-            if len([k for k in g.newx if k not in self.xnot]) == 0 and len([k for k in g.newwant if k not in self.xwant]) == 0:
+            if isinstance(retry, NeedFactories) or len(self.anyctors) > 0:
+                # (the classes it found begin or extend a factory trial, as do those that an attempt
+                # of the trial prepared in place, which the next prepares from its start)
+                for k in g.newctors:
+                    self.anyctors[k] = True
+            if not isinstance(retry, NeedFactories) and len([k for k in g.newx if k not in self.xnot]) == 0 and len([k for k in g.newwant if k not in self.xwant]) == 0:
+                # (an attempt that ends asking for a factory trial counts as no pass of joins alone,
+                # which main's same attempt may not have been)
                 self.passes += 1
             for k in g.newx:
                 self.xnot[k] = True
@@ -200,6 +213,20 @@ class Facts:
         self.clsany = {}
         self.selectors = {}
 
+    def unprepared(self) -> None:
+        # A failed attempt with Gen.anyctors' initializers prepared: what it compiled for them
+        # (their classes' methods, for dispatch) may have made it fail where main code compiles.
+        # The next compiles from the start preparing none, with every fact an attempt learns as a
+        # new compilation has it (the loader's keeps, and noadmit, came before any attempt did)
+        self.noanyctors = True
+        self.anyctors = {}
+        self.inferred()
+        self.hierarchies = {}
+        self.tlate = {}
+        self.ifspecs = {}
+        self.clsany = {}
+        self.selectors = {}
+
     def untried(self) -> None:
         # A failed optional-import handler attempt: the next compiles from the start keeping none;
         # the object's class and inherited methods are unchanged on every attempt.
@@ -211,6 +238,13 @@ class Facts:
         self.ifspecs = {}
         self.clsany = {}
         self.selectors = {}
+
+
+def factory_declined(g: Gen, xs: dict[str, bool], wants: dict[str, bool]) -> bool:
+    # whether an attempt of a factory trial declined an adapter or attempt, or narrowed a function,
+    # that the compilation had not where the trial began (xs, wants: the declines and narrowings it
+    # had then, which main's attempts make as well)
+    return len([k for k in g.newx if k not in xs]) > 0 or len([k for k in g.newwant if k not in wants]) > 0
 
 
 def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str, src: str) -> list[Mod]:
@@ -266,6 +300,8 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     g.final = facts.passes >= JOINS
     g.clsany = facts.clsany
     g.noadmit = facts.noadmit
+    g.anyctors = facts.anyctors
+    g.noanyctors = facts.noanyctors
     g.uninferred = len(facts.hints) == 0 and len(facts.xnot) == 0 and len(facts.xwant) == 0 and facts.passes == 0
     return g
 
@@ -333,6 +369,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     tables = LoadedTables()  # (and its file-index tables)
     handlers_trial = False
     admit_trial = False
+    factory_trial = False
+    # (the declines and narrowings that the compilation had where a factory trial began)
+    factory_x: dict[str, bool] = {}
+    factory_want: dict[str, bool] = {}
     # Mark A of the attempt before (Gen.normal), where the next one is a round from it (#1804): a
     # restart that loads nothing again and came after normalizing
     # compiles from what normalizing made, which read no other fact (prepare takes no mark where
@@ -381,6 +421,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or len(g.newx) > 0):
                 # (an adapter or attempt declined where the admissions may have made it fail)
                 raise Untried()
+            if factory_trial and factory_declined(g, factory_x, factory_want):
+                # (one declined that the compilation had not declined where the trial began)
+                raise Untried()
             diagnostics.TRIAL = False
             WRITES.clear()
             return result
@@ -396,23 +439,50 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             reload = True
             handlers_trial = False
             admit_trial = False
+            factory_trial = False
             diagnostics.TRIAL = False
         except Rejoin as retry:
             around = None
             admit_trial = admit_trial or g.admitted_here  # (the rest of an attempt that admitted in place)
-            if admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
+            if factory_trial and (isinstance(retry, ClassBoxes) or factory_declined(g, factory_x, factory_want)):
+                # A trial with Gen.anyctors' initializers prepared does not turn a failure into a
+                # declined adapter, a narrowing or class boxes, which main may never need: the
+                # program is compiled from the start preparing none, as a new compilation would
+                factory_trial = False
+                admit_trial = False
+                diagnostics.TRIAL = handlers_trial
+                facts.unprepared()
+                reload = True
+            elif admit_trial and (g.declined_here > 0 or g.wanted_here > 0 or isinstance(retry, ClassBoxes) or len([k for k in g.newx if k not in facts.xnot]) > 0 or len([k for k in g.newwant if k not in facts.xwant]) > 0):
                 # A trial with admit_named_hierarchies' hierarchies does not turn a failure into
                 # a declined adapter, a narrowing or class boxes, which main may never need: the
                 # program is compiled from the start without them
                 admit_trial = False
                 diagnostics.TRIAL = handlers_trial
                 facts.unadmitted()
+                if factory_trial:
+                    # (a factory trial's initializers are undone with the admissions: what the
+                    # compilation goes on to report is main's)
+                    factory_trial = False
+                    facts.unprepared()
                 reload = True
             else:
                 facts.learn(g, retry)
                 reload = False
                 if g.admitted_named:
                     admit_trial = True
+                    diagnostics.TRIAL = True
+                if isinstance(retry, NeedFactories):
+                    if not factory_trial:
+                        # (what main's attempts had declined and narrowed by the end of this one,
+                        # whose state declined_at and wanted_at wrote to the facts in place)
+                        factory_x = dict(facts.xnot)
+                        factory_want = dict(facts.xwant)
+                        for k in g.newx:
+                            factory_x[k] = True
+                        for k in g.newwant:
+                            factory_want[k] = True
+                    factory_trial = True
                     diagnostics.TRIAL = True
                 around = g.normal  # (None where normalizing raised it, or took no mark)
         except Exception:
@@ -422,7 +492,13 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 raise
             reload = True
             admit_trial = admit_trial or g.admitted_here
-            if admit_trial:
+            if factory_trial:
+                # (the initializers prepared are undone first, with every fact learned after them)
+                factory_trial = False
+                admit_trial = False
+                diagnostics.TRIAL = handlers_trial
+                facts.unprepared()
+            elif admit_trial:
                 # (the admissions are undone first; a handlers trial goes on without them)
                 admit_trial = False
                 diagnostics.TRIAL = handlers_trial

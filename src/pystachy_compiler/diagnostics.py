@@ -356,6 +356,14 @@ class NeedSelectors(Rejoin):
     pass
 
 
+class NeedFactories(Rejoin):
+    # A class whose class value is boxed, in a program that calls Any values, has an initializer
+    # that the program compiles nowhere and that an attempt prepares only for a class with no other
+    # method (dynamic.py's dyn_factory_candidate): Gen.anyctors names it, and the program is
+    # compiled again preparing its initializer, as a trial (the driver's factory trial)
+    pass
+
+
 class NeedHandlers(Exception):
     # The statements after an optional import's imports may raise a subclass of ImportError
     # (Loader.keep_site, #1504): the driver loads the program again keeping their except clauses
