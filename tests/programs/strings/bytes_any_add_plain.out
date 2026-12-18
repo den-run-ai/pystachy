@@ -1,0 +1,13 @@
+TypeError can only concatenate list (not "bytes") to list
+[1, 97, 98]
+TypeError can only concatenate str (not "bytes") to str
+TypeError can only concatenate str (not "bytes") to str
+TypeError can only concatenate tuple (not "bytes") to tuple
+TypeError can only concatenate tuple (not "bytes") to tuple
+TypeError unsupported operand type(s) for +: 'int' and 'bytes'
+TypeError unsupported operand type(s) for +=: 'int' and 'bytes'
+TypeError unsupported operand type(s) for +: 'NoneType' and 'bytes'
+TypeError unsupported operand type(s) for +=: 'NoneType' and 'bytes'
+TypeError unsupported operand type(s) for +: 'float' and 'bytes'
+TypeError unsupported operand type(s) for +=: 'float' and 'bytes'
+[exit 0]

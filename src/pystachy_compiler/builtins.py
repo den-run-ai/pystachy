@@ -522,12 +522,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "__pys_enum_is":
         return self.enum_is(args)  # (lib/enum.py's: reflection.py)
     if name == "__pys_is_any" or name == "__pys_same_type":
-        # (lib/_pystachy_mappingproxy.py's and lib/collections' defaultdict's: whether x is an Any
-        # value, and collections' whether x and y have the same type, not Any, which static()
-        # decides as the program compiles, so that a method compiles a branch for an Any argument
-        # alone, or the merge of a dict of its own dict's type)
-        mapproxy = name == "__pys_is_any" and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py")
-        if not (mapproxy or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        # (lib/_pystachy_mappingproxy.py's, lib/_pystachy_bytearray.py's and lib/collections'
+        # defaultdict's: whether x is an Any value, and collections' whether x and y have the same
+        # type, not Any, which static() decides as the program compiles, so that a method compiles
+        # a branch for an Any argument alone, or the merge of a dict of its own dict's type)
+        own = name == "__pys_is_any" and (self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") or self.curfn.mod == "_pystachy_bytearray" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_bytearray.py"))
+        if not (own or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
             self.err(f"name '{name}' is not defined")
         if name == "__pys_is_any":
             return Val("true" if self.expr(args[0], "").t == "dyn" else "false", "bool")

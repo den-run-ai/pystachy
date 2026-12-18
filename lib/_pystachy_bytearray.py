@@ -200,13 +200,7 @@ class bytearray:
 
     def __add__(self, other) -> "bytearray":
         if isinstance(other, bytearray):
-            # (from other's buffer: no copy of its bytes first)
-            r = bytearray()
-            _reserve(r, self._n + other._n)
-            __pys_ba_copy(r._b, 0, self._b, 0, self._n)
-            __pys_ba_copy(r._b, self._n, other._b, 0, other._n)
-            r._n = self._n + other._n
-            return r
+            return _added(self, other)
         tail = _concat(other)
         r = bytearray()
         _reserve(r, self._n + len(tail))
@@ -255,7 +249,18 @@ class bytearray:
         if isinstance(iterable_of_ints, bytearray):
             _extend(self, iterable_of_ints)
             return
-        _append(self, _items(iterable_of_ints))
+        if __pys_is_any(iterable_of_ints):
+            # (an Any value: CPython's errors for a str, whose items are no ints, and for a value
+            # that is no iterable)
+            if isinstance(iterable_of_ints, str) and len(iterable_of_ints) > 0:
+                raise TypeError("expected iterable of integers; got: 'str'")
+            try:
+                it = iter(iterable_of_ints)
+            except TypeError:
+                raise TypeError(f"can't extend bytearray with {type(iterable_of_ints).__name__}") from None
+            _append(self, _items(it))
+        else:
+            _append(self, _items(iterable_of_ints))
 
     def insert(self, index: int, item: int) -> None:
         if item < 0 or item > 255:
@@ -361,6 +366,8 @@ class bytearray:
     def join(self, iterable_of_bytes) -> "bytearray":
         parts: list[bytes] = []
         for x in iterable_of_bytes:
+            if not isinstance(x, bytes) and not isinstance(x, bytearray):
+                raise TypeError(f"sequence item {len(parts)}: expected a bytes-like object, {type(x).__name__} found")
             parts.append(_like(x))
         return _from(_bytes(self, 0, self._n).join(parts))
 
@@ -497,6 +504,17 @@ def _append(b: bytearray, data: bytes) -> None:
     _reserve(b, n + m)
     __pys_ba_copy(b._b, n, data, 0, m)
     b._n = n + m
+
+
+def _added(b: bytearray, other: bytearray) -> bytearray:
+    # b + other, from other's buffer: no copy of its bytes first (a parameter, so that an Any
+    # other's box is read once, where it is passed)
+    r = bytearray()
+    _reserve(r, b._n + other._n)
+    __pys_ba_copy(r._b, 0, b._b, 0, b._n)
+    __pys_ba_copy(r._b, b._n, other._b, 0, other._n)
+    r._n = b._n + other._n
+    return r
 
 
 def _extend(b: bytearray, other: bytearray) -> None:
