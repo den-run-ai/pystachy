@@ -178,6 +178,18 @@ def kept(b: Box, p=None) -> None:
     print("kept", p, b.x)
 
 
+def either(p=None) -> None:
+    # each branch of the body leaves, so the test runs once: its second pass would store a str
+    n = 0
+    while [print("was", p), (p := (str(p) + "!" if p is not None else 0))] and n < 3:
+        print("body", p)
+        if n == 0:
+            break
+        else:
+            return
+    print("either", p)
+
+
 read()
 tested()
 second()
@@ -197,3 +209,4 @@ closures()
 print(Box().run())
 narrowed(Box())
 kept(Box())
+either()

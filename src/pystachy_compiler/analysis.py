@@ -231,6 +231,18 @@ def walrus_changes(e: Node, out: dict[str, bool]) -> None:
             walrus_changes(k, out)
 
 
+def body_leaves(body: list[Node]) -> bool:
+    # does every pass of a loop body that holds no continue end in a break, a return or a raise,
+    # so that the loop's test runs once: the body's last statement is one, or an if with an else
+    # whose branches both end so
+    if len(body) == 0:
+        return False
+    st = body[-1]
+    if st.kind == "break" or st.kind == "return" or st.kind == "raise":
+        return True
+    return st.kind == "if" and len(st.kids) == 3 and body_leaves(st.kids[1].kids) and body_leaves(st.kids[2].kids)
+
+
 def literal_truth(e: Node) -> int:
     # 1 or 0 where the syntax of expression e gives its truth, else -1: a literal (True, None, text,
     # a number by its value, with its sign), a display with no items or with some, a lambda or a
