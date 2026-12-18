@@ -4964,7 +4964,6 @@ def dyn_generator_close(self, handle: Val) -> None:
     # returns a value, or functions of one name return different types
     p = self.gen_promise(handle)
     s0 = self.mload("int", self.maddr("int", p, str(GENSTATE)))
-    self.gen_close(handle)
     rets: dict[str, str] = {}
     mixed: list[str] = []
     for x in [fn for fn in self.fns if fn.coro and fn.f.ret == handle.t]:
@@ -4973,6 +4972,8 @@ def dyn_generator_close(self, handle: Val) -> None:
             mixed.append(nm)
         rets[nm] = x.f.gret
     names = [nm for nm in rets if nm not in mixed and rets[nm] != "None" and rets[nm] != ""]
+    returned = len(names) > 0 and self.eh  # (read below, which forgets it, else forgotten there)
+    self.gen_close(handle, returned)
     if len(names) == 0 or not self.eh:
         self.ret_(self.dyn_box(Val("null", "None")))
         return
@@ -4992,6 +4993,7 @@ def dyn_generator_close(self, handle: Val) -> None:
         self.place(nxt)
     self.br(none)
     self.place(none)
+    self.gen_forget(p)
     self.ret_(self.dyn_box(Val("null", "None")))
 
 

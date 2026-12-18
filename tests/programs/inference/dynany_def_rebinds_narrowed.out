@@ -1,0 +1,4 @@
+first 5
+TypeError: object of type 'function' has no len()
+TypeError: object of type 'function' has no len()
+[exit 0]

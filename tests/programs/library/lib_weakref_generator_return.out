@@ -1,0 +1,14 @@
+for [True] True True
+stopped
+next [True] True True
+next default [True] True True
+stopped
+send [True] True True
+stopped
+thrown [True] True True
+1
+list [True] True True
+yield from [True] True True
+local 41
+local [True] True
+[exit 0]

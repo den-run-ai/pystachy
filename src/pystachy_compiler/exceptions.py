@@ -272,16 +272,17 @@ def gen_assert_fails(self, n: Node) -> None:
         self.raise_("AssertionError", self.to_str(v).v)
 
 def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
-    # a copy of narrowed without the names that the code of bodies binds or deletes: what
-    # holds wherever an exception may come from in them. No attribute path's fact does (its key
-    # has a "."): what stored the attribute before the raise may be in a branch that ends there,
-    # whose stores the code after that branch does not follow (unions.py's path_undo)
+    # a copy of narrowed without the names that the code of bodies binds or deletes (a def or
+    # class statement binds its name): what holds wherever an exception may come from in them.
+    # No attribute path's fact does (its key has a "."): what stored the attribute before the
+    # raise may be in a branch that ends there, whose stores the code after that branch does not
+    # follow (unions.py's path_undo)
     out: dict[str, str] = {}
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         for b in bodies:
             collect(b, names)
-            deleted(b, names)
+            deleted(b, names, True)
         for nm in self.narrowed:
             if nm not in names and "." not in nm:
                 out[nm] = self.narrowed[nm]
@@ -1269,8 +1270,8 @@ def gen_class_defaults(self, o: Val) -> None:
             v = field_value(self, ci, fl, Val(self.mload(h.ftypes[fl], h.fglob[fl]), h.ftypes[fl])) if fl in h.fglob else field_value(self, ci, fl, self.expr(ci.fdefault[fl], t))
             if identity:
                 self.dyn_id_read(v, self.class_slot(ci, fl, True).v)
-            if is_callable(t):
-                v = self.instance_callback(o, fl, v)
+            if is_callable(unopt(t)):
+                v = self.instance_callback(o, fl, v)  # (an optional Callable's too)
             self.setfield(o, self.field(o, fl), fl, v)
 
 def gen_exc_keep(self, o: Val, vals: list[Val], coded: bool = True) -> None:
