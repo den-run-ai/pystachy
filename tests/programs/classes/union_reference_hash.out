@@ -1,0 +1,6 @@
+3 True
+True True False
+2 True True
+3
+TypeError: unhashable type: 'Compared'
+[exit 0]

@@ -229,7 +229,9 @@ print(choose(1, "other"))
         self.assertEqual(failure[-1][-1].specing, {})
         retained = list(diagnostics.CAPTURED)
         self.assertEqual(len(retained), 1)
-        self.assertIn("field '_Chain__value'", failure[2])
+        # (typed at its first compiled store, the field is not what fails: __init__'s read of the
+        # private name, which the message names mangled as the field's would be)
+        self.assertIn("name '_Chain__missing' is not defined", failure[2])
         for policy, integer_type in (("", "int"), ("# pystachy: python-int\n", BIG)):
             with self.subTest(policy=policy):
                 status, _, messages, generations = self.compile(policy + source)
@@ -321,7 +323,9 @@ print(choose(1, "other"))
     def test_failed_then_valid_requests_preserve_observer_diagnostics(self):
         expected = self.compile(RECURSIVE)[:3]
         self.assertEqual(expected[0], 0, expected[2])
-        failed = NESTED.replace("self.value = value", "self.value = unknown_name")
+        # (an annotation fails while specializing; an unannotated field is typed at its first
+        # compiled store, after the specialization completes)
+        failed = NESTED.replace("self.value = value", "self.value: Unknown = value")
         first = self.compile(failed)
         self.assertEqual(first[0], 1)
         self.assertEqual(len(diagnostics.CAPTURED), 1)

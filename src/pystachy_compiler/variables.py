@@ -27,11 +27,11 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import XCMP, boxed_list_items, comparison_record_write, comparison_storage_key, written_bound
+from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, comparison_record_write, comparison_storage_key, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, local_class, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
@@ -2559,7 +2559,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         # has already run; evaluate the target and raise at the actual store.
         o = self.expr(t.kids[0], "")
         if not self.frozen_store(o, t.kids[1].s):
-            self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{t.kids[1].s}'"))
+            self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{t.kids[1].s}'"))
         return
     if starred_target(t):
         self.star_assign(t, v)
@@ -2598,7 +2598,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                         if not self.frozen_store(lf.v, t.s):
                             if not self.classes[lf.c].slotlimit:
                                 self.err(f"type {typestr(o.t)} has no attribute '{t.s}'")
-                            self.raise_("AttributeError", self.sconst(f"'{short(lf.c)}' object has no attribute '{t.s}' and no __dict__ for setting new attributes"))
+                            self.raise_("AttributeError", self.sconst(f"'{own_name(lf.c)}' object has no attribute '{t.s}' and no __dict__ for setting new attributes"))
                     elif self.curfn.cmprebind != "" and actual != v.t and ((is_list(actual) and is_list(v.t)) or (is_dict(actual) and is_dict(v.t)) or (is_set(actual) and is_set(v.t))):
                         # A runtime-selected typed boundary must not suppress
                         # a valid store through another member of this union.
@@ -2636,7 +2636,12 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                     comparison_record_write(self, t.s, ty)
                     raise Rejoin()
         self.glue_field(o, t.s)
+        self.deferred_field_store(o, t.s, v)
         self.none_field_store(o, t.s, v)
+        if v.t == DYN and o.t in self.classes and t.s in self.classes[o.t].ftypes and self.classes[o.t].ftypes[t.s] != DYN and t.s in self.field_root(self.classes[o.t], t.s).fdeferred:
+            # (a dynamic value for a field that an earlier store typed, which only a method of its
+            # class makes dynamic from the start: dyn_fields; as before deferred fields, an error)
+            self.err(f"cannot infer the type of field '{t.s}': a store typed it {typestr(self.classes[o.t].ftypes[t.s])}, and this one assigns it a dynamic value; annotate it (self.{t.s}: Any = ...)")
         p = self.field(o, t.s, True)
         self.frozen(o.t, t.s)
         if not self.frozen_store(o, t.s):

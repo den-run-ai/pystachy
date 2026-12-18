@@ -35,6 +35,7 @@ SAMPLE = {
     "tests/programs/classes/init_closure_field.py": {"closures", "methods"},
     "tests/programs/generators/gen_close.py": {"generators", "exceptions"},
     "tests/programs/generators/gen_protocol_gc.py": {"generators", "protocol"},
+    "tests/programs/library/lib_weakref_generator_holder.py": {"generators", "drops", "exceptions", "protocol"},
     "tests/programs/exceptions/exc_as_rebind.py": {"exceptions"},
     "tests/programs/inference/dynany_generator_channel_protocol.py": {"dynamic", "drops"},
     "tests/programs/classes/cmp_notimplemented_enum_big.py": {"promoting", "templates"},
@@ -116,6 +117,40 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual(covered, {"classes", "templates", "interfaces", "methods", "closures", "generators", "drops", "exceptions", "unions",
                                    "dynamic", "promoting", "protocol", "tupleret", "closed", "constants", "keykinds", "built",
                                    "descriptors", "objects", "hashed", "externs", "builtins"})
+
+    def test_a_generator_releases_its_frame_where_it_finishes(self):
+        # (release_frame: at gen.ret, before a raise or throw that leaves its landing, finished, and
+        # where destroying one goes from a suspend to coro.cleanup, coro.release: the value it
+        # yielded last and its frame past the promise, which the holder case observes)
+        module, llvm = self.module("tests/programs/library/lib_weakref_generator_holder.py")
+        finished = [i["op"] for r in module["functions"] for b in r["blocks"] for i in b["operations"]
+                    if i["op"] in ("raise", "throw") and i["immediate"] == 1]
+        self.assertGreaterEqual(len(finished), 4)  # (each generator's pep479 raise and throw)
+        lines = llvm.split("\n")
+        released = "  call void @llvm.memset.p0.i64("
+        counts = {"final": 0, "raise": 0, "release": 0}
+        for k in range(len(lines)):
+            line = lines[k]
+            kind = "final" if line == "  br label %coro.final" else "release" if line == "  br label %coro.cleanup" else \
+                "raise" if line.startswith("  call void @pys_raise(") or line.startswith("  call void @pys_throw(") else ""
+            if kind == "":
+                continue
+            start = max(j for j in range(k) if lines[j].endswith(":") and not lines[j].startswith(" "))
+            block = lines[start:k]
+            if kind == "raise" and not any(released in x for x in block):
+                continue  # (an ordinary raise, which no finished generator makes)
+            with self.subTest(line=k, kind=kind):
+                self.assertTrue(any(x.startswith(released) for x in block))
+                self.assertIn("  store i64 0, ptr %coro.promise", block)
+                self.assertTrue(any("call i64 @llvm.coro.size.i64()" in x for x in block))
+                if kind == "release":
+                    self.assertEqual(lines[start], "coro.release:")
+            counts[kind] += 1
+        self.assertGreaterEqual(counts["final"], 4)
+        self.assertEqual(counts["raise"], len(finished))
+        self.assertGreaterEqual(counts["release"], 4)
+        suspends = [x for x in lines if x.startswith("  switch i8 ") and "i8 1, label %coro." in x]
+        self.assertTrue(all(x.endswith("i8 1, label %coro.release]") == ("%coro.last" not in x) for x in suspends))
 
     def test_compile_mode_writes_the_compilers_llvm(self):
         program = "tests/programs/classes/inheritance_union_family.py"

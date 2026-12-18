@@ -35,6 +35,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     METHODS,
     MODFUNCS,
+    FIELDVAR,
     HOLE_FILLS,
     NONE_ITEM,
     NONEVAR,
@@ -1585,6 +1586,21 @@ def gen_seq_default(self, p: Node, d: Node) -> bool:
     fns = [x for x in READS_ONLY_FNS if not self.bound(x) and x not in params and called_only(d.kids[2], x)]
     return only_reads_items(d.kids[2], p.s, fns)
 
+def gen_seq_ann(self, a: Node) -> bool:
+    # is annotation a Sequence[T], or that | None (Optional[Sequence[T]]), in a string too: the
+    # list[T] it compiles to (ann_base) is then what a call's list is, and a tuple of T's is the
+    # other Sequence[T] that a call may give (builtin_bases.py's seq_parameter)
+    if a.kind == "str":
+        return self.seq_ann(self.parse_expr(a.s))
+    if a.kind == "binop" and a.s == "|":
+        ms = [m for m in self.union_members(a, []) if m.kind != "None"]
+        return len(ms) == 1 and self.seq_ann(ms[0])
+    if a.kind != "index" or (a.kids[0].kind != "name" and a.kids[0].kind != "attr"):
+        return False
+    if self.typing_ref(a.kids[0]) == "Optional":
+        return self.seq_ann(a.kids[1])
+    return self.typing_ref(a.kids[0]) == "Sequence"
+
 def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     # a function or method. A module-level function with a parameter that has no annotation
     # is a template: a call compiles it, once per list of argument types, for those types
@@ -1857,6 +1873,8 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
             f.ptypes.append("")  # (any type: the def statement evaluates its default, see hoist)
         else:
             f.ptypes.append(self.vtype(p.kids[0]))
+            if is_list(unopt(f.ptypes[-1])) and self.seq_ann(p.kids[0]):
+                f.seqs.append(p.s)  # (see seq_parameter)
     if int(marks[0]) == len(ps) and len(ps) > 0:
         f.posonly = len(f.params)  # def f(a, b, /)
     if (f.export or f.extern) and f.generic:
@@ -2802,6 +2820,12 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     # gives it its type, T | None, as for a variable (see none_field)
                     t = NONEVAR
                     ci.fnone[name] = st.kids[-1]
+                if t == "" and why == "" and k == "assign" and ci.origin not in self.cnts and ci.mod == "":
+                    # a value whose syntax shows no type: the first store of the field that the
+                    # program compiles, which types its value, gives the field its type
+                    # (deferred_field_store)
+                    t = FIELDVAR
+                    ci.fdeferred[name] = True
                 if t == "" and why == "":
                     why = f"cannot infer the type of field '{name}'; annotate it (self.{name}: T = ...)"
                 if t == "" and ci.mod == "":
@@ -3230,6 +3254,8 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         return "" if "__call__" not in ms else ms["__call__"].ret if ms["__call__"].bad == "" else "!" + ms["__call__"].bad
     if k == "call" and len(e.kids) == 2 and (self.imported_ref(e.kids[0]) == "os.fspath" or self.imported_ref(e.kids[0]) == "os.path.normcase") and unopt(self.guess(e.kids[1], f)) == "str":
         return "str"  # (a str path is its own file system path, and its own posixpath normcase())
+    if k == "call" and len(e.kids) == 2 and (self.imported_ref(e.kids[0]) == "os.fsdecode" or self.imported_ref(e.kids[0]) == "os.fsencode") and unopt(self.guess(e.kids[1], f)) in ["str", "bytes"]:
+        return "str" if self.imported_ref(e.kids[0]) == "os.fsdecode" else "bytes"
     if k == "call" and e.kids[0].kind == "name":
         c = e.kids[0].s
         if c in ["__pys_mpz_from_int", "__pys_mpz_from_str", "__pys_mpz_binop", "__pys_mpz_unary", "__pys_mpz_shift", "__pys_mpz_pow"] and f.mod == "mpz" and lib_source(f.node.line, self.libdir, "mpz.py"):
@@ -3680,10 +3706,12 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         if c.name not in self.tmpl and c.origin == "" and len([x for x in fam if x is c]) == 0:
             fs.extend([m for m in c.methods.values() if m.cls == c.name])
     fs.extend([f for f in self.funcs.values()])
+    pending = root.ftypes[name]  # (NONEVAR, or FIELDVAR: deferred_field)
     for m in fs:
-        if root.ftypes[name] != NONEVAR:
+        if root.ftypes[name] != pending:
             return root.ftypes[name]
-        if m.generic or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
+        spec = spec_init_types(self, m) if pending == FIELDVAR else []
+        if (m.generic and len(spec) == 0) or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
             continue
         found: list[Node] = []
         attr_fills(m.node.kids[2].kids, name, found)
@@ -3695,14 +3723,33 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         self.nonecmp = False  # (the read being compiled may be compared with None, not that function's)
         self.modlevel = False
         self.lenient = False
-        self.function(m, m.node.kids[2].kids)
+        if len(spec) > 0:
+            # (the __init__ of a class template's specialization, whose instance for the types
+            # that made it the call that makes the object compiles; its special methods compile
+            # as it is made, specialize, before that call)
+            self.instance(m, spec, [m.params[0]] if self.dispatches(m, m.params[0]) else [])
+        else:
+            self.function(m, m.node.kids[2].kids)
         self.restore(fr)
         self.making.pop()
-    return root.ftypes[name] if root.ftypes[name] != NONEVAR else ""
+    return root.ftypes[name] if root.ftypes[name] != pending else ""
+
+def spec_init_types(self, m: FnInfo) -> list[str]:
+    # the types of the call that made m's class, where m is the __init__ of a class template's
+    # specialization made by a call of the template itself (not an annotation's, a factory's or
+    # a template hierarchy member's) and is a template: [its class] + those types; else []
+    ci = self.classes.get(m.cls, None)
+    if not m.generic or m.name != "__init__" or ci is None or ci.origin not in self.tmpl or ci.specnamed:
+        return []
+    if "<factory>(" in ci.speckey or self.tmpl_member(self.classes[ci.origin]) or len(m.params) != len(ci.specargs) + 1:
+        return []
+    return [ci.name] + ci.specargs
 
 def gen_field_type(self, c: str, name: str) -> str:
-    # the type that field name of class c is read as here: none_field's, where only None has
-    # been given to it so far
+    # the type that field name of class c is read as here: deferred_field's, where no store has
+    # typed it yet, and none_field's, where only None has been given to it so far
+    if self.classes[c].ftypes[name] == FIELDVAR:
+        self.deferred_field(c, name)
     t = self.classes[c].ftypes[name]
     return self.none_field(c, name, False) if t == NONEVAR else t
 
@@ -3905,7 +3952,15 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
         if v.kind == "lambda":
             return  # (a comprehension's fill, or one in a branch that types not known yet decide)
         if s.kind == "call" and s.kids[0].s == "extend" and v.kind == "attr" and v.s == name:
-            continue  # (o.name.extend(o.name) adds items of the type it holds)
+            # (o.name.extend(o.name) adds items of the type it holds; p.name of an object of
+            # another class family, whose field has its type, adds items of that type)
+            vc = ""
+            if hole_receiver(v.kids[0]) and self.typed_now(v.kids[0]):
+                self.fieldbusy[key] = True
+                vc = unopt(self.dry(v.kids[0]))
+                del self.fieldbusy[key]
+            if vc not in self.classes or name not in self.classes[vc].ftypes or "?" in self.classes[vc].ftypes[name] or self.field_root(self.classes[vc], name) is root:
+                continue
         if empty_display(v) or v.kind == "None" or not self.typed_now(v) or self.calls_open(v, {}) or (s.kind == "index" and (not self.typed_now(s.kids[1]) or self.calls_open(s.kids[1], {}))):
             return
         self.fieldbusy[key] = True
@@ -4086,6 +4141,38 @@ def gen_field_hole_store(self, t: Node, v: Val) -> None:
     ft = self.classes[c].ftypes[x.s]
     self.list_store(Val(o.v, ft), self.list_hold(v, elem(ft)), "set", ix.v)
 
+def gen_deferred_field(self, cls: str, name: str) -> None:
+    # field name of class cls, which no compiled store has given a type yet, read here: each
+    # function that stores it and is no template is compiled now (field_early), until one does;
+    # else an error
+    ci = self.classes[cls]
+    root = self.field_root(ci, name)
+    key = "defer " + root.name + "." + name
+    if key not in self.fieldbusy:
+        self.fieldbusy[key] = True
+        self.field_early(root, name)
+        del self.fieldbusy[key]
+    if ci.ftypes[name] == FIELDVAR:
+        self.err(f"cannot infer the type of field '{name}' here, before the program assigns it; annotate it (self.{name}: T = ...)")
+
+def gen_deferred_field_store(self, o: Val, name: str, v: Val) -> None:
+    # o.name = v, where field name of o's class has no type yet (FIELDVAR): v's type is its type
+    # from here on, for the field of its root class and of each class deriving from it (None's:
+    # a first None's, NONEVAR, which none_field_store refines)
+    if o.t not in self.classes or self.classes[o.t].ftypes.get(name, "") != FIELDVAR:
+        return
+    t = NONEVAR if v.t == "None" or v.t == NONEVAR else v.t
+    if t != NONEVAR and "?" in t:
+        self.err(f"cannot infer the type of field '{name}' from an empty container; annotate it (self.{name}: T = ...)")
+    if self.xtry.startswith("narrow:") and self.holds_union(t, []):
+        self.err(f"field '{name}' would take a union that a narrowing made")
+    root = self.field_root(self.classes[o.t], name)
+    for c in self.classes.values():
+        if c.ftypes.get(name, "") == FIELDVAR and (c is root or self.derives(c.name, root.name)):
+            self.set_ftype(c, name, t)
+    if t == NONEVAR:
+        root.fnone[name] = self.nokey
+
 def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     # o.name = v, where only None has been given to field name of o's class so far: a value of
     # another type gives the field its type from here on, T | None, as a variable's first other
@@ -4176,6 +4263,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             self.err("rebinding __slots__ through an instance is not supported")
         self.class_default(ci, name)
         return Val(ci.fglob[name], ci.ftypes[name])
+    if not store and ci.ftypes[name] == FIELDVAR:
+        self.deferred_field(o.t, name)
     if not store and ci.ftypes[name] == NONEVAR:
         self.none_field(o.t, name, self.fieldcmp)  # (a field only None has been given so far)
     if not store and not self.allowq and name in self.fholes and "?" in ci.ftypes[name]:
@@ -4452,7 +4541,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                         if sub.tag > 0:
                             while len(d.refs) <= sub.tag:
                                 d.refs.append("null")
-                            d.refs[sub.tag] = self.sconst(short(sub.name))
+                            d.refs[sub.tag] = self.sconst(own_name(sub.name))
                     self.consts.append(d)
                     self.fieldnames = True
                 c = self.mload("str", self.maddr("%ptr", "@pys.field.names", tag))

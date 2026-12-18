@@ -1,7 +1,6 @@
-# error: inheritance_template_field_unannotated.py:10: error: cannot infer the type of field 'deps'; annotate it (self.deps: T = ...)
-# (a field that only the object __init__ stores types: the class is a template, whose
-# specializations a subclass without an __init__ of its own extends (#962); the field's type is
-# not known where the object is made, as without the subclass; annotating it gives it one)
+# error: defaultdict() cannot bind its type variables from the argument for 'default_factory', a <built-in function set>
+# (a field that only the object __init__ stores types: its first compiled store, in the class's
+# __init__, makes defaultdict(set), whose type nothing there gives; annotating the field gives it one)
 from collections import defaultdict
 
 
