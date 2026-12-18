@@ -1,0 +1,7 @@
+TypeError cannot convert 'NoneType' object to bytearray
+TypeError cannot convert 'NoneType' object to bytearray
+bytearray(b'Ayz')
+TypeError cannot convert 'NoneType' object to bytearray
+TypeError cannot convert 'Plain' object to bytearray
+bytearray(b'Ayz')
+[exit 0]

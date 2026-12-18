@@ -26,7 +26,7 @@ declarations.LATEHOOKS diagnostics.PRAGMAS
 cache_toolchain.SYSTEM_INPUTS
 diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
 dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
-dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
+dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.NUMBER_SLOTS dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS expressions.MATCHKINDS
 interfaces.IMPLICIT interfaces.PROTOCOLS interfaces.BUILTIN_FORMS interfaces.BINOPS interfaces.CMPOPS
 ir.NONUMS ir.NOVALS ir.NOLABELS ir.OPERAND_KINDS
@@ -55,7 +55,7 @@ specs.FSETMETHODS specs.SETMETHODS specs.OPS specs.ARITH_OPS specs.IROPS specs.R
 specs.OP_ENTRY specs.OP_MIN specs.OP_MAX specs.OP_LABELS specs.OP_FIELDS specs.OP_TEMPS
 specs.OP_OPERAND_TYPES specs.OP_RESULT_TYPE specs.TYPE_CLASSES specs.TYPE_VIEWS specs.CAST_KINDS ircheck.VTUPLE_ELEMS utils.RT_VARS ircheck.CONSTRAINT_PARTS ircheck.OP_KINDS
 specs.FXBIT specs.RUNTIME specs.NARROWED specs.PATH_OPS specs.READ_HELPERS specs.INT_HELPERS specs.RTDATA specs.RTRECORDS specs.RTSYM
-structs.STRUCT_FNS structs.NATIVE_SIZES structs.STANDARD_SIZES
+structs.STRUCT_FNS structs.NATIVE_SIZES structs.STANDARD_SIZES symbols.CLASS_MADE_NAMES
 syntax.DCOPTS syntax.EXPRNAMES syntax.STARTS syntax.CMPOPS syntax.AUGOPS syntax.BINOPS syntax.NOKIDS syntax.LEAVES
 unions.ANNTYPES utils.DECRUNS
 """.split())

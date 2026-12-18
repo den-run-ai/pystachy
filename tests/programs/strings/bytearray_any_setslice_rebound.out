@@ -1,0 +1,13 @@
+index list 1
+index list 2
+bytearray(b'Ayz') [66]
+any index 1
+any index 2
+bytearray(b'Ayz') [66]
+index self 1
+index self 2
+bytearray(b'xyzyzZ')
+index bad 1
+ValueError byte must be in range(0, 256)
+bytearray(b'xyz')
+[exit 0]

@@ -2193,7 +2193,10 @@ A class-body assignment of a method defined earlier in the same body (`__rmul__ 
 `Any` ([test](../../tests/programs/classes/method_alias.py)). The method must be a plain instance
 method (no decorator or property). A subclass that defines either name again is rejected, as
 CPython would look each name up by itself
-([rejection](../../tests/errors/classes/method_alias_override_source.py)).
+([rejection](../../tests/errors/classes/method_alias_override_source.py)). Names that CPython
+changes where it makes the class are not aliases: it makes `__class_getitem__` and
+`__init_subclass__` classmethods, and replaces `__static_attributes__`
+([rejection](../../tests/errors/classes/method_alias_class_getitem.py)).
 
 A class attribute may hold a function (`encode = enc`, as CPython's `encodings` modules bind
 their codec functions). It is read and called through its class or a subclass

@@ -1,0 +1,21 @@
+ValueError byte must be in range(0, 256)
+bytearray(b'xyz')
+ValueError byte must be in range(0, 256)
+bytearray(b'xyz')
+TypeError 'str' object cannot be interpreted as an integer
+bytearray(b'xyz')
+iter
+second
+bytearray(b'xABz')
+iter
+second
+bytearray(b'CBxABz')
+iter
+ValueError byte must be in range(0, 256)
+bytearray(b'CBxABz')
+bytearray(b'AByz')
+bytearray(b'FGByz')
+bytearray(b'HGByz')
+ValueError byte must be in range(0, 256)
+bytearray(b'HGByz')
+[exit 0]
