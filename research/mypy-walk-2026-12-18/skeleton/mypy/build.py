@@ -4089,12 +4089,7 @@ def dispatch(
                 write_deps_cache(rdeps, manager, graph)
 
     if manager.options.dump_deps:
-        # This speeds up startup a little when not using the daemon mode.
-        from mypy.server.deps import dump_all_dependencies
-
-        dump_all_dependencies(
-            manager.modules, manager.all_types, manager.options.python_version, manager.options
-        )
+        raise NotImplementedError("dump_deps")
 
     return graph
 

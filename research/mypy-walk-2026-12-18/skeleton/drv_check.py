@@ -8,6 +8,7 @@ from mypy.options import Options
 def check(source: str) -> list[str]:
     options = Options()
     options.incremental = False
+    options.sqlite_cache = False
     options.hide_error_codes = True
     options.show_traceback = True
     try:
