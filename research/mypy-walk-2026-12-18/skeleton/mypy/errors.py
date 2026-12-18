@@ -320,7 +320,7 @@ class IterationDependentErrors:
     # One list of revealed types for each `reveal_type` statement.  Each created list
     # can grow during the iteration.  Meaning of the tuple items: line, column,
     # end_line, end_column:
-    revealed_types: defaultdict[tuple[int, int, int | None, int | None], list[Type]]
+    revealed_types: defaultdict[tuple[int, int, int, int], list[Type]]
 
     # One dictionary of non-overlapping types per iteration step:
     nonoverlapping_types: list[dict[NonOverlapErrorInfo, tuple[Type, Type]]]
@@ -383,8 +383,8 @@ class IterationDependentErrors:
 
         for note_info, types in self.revealed_types.items():
             context = Context(line=note_info[0], column=note_info[1])
-            context.end_line = note_info[2]
-            context.end_column = note_info[3]
+            context.end_line = note_info[2] if note_info[2] >= 0 else None
+            context.end_column = note_info[3] if note_info[3] >= 0 else None
             yield types, context
 
 
