@@ -1,6 +1,5 @@
-# error: cannot infer the type of field 'z' here, before the program assigns it
 # In a specialization of a class template, __repr__ reads a field that only the specialized
-# __init__'s store would type, before that store is compiled: annotate the field.
+# __init__'s store types, before the call compiles that __init__: the read compiles it first.
 from math import sin
 
 
