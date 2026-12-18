@@ -821,7 +821,7 @@ class BuildManager:
         self.stats_lock = Lock()
         self.stdout = stdout
         self.stderr = stderr
-        self.start_time = time.time()
+        self.start_time: float = time.time()
         self.data_dir = data_dir
         self.errors = errors
         self.errors.set_ignore_prefix(ignore_prefix)
