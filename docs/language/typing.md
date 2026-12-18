@@ -356,6 +356,41 @@ top level, or for a name that another statement also binds, are unsupported, as 
 annotation whose aliases expand to more than 65,536 nodes (aliases that each name the one
 before twice).
 
+### `typing.cast()`
+
+`cast(T, v)` returns `v` itself, as CPython's does: nothing is checked or converted, so
+`cast(str, 7) + 1` is `8` and `cast(float, 1)` stays an `int`
+([test](../../tests/programs/inference/typing_cast.py)). `T` is a type for checkers. Here it
+types what `v` leaves open, an empty display or a call that makes a container
+(`cast(list[float], [])`, `cast("dict[str, int | None]", dict.fromkeys(names))`), and it is the
+type of the result where `v` is a value of `T` as it is: an object as one of a base class, a
+`T` as `T | None`, a member as its union. In a module that compiles `Any` dynamically,
+`cast(Any, v)` is `v` as an `Any` value, as an annotated variable holds it
+([test](../../tests/programs/inference/dynany_typing_cast.py)). Otherwise the result keeps the
+type of `v`: a cast to a derived class does not make the value one, and reading the derived
+class's attribute from it stays an
+[error](../../tests/errors/inference/typing_cast_narrow.py).
+
+CPython builds `T` when the call runs, before it reads `v`. `T` is a class, a builtin type,
+one of typing's names, a type alias, a `NewType` or a type variable, a subscript or a `|` of
+these, or a string, which is not evaluated and may name what is not bound yet. A class whose
+statement has not run raises `NameError`, as `isinstance()`'s does
+([test](../../tests/programs/inference/typing_cast_target.py)). What would run the program's
+code or raise is rejected: a variable or a call as `T`, a string inside a `|`, the wrong
+number of arguments for one of typing's generics, and what CPython 3.13 takes as no type
+argument: a special form without a subscript (`List[Optional]`), `Final[...]` or `ClassVar[...]`
+inside another form, also behind a type alias. In a `|` or as a type argument, typing's names
+that are no types (`cast | int`, `NamedTuple | None`) and a `TypeVarTuple` are rejected too;
+its classes, aliases, a `NewType` and a type variable are members
+([test](../../tests/programs/inference/typing_cast_members.py),
+[error](../../tests/errors/inference/typing_cast_union_function.py)). One of typing's names
+must be imported: `from __future__ import annotations` defers annotations, not a call's
+argument, so CPython raises `NameError` for `cast(List[int], v)` where nothing imports `List`
+([error](../../tests/errors/inference/typing_cast_future_unimported.py)). Subscripts of
+typing's other names (`TypeGuard[int]`, `Generator[int, None, None]`) are supported quoted only
+([forms](../../tests/programs/inference/typing_cast_forms.py),
+[error](../../tests/errors/inference/typing_cast_final_arity.py)). The arguments are positional.
+
 ### Recursive value aliases (prototype)
 
 A module-level PEP 695 alias may define a closed recursive union:

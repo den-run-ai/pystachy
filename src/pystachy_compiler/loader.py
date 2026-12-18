@@ -6179,6 +6179,12 @@ class Loader:
                 del loc[nm]
             if doc:
                 loc["__doc__"] = False
+        elif k == "call" and len(n.kids) == 3 and self.cast_callee(m, n.kids[0], loc) and n.kids[1].kind not in ["kw", "starred", "dstar"]:
+            # typing.cast(T, v): T is a type, as an annotation is, which CPython builds when the
+            # call runs; only v is a value
+            self.qexpr(m, n.kids[0], loc)
+            self.qcast(m, n.kids[1], loc)
+            self.qexpr(m, n.kids[2], loc)
         else:
             # (a comprehension's iterable is qualified where it is, its other parts in its own scope,
             # where __doc__ is not a class body's: qstmts())
@@ -6288,6 +6294,34 @@ class Loader:
             if n.chk and n.kind == "badattr" and " has no attribute " in n.s:
                 fail(n.s, n.line)  # (an evaluated annotation: see Loader.reads)
         self.inann = was
+
+    def qcast(self, m: Mod, n: Node, loc: dict[str, bool]) -> None:
+        # typing.cast()'s first argument, or a part of it: an annotation whose names the call
+        # reads when it runs (so none that only if TYPE_CHECKING: binds). A string in it stays a
+        # string, which CPython does not evaluate, and holds the type it spells as its kid
+        # (Gen's cast_type reads it there)
+        if n.kind == "str":
+            e = mk("str", n.s, n.line, [])
+            self.qann(m, e, loc, True)
+            n.kids = [e]
+        elif n.kind == "index" and self.literal_base(m, n.kids[0], loc):
+            self.qann(m, n, loc, False)
+        elif n.kind == "index" or n.kind == "tuple" or n.kind == "list" or (n.kind == "binop" and n.s == "|"):
+            for k in n.kids:
+                self.qcast(m, k, loc)
+        else:
+            self.qann(m, n, loc, False)
+
+    def cast_callee(self, m: Mod, f: Node, loc: dict[str, bool]) -> bool:
+        # is f, what a call in m's code calls (not yet qualified), typing's cast: the name, as m
+        # imports it, or the attribute of the module (typing.cast)
+        if f.kind == "name" and f.s not in loc:
+            k = self.kind(m, f.s)
+            return k == "b:typing.cast" or k == "b:typing_extensions.cast"
+        if f.kind == "attr" and f.s == "cast" and f.kids[0].kind == "name" and f.kids[0].s not in loc:
+            k = self.kind(m, f.kids[0].s)
+            return k == "b:typing" or k == "b:typing_extensions"
+        return False
 
     def deferred(self, m: Mod) -> bool:
         # does module m import annotations from __future__: its annotations are never evaluated
