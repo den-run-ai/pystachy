@@ -882,7 +882,8 @@ class FancyFormatter:
 def is_typeshed_file(typeshed_dir: str | None, file: str) -> bool:
     typeshed_dir = typeshed_dir if typeshed_dir is not None else TYPESHED_DIR
     try:
-        return os.path.commonpath([typeshed_dir, os.path.abspath(file)]) == typeshed_dir
+        abs_file = os.path.abspath(file)
+        return abs_file == typeshed_dir or abs_file.startswith(typeshed_dir.rstrip(os.sep) + os.sep)
     except ValueError:  # Different drives on Windows
         return False
 
