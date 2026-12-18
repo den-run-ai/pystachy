@@ -55,6 +55,7 @@ from src.pystachy_compiler.specs import (
     RANGES,
     TYPESMOD,
     TYPESUSE,
+    TYPING,
     UCALLS,
     VERSIONINFO,
     VTUPLE_ITEMS,
@@ -2895,15 +2896,42 @@ CASTTWO = "Dict Mapping MutableMapping DefaultDict OrderedDict Callable".split()
 # typing's names that are no type argument of typing's generics, nor a member of a union, where
 # CPython checks that each is a type (TypeError)
 CASTBARE = "ClassVar Final Union Optional Concatenate TypeGuard TypeIs Unpack Required NotRequired ReadOnly Literal Annotated Generic Protocol TYPE_CHECKING".split()
+# typing's names that CPython 3.13 takes bare as a member of a union and as a type argument of
+# each of typing's generics: its classes, aliases and the special forms that are types. Its
+# functions (cast, overload), NamedTuple, TypedDict and NoDefault raise TypeError in a union
+CASTARG = ("AbstractSet Any AnyStr AsyncContextManager AsyncGenerator AsyncIterable AsyncIterator Awaitable BinaryIO ByteString Callable "
+           "ChainMap Collection Container ContextManager Coroutine Counter DefaultDict Deque Dict ForwardRef FrozenSet Generator Hashable IO "
+           "ItemsView Iterable Iterator KeysView List LiteralString Mapping MappingView Match MutableMapping MutableSequence MutableSet Never "
+           "NewType NoReturn OrderedDict ParamSpec ParamSpecArgs ParamSpecKwargs Pattern Reversible Self Sequence Set Sized SupportsAbs "
+           "SupportsBytes SupportsComplex SupportsFloat SupportsIndex SupportsInt SupportsRound Text TextIO Tuple Type TypeAlias TypeAliasType "
+           "TypeVar TypeVarTuple ValuesView").split()
 CASTUSE = "typing.cast() is only supported with a type as its first argument: a class, a builtin type, typing's names, their subscripts and '|' of them, or a string"
 
-def cast_form(self, n: Node, arg: bool = False) -> str:
+def cast_typing(self, n: Node) -> str:
+    # the name of typing's (or collections.abc's) that name or attribute n is bound to where the
+    # call runs, or "": only an import binds one there. from __future__ import annotations
+    # lets an annotation name one that nothing imports, which a call's argument cannot (NameError)
+    if n.kind == "attr":
+        return self.typing_attr(n)
+    p = self.imported(n.s) if n.kind == "name" else ""
+    return p[p.rfind(".") + 1 :] if p.startswith("typing.") or p.startswith("collections.abc.") else ""
+
+def cast_member(t: str) -> str:
+    # why typing's name t is no member of a union and no type argument, or ""
+    if t in CASTARG:
+        return ""
+    if t in CASTBARE:
+        return f"typing.{t} is no type argument and no member of a union: CPython may raise TypeError where typing.cast() builds it"
+    return f"typing.{t} is no type: CPython may raise TypeError where typing.cast() builds a union of it or its subscript"
+
+def cast_form(self, n: Node, arg: bool, seen: list[str]) -> str:
     # why Pystachy does not compile n, typing.cast()'s first argument or a part of it, or "".
     # With arg, n is an argument of one of typing's generics or a member of a union, which
-    # CPython checks is a type (CASTBARE, and Final[...] and ClassVar[...], are none).
+    # CPython checks is a type (only CASTARG's names are; Final[...] and ClassVar[...] are none).
     # CPython builds it when the call runs, before it reads the value: the names of types that
     # are bound there, their subscripts and their unions, which run none of the program's code.
-    # A string is not evaluated (Loader.qcast keeps the type it spells as its kid)
+    # A string is not evaluated (Loader.qcast keeps the type it spells as its kid). seen: the
+    # type aliases being looked through
     k = n.kind
     if k == "str" or k == "None":
         return ""
@@ -2917,25 +2945,35 @@ def cast_form(self, n: Node, arg: bool = False) -> str:
             # (which no code checks where the call reads it: its statement, or the import that
             # binds it here, may not have run yet, where CPython raises NameError: a deviation,
             # docs/language/compatibility.md)
+            if arg and s in self.tvtuples:
+                return f"TypeVarTuple '{short(s)}' is no member of a union and no type argument: CPython may raise TypeError where typing.cast() builds it"
+            if arg and s in self.taliases and self.taliases[s].kind == "assign" and self.taliases[s].kids[1].kind != "call" and s not in seen:
+                # (a member or an argument is what the alias holds, which must be a type too:
+                # CV = ClassVar[int] is none. A NewType, whose value is a call, is one)
+                return cast_form(self, self.taliases[s].kids[1], True, seen + [s])
             return ""
         if s in CASTBUILTINS and not self.bound(s) and self.imported(s) == "":
             return ""
-        t = self.typing_name(s)
-        if t != "" and not t.startswith("!"):
-            return f"typing.{t} is no type argument: CPython raises TypeError where typing.cast() builds it" if arg and t in CASTBARE else ""
+        t = cast_typing(self, n)
+        if t != "":
+            return cast_member(t) if arg else ""
+        if short(s) in TYPING and not self.bound(s):
+            return f"name '{short(s)}' is not defined where typing.cast() reads it (CPython raises NameError): import it from typing, or quote the type"
         if s in self.tmpl or s in self.unsupported:
             return f"typing.cast() to class {short(s)}, which Pystachy does not compile as a class of one layout, is only supported quoted: cast(\"{short(s)}\", v)"
         return f"{CASTUSE} (not '{short(s)}')"
     if k == "attr":
         t = self.typing_attr(n)
         if t != "":
-            return f"typing.{t} is no type argument: CPython raises TypeError where typing.cast() builds it" if arg and t in CASTBARE else ""
+            return cast_member(t) if arg else ""
         t = self.ann(n)
         return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
     if k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr"):
         b = n.kids[0]
         xs = n.kids[1].kids if n.kids[1].kind == "tuple" else [n.kids[1]]
-        tn = self.typing_ref(b)
+        tn = cast_typing(self, b)
+        if tn == "" and b.kind == "name" and short(b.s) in TYPING and not self.bound(b.s) and b.s not in self.classes and b.s not in self.taliases:
+            return f"name '{short(b.s)}' is not defined where typing.cast() reads it (CPython raises NameError): import it from typing, or quote the type"
         if tn == "Literal":
             return "" if all([is_const(x) or x.kind == "None" for x in xs]) else f"{CASTUSE} (Literal[...] of what is no constant)"
         builtin = b.kind == "name" and b.s in ["list", "dict", "set", "frozenset", "tuple", "type"] and not self.bound(b.s) and self.imported(b.s) == ""
@@ -2943,7 +2981,7 @@ def cast_form(self, n: Node, arg: bool = False) -> str:
             # (a builtin's subscript checks nothing: list[int, str] and tuple[..., int] are built)
             for x in xs:
                 for y in x.kids if x.kind == "list" else [x]:
-                    why = "" if y.kind == "ellipsis" else cast_form(self, y)
+                    why = "" if y.kind == "ellipsis" else cast_form(self, y, False, seen)
                     if why != "":
                         return why
             return ""
@@ -2959,22 +2997,32 @@ def cast_form(self, n: Node, arg: bool = False) -> str:
                     return f"typing.Annotated[...] takes a type and metadata: {raises}"
                 if not all([is_const(x) or x.kind == "None" for x in xs[1:]]):
                     return f"{CASTUSE} (Annotated[...] metadata that is no constant)"
-                return cast_form(self, xs[0], True)
+                return cast_form(self, xs[0], True, seen)
             if tn not in CASTONE and tn not in CASTTWO and tn != "Tuple" and tn != "Union":
                 return f"typing.cast() to typing.{tn}[...] is only supported quoted, as CPython may raise TypeError where typing.cast() builds it: cast(\"{tn}[...]\", v)"
             if tn == "Union" and len(xs) == 0:
                 return f"typing.Union[()] has no types: {raises}"
+            if tn == "Callable" and xs[0].kind != "list" and xs[0].kind != "ellipsis" and self.imported_ref(b).startswith("collections.abc."):
+                # (typing.Callable takes any type first; collections.abc's checks)
+                return f"collections.abc.Callable[...] takes a list of types or ... first: {raises}"
             if arg and (tn == "Final" or tn == "ClassVar"):
-                return f"typing.{tn}[...] is no type argument: {raises}"
+                return f"typing.{tn}[...] is no type argument and no member of a union: CPython may raise TypeError where typing.cast() builds it"
             for i in range(len(xs)):
                 # (CPython 3.13 checks each argument but Callable's first: no special form bare,
                 # no Final[...] or ClassVar[...]; ... and a list of types are taken anywhere)
                 for y in xs[i].kids if xs[i].kind == "list" else [xs[i]]:
-                    why = "" if y.kind == "ellipsis" else cast_form(self, y, xs[i].kind != "list" and not (tn == "Callable" and i == 0))
+                    why = "" if y.kind == "ellipsis" else cast_form(self, y, xs[i].kind != "list" and not (tn == "Callable" and i == 0), seen)
                     if why != "":
                         return why
             return ""
-        t = self.ann(n)  # (a generic class of the program, a generic alias: as an annotation names it)
+        # (a generic class of the program, a generic alias: as an annotation names it, each
+        # argument a type as typing's generics take one)
+        for x in xs:
+            for y in x.kids if x.kind == "list" else [x]:
+                why = "" if y.kind == "ellipsis" else cast_form(self, y, x.kind != "list", seen)
+                if why != "":
+                    return why
+        t = self.ann(n)
         return "" if not t.startswith("!") else f"{CASTUSE} ({t[1:]})"
     if k == "binop" and n.s == "|":
         if n.kids[0].kind == "None" and n.kids[1].kind == "None":
@@ -2982,7 +3030,7 @@ def cast_form(self, n: Node, arg: bool = False) -> str:
         for x in n.kids:
             if x.kind == "str":
                 return "a string in a union raises TypeError where typing.cast() builds it: quote the whole type"
-            why = cast_form(self, x, True)
+            why = cast_form(self, x, True, seen)
             if why != "":
                 return why
         return ""
@@ -3014,7 +3062,7 @@ def typing_cast(self, args: list[Node], want: str, resultsoft: bool) -> Val:
     # union, any value as Any. Otherwise the result has v's own type, as the value has
     if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
         self.err("typing.cast() takes a type and a value by position: cast(T, v)")
-    why = cast_form(self, args[0])
+    why = cast_form(self, args[0], False, [])
     if why != "":
         self.err(why)
     cast_reads(self, args[0])

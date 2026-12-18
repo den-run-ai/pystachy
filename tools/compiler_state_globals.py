@@ -16,7 +16,7 @@ PREFIX = "src.pystachy_compiler."
 # a container or a post-import writer requires an explicit ownership decision.
 LOOKUP = set("""
 analysis.BINDERS analysis.READS_ONLY_FNS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
-builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO
+builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO
 ctypes_schema.SCALARS ctypes_schema.MARKERS
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
 containers.SEARCH_SCALARS specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BITEM builtin_bases.BSTORE

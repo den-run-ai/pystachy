@@ -379,8 +379,15 @@ statement has not run raises `NameError`, as `isinstance()`'s does
 code or raise is rejected: a variable or a call as `T`, a string inside a `|`, the wrong
 number of arguments for one of typing's generics, and what CPython 3.13 takes as no type
 argument: a special form without a subscript (`List[Optional]`), `Final[...]` or `ClassVar[...]`
-inside another form. Subscripts of typing's other names (`TypeGuard[int]`,
-`Generator[int, None, None]`) are supported quoted only
+inside another form, also behind a type alias. In a `|` or as a type argument, typing's names
+that are no types (`cast | int`, `NamedTuple | None`) and a `TypeVarTuple` are rejected too;
+its classes, aliases, a `NewType` and a type variable are members
+([test](../../tests/programs/inference/typing_cast_members.py),
+[error](../../tests/errors/inference/typing_cast_union_function.py)). One of typing's names
+must be imported: `from __future__ import annotations` defers annotations, not a call's
+argument, so CPython raises `NameError` for `cast(List[int], v)` where nothing imports `List`
+([error](../../tests/errors/inference/typing_cast_future_unimported.py)). Subscripts of
+typing's other names (`TypeGuard[int]`, `Generator[int, None, None]`) are supported quoted only
 ([forms](../../tests/programs/inference/typing_cast_forms.py),
 [error](../../tests/errors/inference/typing_cast_final_arity.py)). The arguments are positional.
 
