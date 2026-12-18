@@ -60,6 +60,16 @@ from mypy.util import hash_digest
 
 
 @mypyc_attr(allow_interpreted_subclasses=True)  # for tests
+def ascii_identifier_(s: str) -> bool:
+    # stand-in for str.isidentifier(), ASCII names only
+    if not s or s[0].isdigit():
+        return False
+    for ch in s:
+        if not (ch == "_" or (ch.isascii() and ch.isalnum())):
+            return False
+    return True
+
+
 class FileSystemCache:
     stat_or_none_cache: dict[str, StatResult | None]
     listdir_cache: dict[str, list[str]]
@@ -137,7 +147,7 @@ class FileSystemCache:
         dirname, basename = os.path.split(path)
         if basename != "__init__.py":
             return False
-        if not os.path.basename(dirname).isidentifier():
+        if not ascii_identifier_(os.path.basename(dirname)):
             # Can't put an __init__.py in a place that's not an identifier
             return False
 
