@@ -326,7 +326,7 @@ class WorkerClient:
             os.unlink(self.status_file)
 
 
-def build_error(msg: str) -> NoReturn:
+def build_error(msg: str) -> None:
     raise CompileError([f"mypy: error: {msg}"])
 
 
