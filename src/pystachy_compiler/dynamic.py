@@ -2052,7 +2052,18 @@ def gen_dyn_id_arg(self, v: Val) -> Val:
 def gen_dyn_id_read(self, v: Val, slot: str) -> None:
     # v, read from an int or float variable whose box slot is slot (idbox): it keeps the slot, the
     # box the slot holds now, which is v's object as an Any value, and the stores into the slot so
-    # far (dyn_id_held)
+    # far (dyn_id_held). What it stores is that snapshot, in the box slot of the variable or field
+    # it read, which no attribute path or variable is: it voids no narrowed path's facts
+    # (unions.py), as a field's load does not where the read is a path's (expressions.py)
+    pcall = self.pcall
+    mark = self.path_mark()
+    id_snapshot(self, v, slot)
+    self.path_undo(mark, [], [])
+    self.pcall = pcall
+
+
+def id_snapshot(self, v: Val, slot: str) -> None:
+    # (dyn_id_read's work)
     local = slot.startswith("%") and ".box." in slot
     if self.fn.build.scalar_reads:
         # A proven scalar arithmetic consumer uses only the payload. Its subtree has
