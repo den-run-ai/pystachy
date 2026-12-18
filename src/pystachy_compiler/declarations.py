@@ -2827,6 +2827,28 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 self.scan_fields(ci, g, g.node.kids[2].kids, {})
                 del self.scanning[ci.name + "." + name]
                 self.line = st.line
+        if k == "assign" and len(st.kids) > 2:
+            # self.a = self.b = v (#757): each target, left to right as CPython stores them,
+            # declares its field as self.b = v alone would (the first attribute target is declared
+            # above). Fields that one empty container or list of None items would give holes stay
+            # untyped: a fill through one would decide the type of the object the other holds too
+            v = st.kids[-1]
+            fs = [y.s for y in st.kids[:-1] if y.kind == "attr" and self_target(y, f.params[0])]
+            ek = self.empty_of(v) if len(fs) > 1 else ""
+            ek = ek if ek != "" or len(fs) < 2 or (none_display(v) != "list" and not none_comp(v)) else "list of None items"
+            for y in st.kids[:-1]:
+                mine = y.kind == "attr" and self_target(y, f.params[0])
+                if mine and y.s in ci.ftypes or y.kind == "name":
+                    continue
+                if mine and ek != "":
+                    ns = ", ".join(["'" + n + "'" for n in fs[:-1]]) + " and '" + fs[-1] + "'"
+                    why = f"cannot infer the types of fields {ns}, which a chained assignment gives one empty {ek}; annotate them (self.{y.s}: T = ...)"
+                    if ci.mod == "":
+                        self.err(why)
+                    ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
+                    continue
+                self.scan_fields(ci, f, [Node("assign", "", st.line, [y, v])], known)
+                self.line = st.line
         if k == "assign" and len(st.kids) == 2 and (st.kids[0].kind == "tuple" or st.kids[0].kind == "list") and self_target(st.kids[0], f.params[0]):
             # self.a, self.b = v: fields typed by the items of v, all of whose types come first
             # (CPython evaluates v before it assigns the targets)
