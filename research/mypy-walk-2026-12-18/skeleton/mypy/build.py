@@ -957,71 +957,9 @@ class BuildManager:
         If post_parse is False, skip the last step (used when parsing unchanged files
         that need to be re-checked due to stale dependencies).
         """
-        if not self.options.native_parser or not can_start_threads():
-            # Old parser cannot be parallelized, and some platforms don't support threads.
-            for state in states:
-                state.parse_file()
-            if post_parse:
-                self.post_parse_all(states)
-            return
-
-        parallel_states = []
+        # stand-in: always parse sequentially (upstream does where threads cannot start)
         for state in states:
-            if state.requires_read():
-                state.source = state.get_source()
-            if state.tree is not None:
-                # The file was already parsed.
-                state.needs_parse = False
-                continue
-            parallel_states.append(state)
-
-        if len(parallel_states) > 1:
-            # This duplicates a bit of logic from State.parse_file(). This is done as an
-            # optimization to parallelize only those parts of the code that can be
-            # parallelized efficiently.
-
-            parallel_parsed_states, parallel_parsed_states_set = self.parse_files_threaded_raw(
-                parallel_states
-            )
-
-            for state in parallel_parsed_states:
-                # New parser only returns serialized ASTs
-                with state.wrap_context():
-                    assert state.tree is not None
-                    raw_data = state.tree.raw_data
-                    if raw_data is not None:
-                        # Apply inline mypy config before deserialization, since
-                        # some options (e.g. implicit_optional) affect how the
-                        # AST is built during deserialization.
-                        state.source_hash = raw_data.source_hash
-                        state.apply_inline_configuration(raw_data.mypy_comments)
-                        state.tree = load_from_raw(
-                            state.xpath,
-                            state.id,
-                            raw_data,
-                            self.errors,
-                            state.options,
-                            imports_only=bool(self.workers),
-                        )
-                    if self.errors.is_blockers():
-                        self.log("Bailing due to parse errors")
-                        self.errors.raise_error()
-
-            for state in parallel_states:
-                assert state.tree is not None
-                if state in parallel_parsed_states_set:
-                    state.early_errors = list(self.errors.error_info_map.get(state.xpath, []))
-                    state.semantic_analysis_pass1()
-                    self.ast_cache[state.id] = (state.tree, state.early_errors, state.source_hash)
-                self.modules[state.id] = state.tree
-                if state.tree.raw_data is not None:
-                    state.size_hint = len(state.tree.raw_data.defs) + MIN_SIZE_HINT
-                state.check_blockers()
-                state.setup_errors()
-        elif len(parallel_states) == 1:
-            # Avoid using executor when there is no parallelism.
-            parallel_states[0].parse_file()
-
+            state.parse_file()
         if post_parse:
             self.post_parse_all(states)
 
