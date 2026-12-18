@@ -301,7 +301,7 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
     # clauses run before its element. A lambda's body runs later, and so does a generator
     # expression's past its first iterable: never, where its value is unused, which is where
     # e's is only tested for truth (a while test, an operand of not, and their operands and
-    # the items of their displays)
+    # the items of their displays and comprehensions)
     k = e.kind
     if k == "name":
         return 1 if e.s == x else 0
@@ -350,8 +350,9 @@ def reads_before(e: Node, x: str, unused: bool) -> int:
             if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
                 return 0
         return 1 if reads_before(e.kids[0], x, unused) == 1 else 0  # (an unused list's items are unused)
-    # do the operands' values stay unused: those of not, and of an unused and, or, tuple or list
-    sub = (k == "unary" and e.s == "not") or (unused and k in ["boolop", "tuple", "list"])
+    # do the operands' values stay unused: those of not, and of an unused and, or, display or
+    # set or dict comprehension (a starred item is looped over: its own node passes that on)
+    sub = (k == "unary" and e.s == "not") or (unused and k in ["boolop", "tuple", "list", "set", "dict", "dictstar", "setcomp", "dictcomp"])
     for c in always:
         r = reads_before(c, x, sub)
         if r != 0:

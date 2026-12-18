@@ -102,9 +102,9 @@ def unused_generator(p=None) -> None:
 
 
 def unused_items(p=None) -> None:
-    # nor do the generator expressions that an unused list holds
+    # nor do the generator expressions that an unused list or dict holds
     n = 0
-    while ([(print(p) for j in range(1)) for i in range(1)], (p := n + 1)) and n < 2:
+    while ([(print(p) for j in range(1)) for i in range(1)], {0: (print(p) for i in range(1))}, {i: (print(p) for j in range(1)) for i in range(1)}, (p := n + 1)) and n < 2:
         n += 1
     print("unused items", p)
 
