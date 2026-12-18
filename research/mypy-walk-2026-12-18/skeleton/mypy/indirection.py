@@ -13,7 +13,7 @@ class TypeIndirectionVisitor(TypeVisitor[None]):
         # Module references are collected here
         self.modules: set[str] = set()
         # User to avoid infinite recursion with recursive types
-        self.seen_types: set[types.TypeAliasType | types.Instance] = set()
+        self.seen_types: set[types.Type] = set()
 
     def find_modules(self, typs: Iterable[types.Type]) -> set[str]:
         self.modules = set()
