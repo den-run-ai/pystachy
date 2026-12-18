@@ -231,37 +231,6 @@ def walrus_changes(e: Node, out: dict[str, bool]) -> None:
             walrus_changes(k, out)
 
 
-def binds_count(e: Node, v: str) -> int:
-    # how many for clauses and := in code e bind v: a for statement's target, a comprehension's
-    # or a compfor loop's, each of which may give the name another type
-    n = 1 if e.kind == "walrus" and e.s == v else 0
-    t = e.kids[0] if e.kind == "for" or e.kind == "compfor" else e.kids[1] if e.kind == "listcomp" or e.kind == "asynccomp" else None
-    if t is not None:
-        names: list[str] = []
-        names_in(t, names)
-        n += len([nm for nm in names if nm == v])
-    for k in e.kids:
-        n += binds_count(k, v)
-    return n
-
-
-def walrus_sources(e: Node, x: str, out: dict[str, bool], inner: bool = False) -> bool:
-    # the variables v of each x := v in e (out), but x itself. False where one binds x to
-    # another kind of value, or is in a comprehension, a generator expression or a lambda in e
-    # (inner), whose own variables v may name
-    ok = True
-    if e.kind == "walrus" and e.s == x:
-        v = e.kids[0]
-        if v.kind != "name" or inner:
-            ok = False
-        elif v.s != x:
-            out[v.s] = True
-    deeper = inner or e.kind == "listcomp" or e.kind == "asynccomp" or e.kind == "lambda"
-    for k in e.kids:
-        ok = walrus_sources(k, x, out, deeper) and ok
-    return ok
-
-
 def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
     # the names that := in the generator expressions of code n assigns (walrus_names): variables
     # of n's function, which a generator made a value (Gen.genexp_value) assigns when it runs. Not
@@ -2081,6 +2050,37 @@ def comp_vars(n: Node, out: dict[str, bool]) -> None:
             out[nm] = True
     for c in n.kids:
         comp_vars(c, out)
+
+
+def binds_count(e: Node, v: str) -> int:
+    # how many for clauses and := in code e bind v: a for statement's target, a comprehension's
+    # or a compfor loop's, each of which may give the name another type
+    n = 1 if e.kind == "walrus" and e.s == v else 0
+    t = e.kids[0] if e.kind == "for" or e.kind == "compfor" else e.kids[1] if e.kind == "listcomp" or e.kind == "asynccomp" else None
+    if t is not None:
+        names: list[str] = []
+        names_in(t, names)
+        n += len([nm for nm in names if nm == v])
+    for k in e.kids:
+        n += binds_count(k, v)
+    return n
+
+
+def walrus_sources(e: Node, x: str, out: dict[str, bool], inner: bool = False) -> bool:
+    # the variables v of each x := v in e (out), but x itself. False where one binds x to
+    # another kind of value, or is in a comprehension, a generator expression or a lambda in e
+    # (inner), whose own variables v may name
+    ok = True
+    if e.kind == "walrus" and e.s == x:
+        v = e.kids[0]
+        if v.kind != "name" or inner:
+            ok = False
+        elif v.s != x:
+            out[v.s] = True
+    deeper = inner or e.kind == "listcomp" or e.kind == "asynccomp" or e.kind == "lambda"
+    for k in e.kids:
+        ok = walrus_sources(k, x, out, deeper) and ok
+    return ok
 
 
 def chk_names(n: Node, out: dict[str, bool]) -> None:
