@@ -182,7 +182,10 @@ class NodeFixer(NodeVisitor[None]):
         if isinstance(o.type, Overloaded):
             # For error messages we link the original definition for each item.
             for typ, item in zip(o.type.items, o.items):
-                typ.definition = item
+                if isinstance(item, Decorator):
+                    typ.definition = item
+                else:
+                    typ.definition = item
 
     def visit_decorator(self, d: Decorator) -> None:
         if d.func:
