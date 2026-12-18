@@ -503,23 +503,7 @@ class StrConv(NodeVisitor[str]):
         return self.dump([[k, v] for k, v in o.items], o)
 
     def visit_template_str_expr(self, o: mypy.nodes.TemplateStrExpr) -> str:
-        items_repr: list[object] = []
-        for item in o.items:
-            if isinstance(item, tuple):
-                value_expr, source, conversion, format_spec = item
-                interpolation: list[object] = [
-                    ("Value", [value_expr]),
-                    f"Source({source!r})",
-                    f"Conversion({conversion!r})",
-                ]
-                if format_spec is None:
-                    interpolation.append("FormatSpec(None)")
-                else:
-                    interpolation.append(("FormatSpec", [format_spec]))
-                items_repr.append(("Interpolation", interpolation))
-            else:
-                items_repr.append(item)
-        return self.dump(items_repr, o)
+        raise NotImplementedError('t-strings')
 
     def visit_set_expr(self, o: mypy.nodes.SetExpr) -> str:
         return self.dump(o.items, o)
