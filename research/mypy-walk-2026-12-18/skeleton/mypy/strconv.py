@@ -103,7 +103,7 @@ class StrConv(NodeVisitor[str]):
 
     def visit_mypy_file(self, o: mypy.nodes.MypyFile) -> str:
         # Skip implicit definitions.
-        a: list[Any] = [o.defs]
+        a: list[Any] = [list(o.defs)]  # stand-in [any-list-copy]
         if o.is_bom:
             a.insert(0, "BOM")
         # Omit path to special file with name "main". This is used to simplify

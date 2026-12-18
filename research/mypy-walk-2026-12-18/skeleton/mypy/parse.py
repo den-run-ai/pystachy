@@ -38,7 +38,7 @@ def parse(
         ignore_errors = options.ignore_errors or fnam in errors.ignored_files
         # If errors are ignored, we can drop many function bodies to speed up type checking.
         strip_function_bodies = ignore_errors and not options.preserve_asts
-        tree, _, _ = mypy.nativeparse.native_parse(
+        tree, _errs, _ignores = mypy.nativeparse.native_parse(  # stand-in [underscore-reuse]
             fnam, options, source, skip_function_bodies=strip_function_bodies
         )
         # Set is_stub based on file extension
@@ -49,13 +49,7 @@ def parse(
             tree = load_from_raw(fnam, module, tree.raw_data, errors, options)
         return tree
 
-    if source is None:
-        raise ValueError("Source cannot be `None` when using the old parser")
-    if options.transform_source is not None:
-        source = options.transform_source(source)
-    import mypy.fastparse
-
-    return mypy.fastparse.parse(source, fnam=fnam, module=module, errors=errors, options=options)
+    raise ValueError("stand-in [excluded-old-parser]: mypy.fastparse needs CPython's ast")
 
 
 def load_from_raw(
