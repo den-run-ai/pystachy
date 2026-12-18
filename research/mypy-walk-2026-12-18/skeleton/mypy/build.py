@@ -2762,35 +2762,7 @@ class State:
         return self.manager.load_fine_grained_deps(self.id)
 
     def load_tree(self, temporary: bool = False) -> None:
-        if self.manager.parallel_worker:
-            assert self.path is not None
-            _, data_file, _ = get_cache_names(self.id, self.path, self.manager.options)
-        else:
-            assert (
-                self.meta is not None
-            ), "Internal error: this method must be called only for cached modules"
-            data_file = self.meta.data_file
-
-        data: bytes | dict[str, Any] | None
-        if self.options.fixed_format_cache:
-            data = _load_ff_file(data_file, self.manager, "Could not load tree: ", None)
-        else:
-            data = _load_json_file(data_file, self.manager, "Load tree ", "Could not load tree: ")
-        if data is None:
-            return
-
-        t0 = time.time()
-        # TODO: Assert data file wasn't changed.
-        if isinstance(data, bytes):
-            data_io = ReadBuffer(data)
-            self.tree = MypyFile.read(data_io)
-        else:
-            self.tree = MypyFile.deserialize(data)
-        t1 = time.time()
-        self.manager.add_stats(deserialize_time=t1 - t0)
-        if not temporary:
-            self.manager.modules[self.id] = self.tree
-            self.manager.add_stats(fresh_trees=1)
+        raise NotImplementedError('incremental cache')
 
     def fix_cross_refs(self) -> None:
         assert self.tree is not None, "Internal error: method must be called on parsed file only"
