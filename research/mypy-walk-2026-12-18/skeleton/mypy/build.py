@@ -890,6 +890,7 @@ class BuildManager:
                 build_error(
                     f'Failed to find builtin module "{module}", perhaps typeshed is broken?'
                 )
+                raise AssertionError("unreachable")
             if is_typeshed_file(options.abs_custom_typeshed_dir, path) or is_stub_package_file(
                 path
             ):
