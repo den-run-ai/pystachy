@@ -27,7 +27,7 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, comparison_record_write, comparison_storage_key, written_bound
+from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
@@ -3026,18 +3026,6 @@ def bytearray_items(self, v: Val) -> Val:
     self.br(head)
     self.place(end)
     return result
-
-def bytearray_byte(self, x: Val) -> Val:
-    # int x checked to be a byte (ValueError), as CPython's _getbytevalue checks it: a promoting
-    # int (where the program's ints promote) before it is narrowed, so that one past 64 bits is
-    # out of range too rather than an OverflowError
-    if x.t == BIG:
-        self.guard(self.scalar("xor", [Val(self.big_fits([x]), "bool"), Val("true", "bool")]), "ValueError: byte must be in range(0, 256)")
-        x = self.big_lo(x)
-    low = self.num_cmp("<", x, Val("0", "int")).v
-    high = self.num_cmp(">", x, Val("255", "int")).v
-    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
-    return x
 
 def bytearray_bytes(self, items: Val) -> Val:
     # the bytes of list items as a new list[int], as CPython's bytearray takes a list's items: in

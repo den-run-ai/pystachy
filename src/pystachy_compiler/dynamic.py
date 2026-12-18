@@ -5477,16 +5477,47 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
 def bytearray_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val]) -> None:
     # a bytearray's item or repetition through Any: its index, a stored byte and a repeat count
     # converted as CPython's bytearray converts them (an object's by its __index__(), the index
-    # before the byte), then the class's own method of the int (lib/_pystachy_bytearray.py)
+    # before the byte; where ints promote, an index past 64 bits CPython's IndexError and a byte
+    # past them its ValueError, before either is narrowed), then the class's own method of the
+    # int (lib/_pystachy_bytearray.py)
     if key in ["getitem", "setitem", "delitem"]:
-        an = [self.vnode(self.dyn_index(args[0], "TypeError: bytearray indices must be integers or slices, not NoneType"))]
+        an = [self.vnode(bytearray_index(self, args[0]))]
         if key == "setitem":
-            an.append(self.vnode(self.dyn_index(args[1], "TypeError: 'NoneType' object cannot be interpreted as an integer")))
+            an.append(self.vnode(bytearray_byte(self, self.dyn_index(args[1], "TypeError: 'NoneType' object cannot be interpreted as an integer", True))))
         method = dunder
     else:
         an = [self.vnode(bytearray_count(self, args[0]))]
         method = "__imul__" if key.startswith("iop") else "__mul__"
     self.dyn_return(f, self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])] + an), ""))
+
+
+def bytearray_index(self, v: Val) -> Val:
+    # Any value v as a bytearray's item index, as CPython's PyNumber_AsSsize_t(v, IndexError)
+    # converts it: an int's value or an object's __index__() (dyn_index), one past 64 bits (where
+    # ints promote) its IndexError, which names v's type
+    i = self.dyn_index(v, "TypeError: bytearray indices must be integers or slices, not NoneType", True)
+    if i.t == BIG:
+        fits = self.label()
+        wide = self.label()
+        self.cbr(self.big_fits([i]), fits, wide)
+        self.place(wide)
+        self.raise_("IndexError", self.concat([Val(self.sconst("cannot fit '"), "str"), self.dyn_type_name(v), Val(self.sconst("' into an index-sized integer"), "str")]).v)
+        self.place(fits)
+        i = self.big_lo(i)
+    return i
+
+
+def bytearray_byte(self, x: Val) -> Val:
+    # int x checked to be a byte (ValueError), as CPython's _getbytevalue checks it: a promoting
+    # int (where the program's ints promote) before it is narrowed, so that one past 64 bits is
+    # out of range too rather than an OverflowError
+    if x.t == BIG:
+        self.guard(self.scalar("xor", [Val(self.big_fits([x]), "bool"), Val("true", "bool")]), "ValueError: byte must be in range(0, 256)")
+        x = self.big_lo(x)
+    low = self.num_cmp("<", x, Val("0", "int")).v
+    high = self.num_cmp(">", x, Val("255", "int")).v
+    self.guard(self.scalar("or", [Val(low, "bool"), Val(high, "bool")]), "ValueError: byte must be in range(0, 256)")
+    return x
 
 
 def bytearray_count(self, v: Val) -> Val:
