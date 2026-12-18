@@ -894,7 +894,7 @@ def gen_hidden_loop(self, loop: Node, own: list[str], names: list[str]) -> None:
     self.compshare = {}
     self.for_(loop, own)
     self.compshare = share
-    self.narrowed = pre
+    self.narrowed = self.forget_walrus(pre, [loop], True)  # (the loop binds no outer local, but by :=)
     for i in range(len(names)):
         nm = names[i]
         sp = saved[i].find(" ")
