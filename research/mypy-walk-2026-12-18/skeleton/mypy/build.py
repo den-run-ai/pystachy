@@ -3383,7 +3383,7 @@ def module_not_found(
             code = codes.IMPORT_UNTYPED
         else:
             code = codes.IMPORT
-        manager.error(line, msg.format(module=target), code=code)
+        manager.error(line, msg.replace("{module}", target), code=code)
 
         if (
             reason == ModuleNotFoundReason.NOT_FOUND
