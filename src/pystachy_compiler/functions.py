@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, str_appends, targets
 from src.pystachy_compiler.diagnostics import Rejoin, int_program
-from src.pystachy_compiler.ir import IFn, Ins, Try, Val
+from src.pystachy_compiler.ir import IFn, Ins, Try, Val, share_operands
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
@@ -211,6 +211,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
     self.settle(self.fn, False)  # (the values of empty containers, which instantiate reads)
     self.instantiate(self.fn)
     self.settle(self.fn, True)  # (what instantiate left open, and the runtime's words)
+    share_operands(self.fn)  # (its IR is complete: what its ops read stays until lowering)
     self.fn.n = self.n
     self.fn.build.otherbinds = None  # the binding index is needed only while building this function
     self.fns.append(self.fn)

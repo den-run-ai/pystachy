@@ -29,7 +29,9 @@ for its outward actions: merging, dispatching workflows and publishing.
 5. Refresh `tools/lean_boundary/REPORT.md` with `make lean-report` (Lean from `elan`, about
    20 minutes with `LEAN_REPORT_FLAGS="--jobs 3"`). It refuses untracked importable files,
    so keep `irsame` references outside the checkout. Compare its rejected and unproved
-   counts with the previous release's report.
+   counts with the previous release's report. Then rewrite the Lean ratchet's baseline from
+   the same run (`python3.13 tools/lean_ratchet.py --from-records build/lean-report.jsonl`),
+   which drops functions now proved; explain any function it adds.
 6. Validate locally, then run **CI** manually on the branch: only a run that is not for a
    pull request executes the full profile (#1502). Open the pull request per the
    submission format, wait for its checks and merge with a merge commit at the expected
