@@ -3388,7 +3388,7 @@ def _real_quick_ratio(a: str, b: str) -> float:
     return 2.0 * min(al, bl) / (al + bl)
 
 
-def best_matches(current: str, options: Collection[str], n: int) -> list[str]:
+def best_matches(current: str, options: Iterable[str], n: int) -> list[str]:
     raise NotImplementedError('did-you-mean suggestions')
 
 
