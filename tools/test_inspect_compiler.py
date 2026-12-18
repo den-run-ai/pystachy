@@ -811,13 +811,15 @@ print(consume(adapt(Left(4))), consume(adapt(Right([8]))), consume(adapt(Left(10
 
     def test_rejected_class_is_explained_without_publishing_its_tentative_key(self):
         program = self.source("class Kept:\n    def __init__(self, value):\n        self.value = value\n"
-                              "class Broken:\n    def __init__(self, value):\n        self.value = missing\n"
+                              "class Broken:\n    def __init__(self, value):\n        self.value: Missing = value\n"
                               "x = Kept('yes')\ny = Broken(1)\n")
         ordinary = self.ordinary_ir(program)
         completed, destination = self.inspect(program)
         self.assertEqual((ordinary.returncode, completed.returncode), (1, 1))
         self.assertEqual((destination / "compiler.stderr").read_bytes(), ordinary.stderr)
         report = self.report(destination)
+        # (a failure while specializing: its annotation. An unannotated field is typed at its first
+        # compiled store, after the specialization completes, so self.value = missing fails in __init__)
         self.assertIn("specializing Broken(int)", report["diagnostics"][0]["context"][-1])
         attempt = report["attempts"][-1]
         self.assertEqual(attempt["status"], "failed")

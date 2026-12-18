@@ -1,0 +1,21 @@
+True True False False
+False True False True
+TypeError '<' not supported between instances of 'int' and 'str'
+TypeError '<' not supported between instances of 'str' and 'int'
+True True False False
+False False True True
+True True False False
+[[1, 'z'], [2, 'a'], [2, 'b']] [2, 'b'] [1, 'z']
+True True [[False, 'a'], [True, 1.5], [True, 2.0]]
+TypeError '<' not supported between instances of 'NoneType' and 'int'
+False
+True True
+TypeError '<' not supported between instances of 'dict' and 'dict'
+TypeError '<' not supported between instances of 'dict' and 'int'
+True
+True True [[1], [1, [2, 3]], [1, [2, 4]]]
+TypeError '<' not supported between instances of 'list' and 'int'
+6.5 3 1.5 [1.5, 2, 3]
+TypeError unsupported operand type(s) for +: 'float' and 'str'
+TypeError '>' not supported between instances of 'str' and 'int'
+[exit 0]

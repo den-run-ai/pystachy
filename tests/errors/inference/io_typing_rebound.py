@@ -1,4 +1,4 @@
-# error: cannot infer the type of field 'value'
+# error: expected file, got BinaryIO (compiling Contents.__init__() for the type of field 'value'
 from typing import IO
 
 

@@ -167,6 +167,29 @@ for regex, flags in run_benchmark.capture_regexes():
     sys.stdout.write("%s\\t%d\\t%s\\n" % (kind, flags, regex))
 """
 
+# --census: module-level classes that stand in for pyperf's runner and parsed arguments, where an
+# upstream benchmark function takes them (a class statement cannot go inside the call's
+# `if __name__` block). Each holds the defaults that the upstream argument parser declares, and
+# the runner calls the timed function once, as CENSUS_CALLS do.
+CENSUS_STANDINS = {
+    "chaos": """class CensusArgs:
+    def __init__(self) -> None:
+        self.thickness = DEFAULT_THICKNESS
+        self.width = DEFAULT_WIDTH
+        self.height = DEFAULT_HEIGHT
+        self.iterations = DEFAULT_ITERATIONS
+        self.filename = None
+        self.rng_seed = DEFAULT_RNG_SEED
+
+
+class CensusRunner:
+    def __init__(self) -> None:
+        self.metadata: dict[str, object] = {}
+
+    def bench_func(self, name, func, *args):
+        func(*args)""",
+}
+
 # --census: the statements that stand in for each upstream main, calling what its pyperf
 # runner would time with the default arguments.
 CENSUS_CALLS = {
@@ -182,7 +205,7 @@ CENSUS_CALLS = {
                "              bench_b32_large, bench_b16_small, bench_b16_large, bench_a85_small,\n"
                "              bench_a85_large, bench_b85_small, bench_b85_large):\n    bench(1)"),
     "bpe_tokeniser": "bench_bpe_tokeniser(1)",
-    "chaos": "main(None, None)",
+    "chaos": "main(CensusRunner(), CensusArgs())",
     "comprehensions": "bench_comprehensions(1)",
     "concurrent_imap": "bench_mp_pool(2, 1000, 10)\nbench_thread_pool(2, 1000, 10)",
     "coroutines": "bench_coroutines(1)",
@@ -295,8 +318,9 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def census_source(text, call):
-    """The upstream file without pyperf's import and main, calling its benchmark instead.
+def census_source(text, call, standin=""):
+    """The upstream file without pyperf's import and main, calling its benchmark instead, after
+    STANDIN's module-level definitions.
 
     Line numbers are kept up to the main, so the first error names the upstream line."""
     out = []
@@ -305,6 +329,8 @@ def census_source(text, call):
             break
         out.append("" if re.match(r"\s*(import pyperf|from pyperf import)", line) else line)
     body = "\n".join(out).rstrip().replace("pyperf.perf_counter()", "time.perf_counter()")
+    if standin:
+        body += "\n\n\n" + standin.strip("\n")
     return body + "\n\n\nimport time  # noqa: E402\n\nif __name__ == \"__main__\":\n" + \
         "".join("    " + line + "\n" for line in call.split("\n"))
 
@@ -469,7 +495,7 @@ def census(args, compiler, env):
             # Keep generated entry points out of each other's import path.
             path = Path(tmp) / name / f"bm_{name}.py"
             path.parent.mkdir()
-            path.write_text(census_source(source, CENSUS_CALLS[name]))
+            path.write_text(census_source(source, CENSUS_CALLS[name], CENSUS_STANDINS.get(name, "")))
             # (from the root, as tests/run.sh runs a compiler: "python3 -m pystachy" works too)
             result = subprocess.run(compiler + ["ir", str(path), "-o", os.devnull], cwd=ROOT, env=env,
                                     capture_output=True, text=True, timeout=args.timeout)

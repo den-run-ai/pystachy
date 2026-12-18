@@ -1359,6 +1359,21 @@ def generator_spills(fn: Func, labels: dict[str, int]) -> dict[str, list[Operand
     return spills
 
 
+def release_generator_frame(block: Block, m: Module, start: int, end: int) -> None:
+    # A generator that finishes or is dropped holds none of its objects, as lowering's
+    # release_frame: the value it yielded last (a promoting int's word and a number's identity box
+    # too) and its frame's words from start to end, its slots and the values it saved there
+    frame_store(block, "%wasm.value", Operand("int", "0"))
+    if "promoting" in m.attrs:
+        frame_store(block, "%wasm.value.hi", Operand("int", "0"))
+    if identity_word(m) >= 0:
+        frame_store(block, "%wasm.identity", Operand("int", "0"))
+    for word in range(start, end):
+        address = f"%wasm.release.{block.label}.{word}"
+        frame_address(block, address, word)
+        frame_store(block, address, Operand("int", "0"))
+
+
 def save_generator_position(block: Block, saved: list[Operand], words: dict[str, int], position: int) -> None:
     for value in saved:
         address = "%wasm.spill." + value.v
@@ -1510,6 +1525,8 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
         target = block.code[-1].targets[0]
         saved = spills[block.label]
         position = labels[target]
+        if position == 0:
+            raise Refused(f"generator resumed at its entry in {fn.name}")  # (0: its release, below)
         if saved or any(i.op == "phi" for i in fn.blocks[position].code):
             position = len(fn.blocks) + labels[block.label]
             edge = Block(f"wasm.resume.edge.{position}")
@@ -1563,7 +1580,12 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
                 if len(i.args) == 2:
                     frame_store(out, "%wasm.return.hi", i.args[1])
                 frame_store(out, "%wasm.state", Operand("int", str(GENDONE)))
+                release_generator_frame(out, m, promise + 2, first_spill + len(words))
                 out.code.append(frame_inst("ret", []))
+            elif i.op in ("raise", "throw") and i.fields.get("finished", "0") != "0":
+                # (one that leaves its landing: it has finished, as at gen.ret)
+                release_generator_frame(out, m, promise + 2, first_spill + len(words))
+                out.code.append(i)
             elif i.op == "gen.promise" and not i.args:
                 out.code.append(frame_inst("cast", [Operand("%ptr", "%wasm.frame")], i.res[0], "%ptr"))
             elif i.op == "phi":
@@ -1575,6 +1597,14 @@ def split_generator(fn: Func, resume: Func, target_slot: str, m: Module) -> Func
     invalid = Block("wasm.invalid.position")
     invalid.code.append(frame_inst("unreachable", []))
     resume.blocks.append(invalid)
+    # Position 0, which no resume edge takes: a dropped or closed generator (gen.drop) is resumed
+    # there to release its frame, as lowering's coro.release does
+    release = Block("wasm.release")
+    release_generator_frame(release, m, promise + 2, first_spill + len(words))
+    release.code.append(frame_inst("ret", []))
+    resume.blocks.append(release)
+    switch.args.append(Operand("int", "0"))
+    switch.targets.append(release.label)
     return constructor
 
 
@@ -1729,6 +1759,9 @@ def drop_function(name: str, handle: str, counted: bool, m: Module) -> Func:
         drop_jump(report, "done")
     done = drop_block(fn, "done")
     done.code.append(frame_inst("mach.store", [state, Operand("int", str(GENDONE))]))
+    # (then released: resumed at position 0, split_generator's wasm.release)
+    done.code.append(frame_inst("mach.store", [drop_word(done, "%wasm.released", promise_words(m)), Operand("int", "0")]))
+    done.code.append(frame_inst("gen.resume", [Operand(handle, "%a0")]))
     done.code.append(frame_inst("ret", []))
     return fn
 
@@ -3267,6 +3300,16 @@ class Emitter:
             elif op == "gen.drop":
                 self.i64c(GENDONE)
                 self.mem(0x37, 3, GENSTATE * 8)
+                # (then released: resumed at position 0, split_generator's wasm.release)
+                self.push(i.args[0], "ptr")
+                self.i64c(0)
+                self.mem(0x37, 3, promise_words(self.m) * 8)
+                self.push(i.args[0], "ptr")
+                self.push(i.args[0], "ptr")
+                self.mem(0x28, 2, (promise_words(self.m) + 1) * 8)
+                self.call_op(0x11)
+                uleb(self.code, self.types.of([I32], []))
+                uleb(self.code, 0)
             else:
                 self.push(i.args[0], "ptr")
                 self.mem(0x28, 2, (promise_words(self.m) + 1) * 8)

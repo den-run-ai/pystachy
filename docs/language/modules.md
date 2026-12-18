@@ -117,6 +117,18 @@ import of it has run, as a function called earlier may read it, or after its imp
 package has no such attribute: `AttributeError: module 'pkg' has no attribute 'sub'`
 ([test](../../tests/programs/imports/import_submodule_read_early.py)).
 
+A class may derive from a class of a module that is still being imported where that module
+declared the class above the import that runs the deriving class's module, as mypy's
+`expandtype` derives from classes of `types.py`, which imports it last
+([test](../../tests/programs/imports/import_cycle_base.py)). A generic base may take such a
+class as its type argument, as mypy's `class TypeTranslator(TypeVisitor[Type])` does
+([test](../../tests/programs/imports/import_cycle_base_arg.py)). CPython has made that class by
+then. In a program that uses such a class, the imported modules' class statements read their
+bases when they run: a function's import that runs a module earlier, before a base's statement,
+raises `AttributeError`
+([test](../../tests/programs/imports/import_cycle_base_early.py)). A class declared below that
+import is no base there ([test](../../tests/errors/imports/import_cycle_base_below.py)).
+
 When a template is compiled before module code has assigned a global it reads, Pystachy
 infers the global's type from its first binding in the module-level branches retained by
 the compiler: an annotation, a value whose type is known, or an empty container later filled
@@ -378,7 +390,7 @@ arguments. Supported iteration contexts and other restrictions are in the
 | `sys` | `argv`, `warnoptions`, `exit`, `stdin`/`stdout`/`stderr` (files), `maxsize`, `maxunicode`, `platform`, `implementation.name` (`"pystachy"`), `prefix`/`base_prefix`/`exec_prefix`/`base_exec_prefix`; see [runtime values](compatibility.md#modules-and-libraries). `setrecursionlimit`/`getrecursionlimit` enforce [native recursion limits](compatibility.md#recursion). |
 | `sys.version_info` | CPython 3.13.16's items and `major`, `minor`, `micro`, `releaselevel`, `serial`; see [representation differences](compatibility.md#modules-and-libraries). |
 | `sys.float_info` | `max`, `max_exp`, `max_10_exp`, `min`, `min_exp`, `min_10_exp`, `dig`, `mant_dig`, `epsilon`, `radix`, `rounds`, matching CPython for IEEE 754 doubles. `sys.float_info` itself is not a value. |
-| `os` | `system`, `execv`, `set_inheritable`, `dup`, `dup2` (two descriptors), `close`, `getpid`, `getcwd`, `chdir` (a `str` path), `getenv`, `remove`, `unlink`, `rmdir`, `mkdir`, `makedirs` (`mode` and `exist_ok` by position or by name, in that order), `listdir`, `rename`, `replace`, `fspath`; `name`, `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `linesep`, `devnull`. |
+| `os` | `system`, `execv`, `set_inheritable`, `dup`, `dup2` (two descriptors), `close`, `getpid`, `getcwd`, `chdir` (a `str` path), `getenv`, `remove`, `unlink`, `rmdir`, `mkdir`, `makedirs` (`mode` and `exist_ok` by position or by name, in that order), `listdir`, `rename`, `replace`, `fspath`, `fsdecode` and `fsencode` (a `str` or `bytes` argument; the file system encoding is UTF-8 with `surrogateescape`); `name`, `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `linesep`, `devnull`. |
 | `os.environ` | `os.environ[name]` reads (`KeyError` for a name that is not set), assignments and `del`; `name in os.environ`; `get(name)` and `get(name, default)`; direct `__setitem__(name, value)` and `pop(name, default)` calls, with `str` arguments. They read and update the process environment and `os.getenv()` together; `pop` requires an explicit `str` default. The mapping itself (iteration, `items()`, a value passed on) and saved bound methods are unsupported. |
 | `os.path` | `exists`, `lexists`, `isdir`, `isfile`, `islink`, `samefile`, `realpath`, `join`, `normcase`, `getsize`, `getmtime`, `getctime`; of `str` paths, `basename`, `dirname`, `split`, `splitext`, `isabs`, `normpath`, `abspath`, `relpath`, `expanduser` and `commonprefix` (of a `list[str]`); `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `devnull`. |
 | `time` | `time`, `time_ns`, `monotonic`, `perf_counter`, `process_time`, their `_ns` forms, and `sleep`. |
