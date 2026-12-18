@@ -3905,7 +3905,15 @@ def gen_field_lookahead(self, cls: str, name: str) -> None:
         if v.kind == "lambda":
             return  # (a comprehension's fill, or one in a branch that types not known yet decide)
         if s.kind == "call" and s.kids[0].s == "extend" and v.kind == "attr" and v.s == name:
-            continue  # (o.name.extend(o.name) adds items of the type it holds)
+            # (o.name.extend(o.name) adds items of the type it holds; p.name of an object of
+            # another class family, whose field has its type, adds items of that type)
+            vc = ""
+            if hole_receiver(v.kids[0]) and self.typed_now(v.kids[0]):
+                self.fieldbusy[key] = True
+                vc = unopt(self.dry(v.kids[0]))
+                del self.fieldbusy[key]
+            if vc not in self.classes or name not in self.classes[vc].ftypes or "?" in self.classes[vc].ftypes[name] or self.field_root(self.classes[vc], name) is root:
+                continue
         if empty_display(v) or v.kind == "None" or not self.typed_now(v) or self.calls_open(v, {}) or (s.kind == "index" and (not self.typed_now(s.kids[1]) or self.calls_open(s.kids[1], {}))):
             return
         self.fieldbusy[key] = True
