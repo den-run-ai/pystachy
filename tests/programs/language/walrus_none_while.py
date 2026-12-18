@@ -85,6 +85,14 @@ def generator_filter(p=None) -> None:
     print("generator filter", p)
 
 
+def literal_values(p=None) -> None:
+    # a literal's truth is its value's: 1e-999 is 0.0, as are -0.0, 0x0 and (0 or 0)
+    n = 0
+    while [print(p) if 1e-999 else 0, -0.0 and print(p), print(p) if 0x0 else (0 or 0) and print(p), (p := n + 1)] and n < 2:
+        n += 1
+    print("literal values", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -143,6 +151,7 @@ literal_skip()
 filter_first()
 dead_clause()
 generator_filter()
+literal_values()
 closure()
 stays_none()
 narrowed()

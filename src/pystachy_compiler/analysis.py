@@ -220,30 +220,63 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
 
 
 def literal_truth(e: Node) -> int:
-    # 1 or 0 where expression e is a literal whose truth its syntax gives (True, None, 0, "", a
-    # display with no items or with some, and not of one), else -1
+    # 1 or 0 where the syntax of expression e gives its truth, else -1: a literal (True, None, text,
+    # a number by its value, with its sign), a display with no items or with some, a lambda or a
+    # generator expression, and a not, an and, an or, a conditional or a := of such
     k = e.kind
     if k == "True" or k == "False" or k == "None":
         return 1 if k == "True" else 0
     if k == "str" or k == "bytes":
         return 1 if e.s != "" else 0
-    if k == "int" and e.s.isdigit():
-        return 1 if int(e.s) != 0 else 0
-    if k == "float":
-        return 0 if all([ch in "0._" for ch in e.s.lower().split("e")[0]]) else 1
+    if k == "fstr":
+        return 1 if any([c.kind == "str" and c.s != "" for c in e.kids]) else -1  # (a field may be "")
+    if k == "int":
+        return 1 if e.s.strip("0") != "" else 0  # (its digits: the literal may not fit an int)
+    if k == "float" or k == "complex":
+        return 1 if float(e.s if k == "float" else e.s[:-1]) != 0.0 else 0  # (1e-999 is 0.0)
+    if k == "ellipsis" or k == "lambda" or (k == "listcomp" and e.s == "gen"):
+        return 1
     if k == "tuple" or k == "list" or k == "set" or k == "dict":
         if len(e.kids) == 0:
             return 0
         return -1 if any([c.kind == "starred" or c.kind == "dstar" for c in e.kids]) else 1  # (a starred item may add none)
-    if k == "unary" and e.s == "not":
-        r = literal_truth(e.kids[0])
-        return r if r < 0 else 1 - r
+    if k == "unary":
+        o = e.kids[0]
+        r = literal_truth(o)
+        if e.s == "not":
+            return r if r < 0 else 1 - r
+        signed = o.kind in ["int", "float", "complex", "True", "False"] or (o.kind == "unary" and o.s != "not")
+        return r if (e.s == "-" or e.s == "+") and signed else -1
+    if k == "walrus":
+        return literal_truth(e.kids[0])
+    if k == "boolop":
+        a = literal_truth(e.kids[0])
+        b = literal_truth(e.kids[1])
+        if e.s == "and":
+            return 0 if a == 0 or b == 0 else 1 if a == 1 and b == 1 else -1
+        return 1 if a == 1 or b == 1 else 0 if a == 0 and b == 0 else -1
+    if k == "ifexp":
+        c = literal_truth(e.kids[0])
+        if c >= 0:
+            return literal_truth(e.kids[1 if c == 1 else 2])
+        a = literal_truth(e.kids[1])
+        return a if a == literal_truth(e.kids[2]) else -1
     return -1
 
 
 def no_items(e: Node) -> bool:
-    # is expression e a literal with nothing to loop over: (), [], {}, ""
-    return e.kind in ["tuple", "list", "dict", "str", "bytes"] and literal_truth(e) == 0
+    # is expression e, by its syntax, nothing to loop over: (), [], {}, "", or a choice among such
+    k = e.kind
+    if k == "walrus":
+        return no_items(e.kids[0])
+    if k == "boolop" or k == "ifexp":
+        t = literal_truth(e.kids[0])
+        if k == "ifexp":
+            return no_items(e.kids[1 if t == 1 else 2]) if t >= 0 else no_items(e.kids[1]) and no_items(e.kids[2])
+        if t >= 0:
+            return no_items(e.kids[0 if (t == 0) == (e.s == "and") else 1])  # (the operand that is the value)
+        return no_items(e.kids[0]) and no_items(e.kids[1])
+    return k in ["tuple", "list", "dict", "str", "bytes"] and literal_truth(e) == 0
 
 
 def reads_before(e: Node, x: str) -> int:
