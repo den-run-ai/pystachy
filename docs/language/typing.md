@@ -2197,7 +2197,9 @@ CPython's class scope does ([scope](../../tests/programs/classes/class_nested_sc
 `Outer.Inner` raises NameError until the outer class statement ends, as CPython's attribute is
 unbound until then ([test](../../tests/programs/classes/class_nested_unbound.py)). Under a
 private name, `__Inner`, the outer class binds `_Outer__Inner`, as CPython mangles it
-([test](../../tests/programs/classes/class_nested_private.py)). It may
+([test](../../tests/programs/classes/class_nested_private.py)). Errors about its objects name it
+`Inner`, as CPython's do, also through `Any` and protocols, while its repr and a property's
+errors give `Outer.Inner` ([test](../../tests/programs/classes/class_nested_names.py)). It may
 nest classes itself, name itself in a quoted annotation, be a dataclass, a `NamedTuple`, an
 enum class or an exception class, and other classes may derive from it
 ([test](../../tests/programs/classes/class_nested.py),

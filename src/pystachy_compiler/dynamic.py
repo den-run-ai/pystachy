@@ -344,7 +344,7 @@ def gen_dyn_class_type(self, c: str) -> str:
     dt = Data("dyntype", name)
     # Hooks are attached once an operation needs them (dyn_dispatchers), so
     # merely boxing an object does not compile its unused protocol bodies.
-    dt.refs = [self.sconst(d), self.sconst(short(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's name: EnumType for _FlagType)
+    dt.refs = [self.sconst(d), self.sconst(own_name(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's __name__, which CPython's messages give (Outer.Inner's Inner): EnumType for _FlagType)
     if len(ci.roles) > 1:
         # (pys_dyn_role_isa tests one secondary base: an Any box's isinstance() would miss the others)
         self.err(f"an object of class {short(c)}, with several secondary bases, as an Any value is not supported")
@@ -6143,7 +6143,7 @@ def dyn_class_calls(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
             bad = self.arity_error(fm, 1, an)
             if len(abstract) > 0:
                 names = ", ".join([f"'{n}'" for n in abstract])
-                self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {short(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
+                self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {own_name(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
             elif bad != "":
                 self.raise_("TypeError", self.sconst(bad))
             else:
@@ -6755,7 +6755,7 @@ def dyn_vars_body(self, o: Val, attr: bool) -> None:
         ci = self.classes[c]
         why = f"vars() of a {short(c)} object through Any is not supported"
         if refl_dir_ok(self, c) and ci.slotlimit:
-            self.raise_("AttributeError" if attr else "TypeError", self.sconst(f"'{short(c)}' object has no attribute '__dict__'" if attr else "vars() argument must have __dict__ attribute"))
+            self.raise_("AttributeError" if attr else "TypeError", self.sconst(f"'{own_name(c)}' object has no attribute '__dict__'" if attr else "vars() argument must have __dict__ attribute"))
         elif refl_dir_ok(self, c):
             order, unknown = self.refl_order(c)
             why = f"vars() of {short(c)}{unknown}" if unknown != "" else ""
@@ -7769,7 +7769,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
     if constructed is not None and fm.node.kids[0].kind == "noann":
         npos = self.builtin("len", [self.vnode(pos)], "")
         nkw = self.builtin("len", [self.vnode(kws)], "")
-        self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {short(constructed.t)}() takes no arguments")
+        self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {own_name(constructed.t)}() takes no arguments")
     slots = dyn_packed_slots(self, fm, len(pre), pos, kws)
     attempt = "protocol:callpack:" + fm.ll + ":" + ",".join(v.t for v in pre)
     if self.is_declined(attempt):
@@ -7931,7 +7931,7 @@ def dyn_packed_body(self, f: FnInfo, o: Val, pos: Val, kws: Val, method: str) ->
         elif len(self.abstract_of(c)) > 0:
             abstract = self.abstract_of(c)
             names = ", ".join([f"'{n}'" for n in abstract])
-            self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {short(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
+            self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {own_name(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
         else:
             value = self.new_obj(c)
             dyn_packed_invoke(self, f, fm, [value], pos, kws, value)

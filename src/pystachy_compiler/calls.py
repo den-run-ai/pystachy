@@ -9,7 +9,7 @@ from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, short
+from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
 from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
@@ -482,7 +482,7 @@ def gen_class_new(self, c: str, args: list[Node], want: str, resultsoft: bool = 
         for a in args:
             self.expr(a.kids[0] if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar" else a, "")
         names = ", ".join([f"'{n}'" for n in ab])
-        self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {short(c)} without an implementation for abstract method{'s' if len(ab) > 1 else ''} {names}"))
+        self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {own_name(c)} without an implementation for abstract method{'s' if len(ab) > 1 else ''} {names}"))
         # the object, which the code that uses it reads in a block of its own, open as after any
         # expression: what names the current block, as the predecessor of a phi, names the one
         # it branches from (#1618)
@@ -2439,7 +2439,7 @@ def gen_arity_error(self, f: FnInfo, npre: int, args: list[Node]) -> str:
     off = 1 if f.deco == "classmethod" else -1 if f.clo >= 0 else 0  # (cls, which CPython counts and f.params leaves out; a closure's env, the reverse)
     if f.vararg < 0 and given > last:
         if f.name == "__init__" and f.node.kids[0].kind == "noann" and (not self.is_dc(f.cls) or "no-init" in self.classes[f.cls].dcopts):
-            return f"{short(f.cls)}() takes no arguments"
+            return f"{own_name(f.cls)}() takes no arguments"  # (CPython names the class by its __name__)
         dflt = len([j for j in range(last) if f.defaults[j].kind != "noann"])
         kwg = len([j for j in range(last, np) if filled[j]])
         takes = f"from {last + off - dflt} to {last + off}" if dflt > 0 else str(last + off)

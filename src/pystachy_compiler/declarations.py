@@ -4102,7 +4102,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                         if sub.tag > 0:
                             while len(d.refs) <= sub.tag:
                                 d.refs.append("null")
-                            d.refs[sub.tag] = self.sconst(short(sub.name))
+                            d.refs[sub.tag] = self.sconst(own_name(sub.name))
                     self.consts.append(d)
                     self.fieldnames = True
                 c = self.mload("str", self.maddr("%ptr", "@pys.field.names", tag))

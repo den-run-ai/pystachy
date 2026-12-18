@@ -1,0 +1,11 @@
+D Outer.D __main__
+'D' object has no attribute 'zz'
+'D' object has no attribute 'yy'
+unhashable type: 'H'
+argument of type 'N' is not iterable
+N() takes no arguments
+unsupported operand type(s) for +: 'N' and 'int'
+'<' not supported between instances of 'N' and 'int'
+'N' object is not subscriptable
+object of type 'N' has no len()
+[exit 0]
