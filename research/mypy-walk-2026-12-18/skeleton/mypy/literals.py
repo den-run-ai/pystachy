@@ -318,7 +318,7 @@ class _Hasher(ExpressionVisitor[Key | None]):
         return None
 
     def visit_template_str_expr(self, e: TemplateStrExpr) -> None:
-        return None
+        raise NotImplementedError('t-strings')
 
     def visit_temp_node(self, e: TempNode) -> None:
         return None
