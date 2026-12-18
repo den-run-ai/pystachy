@@ -222,9 +222,11 @@ The baseline's only such method is the unseeded
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`; add another only with runs that
 show it varying.
 
-The [v0.12.0 baseline](core-baseline.txt) holds 701 `PASS`, 26 `DIFFERS` and one `UNSTABLE`
-method. Its gate passes the v0.12.0 and v0.12.0-rc.2 census reports and fails v0.11.0's
-(exit status 3), which lacks the 12 mapping-pattern matches.
+The [v0.13.0 baseline](core-baseline.txt) holds 739 `PASS`, 26 `DIFFERS` and one `UNSTABLE`
+method. Its gate passes the v0.13.0 census report and fails those of v0.12.0 and v0.12.0-rc.2
+(exit status 3), which lack the 38 field-inference matches. The
+[v0.12.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.13.0/tests/upstream/core-baseline.txt)
+held 701 `PASS` methods; its gate passed v0.13.0.
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
@@ -436,6 +438,31 @@ and `250`) were rejected as mapping patterns before
 unseeded `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`, whose
 promoting-integer retry matched on v0.12.0. The v0.12.0-rc.2 binary at `8965d0df`
 gave the same outcomes except that method, which it rejected.
+
+### v0.12.0 to v0.13.0
+
+The checksum-verified Linux x86-64 release binaries at `537f0765` (v0.12.0) and
+`d3f771c4` (v0.13.0), each with its shipped library, ran in JIT mode with LLVM 18.1.3
+on the extractor, selection and qualification file of the v0.11.0 to v0.12.0 census.
+Both reproduced all 5,905 methods, which still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.12.0 | v0.13.0 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 702 | 739 |
+| Matching only with promoting integers | 8 | 7 |
+| Compile rejection | 5,177 | 5,140 |
+| Runtime difference | 26 | 26 |
+| Timeout | 0 | 0 |
+
+No method stopped matching or started to differ, and the 26 runtime differences are
+unchanged. v0.12.0 rejected all 38 gains because it could not infer a field's type: 27 in
+`test_shlex`, four in `test_set`'s `TestOnlySetsGenerator`, four in `test_with`'s
+`ExceptionalTestCase`, two in `test_time` and one in `test_call`. Fields now take the type
+of their first fill or store ([#2136](https://github.com/den-run-ai/pystachy/pull/2136),
+[#2139](https://github.com/den-run-ai/pystachy/pull/2139)). The unseeded
+`MersenneTwister_TestBasicOps.test_randrange_bug_1590891` matched with promoting integers
+on v0.12.0 and differed on this run. A build of the release's sources at `85e2b673` gave
+the same outcome for every method before the release.
 
 ### Delivered programs
 
