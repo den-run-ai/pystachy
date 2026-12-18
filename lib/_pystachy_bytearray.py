@@ -258,6 +258,7 @@ class bytearray:
                 it = iter(iterable_of_ints)
             except TypeError:
                 raise TypeError(f"can't extend bytearray with {type(iterable_of_ints).__name__}") from None
+            _hint(iterable_of_ints)
             # (the items of the iterator just acquired, by next(): a for loop would call its
             # __iter__() again, which CPython does not)
             t = bytearray()
@@ -590,6 +591,29 @@ def _ordered(x, op: str) -> bytes:
     if isinstance(x, bytearray):
         return _bytes(x, 0, x._n)
     raise TypeError(f"'{op}' not supported between instances of 'bytearray' and '{type(x).__name__}'")
+
+
+def _hint(o) -> None:
+    # CPython's PyObject_LengthHint(o), by which bytearray.extend() sizes its buffer once it has
+    # o's iterator and before it takes an item, for its effects: len(o), a TypeError declined;
+    # else o's __length_hint__(), a TypeError (or its absence) declined, a result that is no int
+    # or is negative CPython's error. (A __length_hint__ cannot return NotImplemented here: the
+    # compiler takes it as a value only where a binary operator's method returns it. An
+    # AttributeError raised inside one is taken as its absence: hasattr() of a generator through
+    # Any is not supported)
+    try:
+        len(o)
+        return
+    except TypeError:
+        pass
+    try:
+        val = o.__length_hint__()
+    except (AttributeError, TypeError):
+        return
+    if not isinstance(val, int):
+        raise TypeError(f"__length_hint__ must be an integer, not {type(val).__name__}")
+    if val < 0:
+        raise ValueError("__length_hint__() should return >= 0")
 
 
 def _byte(x) -> int:
