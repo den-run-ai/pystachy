@@ -209,7 +209,7 @@ class State:
 def native_parse(
     filename: str,
     options: Options,
-    source: str | bytes | None = None,
+    source: str | None = None,
     skip_function_bodies: bool = False,
 ) -> tuple[MypyFile, list[ParseError], TypeIgnores]:
     """Parse a Python file using the native Rust-based parser.
@@ -295,7 +295,7 @@ def read_statements(state: State, data: ReadBuffer, n: int) -> list[Statement]:
 def parse_to_binary_ast(
     filename: str,
     options: Options,
-    source: str | bytes | None = None,
+    source: str | None = None,
     skip_function_bodies: bool = False,
 ) -> tuple[bytes, list[ParseError], TypeIgnores, bytes, bool, bool, str, list[tuple[int, str]]]:
     try:

@@ -7,10 +7,11 @@ from mypy.parse import parse
 def run(source: str) -> list[str]:
     options = Options()
     options.hide_error_codes = True
+    options.native_parser = True
     try:
         errors = Errors(options)
         n = parse(
-            bytes(source, "ascii"),
+            source,
             fnam="main",
             module="__main__",
             errors=errors,

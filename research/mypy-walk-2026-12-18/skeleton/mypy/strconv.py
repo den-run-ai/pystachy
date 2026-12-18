@@ -29,7 +29,6 @@ class StrConv(NodeVisitor[str]):
           IntExpr(1)))
     """
 
-    __slots__ = ["options", "show_ids", "id_mapper"]
 
     def __init__(self, *, show_ids: bool = False, options: Options) -> None:
         self.options = options

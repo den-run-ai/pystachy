@@ -14,7 +14,7 @@ from mypy.types import ProperType
 
 
 def parse(
-    source: str | bytes | None,
+    source: str | None,
     fnam: str,
     module: str | None,
     errors: Errors,
