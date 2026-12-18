@@ -437,7 +437,7 @@ class SemanticAnalyzer(
     # Callbacks that will be called after semantic analysis to tweak things.
     patches: list[tuple[int, Callable[[], None]]]
     loop_depth: list[int]  # Depth of breakable loops
-    cur_mod_id = ""  # Current module id (or None) (phase 2)
+    cur_mod_id: str  # Current module id (or None) (phase 2)
     _is_stub_file = False  # Are we analyzing a stub file?
     _is_typeshed_stub_file = False  # Are we analyzing a typeshed stub file?
     imports: set[str]  # Imported modules (during phase 2 analysis)
@@ -473,6 +473,7 @@ class SemanticAnalyzer(
                 (can contain modules and classes within the current SCC; mutated by the caller)
             errors: Report analysis errors using this instance
         """
+        self.cur_mod_id = ""
         self.locals = [None]
         self.scope_stack = [SCOPE_GLOBAL]
         # Saved namespaces from previous iteration. Every top-level function/method body is
