@@ -3554,7 +3554,8 @@ def gen_copy_hooks(self, t: str, seen: dict[str, bool]) -> bool:
             if "__deepcopy__" in k.methods:
                 return True
             for fl in k.fields:
-                if not fl.startswith(" ") and self.copy_hooks(k.ftypes[fl], seen):
+                # (not a field that no object has: late_absent, as gen_copy_fields skips it)
+                if not fl.startswith(" ") and not self.late_absent(k, fl) and self.copy_hooks(k.ftypes[fl], seen):
                     return True
     return False
 
