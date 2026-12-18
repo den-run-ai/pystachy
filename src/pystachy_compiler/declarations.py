@@ -2814,7 +2814,7 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     why = ""
                 if k == "assign":
                     ci.fguess[name] = True  # (inferred, as join_hint may widen it)
-                if t == "" and why == "" and k == "assign" and ci.origin not in self.cnts and ci.mod == "" and (self.empty_of(st.kids[-1]) != "" or none_display(st.kids[-1]) == "list" or none_comp(st.kids[-1])):
+                if t == "" and why == "" and k == "assign" and ci.origin not in self.cnts and (self.empty_of(st.kids[-1]) != "" or none_display(st.kids[-1]) == "list" or none_comp(st.kids[-1])):
                     # an empty container, or a list of None items, so far: the first fill that the
                     # program compiles gives it its type, as it gives a variable's (field_hole_fill)
                     ek = self.empty_of(st.kids[-1])
@@ -2825,7 +2825,7 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     # gives it its type, T | None, as for a variable (see none_field)
                     t = NONEVAR
                     ci.fnone[name] = st.kids[-1]
-                if t == "" and why == "" and k == "assign" and ci.origin not in self.cnts and ci.mod == "":
+                if t == "" and why == "" and k == "assign" and ci.origin not in self.cnts:
                     # a value whose syntax shows no type: the first store of the field that the
                     # program compiles, which types its value, gives the field its type
                     # (deferred_field_store)
@@ -2945,7 +2945,7 @@ def gen_late_fields(self, ci: ClassInfo) -> None:
     # which no store compiled after that may contradict (late_absent). Only for an ordinary class
     # of the program outside a hierarchy whose objects keep their attributes in their fields
     t = self.classes[ci.origin] if ci.origin != "" else ci
-    if t.mod != "" or t.exc != "" or self.is_dc(t.name) or t.name in self.nts or t.name in self.cnts or t.name in self.tparams:
+    if t.exc != "" or self.is_dc(t.name) or t.name in self.nts or t.name in self.cnts or t.name in self.tparams:
         return
     if ci.specnamed or "<factory>(" in ci.speckey or self.dyn_policy(t.node.line) or t.node.line in ENUMCLASSES:
         return
@@ -3080,11 +3080,12 @@ def gen_late_absent(self, ci: ClassInfo, name: str) -> bool:
     # the program has compiled no store (late_fields): a reflection reads it as absent then, and
     # it stays so (logged, late_state), so that no store compiled later contradicts that read.
     # The methods of the class that assign it and that the program compiles whether called or
-    # not (not generic: no parameter or result whose type a call decides) are compiled first
+    # not (not generic: no parameter or result whose type a call decides) are compiled first, but
+    # an imported module's, which are compiled only where the program calls them
     if name not in ci.flate or ci.flate[name] == "s":
         return False
     key = "late " + ci.name + "." + name
-    if ci.flate[name] == "" and ci.origin == "" and key not in self.fieldbusy:
+    if ci.flate[name] == "" and ci.origin == "" and ci.mod == "" and key not in self.fieldbusy:
         self.fieldbusy[key] = True
         for m in list(ci.methods.values()):
             if ci.flate[name] != "":

@@ -448,13 +448,14 @@ may obtain its type from a later operation when that operation's item type is kn
 In a template, only code that runs for the selected argument types contributes to inference.
 If a local container is never filled, its use context may supply its type.
 
-A field of a main-module class works the same way when the class assigns it an unannotated
-`[]`, `{}`, `set()` or list of `None` items: the first fill of the field that the program
-compiles (`append`, `insert`, `extend`, `add` or item assignment, through `self` or another
-object of the class) types it, also from a later method or function. A read that needs the
+A field of a class, of the main module or an imported one, works the same way when the class
+assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
+field that the program compiles (`append`, `insert`, `extend`, `add` or item assignment,
+through `self` or another object of the class) types it, also from a later method or function. A read that needs the
 type before any code fills the field, or a fill with an empty display, is rejected; annotate the
 field then (`self.items: list[int] = []`)
 ([test](../../tests/programs/classes/field_empty_list_fill.py),
+[test](../../tests/programs/imports/field_import_holes.py),
 [rejection](../../tests/errors/inference/field_empty_list_unfilled.py)).
 A fill whose own operands fill the field first is checked against the type that inner fill gave
 it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These do not type a
@@ -2121,10 +2122,10 @@ field can also use an ordinary generic function's inferred return type if its po
 arguments and omitted defaults have known types. This uses normal function specialization and
 does not execute the helper or its defaults during inference.
 
-In a class of the main module, a field that no rule here types (a helper called with a keyword
-argument, an operator method's result, a global bound to values of different types) takes the
-type of the value that the first store of it the program compiles gives it, as a variable's
-first assignment does, and later stores join it as for other inferred fields
+In a class, of the main module or an imported one, a field that no rule here types (a helper
+called with a keyword argument, an operator method's result, a global bound to values of
+different types) takes the type of the value that the first store of it the program compiles
+gives it, as a variable's first assignment does, and later stores join it as for other inferred fields
 ([test](../../tests/programs/inference/field_deferred_joins.py)). A class template's calls with
 different argument types make different specializations, whose fields each call's `__init__`
 types, and messages name such a specialization by those types, `Box(int)`
@@ -2138,11 +2139,16 @@ specialization compiles as it is made reads the field
 ([rejection](../../tests/errors/inference/field_deferred_template_initread.py)). The value must
 have a type of its own at that store: a mix of types (`n or s` of an `int` and a `str`), or an
 object whose type only a later use gives (`defaultdict(set)`), is rejected; annotate the field
-then ([rejection](../../tests/errors/inference/field_boolop_mixed.py)). In a class of an
-imported module, such a field needs its annotation.
+then ([rejection](../../tests/errors/inference/field_boolop_mixed.py)). An imported module's
+class is compiled only where the program uses it, so a field of one that no store types is an error
+only there, as where a call through a base class's method compiles its override
+([test](../../tests/programs/imports/field_import_first_store.py),
+[test](../../tests/programs/imports/field_import_unused_mixed.py),
+[rejection](../../tests/errors/inference/field_import_mixed_store.py),
+[rejection](../../tests/errors/inference/field_import_dispatch_mixed.py)).
 
-In an ordinary class of the main module outside a hierarchy (no base class or subclass, and no
-`__slots__`, attribute hooks, dataclass or NamedTuple), a method other than `__init__` can
+In an ordinary class outside a hierarchy (no base class or subclass, and no `__slots__`,
+attribute hooks, dataclass or NamedTuple), a method other than `__init__` can
 assign a field first, as a `reset()` or `setup()` does (`self.score = 0`). The field is typed as
 one that `__init__` assigns, and an object lacks it until such a method runs, so a read before
 then raises `AttributeError`
