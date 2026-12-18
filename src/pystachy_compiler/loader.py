@@ -3164,6 +3164,9 @@ class Loader:
 
     def load(self, name: str, path: str, pdir: str) -> Mod:
         m = Mod(name, path, pdir)
+        for o in self.mods.values():
+            if not o.done and o.at > 0 and o.name != "":
+                m.midway[o.name] = o.at  # (its code runs this import: imports())
         self.mods[name] = m
         m.body = self.parse(path, name)
         del self.parsed[module_package(name, path) + ":" + path]  # (m rewrites its tree: the file imported under another name is parsed again)

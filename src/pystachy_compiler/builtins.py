@@ -1118,8 +1118,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # (an iterator object's or a generator's items, added as they come)
         item = made_var("__item", self.line)
         return self.reduce(name, [mk("listcomp", "gen", self.line, [item, item, self.vnode(vals[0])]), self.vnode(vals[1])], vals[1].t)
-    if name == "sum" and len(vals) > 0 and is_list(vals[0].t) and self.num_union(elem(vals[0].t)) and (len(vals) == 1 or vals[1].t == "int" or vals[1].t == "float"):
-        # (a list of a union's numbers: added as they come, see sum_union_item)
+    if name == "sum" and len(vals) > 0 and is_list(vals[0].t) and (self.num_union(elem(vals[0].t)) or sum_values(self, elem(vals[0].t))) and (len(vals) == 1 or vals[1].t == "int" or vals[1].t == "float"):
+        # (a list of a union's numbers, or of a value union's: added as they come, see sum_union_item)
         item = made_var("__item", self.line)
         return self.reduce(name, [mk("listcomp", "gen", self.line, [item, item, self.vnode(vals[0])])] + [self.vnode(v) for v in vals[1:]], vals[1].t if len(vals) == 2 else "")
     if (name == "sum" or name == "math.prod") and len(vals) == 2 and (vals[0].t in self.classes or is_tuple(vals[0].t) or is_dict(vals[0].t) or is_gen(vals[0].t)):
@@ -1249,6 +1249,14 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val("null", "None")
     if (name == "os.fspath" or name == "os.path.normcase") and len(vals) == 1 and vals[0].t == "str":
         return vals[0]  # a str path is its own file system path, and posixpath's normcase() of it
+    if (name == "os.fsdecode" or name == "os.fsencode") and len(vals) == 1 and (vals[0].t == "str" or vals[0].t == "bytes"):
+        # os.fsdecode() of a str and os.fsencode() of bytes return the argument. The other is in the
+        # file system encoding, taken as UTF-8 with surrogateescape (CPython's on POSIX wherever
+        # the locale's encoding is UTF-8, and under the C and POSIX locales, which it coerces)
+        if (vals[0].t == "str") == (name == "os.fsdecode"):
+            return vals[0]
+        codec = [f"ptr {vals[0].v}", f"ptr {self.sconst('utf-8')}", f"ptr {self.sconst('surrogateescape')}"]
+        return Val(self.rt("pys_bytes_decode", "ptr", codec), "str") if name == "os.fsdecode" else Val(self.rt("pys_str_encode", "ptr", codec), "bytes")
     if (name == "os.getenv" or name == "os.environ.get") and (len(vals) == 1 or (len(vals) == 2 and vals[1].t == "None")):
         # without a default the result is the variable's value or None
         return Val(self.rt("pys_getenv", "ptr", [f"ptr {self.coerce(vals[0], 'str', f'argument 1 of {name}()').v}", "ptr null"], "", "opt[str]"), "opt[str]")
@@ -2196,11 +2204,40 @@ def gen_neumaier(self, acc: str, comp: str, x: str) -> None:
     self.mstore('float', t, acc)
 
 
+def sum_values(self, t: str) -> bool:
+    # is t a closed value union (or one | None) with numbers among its members, as json.JSONValue
+    # is: sum() adds its numbers as a union of numbers' (sum_union_item), and its other members
+    # and None raise CPython's TypeError there (sum_type_error)
+    ms = umembers(unopt(t)) if is_union(unopt(t)) else []
+    return self.value_union(t) and COMPLEXC not in ms and len([m for m in ms if m in ["int", "float", "bool"]]) > 0
+
+
+def sum_type_error(self, r: Reduce, m: str) -> None:
+    # CPython's TypeError where sum() adds a value of type name m that is no number: the sum so
+    # far is an int, or a float once a float came (or the start is one)
+    fl = self.label()
+    il = self.label()
+    self.cbr(self.mload('bool', r.isf), fl, il)
+    self.place(fl)
+    self.raise_("TypeError", self.sconst(f"unsupported operand type(s) for +: 'float' and '{m}'"))
+    self.place(il)
+    self.raise_("TypeError", self.sconst(f"unsupported operand type(s) for +: 'int' and '{m}'"))
+
+
 def gen_sum_union_item(self, r: Reduce, v: Val) -> None:
     # an item of a union's numbers added to its sum as CPython adds it: while no float came, an
     # int (or a bool) to the int sum exactly (an overflow raises, as in a sum of ints), and a float
     # to the int sum made a float, which starts the float sum (CPython's int + float); then a float
-    # by Neumaier's step, and an int as a float, not compensated
+    # by Neumaier's step, and an int as a float, not compensated. A value union's other members,
+    # and None, raise (sum_values)
+    if is_opt(v.t):
+        none = self.label()
+        some = self.label()
+        self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, none, some)
+        self.place(none)
+        sum_type_error(self, r, "NoneType")
+        self.place(some)
+        v = Val(v.v, unopt(v.t))
     members = umembers(v.t)
     end = self.label()
     for j in range(len(members)):
@@ -2211,6 +2248,11 @@ def gen_sum_union_item(self, r: Reduce, v: Val) -> None:
         else:
             self.cbr(self.utest(v, [members[j]], False), hit, miss)
         self.place(hit)
+        if members[j] not in ["int", "float", "bool"]:
+            sum_type_error(self, r, tname(members[j]))
+            if miss != "":
+                self.place(miss)
+            continue
         x = self.uget(v, members[j])
         ints = self.label()
         floats = self.label()
@@ -2240,7 +2282,7 @@ def gen_sum_union_end(self, r: Reduce) -> Val:
     # from a float start, an int where no item is a float, else an int | float
     if r.stt == "float":
         return Val(self.comp_end(r.facc, r.comp), "float")
-    if "float" not in umembers(r.t):
+    if "float" not in umembers(unopt(r.t)):
         return Val(self.mload('int', r.acc), "int")
     ut = self.union_type(["int", "float"])
     ints = self.label()
@@ -2286,7 +2328,7 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
             r.t = BIG  # (ints added past 64 bits, as CPython adds them: bigints.py)
         elif r.name == "sum" and v.t == BIG:
             r.t = "int"  # (to a float start: as 64-bit ints, as builtins take them)
-        if r.name == "sum" and v.t != "int" and v.t != "bool" and v.t != "float" and v.t != BIG and not self.num_union(v.t) and v.t != "dyn":
+        if r.name == "sum" and v.t != "int" and v.t != "bool" and v.t != "float" and v.t != BIG and not self.num_union(v.t) and not (sum_values(self, v.t) and r.stt in ["", "int", "float"]) and v.t != "dyn":
             self.err(f"unsupported call sum(list[{v.t}]{',' + r.stt if r.stt != '' else ''})")
         if r.name == "math.prod":
             r.acc = self.alloca(r.stt, "")
@@ -2294,7 +2336,7 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
             r.acc = self.alloca(BIG, "")
         elif r.name == "sum" and v.t == "dyn":
             self.dyn_sum_slots(r)
-        elif r.name == "sum" and self.num_union(v.t):
+        elif r.name == "sum" and (self.num_union(v.t) or sum_values(self, v.t)):
             r.acc = self.alloca("int", "")
             r.facc = self.alloca("float", "")
             r.comp = self.alloca("float", "")
