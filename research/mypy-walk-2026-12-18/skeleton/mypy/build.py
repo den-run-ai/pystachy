@@ -2431,7 +2431,9 @@ class State:
             assert len(meta.dep_hashes) == len(meta.dependencies)
             dep_hashes = {k: v for (k, v) in zip(meta.dependencies, meta.dep_hashes)}
             # Only copy `error_lines` if the module is not silently imported.
-            error_lines = [] if ignore_all else meta_ex.error_lines
+            error_lines = meta_ex.error_lines
+            if ignore_all:
+                error_lines = []
             imports_ignored = meta.imports_ignored
         else:
             dependencies = []
