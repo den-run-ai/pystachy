@@ -5596,16 +5596,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         Type-checks all interpolated expressions but the result is always
         string.templatelib.Template.
         """
-        for item in e.items:
-            if isinstance(item, tuple):
-                value_expr, _source, _conversion, format_spec = item
-                self.accept(value_expr)
-                if format_spec is not None:
-                    self.accept(format_spec)
-        sym = lookup_fully_qualified("string.templatelib.Template", self.chk.modules)
-        if sym is not None and isinstance(sym.node, TypeInfo):
-            return Instance(sym.node, [])
-        return AnyType(TypeOfAny.from_error)
+        raise NotImplementedError('t-strings')
 
     def visit_lambda_expr(self, e: LambdaExpr) -> Type:
         """Type check lambda expression."""
