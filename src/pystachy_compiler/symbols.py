@@ -276,6 +276,9 @@ class ClassInfo:
         self.specargs: list[str] = []
         self.specgiven: dict[str, str] = {}
         self.specnamed = False
+        # a specialization whose __init__ makes the empty list or dict that the call gave a
+        # parameter (fresh_param): those parameters, and the kind of display, "list" or "dict"
+        self.fresh: dict[str, str] = {}
         # a specialization of a generic class (Gen.tparams): the types its type variables are bound
         # to, by the call that made it (Gen.bind); a TypeVarTuple's is a tuple type of its types
         self.tvars: dict[str, str] = {}

@@ -42,7 +42,7 @@ from src.pystachy_compiler.utils import (
 )
 
 
-def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bool, lits: dict[str, Node], factory: bool = False) -> str:
+def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bool, lits: dict[str, Node], factory: bool = False, fresh: dict[str, str] | None = None) -> str:
     # the specialization of class template c that c(args) makes an object of, for arguments
     # of types ts (its __init__'s, after self, as call_fn has them): the fields its __init__
     # assigns are typed as for a class whose __init__ annotates its parameters with ts, and the
@@ -54,7 +54,10 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
     # factory: an inherited cls(...) constructs a fixed subclass with different argument
     # types. Its private layout keeps the original nominal class and class attributes;
     # only that constructor's arguments and own fields are inferred again.
+    # fresh: the parameters given an empty display that the specialization's __init__ makes
+    # where it stores it (fresh_param), whose arguments are passed as None, keyed beside ts
     t = self.classes[c]
+    made: dict[str, str] = fresh if fresh is not None else {}
     if factory:
         chain: list[str] = []
         base = c
@@ -87,6 +90,7 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
     doing = c + ("<factory>(" if factory else "[" if named else "(") + ",".join(recorded) + ")"
     doing += "".join([f";{x}={given[x]}" for x in self.tparams.get(c, []) if x in given])
     doing += "".join([f";{x}={lit_key(lits[x])}" for x in init.params if x in lits])  # (literal_class)
+    doing += "".join([f";{x}=[{made[x]}]" for x in init.params if x in made])
     if doing in self.specdone:
         # (the same argument types make the same fields: also where templates make objects of
         # each other, A's __init__ making a B whose __init__ makes an A, which gets the A made)
@@ -187,7 +191,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         fi.params = init.params
         fi.ptypes = [name] + ts
         fi.mod = init.mod
-        body = factory_body(self, init.node.kids[2], fi) if factory else init.node.kids[2]
+        body = factory_body(self, init.node.kids[2], fi) if factory else fresh_body(init.node.kids[2], init.params[0], made) if len(made) > 0 else init.node.kids[2]
+        s.fresh = made
         args = ", ".join([typestr(x) for x in ts])
         self.making.append(f"specializing {shown(c)}({args}) for the call at {where(self.line)}")
         self.selfcls = name  # (c names its specialization in its annotations, see ann)
@@ -248,6 +253,7 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         key = ",".join([x + ":" + retoken(s.ftypes[x], name, "@") for x in s.fields])
         key += "".join([f";{x}={retoken(s.tvars[x], name, '@')}" for x in self.tparams.get(c, [])])
         key += "".join([f";{x}={lit_key(lits[x])}" for x in init.params if x in lits])  # (its __init__ reads them)
+        key += "".join([f";{x}=[{made[x]}]" for x in init.params if x in made])  # (its __init__ makes them)
         key += f";base={p}" if p != "" else ""
         deferred = any(s.ftypes[x] == FIELDVAR for x in s.fields)
         if deferred:
@@ -313,6 +319,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
                 if factory and g.name == "__init__":
                     g.ptypes = [name] + ts
                     g.node = Node(d.kind, d.s, d.line, [body if i == 2 else d.kids[i] for i in range(len(d.kids))])
+                elif len(made) > 0 and g.name == "__init__":
+                    g.node = Node(d.kind, d.s, d.line, [body if i == 2 else d.kids[i] for i in range(len(d.kids))])
                 cls_shared(t, g)
                 s.methods[g.name] = g  # (x.setter: a property's setter)
             elif method_alias(s, t.node.kids[0].kids, d):
@@ -377,6 +385,83 @@ def factory_body(self, n: Node, f: FnInfo) -> Node:
     return Node(n.kind, n.s, n.line, [factory_body(self, k, f) for k in n.kids])
 
 
+def gen_fresh_param(self, f: FnInfo, j: int, e: Node) -> str:
+    # "list" or "dict" where argument e, of parameter j of the __init__ f of a class template
+    # that a call C(...) makes an object of, is an empty display that the specialization can
+    # make itself: the parameter's one use is the value of a statement self.x = p at the top of
+    # __init__'s body, which so holds the only reference to the display, so storing a new one
+    # there (fresh_body) is what CPython does, and its first fill types the field as for
+    # self.x = [] (field_empty); else "". Not a parameter with an annotation or a default (one
+    # display that CPython's calls share), one that any other node names (a binding, a closure,
+    # a string), nor for x a property, a method or a class attribute, nor where __init__ may see
+    # its locals, nor a class with a decorator, base, __new__ or __setattr__, or another module's
+    if (e.kind != "list" and e.kind != "dict") or len(e.kids) > 0:
+        return ""
+    if f.name != "__init__" or f.cls not in self.tmpl or f.cls in self.tparams or f.cls not in self.classes:
+        return ""
+    ci = self.classes[f.cls]
+    if ci.mod != "" or ci.base != "" or ci.tag != 0 or f.cls in self.tbases or f.cls in self.cnts or self.is_dc(f.cls) or "__new__" in ci.methods or "__setattr__" in ci.methods:
+        return ""
+    if len([k for k in ci.node.kids if k.kind == "deco"]) > 0:
+        return ""
+    d = f.node
+    if d.kind != "def" or len([k for k in d.kids if k.kind == "deco"]) > 0 or f.vararg >= 0 or f.kwarg >= 0 or j < 1 or j >= len(f.params) or j >= len(d.kids[0].kids):
+        return ""
+    q = d.kids[0].kids[j]
+    p = f.params[j]
+    me = f.params[0]
+    if q.kind != "param" or q.s != p or q.kids[0].kind != "noann" or len(q.kids[0].kids) > 0 or q.kids[1].kind != "noann" or (j < len(f.ptypes) and f.ptypes[j] != ""):
+        return ""
+    body = d.kids[2]
+    asg: dict[str, bool] = {}
+    local_names(body.kids, asg)
+    if p in asg or me in asg or name_uses(body, p) != 1 or mentions(body, ["locals", "vars", "eval", "exec"]):
+        return ""
+    for st in body.kids:
+        if fresh_store(st, me, p):
+            x = st.kids[0].s
+            if (x.startswith("__") and x.endswith("__")) or x in ci.methods or x in ci.fdefault or f.cls + "." + x in self.cvars or f.cls + "." + x in self.cstores:
+                return ""
+            return e.kind
+    return ""
+
+
+def gen_fresh_again(self, c: str) -> None:
+    # a call of the __init__ of a specialization c that makes a parameter's empty display
+    # (fresh_param) other than the C(...) that made the object: it would store a new display
+    # in place of the argument
+    ci = self.classes[c]
+    p = [x for x in ci.fresh][0]
+    self.err(f"{short(ci.origin)}.__init__() of an object that {short(ci.origin)}(...) was given an empty {ci.fresh[p]} for '{p}' is not supported: annotate the parameter ({p}: {ci.fresh[p]}[{'K, V' if ci.fresh[p] == 'dict' else 'T'}])")
+
+
+def fresh_store(st: Node, me: str, p: str) -> bool:
+    # is statement st me.x = p
+    return st.kind == "assign" and len(st.kids) == 2 and st.kids[1].kind == "name" and st.kids[1].s == p and st.kids[0].kind == "attr" and st.kids[0].kids[0].kind == "name" and st.kids[0].kids[0].s == me
+
+
+def fresh_body(n: Node, me: str, made: dict[str, str]) -> Node:
+    # the body n of a specialization's __init__ that makes the displays of parameters made
+    # (fresh_param): each me.x = p of one stores a new empty one, made where it is stored
+    out: list[Node] = []
+    for st in n.kids:
+        p = st.kids[1].s if len(st.kids) == 2 and st.kids[1].kind == "name" else ""
+        if p in made and fresh_store(st, me, p):
+            out.append(mk("assign", st.s, st.line, [st.kids[0], mk(made[p], "", st.kids[1].line, [])]))
+        else:
+            out.append(st)
+    return Node(n.kind, n.s, n.line, out)
+
+
+def name_uses(n: Node, name: str) -> int:
+    # the nodes in n that spell name, other than as an attribute: reads, bindings, parameters,
+    # keyword arguments, strings, decorators (whose dotted name is their text)
+    k = 1 if n.kind != "attr" and (n.s == name or (n.kind == "deco" and n.s.split(".")[0] == name)) else 0
+    for x in n.kids:
+        k += name_uses(x, name)
+    return k
+
+
 def factory_fields(self, ci: ClassInfo, f: FnInfo, n: Node) -> None:
     # Own fields may keep a class default until the initializer assigns the real
     # argument. Keep both values in a union, without changing an inherited prefix.
@@ -421,6 +506,9 @@ def gen_factory_types(self, ts: list[str]) -> list[str]:
                 row.append(str(len(ci.lits)))
                 for name in ci.lits:
                     row.extend([name, lit_text(ci.lits[name])])
+                row.append(str(len(ci.fresh)))
+                for name in ci.fresh:
+                    row.extend([name, ci.fresh[name]])
                 self.tlate[key] = row
             t = retoken(t, ci.name, self.tlate[key][1])
         out.append(t)
@@ -457,7 +545,13 @@ def gen_factory_resolve(self, ts: list[str]) -> list[str]:
                     for _ in range(n):
                         lits[row[i]] = self.parse_expr(row[i + 1])
                         i += 2
-                    self.specdone[token] = self.specialize(row[2], args, given, row[3] == "1", lits, row[4] == "1")
+                    n = int(row[i])
+                    i += 1
+                    made: dict[str, str] = {}
+                    for _ in range(n):
+                        made[row[i]] = row[i + 1]
+                        i += 2
+                    self.specdone[token] = self.specialize(row[2], args, given, row[3] == "1", lits, row[4] == "1", made)
                 finally:
                     self.specing.pop(token, "")
             t = retoken(t, token, self.specdone[token])
@@ -1137,6 +1231,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     # in the key and budgets: two callers may require different native storage.
     # A lambda's Callable result type, a generic class's specialization, types the C(...) it
     # returns (see call_fn): lambda: defaultdict(int) as a defaultdict[str, int]'s factory.
+    if f.name == "__init__" and f.cls in self.classes and len([p for p in self.classes[f.cls].fresh if f.params.index(p) >= len(ts) or ts[f.params.index(p)] != "None"]) > 0:
+        self.fresh_again(f.cls)  # (an __init__ that makes a parameter's display, for another argument: fresh_param)
     body = f.orig.kids[2] if f.pending else f.node.kids[2]
     yield_context = not resultsoft and fresh_yield_context(f, want)
     context = f.ret == "" and "?" not in want and ("list[" in want or "dict[" in want or "set[" in want or "tuple[" in want)
