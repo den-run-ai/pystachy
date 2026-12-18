@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import slot_register
 from src.pystachy_compiler.specs import NONE_ITEM, NONEVAR, OP_OPERAND_TYPES, OP_RESULT_TYPE, OP_TEMPS
 from src.pystachy_compiler.frames import Frame
 from src.pystachy_compiler.syntax import shared
-from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, labelname, tmpname, one_num, value_definitions
+from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, labelname, rename_loops, tmpname, one_num, value_definitions
 from src.pystachy_compiler.specs import BIGOPT, CHECKED, EMPTYFS, LIST_READS, LIST_WRITES, NARROWED, PATH_OPS, RTL, RTPTR, RTRECORDS, RTSYM, STR_HEADER_SIZE, TEXT_OPS
 from src.pystachy_compiler.unions import FLOATAT, MEMBERAT
 from src.pystachy_compiler.utils import (
@@ -51,6 +51,18 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
     # other retry below explains (templates.py's selector_fail)
     said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     if self.xtry != "":
+        key = f"narrow:{self.fnkey(self.curfn)}:" if self.curfn is not None else ""
+        if key != "" and self.xtry.startswith(key):
+            # (an error after a narrowing attempt of this function began, where a test on a later
+            # line has since left a narrowing that no pass asked for yet (ncand), as a second
+            # match statement's class pattern may: the error may be what the last of those
+            # narrows, which it asks for first, keeping the attempt. An error that stays declines
+            # the last attempt made, as this does where none is left to ask for)
+            began = int(self.xtry[len(key):].split(":")[0])
+            want = [c for c in self.ncand if c.startswith(key) and int(c[len(key):].split(":")[0]) > began and not self.is_wanted(c) and not self.is_declined(c)]
+            if len(want) > 0:
+                self.newwant[want[len(want) - 1]] = True
+                raise Rejoin()
         # A comparison specialization may decline on the next pass. An unsupported
         # iteration protocol instead gets an explicit runtime-error arm; unused
         # methods must not make an otherwise accepted program fail to compile.
@@ -434,13 +446,11 @@ def gen_number_casts(self) -> None:
         return
     for b in self.fn.blocks:
         for i in b.code:
-            for a in i.a:
-                if a.v in names:
-                    a.v = names[a.v]
+            for j in range(len(i.a)):
+                if i.a[j].v in names:
+                    i.a[j] = i.a[j].renamed(names[i.a[j].v])  # (a new Val: ir.OPERANDS)
+    rename_loops(self.fn, names)
     for lp in self.fn.loops:
-        for v in [lp.stop] + lp.seqs:
-            if v.v in names:
-                v.v = names[v.v]
         for k in range(len(lp.idx)):
             if lp.idx[k] in names:
                 lp.idx[k] = names[lp.idx[k]]
