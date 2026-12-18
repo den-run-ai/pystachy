@@ -1387,10 +1387,7 @@ def report_internal_error(
                 file=stderr,
             )
     else:
-        tberr = traceback.TracebackException.from_exception(err)
-        tberr.stack[:0] = traceback.extract_stack()[:-2]
-        print("".join(tberr.format()), file=stdout)
-        print(f"{prefix}note: use --pdb to drop into pdb", file=stderr)
+        raise NotImplementedError("traceback.TracebackException")
 
     # Exit.  The caller has nothing more to say.
     # We use exit code 2 to signal that this is no ordinary error.
