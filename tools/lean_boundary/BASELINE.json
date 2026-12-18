@@ -81,6 +81,7 @@
   "tests/programs/classes/builtin_subclass_storage_unrelated_read.py": {"union": [["@f.contaminate", "unsupported"]]},
   "tests/programs/classes/builtin_subclass_tuple_search.py": {"gc": [["@m.TypedD.__eq__", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/class_ids_wide.py": {"fields": [["@main.init", "unsupported"]], "gc": [["@main.init", "unsupported"]]},
+  "tests/programs/classes/class_iterable_field_import.py": {"union": [["@m.iterable_field_support$reports$ErrorWatcher.on_error", "rejected"]]},
   "tests/programs/classes/class_value_calls.py": {"fields": [["@main.init", "unsupported"]]},
   "tests/programs/classes/classvar_bind_args_base.py": {"fields": [["@main.init", "rejected"]]},
   "tests/programs/classes/classvar_bind_args_object.py": {"fields": [["@main.init", "rejected"]]},
