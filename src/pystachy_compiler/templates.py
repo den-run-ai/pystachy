@@ -193,7 +193,11 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         fi.mod = init.mod
         body = factory_body(self, init.node.kids[2], fi) if factory else fresh_body(init.node.kids[2], init.params[0], made) if len(made) > 0 else init.node.kids[2]
         s.fresh = made
-        args = ", ".join([typestr(x) for x in ts])
+        given_args = [typestr(x) for x in ts]
+        for i in range(len(ts)):
+            if i + 1 < len(init.params) and init.params[i + 1] in made:
+                given_args[i] = "[]" if made[init.params[i + 1]] == "list" else "{}"  # (as the call spells it, not its None)
+        args = ", ".join(given_args)
         self.making.append(f"specializing {shown(c)}({args}) for the call at {where(self.line)}")
         self.selfcls = name  # (c names its specialization in its annotations, see ann)
         if c in self.tparams:
@@ -1428,7 +1432,11 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
             # (an enum member for an int or str parameter: ann_param)
             why += f", which passes a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])} for the {f.ptypes[j]} parameter {f.params[j]}: pass its .value to compile it as annotated"
-    args = ", ".join(ts[1:] if f.clo >= 0 or takes_self(f) else ts) if size <= 256 else f"<{len(ts)} arguments, {size} type bytes>"  # (a closure's env, a method's self aside)
+    shown_ts = list(ts)
+    if f.name == "__init__" and f.cls in self.classes:
+        for p in self.classes[f.cls].fresh:
+            shown_ts[f.params.index(p)] = "[]" if self.classes[f.cls].fresh[p] == "list" else "{}"  # (as the call spells it, not its None: fresh_param)
+    args = ", ".join(shown_ts[1:] if f.clo >= 0 or takes_self(f) else shown_ts) if size <= 256 else f"<{len(ts)} arguments, {size} type bytes>"  # (a closure's env, a method's self aside)
     self.making.append(f"compiling {who}({args}) for the call at {where(self.line)}{why}")
     self.template_bytes += size
     fr = self.save()

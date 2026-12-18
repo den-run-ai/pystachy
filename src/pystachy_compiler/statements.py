@@ -297,9 +297,10 @@ def gen_hidden(self, name: str, v: Val) -> str:
 def gen_dflt_fn(self, f: FnInfo) -> FnInfo:
     # the function whose def statement evaluates f's default values (hoist): f, but for a method
     # of a class template's specialization, the template's method, as each specialization's is
-    # the same def, whose defaults CPython evaluates once, when the class statement runs
+    # the same def, whose defaults CPython evaluates once, when the class statement runs (also
+    # where its __init__ has a body of its own: factory_body, fresh_body)
     o = self.classes[f.cls].origin if f.cls in self.classes else ""
-    if o != "" and f.name in self.classes[o].methods and (self.classes[o].methods[f.name].node is f.node or (f.name == "__init__" and "<factory>(" in self.classes[f.cls].speckey)):
+    if o != "" and f.name in self.classes[o].methods and (self.classes[o].methods[f.name].node is f.node or (f.name == "__init__" and ("<factory>(" in self.classes[f.cls].speckey or len(self.classes[f.cls].fresh) > 0))):
         return self.classes[o].methods[f.name]
     if f.clsuse and f.cls in self.classes:
         # a class method that names cls is a function of its own in each class that inherits it

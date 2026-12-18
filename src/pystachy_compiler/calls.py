@@ -1655,8 +1655,8 @@ def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
         if name in ci.ftypes or name not in ci.methods:
             return Val("", "")
         f = ci.methods[name]
-        if name == "__init__" and len(ci.fresh) > 0:
-            self.fresh_again(t)
+        if f.name == "__init__" and len(ci.fresh) > 0:
+            self.fresh_again(t)  # (also through another name, reset = __init__)
         if f.prop:
             self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{name}'")
             return hook_prop(self, f, o, name)
@@ -2185,7 +2185,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     late = False  # (an argument that compiles f for its own type: see ann_param)
     storage_retry = False
     sentinel_try = ""  # (an argument passed as the sentinel object: sentinel_attempt)
-    making = f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and f.cls in self.tmpl and len(hint) == 0
+    making = f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and pre[0].t == f.cls and f.cls in self.tmpl and len(hint) == 0
     made: dict[str, str] = {}  # (the parameters given an empty display that the object's __init__ makes: fresh_param)
     for i in range(np):
         own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
