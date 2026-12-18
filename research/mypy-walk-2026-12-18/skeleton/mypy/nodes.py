@@ -5414,8 +5414,13 @@ def local_definitions(
                 if not isinstance(node, (FuncDef, OverloadedFuncDef, Decorator)):
                     yield_node = False
                 else:
-                    impl = node.func if isinstance(node, Decorator) else node
-                    yield_node = not impl.def_or_infer_vars
+                    if isinstance(node, Decorator):
+                        yield_node = not node.func.def_or_infer_vars
+                    elif isinstance(node, FuncDef):
+                        yield_node = not node.def_or_infer_vars
+                    else:
+                        assert isinstance(node, OverloadedFuncDef)
+                        yield_node = not node.def_or_infer_vars
                     # This logic for plugin generated nodes preserves historical behavior.
                     # On one hand, we generally type-check plugin generated nodes, since
                     # some 3rd party plugins may rely on this behavior. On the other hand
