@@ -1042,6 +1042,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             item = made_var("__item", self.line)
             g = mk("listcomp", "gen", self.line, [item, item, self.vnode(v0)])
             return self.listcomp(g, "", name) if name == "any" or name == "all" else self.reduce(name, [g], "")
+        if v0.t == "dyn" and (name == "math.fsum" or name == "math.prod") and (len(kws) == 0 or (name == "math.prod" and len(kws) == 1 and kws[0].s == "start" and ka is None)):
+            # an Any iterable in a module that compiles Any statically: its items as they come, as
+            # CPython's fsum() and prod() take them (dyn_stream), not a list of them made first,
+            # which would not see items added while it runs or stop a generator at a failing item
+            return self.dyn_stream(name, self.vnode(v0), self.vnode(kvals[0]) if len(kws) == 1 else None)
         vals = [self.as_list(v0, name)]
         fresh = fresh or is_set(v0.t) or self.iter_object(v0.t)  # (the list of a set's elements, or an iterator's items, is a new one)
         if v0.t == "tuple[]" and is_list(w):

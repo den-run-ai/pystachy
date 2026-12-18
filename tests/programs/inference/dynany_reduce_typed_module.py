@@ -35,3 +35,36 @@ try:
     typedreduce.total(bad)
 except TypeError as e:
     print("TypeError", e)
+
+
+# The items of an Any iterable as they come, not a list of them made first: an item added while
+# the sum runs is summed, and a generator stops at the item that fails
+class Grow:
+    def __init__(self, items: list[Any]) -> None:
+        self.items = items
+
+    def __float__(self) -> float:
+        self.items.append(2.0)
+        return 1.0
+
+
+growing: list[Any] = []
+growing.append(Grow(growing))
+boxed: Any = growing
+print(typedreduce.total(boxed))
+
+
+def gen() -> Any:
+    vals: list[Any] = [2, "x", 3]
+    for v in vals:
+        print("yield", v)
+        yield v
+
+
+g: Any = gen()
+try:
+    print(typedreduce.total(g))
+except TypeError as e:
+    print("TypeError", e)
+g2: Any = (x for x in [2, 3, 4])
+print(typedreduce.product_from(g2, 2), typedreduce.product(gen()))

@@ -9,4 +9,12 @@ ValueError -inf + inf in fsum
 abab
 TypeError must be real number, not str
 TypeError 'int' object is not iterable
+3.0
+yield 2
+yield x
+TypeError must be real number, not str
+yield 2
+yield x
+yield 3
+48 xxxxxx
 [exit 0]
