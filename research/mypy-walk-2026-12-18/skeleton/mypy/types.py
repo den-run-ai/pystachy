@@ -4294,11 +4294,11 @@ def extend_args_for_prefix_and_suffix(
         return types
     assert item is not None
     if idx < prefix:
-        start = (item,) * (prefix - idx)
+        start = tuple([item] * (prefix - idx))
     else:
         start = ()
     if len(types) - idx - 1 < suffix:
-        end = (item,) * (suffix - len(types) + idx + 1)
+        end = tuple([item] * (suffix - len(types) + idx + 1))
     else:
         end = ()
     return types[:idx] + start + (types[idx],) + end + types[idx + 1 :]
