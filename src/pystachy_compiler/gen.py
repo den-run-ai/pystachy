@@ -2205,6 +2205,7 @@ class Gen:
         self.ntdflts: dict[str, str] = {}  # the type of each one's _field_defaults, once its global is declared (nt_defaults)
         self.hasfrozen = False  # a @dataclass(frozen=True) class: except clauses list dataclasses.FrozenInstanceError
         self.scanning: dict[str, bool] = {}  # the properties whose setters scan_fields is scanning (C.x)
+        self.lazyspec = False  # set while gen_late_fields reads a late store: specialize raises Unmade for a specialization not yet made
         # "C.x": class attribute x of plain class C, which the program assigns through the class
         # (C.x = v, cls.x += 1): a global that objects read until they assign x (see cvar_stores)
         self.cvars: dict[str, bool] = {}

@@ -5,7 +5,7 @@ from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_valu
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -1126,8 +1126,10 @@ def gen_alias_ann(self, n: Node) -> str:
         return self.rec_instance(name, xs)
     self.resolving.append(name)
     self.unaliased = 0
-    t = self.ann(self.unalias(clone(n), []))
-    self.resolving.pop()
+    try:
+        t = self.ann(self.unalias(clone(n), []))
+    finally:
+        self.resolving.pop()  # (also where Unmade unwinds: gen_late_fields)
     if t.startswith("!") and not t.startswith("!type alias") and not t.startswith("!recursive type aliases") and not t.startswith("!generic type alias"):
         return f"!type alias '{short(name)}': {t[1:]}"
     return t
@@ -2978,9 +2980,21 @@ def gen_late_fields(self, ci: ClassInfo) -> None:
             for i in range(len(sts)):
                 f = fs[i]
                 st = sts[i]
-                if st.kind == "annassign" and self.ann_problem(st.kids[1], False) != "":
-                    st = mk("assign", "", st.line, [st.kids[0], st.kids[2]])  # (an annotation Pystachy cannot read: its store's error, if compiled)
-                g = self.guess(st.kids[-1], f)
+                # (a store whose annotation names a class template's specialization that no code has
+                # made yet, Box[int], makes none, as a method that the program never calls makes
+                # nothing: its field is left to the store, when compiled, as a helper's value is)
+                unmade = False
+                self.lazyspec = True
+                try:
+                    if st.kind == "annassign" and self.ann_problem(st.kids[1], False) != "":
+                        st = mk("assign", "", st.line, [st.kids[0], st.kids[2]])  # (an annotation Pystachy cannot read: its store's error, if compiled)
+                    g = self.guess(st.kids[-1], f)
+                except Unmade:
+                    st = mk("assign", "", st.line, [st.kids[0], st.kids[-1]])
+                    g = "!"
+                    unmade = True
+                finally:
+                    self.lazyspec = False
                 if known != (st.kind == "annassign" or (g != "" and not g.startswith("!") and g != "None" and "?" not in g)):
                     continue
                 names: list[str] = []
@@ -2992,10 +3006,19 @@ def gen_late_fields(self, ci: ClassInfo) -> None:
                 if g.startswith("!"):
                     for nm in names:
                         if nm not in ci.ftypes:
-                            ci.fguess[nm] = True
+                            if not unmade:
+                                ci.fguess[nm] = True  # (an annotation's type is no guess, as scan_fields has it)
                             self.add_field(ci, nm, FIELDVAR)  # (a value of a call Pystachy cannot compile: its store's error, if compiled)
                 else:
-                    self.scan_fields(ci, f, [st], {})
+                    self.lazyspec = True
+                    try:
+                        self.scan_fields(ci, f, [st], {})
+                    except Unmade:
+                        for nm in names:
+                            if nm not in ci.ftypes:
+                                self.add_field(ci, nm, FIELDVAR)  # (x: dict[K, V] = Counter(): see above)
+                    finally:
+                        self.lazyspec = False
                 for nm in names:
                     if nm in ci.ftypes and nm not in had and nm not in ci.flate:
                         ci.flate[nm] = ""

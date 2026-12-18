@@ -335,6 +335,13 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
     sys.exit(1)
 
 
+class Unmade(Exception):
+    # a class template's specialization that an annotation would make while Gen.lazyspec is set,
+    # not made: gen_late_fields leaves that field to the first store compiled, as a method that
+    # the program never calls makes nothing
+    pass
+
+
 class Rejoin(Exception):
     # a value that a location (a variable, a field, a function's result) does not take, the type
     # of which was inferred: Gen.newhints has the location's join, the union of both types, and
