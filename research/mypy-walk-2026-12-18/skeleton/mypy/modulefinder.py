@@ -853,32 +853,7 @@ def get_search_dirs(python_executable: str | None) -> tuple[list[str], list[str]
 
     if python_executable is None:
         return ([], [])
-    elif python_executable == sys.executable:
-        # Use running Python's package dirs
-        sys_path, site_packages = pyinfo.getsearchdirs()
-    else:
-        # Use subprocess to get the package directory of given Python
-        # executable
-        env = {**dict(os.environ), "PYTHONSAFEPATH": "1"}
-        try:
-            sys_path, site_packages = ast.literal_eval(
-                subprocess.check_output(
-                    [python_executable, pyinfo.__file__, "getsearchdirs"],
-                    env=env,
-                    stderr=subprocess.PIPE,
-                ).decode()
-            )
-        except subprocess.CalledProcessError as err:
-            print(err.stderr)
-            print(err.stdout)
-            raise
-        except OSError as err:
-            assert err.errno is not None
-            reason = os.strerror(err.errno)
-            raise CompileError(
-                [f"mypy: Invalid python executable '{python_executable}': {reason}"]
-            ) from err
-    return sys_path, site_packages
+    raise NotImplementedError('site-packages discovery: sys.executable, subprocess, ast.literal_eval')
 
 
 def compute_search_paths(
