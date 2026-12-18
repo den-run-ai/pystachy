@@ -25,6 +25,7 @@ from src.pystachy_compiler.specs import (
     GLUE,
     MODULES,
     NONE_ITEM,
+    HELD,
     NONEVAR,
     OPTTYPES,
     ORDOP,
@@ -956,7 +957,9 @@ def gen_stmt_main(self, n: Node) -> None:
             # field, an enum member for an int or str one, is the store's to take or reject: its
             # join, see join_hint)
             takes = t in ANNTYPES and ann_takes(self, t, v.t) and (n.kids[0].kind == "name" or n.kids[0].kind == "attr")
-            self.assign(n.kids[0], v if takes or (n.kids[0].kind == "name" and ((is_opt(t) and self.widens(v.t, t)) or (is_union(unopt(t)) and (self.widens(v.t, t) or self.boxes(v.t, t))))) else self.coerce(v, t))
+            # (and x: T = <an object of a class derived from T>, which a local x then holds: specs.py's HELD)
+            held = n.kids[0].kind == "name" and not self.is_global(n.kids[0].s) and t in self.classes and v.t in self.classes and v.t != t and self.derives(v.t, t)
+            self.assign(n.kids[0], v if takes or held or (n.kids[0].kind == "name" and ((is_opt(t) and self.widens(v.t, t)) or (is_union(unopt(t)) and (self.widens(v.t, t) or self.boxes(v.t, t))))) else self.coerce(v, t))
         if self.modlevel:
             self.ann_reads(n.kids[1])  # (module code's, which CPython evaluates after the value)
     elif k == "augassign":
@@ -1545,6 +1548,7 @@ def gen_del_name(self, n: Node) -> None:
     self.read(n)  # del of a name that is not bound raises as its read does
     self.nonecmp = False
     self.narrowed.pop(name, "")
+    self.narrowed.pop(HELD + name, "")
     if name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name not in self.ltype and name in self.gflag:

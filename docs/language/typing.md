@@ -562,6 +562,28 @@ throughout the body. Comprehensions have their own variables. Globals and fields
 narrowed, because calls can change them: copy to a local and test it.
 `isinstance(x, object)` does not narrow, since `None` is also an object.
 
+A local or parameter declared with a class keeps that type when an assignment gives it an
+object of a derived class, so `[x]` is still a list of the declared class. Where the derived
+class is required (an argument, a return value, a store), the variable is taken as the class it
+was assigned:
+
+```python
+def describe(item: Type) -> str:
+    item = get_proper_type(item)  # a ProperType, which derives from Type
+    return proper_name(item)  # takes a ProperType
+```
+
+This lasts as an assignment's narrowing does: to the variable's next assignment, to a loop or a
+`try` statement that assigns it, and not at all for a variable that a `nonlocal` closure assigns.
+Branches keep it where each gives the variable the same class. A method or attribute that only
+the derived class has still needs an `isinstance()` test
+([test](../../tests/programs/inference/assigned_subclass.py);
+rejected: [loop](../../tests/errors/inference/assigned_subclass_loop.py),
+[branch](../../tests/errors/inference/assigned_subclass_branch.py),
+[`try`](../../tests/errors/inference/assigned_subclass_try.py),
+[closure](../../tests/errors/inference/assigned_subclass_nonlocal.py),
+[method](../../tests/errors/inference/assigned_subclass_method.py)).
+
 Containers are invariant: `list[T]` cannot be passed as `list[T | None]`.
 Some comparisons and concatenations can combine reference-based optional item types,
 such as `list[str]` and `list[str | None]`; numeric optional items need separate storage,
