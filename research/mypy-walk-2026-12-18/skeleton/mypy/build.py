@@ -1191,11 +1191,13 @@ class BuildManager:
 
     def broadcast(self, message: bytes) -> None:
         """Broadcast same message to all workers in parallel."""
-        raise NotImplementedError('parallel workers')
+        if self.workers:
+            raise NotImplementedError("parallel workers")
 
     def wait_ack(self) -> None:
         """Wait for an ack from all workers."""
-        raise NotImplementedError('parallel workers')
+        if self.workers:
+            raise NotImplementedError("parallel workers")
 
     def receive_worker_message(self, idx: int) -> ReadBuffer:
         """Receive a single message from a worker, with crash diagnostics."""
