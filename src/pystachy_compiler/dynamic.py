@@ -5161,6 +5161,8 @@ def gen_dyn_supports(self, c: str, key: str, dunder: str, nargs: int) -> bool:
         return True
     if key == "callable":
         return "__call__" in ci.methods
+    if key == "number":
+        return c == COMPLEXC or any(m in ci.methods for m in NUMBER_SLOTS)
     if key == "truth":
         return "__bool__" in ci.methods or "__len__" in ci.methods
     if key == "lengthhint":
@@ -5414,7 +5416,7 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
             r = self.class_call(mk("name", x.t, line, []), key[5 : key.rfind(".")], an, "")
         else:
             r = self.expr(mk("call", "", line, [mk("attr", key[5 : key.rfind(".")], line, [xn])] + an), "")
-    elif key == "callable":
+    elif key == "callable" or key == "number":
         r = Val("true", "bool")
     elif key == "slice" and x.t == BYTEARRAYC:
         # a bytearray's slice: lib/_pystachy_bytearray.py's _getslice, of its bounds converted as
@@ -5489,6 +5491,21 @@ def bytearray_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val
         an = [self.vnode(bytearray_count(self, args[0]))]
         method = "__imul__" if key.startswith("iop") else "__mul__"
     self.dyn_return(f, self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])] + an), ""))
+
+
+NUMBER_SLOTS = ["__index__", "__int__", "__float__"]
+
+
+def number_type(self, t: str) -> bool:
+    # is a value of static type t a number as CPython's PyNumber_Check takes one: an int, a bool, a
+    # float or a complex number, or an object of a class with __index__, __int__ or __float__
+    return t in ["int", "bool", "float", BIG, COMPLEXC] or (t in self.classes and any(m in self.classes[t].methods for m in NUMBER_SLOTS))
+
+
+def dyn_number(self, v: Val) -> str:
+    # i1: is Any value v a number as CPython's PyNumber_Check takes one (number_type), by its box:
+    # a class's object by its class, also one boxed after this test is compiled (the dispatcher's)
+    return self.dyn_call(self.dyn_dispatcher("number", [DYN], "bool", ""), [v]).v
 
 
 def bytearray_index(self, v: Val) -> Val:
@@ -6640,6 +6657,10 @@ def gen_dyn_fallback(self, f: FnInfo, key: str, ps: list[Val]) -> None:
         self.ret_(dyn_rounding(self, o, key, promote))
     elif key == "index":
         self.ret_(o)
+    elif key == "number":
+        # (a builtin value's PyNumber_Check: an int's, a bool's or a float's; an object of a class
+        # with __index__, __int__ or __float__, or a complex number, answers in its class's arm)
+        self.ret_(Val(self.dyn_test(o, ["int", "bool", "float"]), "bool"))
     elif key == "callable":
         kind = Val(self.mload("int", self.dyn_typeof(o)), "int")
         self.ret_(Val(self.scalar("or", [self.num_cmp("==", kind, Val(str(DK_FUNC), "int")),

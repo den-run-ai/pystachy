@@ -27,7 +27,7 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, written_bound
+from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
@@ -2977,22 +2977,27 @@ def bytearray_slice_value(self, v: Val) -> Val:
     # bytearray_ass_subscript copies it before it converts the bounds again (bytearray(v):
     # PyByteArray_FromObject), whatever v's type (so that no program the list's case compiles for
     # fails to compile for this one): a bytes as it is; a list of ints, or one of items a box can
-    # hold, read item by item, each checked to be a byte (bytearray_bytes); a number or a str
-    # CPython's TypeError; None, or an object of a class that cannot be iterated, its "cannot
-    # convert" TypeError; another value's items one at a time (bytearray_items). An Any value that
-    # holds a bytearray is taken by the caller (slice_change)
+    # hold, read item by item, each checked to be a byte (bytearray_bytes); a str or a number, as
+    # CPython's PyNumber_Check takes one (an object of a class with __index__, __int__ or
+    # __float__ too, also one that can be iterated: number_type), CPython's TypeError; None, or an
+    # object of a class that cannot be iterated, its "cannot convert" TypeError; another value's
+    # items one at a time (bytearray_items). An Any value that holds a bytearray is taken by the
+    # caller (slice_change)
     if v.t == "bytes":
         return v
     if v.t == "list[int]" or (is_list(v.t) and self.dyn_boxable(v.t) != "" and self.dyn_boxable(self.rec_type(elem(v.t))) == ""):
         return bytearray_bytes(self, v)  # (a list no box can hold as it is: read as it changes)
-    if v.t in ["int", "bool", "float", "str"]:
+    if v.t == "str" or number_type(self, v.t):
         self.raise_("TypeError", self.sconst("can assign only bytes, buffers, or iterables of ints in range(0, 256)"))
         return Val("undef", "list[int]")
     if v.t == "None" or (v.t in self.classes and "__iter__" not in self.classes[v.t].methods and "__getitem__" not in self.classes[v.t].methods):
         self.raise_("TypeError", self.sconst(f"cannot convert '{tname(v.t)}' object to bytearray"))
         return Val("undef", "list[int]")
+    if is_union(v.t) and self.dyn_boxable(v.t) == "":
+        v = self.dyn_box(v)  # (a union's value by its member, as an Any value's: below)
     if v.t == "dyn":
-        self.guard(self.dyn_test(v, ["int", "bool", "float", "str"]), "TypeError: can assign only bytes, buffers, or iterables of ints in range(0, 256)")
+        self.guard(self.dyn_test(v, ["str"]), "TypeError: can assign only bytes, buffers, or iterables of ints in range(0, 256)")
+        self.guard(dyn_number(self, v), "TypeError: can assign only bytes, buffers, or iterables of ints in range(0, 256)")
         self.guard(self.dyn_test(v, ["None"]), "TypeError: cannot convert 'NoneType' object to bytearray")
     return bytearray_items(self, v)
 
@@ -3001,9 +3006,13 @@ def bytearray_items(self, v: Val) -> Val:
     # one at a time, each by its __index__() (TypeError: 'str' object cannot be interpreted as an
     # integer) and checked to be a byte (ValueError) before the next is asked for. A typed v is
     # boxed first (which does not resume a generator: dyn_type); one that cannot be an Any value is
-    # made a list first, as dyn_slice_source makes it
+    # made a list first, as dyn_slice_source makes it (a dict's or a set's copy read while the
+    # original's size is checked before each next item, as CPython's iterator checks it)
+    sized = Val("", "")
     if v.t != "dyn":
         if self.dyn_boxable(v.t) != "":
+            if is_dict(v.t) or is_set(v.t):
+                sized = v
             if not is_list(v.t):
                 v = self.as_list(v, "slice")
             if is_list(v.t) and self.dyn_boxable(self.rec_type(elem(v.t))) == "":
@@ -3013,11 +3022,17 @@ def bytearray_items(self, v: Val) -> Val:
         v = self.dyn_box(v)
     it = Val(self.rt("pys_dyn_iter", "ptr", [f"ptr {v.v}"]), "dyniter")  # (as the slice_source dispatcher, no module's code)
     result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
+    size = self.mload("int", sized.v) if sized.v != "" else ""
     head = self.label()
     body = self.label()
     end = self.label()
     self.br(head)
     self.place(head)
+    if sized.v != "":
+        # (an item's __index__() that added to or removed from the dict or set: CPython's
+        # RuntimeError, at the next item it asks for)
+        changed = self.num_cmp("!=", Val(self.mload("int", sized.v), "int"), Val(size, "int")).v
+        self.guard(changed, "RuntimeError: dictionary changed size during iteration" if is_dict(sized.t) else "RuntimeError: Set changed size during iteration")
     item = Val(self.rt("pys_dyn_next", "ptr", [f"ptr {it.v}"]), "dyn")
     self.cbr(self.ptr_cmp("==", item, Val("null", "dyn")).v, end, body)
     self.place(body)

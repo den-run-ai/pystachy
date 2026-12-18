@@ -1483,10 +1483,12 @@ can still need an explicit `list[Any]` destination.
   slice object, which Pystachy does not have (typed code rejects the slice at compile time). A
   slice of a list or a bytearray held in `Any` is read, assigned and deleted as CPython's is: a
   bytearray's bounds are converted again after it copies the value (any value but another
-  bytearray) and checks each item, one at a time, as CPython converts them. An object held in
-  `Any` whose class cannot be iterated raises `TypeError: 'C' object is not iterable` there, where
-  CPython says `cannot convert 'C' object to bytearray`, and the items of `map()` or `filter()`
-  are all taken before the first is checked, where CPython stops at the first that is not a byte.
+  bytearray) and checks each item, one at a time, as CPython converts them; a number (a class
+  with `__index__`, `__int__` or `__float__` too) raises CPython's `TypeError`. An object held in
+  `Any` whose class can neither be iterated nor taken as a number raises `TypeError: 'C' object
+  is not iterable` there, where CPython says `cannot convert 'C' object to bytearray`, and the
+  items of `map()` or `filter()` are all taken before the first is checked, where CPython stops
+  at the first that is not a byte.
   Assigning to or deleting another value's slice raises `TypeError`.
 
 - A static or class method read through an object or class held in `Any` is its value, as
