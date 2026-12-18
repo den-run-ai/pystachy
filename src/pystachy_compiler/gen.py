@@ -1298,6 +1298,8 @@ from src.pystachy_compiler.generators import (
     gen_gen_value as generators_gen_value,
     gen_gen_value_type as generators_gen_value_type,
     gen_gen_returned as generators_gen_returned,
+    gen_gen_forget as generators_gen_forget,
+    gen_gen_finished as generators_gen_finished,
     gen_gen_stop as generators_gen_stop,
     gen_gen_raised as generators_gen_raised,
     gen_gen_close as generators_gen_close,
@@ -1663,6 +1665,7 @@ from src.pystachy_compiler.variables import (
     gen_scope_names as variables_scope_names,
     gen_sets as variables_sets,
     gen_slice_assign as variables_slice_assign,
+    gen_slice_change as variables_slice_change,
     gen_slice_check as variables_slice_check,
     gen_slice_store as variables_slice_store,
     gen_slice_target as variables_slice_target,
@@ -4473,6 +4476,9 @@ class Gen:
     def slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
         return variables_slice_store(self, o, bnd, v)
 
+    def slice_change(self, o: Val, bnd: list[str], written: list[Val], v: Val | None) -> None:
+        return variables_slice_change(self, o, bnd, written, v)
+
     def slice_assign(self, t: Node, g: Node) -> None:
         return variables_slice_assign(self, t, g)
     def star_assign(self, t: Node, v: Val) -> None:
@@ -4552,8 +4558,11 @@ class Gen:
     def gen_standins(self) -> dict[str, str]:
         return generators_gen_standins(self)
 
-    def gen_next(self, h: Val, done: str) -> str:
-        return generators_gen_next(self, h, done)
+    def gen_next(self, h: Val, done: str, returned: bool = False) -> str:
+        return generators_gen_next(self, h, done, returned)
+
+    def gen_finished(self, p: str, st: str, done: str, returned: bool) -> None:
+        return generators_gen_finished(self, p, st, done, returned)
 
     def gen_resume_enter(self, st: str) -> str:
         return generators_gen_resume_enter(self, st)
@@ -4622,14 +4631,17 @@ class Gen:
     def gen_returned(self, h: Val, r: str) -> Val:
         return generators_gen_returned(self, h, r)
 
+    def gen_forget(self, p: str) -> None:
+        return generators_gen_forget(self, p)
+
     def gen_stop(self) -> None:
         return generators_gen_stop(self)
 
     def gen_raised(self, e: Val) -> None:
         return generators_gen_raised(self, e)
 
-    def gen_close(self, h: Val) -> None:
-        return generators_gen_close(self, h)
+    def gen_close(self, h: Val, returned: bool = False) -> None:
+        return generators_gen_close(self, h, returned)
 
     def exc_mark(self) -> str:
         return generators_exc_mark(self)
@@ -4643,8 +4655,8 @@ class Gen:
     def exc_operand(self, e: Node) -> Val:
         return generators_exc_operand(self, e)
 
-    def gen_throw_into(self, h: Val, e: Val, done: str) -> str:
-        return generators_gen_throw_into(self, h, e, done)
+    def gen_throw_into(self, h: Val, e: Val, done: str, returned: bool = False) -> str:
+        return generators_gen_throw_into(self, h, e, done, returned)
 
     def gen_throw(self, g: Val, args: list[Node]) -> Val:
         return generators_gen_throw(self, g, args)

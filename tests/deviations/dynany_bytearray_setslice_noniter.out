@@ -1,0 +1,3 @@
+TypeError 'Plain' object is not iterable
+bytearray(b'xyz')
+[exit 0]

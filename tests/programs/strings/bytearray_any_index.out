@@ -1,0 +1,18 @@
+index get
+98
+index set
+index byte
+bytearray(b'ABcdef')
+index del
+bytearray(b'ABcde')
+TypeError bytearray indices must be integers or slices, not str
+TypeError bytearray indices must be integers or slices, not NoneType
+TypeError bytearray indices must be integers or slices, not float
+TypeError bytearray indices must be integers or slices, not str
+TypeError 'str' object cannot be interpreted as an integer
+ValueError byte must be in range(0, 256)
+index value
+IndexError bytearray index out of range
+TypeError bytearray indices must be integers or slices, not NoneType
+bytearray(b'ABcde')
+[exit 0]

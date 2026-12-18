@@ -5,7 +5,7 @@ from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
-from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
+from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -317,16 +317,18 @@ def gen_narrow_by(self, test: Node, truth: bool) -> dict[str, str]:
 def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # a loop: what it binds (in body, and its target tgt) may be None on its later passes, and
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
-    # the loop's start: its body runs again after what it does: unions.py's path_void.)
+    # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
+    # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...)
     self.path_void()
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         collect(body, names)
-        deleted(body, names)
+        deleted(body, names, True)
         tn: list[str] = []
         names_in(tgt, tn)
         for nm in tn:
             names[nm] = True
+        walrus_names(tgt, names)
         self.narrowed = dict(self.narrowed)
         for nm in names:
             if nm in self.narrowed:
@@ -1980,7 +1982,7 @@ def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool
             self.cshadowed[shadow] = True
             self.global_var(shadow, h.ftypes[a])
             self.global_var(shadow + ".set", "bool")
-            if is_callable(h.ftypes[a]):
+            if is_callable(unopt(h.ftypes[a])):
                 self.global_var(shadow + ".bound", RTPTR)
             if numeric_identity(h.ftypes[a]) and self.class_identity(h):
                 self.global_var(shadow + ".box", "dyn")
@@ -2098,13 +2100,14 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) 
         self.class_slot(ci, a)  # declares the slot and its absent/present flag
         slot = shadow
     self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
-    if is_callable(ci.ftypes[a]) and ci.name + "." + a in self.cvars:
+    if is_callable(unopt(ci.ftypes[a])) and ci.name + "." + a in self.cvars:
         # Only the initializer can use the class body's source information.
         # A subsequent store of an unknown callback clears the binding code.
+        # (An optional Callable's function binds as the Callable's; None has no code.)
         ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
-        code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        code = self.bound_callback_code(ci.name, unopt(ci.ftypes[a]), ft, prefix)
         if code == "null":
-            code = self.unbound_callback_code(ci.name, ci.ftypes[a], ft)  # (one that raises where binding does not compile)
+            code = self.unbound_callback_code(ci.name, unopt(ci.ftypes[a]), ft)  # (one that raises where binding does not compile)
         self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
@@ -4279,7 +4282,9 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     self.lcs.append(res)
     self.lct.append(elem(want) if is_list(want) and kind == "list" and "?" not in want else want if is_dict(want) and kind == "dict" and "?" not in want else selem(want) if is_set(want) and kind != "list" and kind != "dict" and "?" not in want else "")
     self.lcsoft.append(resultsoft)
-    pre = self.narrowed  # (its variables are its own: the loop binds no outer local, but by :=)
+    # (its variables are its own: the loop binds no outer local, but by :=. A copy: what the loop
+    # learns of its variables goes to the dict it has, which is this one where it holds no fact)
+    pre = dict(self.narrowed)
     share = self.compshare
     self.compshare = {}
     own: list[str] = []
@@ -7367,6 +7372,23 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         elif is_set(b.t):
             if selem(b.t) == "int" and a.t == "dyn":
                 return self.num_cmp(">=" if op == "in" else "<", Val(self.int_key_entry(b, a), "int"), Val("0", "int"))
+            if a.t == "dyn" and selem(b.t) in ["str", "float", "bytes"]:
+                # (a set held in Any, which CPython looks up as the frozenset of its items: no str,
+                # float or bytes key, where dkey would hash it and raise its unhashable TypeError)
+                isset = self.label()
+                other = self.label()
+                end = self.label()
+                ph = Ins("phi", "int", "")
+                self.cbr(self.dyn_test(a, ["set[dyn]"]), isset, other)
+                self.place(isset)
+                self.incoming(ph, "0", self.cur)
+                self.br(end)
+                self.place(other)
+                s = self.to_slot(self.dkey(a, selem(b.t)))
+                self.incoming(ph, self.rt("pys_set_has", "i64", [f"ptr {b.v}", f"i64 {s}"], self.key_fx(selem(b.t))), self.cur)
+                self.br(end)
+                self.place(end)
+                return self.num_cmp('!=' if op == 'in' else '==', Val(self.phi(ph), "int"), Val('0', "int"))
             s = self.to_slot(self.dkey(a, selem(b.t)))
             r = self.rt("pys_set_has", "i64", [f"ptr {b.v}", f"i64 {s}"], self.key_fx(selem(b.t)))
         else:
@@ -7719,6 +7741,8 @@ def gen_dict_view_has(self, op: str, view: str, a: Val, n: Node) -> Val:
     if view == "keys" or not pair or BIG in kt or held(d.t) != d.t or self.dict_bigkey(d.t):
         # (an Any value is converted to the item type as before, not compared with each item:
         # CPython looks a key up by its hash, and an item only where it is a pair, #2052)
+        if view == "keys" and a.t == "dyn" and kt in ["str", "float", "bytes"]:
+            dyn_key_hash(self, a, kt)
         return self.cmp2(op, a, self.method(d, view, [], resultsoft=True), a.t != "dyn")
     k = self.tget(a, 0)
     v = self.tget(a, 1)

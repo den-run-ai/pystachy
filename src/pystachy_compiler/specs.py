@@ -100,6 +100,25 @@ def builtin_standin(fname: str) -> bool:
     return m in STANDINS or m + "." + fname[fname.rfind("$") + 1:] in NOBIND
 
 
+# the functions of builtin modules here (MODFUNCS) that CPython implements in Python, which bind
+# to an object they are read through as a class attribute (posixpath.basename), with the number
+# of parameters each takes where none has a default or is variadic, else -1: a bound call of one
+# passes the object as well, one argument more than it takes, which CPython's TypeError names
+# (bound_callback_code). tools/test_nobind.py checks it against CPython's standard library
+PYFUNCS: dict[str, int] = {"os.fsdecode": 1, "os.fsencode": 1, "os.getenv": -1, "os.makedirs": -1,
+                           "os.path.abspath": 1, "os.path.basename": 1,
+                           "os.path.commonprefix": 1, "os.path.dirname": 1, "os.path.exists": 1,
+                           "os.path.expanduser": 1, "os.path.getctime": 1, "os.path.getmtime": 1,
+                           "os.path.getsize": 1, "os.path.isabs": 1, "os.path.isdir": 1, "os.path.isfile": 1,
+                           "os.path.islink": 1, "os.path.join": -1, "os.path.lexists": 1,
+                           "os.path.normcase": 1, "os.path.realpath": -1, "os.path.relpath": -1,
+                           "os.path.samefile": 2, "os.path.split": 1, "os.path.splitext": 1,
+                           "tempfile.mkdtemp": -1}
+# the qualified names of the PYFUNCS that CPython defines inside another function, which its
+# TypeError names in place of the function's name (also checked by tools/test_nobind.py)
+PYQUALNAMES: dict[str, str] = {"os.fsdecode": "_fscodec.<locals>.fsdecode", "os.fsencode": "_fscodec.<locals>.fsencode"}
+
+
 # the stand-ins whose objects have no attributes in CPython (a weak reference's C struct, and a
 # mapping proxy's, whose dict code given only the proxy must not reach): their classes' fields
 # are the module's own, which a program can neither read, assign, find by hasattr() nor reflect

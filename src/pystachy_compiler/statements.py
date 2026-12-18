@@ -16,7 +16,6 @@ from src.pystachy_compiler.specs import (
     ABCS,
     BIG,
     BIGOPT,
-    BYTEARRAYC,
     EMPTYFS,
     ABCSMORE,
     ABCSOTHER,
@@ -44,7 +43,7 @@ from src.pystachy_compiler.specs import (
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
-from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
+from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, slice_iterator, slice_takes_iterator
 from src.pystachy_compiler.utils import (
     clsof,
     is_clsval,
@@ -354,7 +353,7 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     if fl not in h.fglob:
         self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
-        if is_callable(h.ftypes[fl]) and h.name + "." + fl in self.cvars:
+        if is_callable(unopt(h.ftypes[fl])) and h.name + "." + fl in self.cvars:
             self.global_var(h.fglob[fl] + ".bound", RTPTR)
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
@@ -862,9 +861,9 @@ def gen_stmt_main(self, n: Node) -> None:
                 vs.append(self.expr(val.kids[i], self.target_type(t0.kids[i])))
             for i in range(len(vs)):
                 self.assign(t0.kids[i], vs[i])
-        elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and unopt(self.target_type(t0.kids[0], True)) != BYTEARRAYC:
-            # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's _setslice takes the
-            # iterator itself, below, and stops at its first item that is not a byte, as CPython)
+        elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and not slice_takes_iterator(self, t0.kids[0], val):
+            # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's store, or an Any
+            # value's that may be one, takes the iterator itself, below: slice_takes_iterator)
             self.slice_assign(t0, val)
         elif len(n.kids) == 2 and t0.kind == "slice" and val.kind == "list" and len(val.kids) == 0 and self.target_type(t0) == "":
             self.assign(t0, Val("null", "tuple[]"))  # (f()[a:b] = []: no item to type, as ())
@@ -888,7 +887,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 if len(self.fn.build.idbit) > 0 and self.id_quiet_copy(n):
                     self.fn.build.scalar_reads = True  # (x = y, where x's object is never observed: id_live)
                 try:
-                    v = self.expr(val, storage_want)
+                    v = self.expr(slice_iterator(self, val) if t0.kind == "slice" and len(n.kids) == 2 else val, storage_want)
                 finally:
                     self.fn.build.scalar_reads = quiet
             src = self.joinsrc
@@ -1231,7 +1230,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 gone: list[Val] = []
                 o = self.slice_target(dt, bnd, "TypeError: 'NoneType' object does not support item deletion", None, None, gone)
                 if len(gone) > 0:
-                    self.protocol(o, "_delslice", gone)  # (a bytearray's)
+                    self.slice_change(o, bnd, gone, None)  # (a bytearray's, or an Any value's by its box)
                     continue
                 self.rt("pys_dyn_list_del_slice" if o.t == "dyn" else "pys_list_del_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {bnd[2]}"])
                 continue

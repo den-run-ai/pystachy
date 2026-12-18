@@ -1,0 +1,5 @@
+value 300
+value 65
+ValueError byte must be in range(0, 256)
+bytearray(b'xyz')
+[exit 0]
