@@ -3039,11 +3039,12 @@ def gen_late_absent(self, ci: ClassInfo, name: str) -> bool:
     # the program has compiled no store (late_fields): a reflection reads it as absent then, and
     # it stays so (logged, late_state), so that no store compiled later contradicts that read.
     # The methods of the class that assign it and that the program compiles whether called or
-    # not (not generic: no parameter or result whose type a call decides) are compiled first
+    # not (not generic: no parameter or result whose type a call decides) are compiled first, but
+    # an imported module's, which are compiled only where the program calls them
     if name not in ci.flate or ci.flate[name] == "s":
         return False
     key = "late " + ci.name + "." + name
-    if ci.flate[name] == "" and ci.origin == "" and key not in self.fieldbusy:
+    if ci.flate[name] == "" and ci.origin == "" and ci.mod == "" and key not in self.fieldbusy:
         self.fieldbusy[key] = True
         for m in list(ci.methods.values()):
             if ci.flate[name] != "":
