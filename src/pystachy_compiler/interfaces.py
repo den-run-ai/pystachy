@@ -11,7 +11,7 @@ calls through the interface use (iface_finish): an implementation needs only wha
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import where
 from src.pystachy_compiler.ir import Data, Ins, Val
-from src.pystachy_compiler.names import short
+from src.pystachy_compiler.names import own_name, short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
@@ -798,7 +798,7 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
                     # hook must run even if the value is never called.
                     body = [mk("iface_read", op, line, [o])]
                 elif not any(x.name != tab.impl and self.derives(x.name, tab.impl) for x in self.classes.values()):
-                    msg = mk("str", f"'{short(tab.impl)}' object has no attribute '{attr}'", line, [])
+                    msg = mk("str", f"'{own_name(tab.impl)}' object has no attribute '{attr}'", line, [])
                     body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
     if e.kind == "assign" or e.kind == "del":
         body = [e]  # (o[a0] = a1, del o[a0]: statements, whose operation returns None)
@@ -891,7 +891,7 @@ def iface_read(self, n: Node) -> None:
                 v = self.call_fn(c.methods["__getattr__"], [leaf.v], [mk("str", attr, n.line, [])])
                 check_method_read(self, n.s, attr, v.t)
             else:
-                self.raise_("AttributeError", self.sconst(f"'{short(leaf.c)}' object has no attribute '{attr}'"))
+                self.raise_("AttributeError", self.sconst(f"'{own_name(leaf.c)}' object has no attribute '{attr}'"))
         self.br(end)
     self.place(end)
 

@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, retoken, short
 from src.pystachy_compiler.patterns import nt_unpack_misfits
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
-from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
+from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FIELDVAR, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_file, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
@@ -344,7 +344,7 @@ def gen_dyn_class_type(self, c: str) -> str:
     dt = Data("dyntype", name)
     # Hooks are attached once an operation needs them (dyn_dispatchers), so
     # merely boxing an object does not compile its unused protocol bodies.
-    dt.refs = [self.sconst(d), self.sconst(short(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's name: EnumType for _FlagType)
+    dt.refs = [self.sconst(d), self.sconst(own_name(enum_type_of(self, c))), base, "null", "null", "null"]  # (its class's __name__, which CPython's messages give (Outer.Inner's Inner): EnumType for _FlagType)
     if len(ci.roles) > 1:
         # (pys_dyn_role_isa tests one secondary base: an Any box's isinstance() would miss the others)
         self.err(f"an object of class {short(c)}, with several secondary bases, as an Any value is not supported")
@@ -2052,7 +2052,18 @@ def gen_dyn_id_arg(self, v: Val) -> Val:
 def gen_dyn_id_read(self, v: Val, slot: str) -> None:
     # v, read from an int or float variable whose box slot is slot (idbox): it keeps the slot, the
     # box the slot holds now, which is v's object as an Any value, and the stores into the slot so
-    # far (dyn_id_held)
+    # far (dyn_id_held). What it stores is that snapshot, in the box slot of the variable or field
+    # it read, which no attribute path or variable is: it voids no narrowed path's facts
+    # (unions.py), as a field's load does not where the read is a path's (expressions.py)
+    pcall = self.pcall
+    mark = self.path_mark()
+    id_snapshot(self, v, slot)
+    self.path_undo(mark, [], [])
+    self.pcall = pcall
+
+
+def id_snapshot(self, v: Val, slot: str) -> None:
+    # (dyn_id_read's work)
     local = slot.startswith("%") and ".box." in slot
     if self.fn.build.scalar_reads:
         # A proven scalar arithmetic consumer uses only the payload. Its subtree has
@@ -3286,7 +3297,7 @@ def gen_dyn_field_stores(self, ci: ClassInfo, f: FnInfo, ns: list[Node]) -> None
         if st.kind == "assign" or st.kind == "augassign":
             for x in st.kids[:-1]:
                 if x.kind == "attr" and x.kids[0].kind == "name" and x.kids[0].s == f.params[0] and x.s in ci.ftypes and ci.ftypes[x.s] != DYN:
-                    if x.s not in ci.fdefault and self.dyn_boxable(ci.ftypes[x.s]) == "" and not field_ann(ci, x.s) and self.dyn_guessed(st.kids[-1], f):
+                    if x.s not in ci.fdefault and (ci.ftypes[x.s] == FIELDVAR or self.dyn_boxable(ci.ftypes[x.s]) == "") and not field_ann(ci, x.s) and self.dyn_guessed(st.kids[-1], f):
                         ci.ftypes[x.s] = DYN
         self.dyn_field_stores(ci, f, st.kids)
 
@@ -6143,7 +6154,7 @@ def dyn_class_calls(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
             bad = self.arity_error(fm, 1, an)
             if len(abstract) > 0:
                 names = ", ".join([f"'{n}'" for n in abstract])
-                self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {short(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
+                self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {own_name(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
             elif bad != "":
                 self.raise_("TypeError", self.sconst(bad))
             else:
@@ -6755,7 +6766,7 @@ def dyn_vars_body(self, o: Val, attr: bool) -> None:
         ci = self.classes[c]
         why = f"vars() of a {short(c)} object through Any is not supported"
         if refl_dir_ok(self, c) and ci.slotlimit:
-            self.raise_("AttributeError" if attr else "TypeError", self.sconst(f"'{short(c)}' object has no attribute '__dict__'" if attr else "vars() argument must have __dict__ attribute"))
+            self.raise_("AttributeError" if attr else "TypeError", self.sconst(f"'{own_name(c)}' object has no attribute '__dict__'" if attr else "vars() argument must have __dict__ attribute"))
         elif refl_dir_ok(self, c):
             order, unknown = self.refl_order(c)
             why = f"vars() of {short(c)}{unknown}" if unknown != "" else ""
@@ -7769,7 +7780,7 @@ def dyn_packed_invoke(self, f: FnInfo, fm: FnInfo, pre: list[Val], pos: Val, kws
     if constructed is not None and fm.node.kids[0].kind == "noann":
         npos = self.builtin("len", [self.vnode(pos)], "")
         nkw = self.builtin("len", [self.vnode(kws)], "")
-        self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {short(constructed.t)}() takes no arguments")
+        self.guard(self.scalar("or", [self.num_cmp("!=", npos, Val("0", "int")), self.num_cmp("!=", nkw, Val("0", "int"))]), f"TypeError: {own_name(constructed.t)}() takes no arguments")
     slots = dyn_packed_slots(self, fm, len(pre), pos, kws)
     attempt = "protocol:callpack:" + fm.ll + ":" + ",".join(v.t for v in pre)
     if self.is_declined(attempt):
@@ -7931,7 +7942,7 @@ def dyn_packed_body(self, f: FnInfo, o: Val, pos: Val, kws: Val, method: str) ->
         elif len(self.abstract_of(c)) > 0:
             abstract = self.abstract_of(c)
             names = ", ".join([f"'{n}'" for n in abstract])
-            self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {short(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
+            self.raise_("TypeError", self.sconst(f"Can't instantiate abstract class {own_name(c)} without an implementation for abstract method{'s' if len(abstract) > 1 else ''} {names}"))
         else:
             value = self.new_obj(c)
             dyn_packed_invoke(self, f, fm, [value], pos, kws, value)
@@ -8211,7 +8222,7 @@ def gen_tried(self) -> Tried:
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
                len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
-               len(self.nonereads), len(self.attrvals), len(self.itabs)]
+               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -8440,6 +8451,13 @@ def gen_tried_back(self, t: Tried) -> None:
         ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
     while len(self.lklog_f) > z[80]:
         self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.fklog_key) > z[88]:
+        key = self.fklog_key.pop()
+        was = self.fklog_old.pop()
+        if was != "\x00":
+            self.fkk[key] = was
+        elif key in self.fkk:
+            del self.fkk[key]
     while len(self.rflog_d) > z[81]:
         # (a record made before, whose table, in consts, was trimmed above)
         d = self.rflog_d.pop()

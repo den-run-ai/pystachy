@@ -49,6 +49,10 @@ class Mod:
         # (@init.<name>$ended), which CPython's import attaches it to its package at
         self.endread = False
         self.at = 0  # (until done: the line of the top-level statement whose imports are being loaded)
+        # the modules whose code was running where this one's began, an import cycle's, each with
+        # the line of its top-level statement then: what stands above that line had run
+        # (program.py's late_base, #2152)
+        self.midway: dict[str, int] = {}
         # the names only name = f(...) statements bind, with each f: a TypeVar if every f is typing's
         self.tvars: dict[str, list[Node]] = {}
         self.cbases: dict[str, Node] = {}

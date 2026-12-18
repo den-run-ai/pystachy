@@ -57,7 +57,7 @@ from src.pystachy_compiler.specs import (
 )
 from src.pystachy_compiler.syntax import Node, comp_names, made_var, mk, names_in
 from src.pystachy_compiler.union_arithmetic import unarith
-from src.pystachy_compiler.unions import field_value
+from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
     holds_dyn,
     holds_no_object,
@@ -218,29 +218,40 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
     elif k == "matchclass" and truth:
         # A class pattern that matched a Protocol subject proved its object of that class, as
         # isinstance() does: the subject's, and the local it was read from where no earlier case
-        # may have bound that again (=NAME, mark_alias). A value of the class does not go where
-        # one of the Protocol did ([p, q] with q another Reader), so this is an attempt, as for
-        # isinstance() of a class tuple above: made only where the function does not compile
-        # without it, and declined by any error it meets, which a program that compiles without
-        # it never reaches
+        # may have bound that again (=NAME, mark_alias), or the attribute path or module
+        # variable, while nothing can have stored it since the subject's read (match_subject:
+        # its fact, which a call or a store voids, as isinstance()'s of an attribute). A value
+        # of the class does not go where one of the Protocol did ([p, q] with q another Reader),
+        # so each is an attempt, as for isinstance() of a class tuple above: made only where the
+        # function does not compile without it, and declined by any error it meets, which a
+        # program that compiles without it never reaches. Unlike that one's, it is also made where
+        # the function infers its return and in module code: what the class may take to code
+        # outside the attempt there, such as a return's type, is of a program that does not
+        # compile without it. The path's is an attempt of its own, made after the locals', so that
+        # an error of its narrowing alone declines it alone
         names = ([n.kids[0].s] if n.kids[0].kind == "name" else []) + [w[1:] for w in n.s.split() if w.startswith("=")]
         hit: list[str] = []
         for nm in names:
             t = out[nm] if nm in out else self.now_type(nm) if nm in self.ltype else ""
             if self.narrowable(nm) and self.is_iface(t):
                 hit.append(nm)
-        nt = self.iface_narrow(n.kids[1]) if len(hit) > 0 else ""
-        if nt == "":
+        ps = match_subject_fact(self, n.kids[0].s) if n.kids[0].kind == "name" else []
+        nt = self.iface_narrow(n.kids[1]) if len(hit) > 0 or len(ps) > 0 else ""
+        if nt == "" or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
             return
-        attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{hit[0]}:{nt}"
-        if self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
-            return
-        if not self.is_wanted(attempt):
-            self.ncand[attempt] = True
-            return
-        for nm in hit:
-            out[nm] = nt
-        self.xtry = attempt
+        for key in ([hit[0]] if len(hit) > 0 else []) + ([ps[0]] if len(ps) > 0 else []):
+            attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{key}:{nt}"
+            if self.is_declined(attempt):
+                continue
+            if not self.is_wanted(attempt):
+                self.ncand[attempt] = True
+                continue
+            if len(ps) > 0 and key == ps[0]:
+                out[key] = nt + "\t" + "\t".join(ps[2:])  # (path_fact)
+            else:
+                for nm in hit:
+                    out[nm] = nt
+            self.xtry = attempt
     elif k == "matchbind" and truth and n.kids[0].kind == "walrus" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s in out and self.narrowable(n.kids[0].s):
         # (case C() as q: the capture, and then q, of a subject that the class test narrowed)
         t = self.ltype[n.kids[0].s]
@@ -1270,7 +1281,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         # field. Evaluate the read's operand before raising; earlier exceptions,
         # untaken branches and cleanup retain their normal control flow.
         o = self.expr(n.kids[0], "")
-        self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{n.kids[1].s}'"))
+        self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{n.kids[1].s}'"))
         return Val("undef", n.s)
     if k == "val":
         return self.vnodes[int(n.s)]  # (a value computed already: see vnode)
@@ -1497,7 +1508,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
                     missingtype = comparison_property_type(self, canonical, n.s)
                 if missingtype != "":
                     self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{n.s}'")
-                    self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{n.s}'"))
+                    self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{n.s}'"))
                     return Val("undef", missingtype)
         if o.t == "dyn":
             return self.dyn_getattr(o, n.s)  # (its box's class's attribute: dynamic.py)
@@ -4523,6 +4534,9 @@ def gen_ifexp(self, n: Node, want: str, resultsoft: bool = False, kept: list[str
         t = self.class_join(a.t, b.t, want)  # (objects of two classes of one hierarchy: of their base)
     if e1 != "" and e2 != "" and a.t != b.t and want == "" and self.is_iface(self.iter_join(a.t, b.t)):
         t = self.iter_join(a.t, b.t)  # (distinct iterators: each boxed in its arm as their Iterator[T], interfaces.py)
+    wface = unopt(want)
+    if e1 != "" and e2 != "" and a.t != b.t and t == a.t and self.is_iface(wface) and a.t in self.classes and not self.is_iface(a.t) and ((b.t in self.classes and not self.is_iface(b.t) and not self.derives(b.t, a.t)) or b.t == wface):
+        t = wface  # (objects of classes the first's type cannot hold, or the second already the protocol's value, where one is expected: each boxed as it in its arm, interfaces.py)
     ph = Ins("phi", t, "")
     if e1 != "":
         a = self.convert_at(a, t, e1)  # (an int as an int | None: its box, made there)
@@ -5718,14 +5732,14 @@ def gen_inherit_contains(self, op: str, a: Val, b: Val) -> Val:
             hit = self.truth(self.call_fn(ci.methods["__contains__"], [obj, a], [], direct=True))
             result = Val(hit if op == "in" else self.scalar('xor', [Val(hit, 'bool'), Val('true', 'bool')]), "bool")
         elif "__iter__" in ci.methods or "__getitem__" in ci.methods:
-            items = self.obj_iterator(obj, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{short(ci.name)}' is not iterable")
+            items = self.obj_iterator(obj, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{own_name(ci.name)}' is not iterable")
             if is_gen(items.t):
                 hit = self.gen_contains(a, items).v  # (an __iter__ that yields)
                 result = Val(hit if op == "in" else self.scalar('xor', [Val(hit, 'bool'), Val('true', 'bool')]), "bool")
             else:
                 result = self.cmp2(op, a, items) if is_list(items.t) else self.iter_in(op, a, items)
         else:
-            self.raise_("TypeError", self.sconst(f"argument of type '{short(ci.name)}' is not iterable"))
+            self.raise_("TypeError", self.sconst(f"argument of type '{own_name(ci.name)}' is not iterable"))
         if not self.term:
             self.incoming(ph, result.v, self.cur)
             self.br(end)

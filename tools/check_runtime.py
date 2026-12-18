@@ -110,14 +110,14 @@ CheckBig check_big_abi(__INT64_TYPE__ lo, void *hi) {
 # (pys_rt_raise_args: runtime.py's raise of an exception whose repr() shows its arguments, as
 # pys_raise's, reading the same thrower)
 RAISES = {"pys_fail", "pys_raise", "oserr", "kbint_exit", "throw_", "pys_reraise", "pys_rt_raise_args"}
-# the depth guard of runtime.py's descriptor walks (repr_walk, eqpair_walk), which counts only the
+# the depth guard of runtime.py's descriptor walks (repr_walk, eqpair_walk, opv_walk), which counts only the
 # edges of recursive aliases, so that an op whose descriptor holds none never raises through it: R?;
 # and repr_walk's raise for a list's int past CPython's 4300 digits, which an op whose descriptor
 # holds no list of ints never reaches, nor one of a program whose lists hold no promoting ints
 # (Gen.opfx). runtime.c raises both, out of line
 DEEP = {"pys_rt_rec_deep", "pys_rt_digits_deep"}
 # and those walks, their only callers (repr_walk's digits through put_digits): R? stands for nothing else
-DEEP_WALKS = {"f.repr_walk", "f.eqpair_walk", "f.put_digits"}
+DEEP_WALKS = {"f.repr_walk", "f.eqpair_walk", "f.opv_walk", "f.put_digits"}
 # what the raise funnels build their exception with: in a program that has a try, a raise allocates
 # its Exc on the way out, which R stands for (a collection may then run before a handler takes it),
 # so these do not make an entry A

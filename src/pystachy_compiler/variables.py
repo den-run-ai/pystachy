@@ -27,13 +27,14 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import XCMP, boxed_list_items, comparison_record_write, comparison_storage_key
+from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, local_class, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
+from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
     clone,
     elem,
@@ -165,6 +166,8 @@ def gen_load_name(self, name: str) -> Val:
         val = Val(r, t)
         if name in self.gidbox and numeric_identity(t) and self.idhere():
             self.dyn_id_read(val, self.gidbox[name])
+        if self.modlevel and len(self.narrowed) > 0:
+            return global_fact(self, name, val)  # (a match statement's class pattern narrowed it: unions.py)
         return val
     if name == "__name__":
         return Val(self.sconst("__main__"), "str")
@@ -2556,7 +2559,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         # has already run; evaluate the target and raise at the actual store.
         o = self.expr(t.kids[0], "")
         if not self.frozen_store(o, t.kids[1].s):
-            self.raise_("AttributeError", self.sconst(f"'{short(o.t)}' object has no attribute '{t.kids[1].s}'"))
+            self.raise_("AttributeError", self.sconst(f"'{own_name(o.t)}' object has no attribute '{t.kids[1].s}'"))
         return
     if starred_target(t):
         self.star_assign(t, v)
@@ -2595,7 +2598,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                         if not self.frozen_store(lf.v, t.s):
                             if not self.classes[lf.c].slotlimit:
                                 self.err(f"type {typestr(o.t)} has no attribute '{t.s}'")
-                            self.raise_("AttributeError", self.sconst(f"'{short(lf.c)}' object has no attribute '{t.s}' and no __dict__ for setting new attributes"))
+                            self.raise_("AttributeError", self.sconst(f"'{own_name(lf.c)}' object has no attribute '{t.s}' and no __dict__ for setting new attributes"))
                     elif self.curfn.cmprebind != "" and actual != v.t and ((is_list(actual) and is_list(v.t)) or (is_dict(actual) and is_dict(v.t)) or (is_set(actual) and is_set(v.t))):
                         # A runtime-selected typed boundary must not suppress
                         # a valid store through another member of this union.
@@ -2633,7 +2636,12 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
                     comparison_record_write(self, t.s, ty)
                     raise Rejoin()
         self.glue_field(o, t.s)
+        self.deferred_field_store(o, t.s, v)
         self.none_field_store(o, t.s, v)
+        if v.t == DYN and o.t in self.classes and t.s in self.classes[o.t].ftypes and self.classes[o.t].ftypes[t.s] != DYN and t.s in self.field_root(self.classes[o.t], t.s).fdeferred:
+            # (a dynamic value for a field that an earlier store typed, which only a method of its
+            # class makes dynamic from the start: dyn_fields; as before deferred fields, an error)
+            self.err(f"cannot infer the type of field '{t.s}': a store typed it {typestr(self.classes[o.t].ftypes[t.s])}, and this one assigns it a dynamic value; annotate it (self.{t.s}: Any = ...)")
         p = self.field(o, t.s, True)
         self.frozen(o.t, t.s)
         if not self.frozen_store(o, t.s):
@@ -2646,13 +2654,13 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         if is_dict(o.t):
             kval = self.expr(t.kids[1], "")
             self.refine(t.kids[0].s, self.ctype("dict", [kval.t, v.t], NONE_ITEM not in o.t))
-            if NONE_ITEM in o.t:
-                v = self.coerce(v, targs(self.qtype(t.kids[0].s))[1])  # (into a dict of None values: T | None)
-            elif self.qtype(t.kids[0].s) == "dict[dyn,dyn]":
-                kval = self.store_key(kval, "dyn")  # (a dict of Any containers holds boxes, keys too: ctype)
-                v = self.coerce(v, "dyn")
-            ks = self.to_slot(kval)
-            self.dict_store(o.v, ks, v, targs(self.qtype(t.kids[0].s)))
+            dt = self.qtype(t.kids[0].s)
+            kv = targs(dt)
+            # (k and v as the dict holds them, as d[k] = v stores them where d's type is known: a
+            # promoting int key by its entry, a tuple of ints in the held layout, T | None into a
+            # dict of None values, an Any container's boxes, keys too: key_coerce, list_hold)
+            kc = self.key_coerce(kval, kv[0])
+            self.dict_put(Val(o.v, dt), kc, self.key_slot(kc), self.list_hold(v, kv[1]), kv)
         else:
             ix = self.ival(t.kids[1])
             self.refine(t.kids[0].s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
@@ -2661,6 +2669,8 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             elif self.qtype(t.kids[0].s) == "list[dyn]":
                 v = self.coerce(v, "dyn")  # (an Any container's box, which a list of them holds: ctype)
             self.list_store(Val(o.v, self.qtype(t.kids[0].s)), self.list_hold(v, v.t), "set", ix.v)
+    elif k == "index" and self.hole_field(t.kids[0]) != "":
+        self.field_hole_store(t, v)  # (o.name[k] = v of a field that held an empty dict or None items so far)
     elif k == "index":
         o = self.expr(t.kids[0], self.default_want(t.kids[0], "[]", [t.kids[1]], v.t))
         o = bborrow(self, o, BSTORE)

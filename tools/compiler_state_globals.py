@@ -48,7 +48,7 @@ specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_
 specs.CTYPES specs.MODATTRS specs.OSCONST specs.FLOATINFO specs.VERSIONINFO
 specs.TYPING specs.TYPEARGS specs.ABCS specs.ABCSMORE specs.ABC_BASES specs.ABC_TYPING specs.ABC_METHODS specs.ABC_NOMINAL specs.RANGE_TAKERS specs.RANGE_METHODS
 specs.FUTURE specs.DEFAULTS specs.EXCEPTIONS specs.EXCBASES specs.PLAIN_EXC_BASES specs.EXCATTRS specs.EXCINIT
-specs.EXCKW specs.HASATTR specs.NONEARG specs.OPTARG specs.NONERET specs.OPTCALLS specs.PROTOCOL_MATH
+specs.EXCKW specs.HASATTR specs.HOLE_FILLS specs.NONEARG specs.OPTARG specs.NONERET specs.OPTCALLS specs.PROTOCOL_MATH
 specs.NOREF specs.UNSUPPORTED specs.INERT_DECOS specs.IDENTITY_DECOS specs.INERT specs.PURE specs.RAISERS
 specs.CODECS specs.ARITY specs.METHODS specs.TEXT_OPS specs.PYMETHODS specs.UCALLS
 specs.FSETMETHODS specs.SETMETHODS specs.OPS specs.ARITH_OPS specs.IROPS specs.RESULT_NUMBERS specs.OPTS specs.VALUE_AT specs.FX specs.LIST_READS specs.LIST_WRITES specs.CONTAINER_STORES
@@ -113,6 +113,9 @@ RETAINED = {
     "ir.TMPNAMES": "process-lifetime memo of %t<n> value names; entry n is always '%t<n>'",
     "ir.LABELNAMES": "process-lifetime memo of L<n> block labels; entry n is always 'L<n>'",
     "ir.ONENUMS": "process-lifetime memo of single-number lists; entry n is always [n], checked after lowering",
+    # The plain operands of completed functions (#1181): the compiler compares operands by value,
+    # never by identity, and no pass changes one in place (Val.renamed); lowering checks and clears it.
+    "ir.OPERANDS": "memo of plain operands; entry [t][v] is always a Val v of type t with no other fact, checked and cleared after lowering",
     # The IR proofs' key strings, each a pure function of its entry's key like the fragments above.
     "union_state.KEY_VALUES": "process-lifetime memo of proof keys' values; entry k is always k[k.find(':') + 1:]",
     "union_state.CONSTANT_REPS": "process-lifetime memo of a join's constant representatives; entry n is always 'c:' + n",
@@ -184,6 +187,7 @@ WRITERS = {
     "ir.TMPNAMES": {"ir.tmpname"},
     "ir.LABELNAMES": {"ir.labelname"},
     "ir.ONENUMS": {"ir.one_num"},
+    "ir.OPERANDS": {"ir.share_operands", "pipeline.gen_lower_program"},
     "union_state.KEY_VALUES": {"union_state.key_value"},
     "union_state.CONSTANT_REPS": {"union_state.join_rep"},
     "union_state.VALUE_REPS": {"union_state.join_rep"},

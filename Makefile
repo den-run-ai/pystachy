@@ -548,6 +548,7 @@ check-fast: lint-python typecheck check-repository
 	$(PY) -m unittest discover -s tools -p test_lean_gc.py
 	$(PY) -m unittest discover -s tools -p test_lean_generators.py
 	$(PY) -m unittest discover -s tools -p test_lean_report.py
+	$(PY) -m unittest discover -s tools -p test_lean_ratchet.py
 	$(PY) -m unittest discover -s tools -p test_lean_fields.py
 	$(PY) -m unittest discover -s tools -p test_lean_int.py
 	$(PY) -m unittest discover -s tools -p test_lean_pipeline.py
@@ -619,6 +620,15 @@ lean-report:
 	$(PY) tools/lean_report.py $(LEAN_REPORT_FLAGS)
 
 .PHONY: lean-report
+
+# The Lean checks over the corpus, or LEAN_RATCHET_FLAGS' selection of it, against the functions
+# tools/lean_boundary/BASELINE.json lists as left unproved: another fails (tools/lean_ratchet.py).
+LEAN_RATCHET_FLAGS ?=
+lean-ratchet:
+	cd tools/lean_boundary && lake build
+	$(PY) tools/lean_ratchet.py $(LEAN_RATCHET_FLAGS)
+
+.PHONY: lean-ratchet
 
 check-repository:
 	$(PY) tools/check_repository_hygiene.py

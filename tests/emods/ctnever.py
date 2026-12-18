@@ -8,7 +8,7 @@ class _Neg:
 
 class Never:
     def __init__(self, v):
-        self.v = -_Neg()  # (what __neg__ returns types no field, as for unary_neg_method)
+        self.v = -_Neg()  # (what __neg__ returns types no field of a class in an imported module)
 
 
 class Fine:

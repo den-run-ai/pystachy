@@ -632,9 +632,11 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 Other rejections:
 
 - **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
-  literals; empty template returns whose default `list[int]` / `dict[int, int]` type does not
-  fit and whose context supplies none. See [inference](typing.md#variables-and-empty-containers)
-  and [contextual results](typing.md#contextual-template-results).
+  literals; an empty field of a class in an imported module, or one read
+  before code that fills it; empty template returns whose default `list[int]` /
+  `dict[int, int]` type does not fit and whose context supplies none. See
+  [inference](typing.md#variables-and-empty-containers) and
+  [contextual results](typing.md#contextual-template-results).
 - **Type joins:** incompatible storage/return types, a joined union used where it is not
   accepted, `None` joined with an unfilled empty container, or a chain of joins longer than
   the eight passes allow (the error names the union to annotate). Returns that a parameter's
@@ -948,7 +950,8 @@ See [user exception classes](semantics.md#user-exception-classes) and
 ### Builtins
 
 - **Iterator wrappers:** nested `enumerate`, `zip` or `reversed` wrappers; `zip(strict=...)`.
-  Materialize the inner iterator first. `reversed(range(...))` works.
+  Materialize the inner iterator first. `reversed(range(...))` works, and so does
+  `enumerate(zip(...))` in a `for` loop or a comprehension.
 - **Ranges:** ordering, attribute assignment, non-int/bool membership, non-int indexing /
   `index` / `count`, equality with optional nonranges, `dir` and `vars`.
 - **Sentinels:** `object()` arguments, attribute assignment, equality with user/exception
