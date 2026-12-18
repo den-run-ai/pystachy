@@ -517,7 +517,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
             # early_default, as calls.py decides from the default, int | C's too)
             cv = cv or (syn and identity_default(st.kids[2]))
             if (cv or not is_const(st.kids[2])) and (fl not in ci.fglob or ci.fglob[fl] in self.pending):
-                value = self.expr(st.kids[2], t)
+                value = self.class_function_value(ci, fl, st.kids[2], t)  # (self.expr, but for #2073's unbound functions)
                 if self.hint_has("container-items:" + self.field_key(ci, fl)) and value.t != t and ((is_list(t) and is_list(value.t)) or (is_dict(t) and is_dict(value.t))):
                     # A shared default may alias a module allocation. Rebuild that
                     # origin and all its aliases before storing the final layout.

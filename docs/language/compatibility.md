@@ -227,6 +227,11 @@ applies. Bytes case methods remain ASCII-only.
   ([test](../../tests/deviations/classvar_unbindable_subclass.py),
   [test](../../tests/deviations/classvar_unbindable_factory.py),
   [test](../../tests/deviations/classvar_unbindable_closure.py)).
+  A def whose first parameter takes the object but not the `Callable`'s first argument, as
+  `def neg(first: "G", *rest: int)` held as a `Callable[[int], int]`, binds where it is read
+  through an object; called through the class (`H.f(-3)`), it raises `NotImplementedError`,
+  where CPython calls it unbound
+  ([test](../../tests/deviations/classvar_unbound_first.py)).
   A builtin method descriptor such as `str.lower`, made by a call and read through an object
   whose class is not a `str`: CPython raises `TypeError` (descriptor 'lower' for 'str' objects
   doesn't apply to a 'C' object) at the read itself, so code between the read and a call does not
