@@ -1110,6 +1110,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             vals = [self.big_narrow(v) for v in vals]  # (keyed min/max and int | None compare their values as they are)
     if (name == "sum" or name == "math.prod") and len(vals) == 2 and vals[1].t == "bool":
         self.err(f"{name}() with a bool start is not supported: it returns the bool for an empty iterable, else a number; use int(start) for a numeric result")
+    if (name == "math.fsum" or name == "math.prod") and len(kws) == 0 and 1 <= len(vals) <= (1 if name == "math.fsum" else 2) and dyn_items(vals[0].t):
+        # Any items in a module that compiles Any statically, where dyn_iterable() does not ask
+        # (lib's statistics.fmean() given an opted-in caller's list): taken as an opted-in module
+        # takes them (dyn_stream), once every argument is evaluated
+        return self.dyn_stream(name, self.vnode(vals[0]), self.vnode(vals[1]) if len(vals) == 2 else None)
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and self.sum_objects(gelem(vals[0].t) if is_gen(vals[0].t) else self.iter_elem(unopt(vals[0].t)), vals[1].t if len(vals) == 2 else ""):
         # (objects: each added by its class's methods as it comes, see sum_object_item)
         item = made_var("__item", self.line)
