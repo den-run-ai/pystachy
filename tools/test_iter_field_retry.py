@@ -101,7 +101,7 @@ class IterFieldRetryTests(unittest.TestCase):
                 stack.enter_context(patch.object(gen.Gen, "program", observed))
                 stack.enter_context(contextlib.redirect_stderr(err))
                 if not retry:
-                    stack.enter_context(patch.object(driver, "iter_fields", lambda body: False))
+                    stack.enter_context(patch.object(driver, "iter_fields", lambda body, iters: False))
                 if not fallback:
                     os.environ.pop("PYSTACHY_DYNAMIC_ANY_FALLBACK", None)
                 try:
