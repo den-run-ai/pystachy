@@ -1,0 +1,22 @@
+A10 B20 A230 A Mid
+A10 none True
+True True False
+pick 0
+A0 A A0 True False
+pick 1
+B1 B B1 False False
+pick 2
+A22 A2 A22 True False
+pick 3
+C!3 C! C!3 False True
+A10
+['B', 'C?', 'A2'] A26
+['Cx1', 'A22', 'B3']
+pick 0
+pick 1
+pick 2
+pick 3
+['A', 'B', 'A2', 'C!']
+True none
+AttributeError 'NoneType' object has no attribute 'who'
+[exit 0]

@@ -363,7 +363,18 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         # (builtin_bases.py: a list knows no class, so the object's would be lost there)
         kind = self.bkind(unopt(v.t))
         hint = f": an object of a class that derives from {kind} is not stored or passed as a {kind} yet, where it would lose its class (declare {short(unopt(v.t))} there, leave a parameter unannotated, or copy the items with {kind}(...))"
-    self.err(f"expected {typestr(t)}, got {typestr(v.t)}{hint}")
+    msg = f"expected {typestr(t)}, got {typestr(v.t)}{hint}"
+    if self.reference_union(v.t) and unopt(t) in self.classes and not self.is_iface(unopt(t)) and not self.xtry.startswith("narrow:") and all([m in self.classes and self.derives(m, unopt(t)) for m in umembers(unopt(v.t))]):
+        # a union of classes' objects where a class that each derives from is expected: the
+        # object its box holds, and None where it holds none, as a class's value may be. Only
+        # where this error would end the compilation (err_ends), so that what compiled without
+        # the conversion compiles as it did: the error still declines an isinstance(x, (A, B))
+        # narrowing that a function does not need, and still asks for one not yet tried, with
+        # which the variable may hold the union. An attempt of another kind, a comparison's
+        # specialization, converts as the code around it does
+        if self.xtry != "" or self.err_ends(msg):
+            return self.union_base(v, t)
+    self.err(msg)
     return v
 
 def gen_fset_unboxes(self, et: str) -> bool:
