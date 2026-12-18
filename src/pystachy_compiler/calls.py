@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -262,6 +262,12 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
             return self.fromkeys(args, want, resultsoft)
         if f.kids[0].kind == "name" and "?" in self.rtype(f.kids[0].s):
             return self.fill(f.kids[0], f.s, args, want)
+        hc = self.hole_field(f.kids[0]) if f.kids[0].kind == "attr" else ""
+        if hc != "" and f.s not in HOLE_FILLS:
+            self.hole_early(hc, f.kids[0].s)  # (o.name.items() and the like: a fill compiled now may decide it)
+            hc = hc if "?" in self.classes[hc].ftypes.get(f.kids[0].s, "") else ""
+        if hc != "":
+            return self.field_hole_fill(f.kids[0], f.s, args)
         if f.kids[0].kind == "name" and f.kids[0].s in self.nts and f.kids[0].s not in self.ltype and f.s == "_make":
             self.class_ready(f.kids[0])
             return self.nt_make(f.kids[0].s, args, want)

@@ -2052,7 +2052,18 @@ def gen_dyn_id_arg(self, v: Val) -> Val:
 def gen_dyn_id_read(self, v: Val, slot: str) -> None:
     # v, read from an int or float variable whose box slot is slot (idbox): it keeps the slot, the
     # box the slot holds now, which is v's object as an Any value, and the stores into the slot so
-    # far (dyn_id_held)
+    # far (dyn_id_held). What it stores is that snapshot, in the box slot of the variable or field
+    # it read, which no attribute path or variable is: it voids no narrowed path's facts
+    # (unions.py), as a field's load does not where the read is a path's (expressions.py)
+    pcall = self.pcall
+    mark = self.path_mark()
+    id_snapshot(self, v, slot)
+    self.path_undo(mark, [], [])
+    self.pcall = pcall
+
+
+def id_snapshot(self, v: Val, slot: str) -> None:
+    # (dyn_id_read's work)
     local = slot.startswith("%") and ".box." in slot
     if self.fn.build.scalar_reads:
         # A proven scalar arithmetic consumer uses only the payload. Its subtree has
@@ -8211,7 +8222,7 @@ def gen_tried(self) -> Tried:
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
                len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
-               len(self.nonereads), len(self.attrvals), len(self.itabs)]
+               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -8440,6 +8451,13 @@ def gen_tried_back(self, t: Tried) -> None:
         ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
     while len(self.lklog_f) > z[80]:
         self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.fklog_key) > z[88]:
+        key = self.fklog_key.pop()
+        was = self.fklog_old.pop()
+        if was != "\x00":
+            self.fkk[key] = was
+        elif key in self.fkk:
+            del self.fkk[key]
     while len(self.rflog_d) > z[81]:
         # (a record made before, whose table, in consts, was trimmed above)
         d = self.rflog_d.pop()
