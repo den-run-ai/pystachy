@@ -926,7 +926,7 @@ def compute_search_paths(
         if (
             site in mypypath
             or any(p.startswith(site + os.path.sep) for p in mypypath)
-            or (os.path.altsep and any(p.startswith(site + os.path.altsep) for p in mypypath))
+            or (os.sep == "\\" and any(p.startswith(site + "/") for p in mypypath))
         ):
             print(f"{site} is in the MYPYPATH. Please remove it.", file=sys.stderr)
             print(
