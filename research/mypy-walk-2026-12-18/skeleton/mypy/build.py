@@ -3044,7 +3044,7 @@ class State:
         # most notably old NumPy plugin that does some imports patching, see #21323.
         copied_imports = False
         if not self.tree.defs and self.tree.raw_data is not None:
-            self.tree.defs = list(self.tree.imports)
+            self.tree.defs = [imp_stmt for imp_stmt in self.tree.imports]
             copied_imports = True
         dep_entries = manager.all_imported_modules_in_file(
             self.tree
