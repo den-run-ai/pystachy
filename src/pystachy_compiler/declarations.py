@@ -2852,9 +2852,79 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     h.ptypes = [ci.name, g.ptypes[1] if g.ptypes[1] != "" else self.guess(st.kids[-1], f)]
                     h.acc = g.acc
                     g = h
+                # (a chained assignment the setter makes leaves a target to a statement that runs
+                # after this one and declares it, as one of this method does: see below)
+                at = len(self.scanlater)
+                caller: list[Node] = []
+                scan_order(f.node.kids[2].kids, caller)
+                for x in stmts_after(caller, st):
+                    self.scanlater.append(x)
+                    self.scanme.append(f.params[0])
                 self.scanning[ci.name + "." + name] = True
-                self.scan_fields(ci, g, g.node.kids[2].kids, {})
-                del self.scanning[ci.name + "." + name]
+                try:
+                    self.scan_fields(ci, g, g.node.kids[2].kids, {})
+                finally:
+                    # (also where a compile restarts from a raise in the scan: Rejoin)
+                    del self.scanning[ci.name + "." + name]
+                    self.scanlater = self.scanlater[:at]
+                    self.scanme = self.scanme[:at]
+                ci.setscans[name] = True
+                self.line = st.line
+        if k == "assign" and len(st.kids) > 2:
+            # self.a = self.b = v (#757): each target, left to right as CPython stores them,
+            # declares its field as self.b = v alone would (the first attribute target is declared
+            # above). Fields that one empty container or list of None items would give holes stay
+            # untyped: a fill through one would decide the type of the object the other holds too.
+            # A property target is no field: its setter takes the value, as for self.b = v alone
+            v = st.kids[-1]
+            ms = self.classes[ci.origin].methods if ci.origin != "" else ci.methods
+            fs = [y.s for y in st.kids[:-1] if y.kind == "attr" and self_target(y, f.params[0]) and not (y.s in ms and ms[y.s].prop)]
+            ek = self.empty_of(v) if len(fs) > 1 else ""
+            ek = ek if ek != "" or len(fs) < 2 or (none_display(v) != "list" and not none_comp(v)) else "list of None items"
+            order: list[Node] = []
+            scan_order(f.node.kids[2].kids, order)
+            later = stmts_after(order, st)
+            for y in st.kids[:-1]:
+                mine = y.kind == "attr" and self_target(y, f.params[0]) and y.s in fs
+                if y is st.kids[0] and y.kind == "attr" and y.kids[0].kind == "name" and y.kids[0].s == f.params[0]:
+                    continue  # (declared above, or its setter scanned there: once, or nested setters would double the scans at each level)
+                if mine and y.s in ci.ftypes or y.kind == "name":
+                    continue
+                if mine and len([x for x in later if declares_field(x, f.params[0], y.s, ms, [])]) > 0:
+                    continue  # (left to a later statement of the method that declares it)
+                if mine and len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], y.s, ms, [])]) > 0:
+                    continue  # (or to one that runs after the store whose setter this is)
+                if not mine and y.kind == "attr" and self_target(y, f.params[0]) and y.s in ms and ms[y.s].prop and y.s + ".setter" in ms:
+                    # (a property target is left unscanned, as on main, where its setter has been
+                    # scanned for this class already, or every field that it, or a setter that one
+                    # runs, assigns is declared: a target repeated in the chain, or a property that
+                    # two targets' setters both assign, would be scanned again at each level of
+                    # nested setters, also where a field they assign is never declared. So is one
+                    # whose setter assigns a field that such a statement declares: that statement
+                    # types the field)
+                    owner = ci.origin if ci.origin != "" else ci.name
+                    sets: list[str] = []
+                    if ms[y.s + ".setter"].cls == owner:
+                        setter_fields(ms[y.s + ".setter"], ms, owner, [y.s], sets)
+                    undeclared = [n for n in sets if n not in ci.ftypes]
+                    if y.s in ci.setscans or len(undeclared) == 0 or len([n for n in undeclared if len([x for x in later if declares_field(x, f.params[0], n, ms, [])]) > 0 or len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], n, ms, [])]) > 0]) > 0:
+                        continue
+                if mine and ek != "":
+                    ns = ", ".join(["'" + n + "'" for n in fs[:-1]]) + " and '" + fs[-1] + "'"
+                    why = f"cannot infer the types of fields {ns}, which a chained assignment gives one empty {ek}; annotate them (self.{y.s}: T = ...)"
+                    if ci.mod == "":
+                        self.err(why)
+                    ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
+                    continue
+                at = len(self.scanlater)
+                for x in later:
+                    self.scanlater.append(x)
+                    self.scanme.append(f.params[0])
+                try:
+                    self.scan_fields(ci, f, [Node("assign", "", st.line, [y, v])], known)
+                finally:
+                    self.scanlater = self.scanlater[:at]
+                    self.scanme = self.scanme[:at]
                 self.line = st.line
         if k == "assign" and len(st.kids) == 2 and (st.kids[0].kind == "tuple" or st.kids[0].kind == "list") and self_target(st.kids[0], f.params[0]):
             # self.a, self.b = v: fields typed by the items of v, all of whose types come first
@@ -2869,6 +2939,81 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 self.scan_fields(ci, f, kid.kids, known)
             elif kid.kind == "except":
                 self.scan_fields(ci, f, kid.kids[1].kids, known)
+
+def scan_order(body: list[Node], out: list[Node]) -> None:
+    # the statements of body, nested ones included, in the order scan_fields visits them
+    for st in body:
+        out.append(st)
+        for kid in st.kids:
+            if kid.kind == "block":
+                scan_order(kid.kids, out)
+            elif kid.kind == "except":
+                scan_order(kid.kids[1].kids, out)
+
+def stmts_after(order: list[Node], st: Node) -> list[Node]:
+    # the statements of order that follow st (none if st, a statement made up, is not one)
+    at = [i for i in range(len(order)) if order[i] is st]
+    return order[at[0] + 1:] if len(at) > 0 else []
+
+def declares_field(st: Node, me: str, name: str, ms: dict[str, FnInfo], seen: list[str]) -> bool:
+    # does statement st declare field name of me as scan_fields reads it: me.name = v, alone,
+    # chained or in a tuple target, me.name: T = v, or me.p = v of a property whose setter does.
+    # seen: the properties whose setters this search has entered, each once (one searched
+    # already declares no name, or the search would have ended), or setters that each store
+    # through the next property twice would double the search at each level
+    xs = st.kids[:-1] if st.kind == "assign" else st.kids[:1] if st.kind == "annassign" else []
+    for x in xs:
+        if attr_named(x, me, name):
+            return True
+        if x.kind == "attr" and x.kids[0].kind == "name" and x.kids[0].s == me and x.s in ms and ms[x.s].prop and x.s + ".setter" in ms and x.s not in seen:
+            seen.append(x.s)
+            g = ms[x.s + ".setter"]
+            body: list[Node] = []
+            scan_order(g.node.kids[2].kids, body)
+            if len(g.params) > 0:
+                for y in body:
+                    if declares_field(y, g.params[0], name, ms, seen):
+                        return True
+    return False
+
+def setter_fields(g: FnInfo, ms: dict[str, FnInfo], owner: str, seen: list[str], out: list[str]) -> None:
+    # the fields that setter g assigns, me.x = v or me.x: T = v among its statements (nested
+    # ones too, and in tuple or list targets), and those that the setters of the properties it
+    # assigns assign where class owner defines them, as scan_fields scans them: each setter once
+    # (seen: the properties visited)
+    if len(g.params) == 0:
+        return
+    me = g.params[0]
+    body: list[Node] = []
+    scan_order(g.node.kids[2].kids, body)
+    for st in body:
+        xs = st.kids[:-1] if st.kind == "assign" else st.kids[:1] if st.kind == "annassign" else []
+        ys: list[Node] = []
+        for x in xs:
+            target_attrs(x, ys)
+        for y in ys:
+            if y.kids[0].kind != "name" or y.kids[0].s != me:
+                continue
+            if y.s in ms and ms[y.s].prop:
+                if y.s + ".setter" in ms and ms[y.s + ".setter"].cls == owner and y.s not in seen:
+                    seen.append(y.s)
+                    setter_fields(ms[y.s + ".setter"], ms, owner, seen, out)
+            elif y.s not in out:
+                out.append(y.s)
+
+def target_attrs(x: Node, out: list[Node]) -> None:
+    # the attribute targets of assignment target x: x itself, or those of tuple or list target x
+    if x.kind == "attr":
+        out.append(x)
+    elif x.kind == "tuple" or x.kind == "list":
+        for y in x.kids:
+            target_attrs(y, out)
+
+def attr_named(x: Node, me: str, name: str) -> bool:
+    # is assignment target x, or a target of tuple or list target x, me.name
+    if x.kind == "attr":
+        return x.s == name and x.kids[0].kind == "name" and x.kids[0].s == me
+    return (x.kind == "tuple" or x.kind == "list") and len([y for y in x.kids if attr_named(y, me, name)]) > 0
 
 def self_target(x: Node, me: str) -> bool:
     # is assignment target x, or a target of tuple or list target x, an attribute of me
