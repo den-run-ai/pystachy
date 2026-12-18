@@ -547,8 +547,8 @@ class Options:
         # than foo.bar.*.
         # (A section being "processed last" results in its config "winning".)
         # Unstructured glob configs are stored and are all checked for each module.
-        unstructured_glob_keys = [k for k in self.per_module_options.keys() if "*" in k[:-1]]
-        structured_keys = [k for k in self.per_module_options.keys() if "*" not in k[:-1]]
+        unstructured_glob_keys: list[str] = [k for k in self.per_module_options.keys() if "*" in k[:-1]]
+        structured_keys: list[str] = [k for k in self.per_module_options.keys() if "*" not in k[:-1]]
         wildcards = sorted(k for k in structured_keys if k.endswith(".*"))
         concrete = [k for k in structured_keys if not k.endswith(".*")]
 
