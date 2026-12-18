@@ -1,6 +1,6 @@
 # A while test that binds a parameter passed None with := before it reads it (or that never
-# gives it another value) compiles; one that reads it first is rejected
-# (tests/errors/language/walrus_none_while_*.py).
+# gives it another value) has one copy of its test; one that may read it first has two
+# (walrus_none_while_again.py).
 def pop(xs: list[int]) -> int | None:
     return xs.pop() if xs else None
 

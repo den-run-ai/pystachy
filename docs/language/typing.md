@@ -1385,12 +1385,14 @@ get their types.
 A parameter passed as `None` can be reinitialized with a statically determined type,
 including `if value is None: value = default` when the specialization resolves that branch.
 Assignments that require incompatible types across runtime branches or loops are rejected.
-So is a `while` test that reads such a parameter before a `:=` in the test gives it a value,
-as the read on a later pass is of that value: annotate the parameter
-([test](../../tests/programs/language/walrus_none_while.py),
-[error](../../tests/errors/language/walrus_none_while_read.py)).
-The check follows the order the test runs in and the literals that decide it; a read that only
-a comparison, a call or arithmetic keeps from running counts as one that may run.
+A `while` test that reads such a parameter before a `:=` in the test gives it a value reads
+`None` on the first pass and that value on later ones, which run a second copy of the test
+([test](../../tests/programs/language/walrus_none_while_again.py)).
+That copy is rejected where it sets the parameter back to `None` or gives another such
+parameter its first value
+([error](../../tests/errors/language/walrus_none_while_cleared.py)): annotate the parameter.
+A test that reads the parameter only after its `:=` has one copy
+([test](../../tests/programs/language/walrus_none_while.py)).
 A template returning objects or optional values returns `None`
 when it falls through; a template that always raises can use the result type expected by
 its caller.

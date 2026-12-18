@@ -573,9 +573,10 @@ def gen_while_(self, n: Node) -> None:
     after = self.forget(n.kids[1].kids + [mk("expr", "", n.line, [n.kids[0]])], n.kids[1])  # (and what a := in its test binds)
     # the parameters whose argument is None (nonevars) that a := in the test may give a value:
     # a read of one before that is of the constant None, which is wrong from the second pass
-    # on, where it holds what the first pass's := gave it. There is no second pass where the
-    # test's literals make it false, or the body ends in a break, a return or a raise and has
-    # no continue
+    # on, where it holds what the first pass's := gave it. So those passes run a second copy of
+    # the test (again), compiled after the body, where the parameter has its type: the body goes
+    # on to it, as a continue does. There is no second pass where the test's literals make it
+    # false, or the body ends in a break, a return or a raise and has no continue
     bound: dict[str, bool] = {}
     walrus_names(n.kids[0], bound)
     nones = [x for x in bound if x in self.nonevars and x not in self.ltype and x not in self.compvars]
@@ -583,13 +584,27 @@ def gen_while_(self, n: Node) -> None:
     self.cbr(self.cond(n.kids[0]), l2, l3)
     body = n.kids[1].kids
     once = literal_truth(n.kids[0]) == 0 or (len(body) > 0 and body[-1].kind in ["break", "return", "raise"] and not has_kind(n.kids[1], "continue"))
+    again = False
     for x in nones:
-        if x in self.ltype and not once and reads_before(n.kids[0], x, True) == 1:
-            self.err(f"'{x}' is None here, and a while test that reads it before its := gives it a value is not supported (annotate the parameter)")
+        again = again or (x in self.ltype and not once and reads_before(n.kids[0], x, True) == 1)
+    if again:
+        lp.head = l2  # (the loop of the flow starts at its body: the first test runs once)
+        lp.step = self.label()
     self.place(l2)
     self.narrow_by(n.kids[0], True)
+    if again:
+        self.path_void()  # (an attribute's fact reads what one copy of the test read)
     brks = self.loop(n.kids[1].kids, lp)
-    self.br(l1)
+    self.br(lp.step)
+    if again:
+        # the second copy is code of the loop: it starts from what holds at each pass (after),
+        # and gives no other parameter that is None its first value (branch)
+        self.place(lp.step)
+        self.narrowed = dict(after)
+        self.branch += 1
+        self.cbr(self.cond(n.kids[0]), l2, l3)
+        self.branch -= 1
+        self.path_void()
     self.narrowed = after
     # after the loop: what holds where its test is false (never for while True) and at each
     # break that leaves it here (a loop with an else block breaks past it)
