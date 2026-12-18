@@ -572,9 +572,10 @@ def normpath(path: str, options: Options) -> str:
 
 
 # Metadata for the fine-grained dependencies file associated with a module.
-class FgDepMeta(TypedDict):
-    path: str
-    mtime: int
+class FgDepMeta:
+    def __init__(self, path: str, mtime: int) -> None:
+        self.path = path
+        self.mtime = mtime
 
 
 # Priorities used for imports.  (Here, top-level includes inside a class.)
@@ -1257,15 +1258,7 @@ class BuildManager:
         return tree
 
     def load_fine_grained_deps(self, id: str) -> dict[str, set[str]]:
-        t0 = time.time()
-        if id in self.fg_deps_meta:
-            # TODO: Assert deps file wasn't changed.
-            deps = json_loads(self.metastore.read(self.fg_deps_meta[id]["path"]))
-        else:
-            deps = {}
-        val = {k: set(v) for k, v in deps.items()}
-        self.add_stats(load_fg_deps_time=time.time() - t0)
-        return val
+        raise NotImplementedError('fine-grained dependency cache')
 
     def report_file(
         self, file: MypyFile, type_map: dict[Expression, Type], options: Options
@@ -1573,48 +1566,7 @@ def write_deps_cache(
      * We store the mtime of all the dependency files to verify they
        haven't changed
     """
-    metastore = manager.metastore
-
-    error = False
-
-    fg_deps_meta = manager.fg_deps_meta.copy()
-
-    for id in rdeps:
-        if id != FAKE_ROOT_MODULE:
-            _, _, deps_json = get_cache_names(id, graph[id].xpath, manager.options)
-        else:
-            deps_json = DEPS_ROOT_FILE
-        assert deps_json
-        manager.log("Writing deps cache", deps_json)
-        if not manager.metastore.write(deps_json, deps_to_json(rdeps[id])):
-            manager.log(f"Error writing fine-grained deps JSON file {deps_json}")
-            error = True
-        else:
-            fg_deps_meta[id] = {"path": deps_json, "mtime": manager.getmtime(deps_json)}
-
-    meta_snapshot: dict[str, str] = {}
-    for id, st in graph.items():
-        # If we didn't parse a file (so it doesn't have a
-        # source_hash), then it must be a module with a fresh cache,
-        # so use the hash from that.
-        if st.source_hash:
-            hash = st.source_hash
-        else:
-            if st.meta:
-                hash = st.meta.hash
-            else:
-                hash = ""
-        meta_snapshot[id] = hash
-
-    meta = {"snapshot": meta_snapshot, "deps_meta": fg_deps_meta}
-
-    if not metastore.write(DEPS_META_FILE, json_dumps(meta)):
-        manager.log(f"Error writing fine-grained deps meta JSON file {DEPS_META_FILE}")
-        error = True
-
-    if error:
-        manager.errors.set_file(_cache_dir_prefix(manager.options), None, manager.options)
-        manager.error(None, "Error writing fine-grained dependencies cache", blocker=True)
+    raise NotImplementedError('fine-grained dependency cache')
 
 
 def invert_deps(deps: dict[str, set[str]], graph: Graph) -> dict[str, dict[str, set[str]]]:
@@ -1729,41 +1681,7 @@ def read_deps_cache(manager: BuildManager, graph: Graph) -> dict[str, FgDepMeta]
 
     Returns None if the cache was invalid in some way.
     """
-    deps_meta = _load_json_file(
-        DEPS_META_FILE,
-        manager,
-        log_success="Deps meta ",
-        log_error="Could not load fine-grained dependency metadata: ",
-    )
-    if deps_meta is None:
-        return None
-    meta_snapshot = deps_meta["snapshot"]
-    # Take a snapshot of the source hashes from all the metas we found.
-    # (Including the ones we rejected because they were out of date.)
-    # We use this to verify that they match up with the proto_deps.
-    current_meta_snapshot = {
-        id: st.meta_source_hash for id, st in graph.items() if st.meta_source_hash is not None
-    }
-
-    common = set(meta_snapshot.keys()) & set(current_meta_snapshot.keys())
-    if any(meta_snapshot[id] != current_meta_snapshot[id] for id in common):
-        # TODO: invalidate also if options changed (like --strict-optional)?
-        manager.log("Fine-grained dependencies cache inconsistent, ignoring")
-        return None
-
-    module_deps_metas = deps_meta["deps_meta"]
-    assert isinstance(module_deps_metas, dict)
-    if not manager.options.skip_cache_mtime_checks:
-        for meta in module_deps_metas.values():
-            try:
-                matched = manager.getmtime(meta["path"]) == meta["mtime"]
-            except FileNotFoundError:
-                matched = False
-            if not matched:
-                manager.log(f"Invalid or missing fine-grained deps cache: {meta['path']}")
-                return None
-
-    return module_deps_metas
+    raise NotImplementedError('fine-grained dependency cache')
 
 
 def _load_ff_file(
