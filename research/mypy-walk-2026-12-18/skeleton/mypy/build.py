@@ -871,7 +871,7 @@ class BuildManager:
         self.stale_modules: set[str] = set()
         self.rechecked_modules: set[str] = set()
         self.flush_errors = flush_errors
-        has_reporters = reports is not None and reports.reporters
+        has_reporters = reports is not None and bool(reports.reporters)
         self.cache_enabled = (
             options.incremental
             and (not options.fine_grained_incremental or options.use_fine_grained_cache)
