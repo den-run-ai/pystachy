@@ -1179,7 +1179,7 @@ class Errors:
                     # Remove prefix to ignore from path (if present) to
                     # simplify path.
                     path = remove_path_prefix(path, self.ignore_prefix)
-                    result.append((None, -1, -1, -1, -1, "note", fmt.format(path, line), None))
+                    result.append((None, -1, -1, -1, -1, "note", fmt.replace("{}:{}", f"{path}:{line}"), None))
                     i -= 1
 
             # Report context within a source file.
