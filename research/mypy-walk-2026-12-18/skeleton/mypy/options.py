@@ -468,7 +468,7 @@ class Options:
         return buf.getvalue()
 
     def __repr__(self) -> str:
-        return f"Options({pprint.pformat(self.snapshot())})"
+        return "Options(...)"
 
     def process_error_codes(self, *, error_callback: Callable[[str], Any]) -> None:
         """Process `--enable-error-code` and `--disable-error-code` flags."""
