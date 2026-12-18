@@ -227,6 +227,11 @@ applies. Bytes case methods remain ASCII-only.
   ([test](../../tests/deviations/classvar_unbindable_subclass.py),
   [test](../../tests/deviations/classvar_unbindable_factory.py),
   [test](../../tests/deviations/classvar_unbindable_closure.py)).
+  A builtin method descriptor such as `str.lower`, made by a call and read through an object
+  whose class is not a `str`: CPython raises `TypeError` (descriptor 'lower' for 'str' objects
+  doesn't apply to a 'C' object) at the read itself, so code between the read and a call does not
+  run. Pystachy raises the same `TypeError` only when the method read is called, after its
+  arguments ([test](../../tests/deviations/classvar_descriptor_read.py)).
 - **Missing return:** a value-returning function reaching its end raises
   `RuntimeError`. Supported optional returns and templates returning objects or
   optional values return `None`; see [typing](typing.md#function-and-method-templates).
