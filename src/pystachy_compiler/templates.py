@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, nonlocal_decls, read_names
 from src.pystachy_compiler.builtin_bases import bparameter, seq_parameter
-from src.pystachy_compiler.diagnostics import int_lists, shown, where
+from src.pystachy_compiler.diagnostics import Unmade, int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
@@ -95,6 +95,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         # (its __init__ makes another object of these types, self.next = Node(n - 1): the one
         # being made, as a recursive call of a template is)
         return self.specing[doing]
+    if self.lazyspec:
+        raise Unmade()  # (a late store's annotation, in a method that may never run: gen_late_fields)
     if len(self.making) >= 100:
         self.err(f"{short(c)}() needs more than 100 nested template functions; annotate its parameters")
     p = ""
