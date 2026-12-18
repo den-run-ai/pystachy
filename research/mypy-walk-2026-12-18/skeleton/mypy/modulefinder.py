@@ -467,7 +467,9 @@ class FindModuleCache:
             if fscache.isdir(stub_dir):
                 stub_typed_file = os_path_join(stub_dir, "py.typed")
                 stub_components = [stub_name] + components[1:]
-                path = os.path.join(pkg_dir, *stub_components[:-1])
+                path = pkg_dir
+                for stub_component_ in stub_components[:-1]:
+                    path = os.path.join(path, stub_component_)
                 if fscache.isdir(path):
                     if fscache.isfile(stub_typed_file):
                         # Stub packages can have a py.typed file, which must include
