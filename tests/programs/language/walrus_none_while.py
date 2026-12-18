@@ -1,0 +1,111 @@
+# A while test that binds a parameter passed None with := before it reads it (or that never
+# gives it another value) compiles; one that reads it first is rejected
+# (tests/errors/language/walrus_none_while_*.py).
+def pop(xs: list[int]) -> int | None:
+    return xs.pop() if xs else None
+
+
+def drain(xs: list[int], p=None) -> None:
+    while (p := pop(xs)) is not None:
+        print("item", p)
+    print("drain", p)
+
+
+def bound_first(p=None) -> None:
+    n = 0
+    while (p := n + 1) and p < 3:
+        n += 1
+        print("body", p)
+    print("bound first", p)
+
+
+def condition_first(p=None) -> None:
+    n = 0
+    while (p if (p := n + 1) else 0) < 3:
+        n += 1
+    print("condition first", p)
+
+
+def with_else(p=None) -> None:
+    n = 0
+    while (p := n + 1) < 3:
+        n += 1
+        print("body", p)
+    else:
+        print("else", p)
+    print("with else", p)
+
+
+def display(p=None) -> None:
+    n = 0
+    while ((p := n + 1), print(p), n < 2)[2]:
+        n += 1
+    print("display", p)
+
+
+def cleared(p=None) -> None:
+    n = 0
+    while [(p := None), print(p), (p := n + 1)] and n < 2:
+        n += 1
+    print("cleared", p)
+
+
+def closure(p=None) -> None:
+    n = 0
+    while (p := n + 1) and (lambda: p)() < 3:
+        n += 1
+    print("closure", p)
+
+
+def stays_none(p=None) -> None:
+    n = 0
+    while (print(p), (p := None), n < 2)[2]:
+        n += 1
+    print("stays None", p)
+
+
+def narrowed(p=None) -> None:
+    n = 0
+    while (p := n + 1) < 3:
+        n += 1
+        if p is None:
+            print("none")
+        else:
+            print("int", p + 1)
+    print("narrowed", p)
+
+
+def generator(p=None):
+    n = 0
+    while (p := n + 1) < 3:
+        n += 1
+        yield p
+    print("generator", p)
+
+
+def annotated(p: int | None = None) -> None:
+    n = 0
+    while [print(p), (p := n + 1)] and n < 2:
+        n += 1
+    print("annotated", p)
+
+
+def given(p=None) -> None:
+    n = 0
+    while [print(p), (p := n + 1)] and n < 2:
+        n += 1
+    print("given", p)
+
+
+drain([1, 2, 3])
+bound_first()
+condition_first()
+with_else()
+display()
+cleared()
+closure()
+stays_none()
+narrowed()
+print(list(generator()))
+annotated()
+given(7)

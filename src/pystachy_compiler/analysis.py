@@ -219,6 +219,42 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
             walrus_names(k, out)
 
 
+def reads_before(e: Node, x: str) -> int:
+    # as expression e runs: 1 where it may read variable x before a := of x has run, 2 where a
+    # := of x always runs before any read of it, else 0. A := in an operand that may not run
+    # (of and, or, a conditional expression or a chained comparison, or inside a comprehension)
+    # binds nothing for the reads after that operand. A lambda's body runs later
+    k = e.kind
+    if k == "name":
+        return 1 if e.s == x else 0
+    if k == "walrus" and e.s == x:
+        return 1 if reads_before(e.kids[0], x) == 1 else 2
+    always = e.kids  # (the operands that always run, in the order they do; then the others)
+    maybe: list[Node] = []
+    if k == "lambda":
+        always = [p.kids[1] for p in e.kids[0].kids]
+    elif k == "boolop" or k == "ifexp":
+        always = e.kids[:1]
+        maybe = e.kids[1:]
+    elif k == "cmp":
+        always = e.kids[:2]
+        maybe = e.kids[2:]
+    elif k == "listcomp" or k == "asynccomp":
+        names: list[str] = []
+        comp_names(e, names)
+        always = e.kids[2:3]  # (its first iterable; the rest reads its own x, if it has one)
+        if x not in names:
+            maybe = e.kids[:1] + e.kids[3:]
+    for c in always:
+        r = reads_before(c, x)
+        if r != 0:
+            return r
+    for c in maybe:
+        if reads_before(c, x) == 1:
+            return 1
+    return 0
+
+
 def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
     # the names that := in the generator expressions of code n assigns (walrus_names): variables
     # of n's function, which a generator made a value (Gen.genexp_value) assigns when it runs. Not

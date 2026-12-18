@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
-from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display, short_modulus
+from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display, reads_before, short_modulus, walrus_names
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.interfaces import iface_read
@@ -572,8 +572,17 @@ def gen_while_(self, n: Node) -> None:
     lp = Loop("while", l1, l2, l1, l3)
     self.fn.loops.append(lp)
     after = self.forget(n.kids[1].kids + [mk("expr", "", n.line, [n.kids[0]])], n.kids[1])  # (and what a := in its test binds)
+    # the parameters whose argument is None (nonevars) that a := in the test may give a value:
+    # a read of one before that is of the constant None, which is wrong from the second pass
+    # on, where it holds what the first pass's := gave it
+    bound: dict[str, bool] = {}
+    walrus_names(n.kids[0], bound)
+    nones = [x for x in bound if x in self.nonevars and x not in self.ltype and x not in self.compvars]
     self.place(l1)
     self.cbr(self.cond(n.kids[0]), l2, l3)
+    for x in nones:
+        if x in self.ltype and reads_before(n.kids[0], x) == 1:
+            self.err(f"'{x}' is None here, and a while test that reads it before its := gives it a value is not supported (annotate the parameter)")
     self.place(l2)
     self.narrow_by(n.kids[0], True)
     brks = self.loop(n.kids[1].kids, lp)
