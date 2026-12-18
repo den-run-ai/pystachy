@@ -1,4 +1,9 @@
 early False
 int 1
 other False False
+union 2 False
+union 0.5 False
+char x False
+char False
+kernel 1 12 False
 [exit 0]

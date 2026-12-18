@@ -1240,7 +1240,10 @@ names that `del` or an `except ... as` clause's end unbinds). A name bound again
 value of another type takes a new slot there (`IFn.retired`), whose first store on each
 path ends the old slot's binding: `clear_retired` stores null into the old slot before
 it, so a return after it keeps no object. Nothing keeps the old object from its last read
-to that store ([#2164](https://github.com/den-run-ai/pystachy/issues/2164)). It runs in
+to that store ([#2164](https://github.com/den-run-ai/pystachy/issues/2164)). A
+`callbacks` version copies both maps from its function, and `unionslots` moves a split
+new slot's entry to its tag; where a pass leaves no store into the new slot
+(`charslots`), the old slot is not kept, as before. It runs in
 `finalize_program()` after the passes and `eh_ir`, so no pass moves or drops a keep and
 no label is renumbered; `PYSTACHY_IRCHECK` verifies each function it changes. LLVM
 lowers `keep` to an empty `asm sideeffect` that reads the value, which keeps it in a

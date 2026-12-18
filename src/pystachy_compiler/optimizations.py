@@ -1532,6 +1532,9 @@ def gen_unionslots(self, fn: IFn) -> int:
             h.r = one_num(fn.n)
             fn.slots.append(h)
             halves[addr].append(f"%{h.s}.{fn.n}")
+        if addr in fn.retired:  # (its tag's stores replace its own: keep_bindings' clear_retired)
+            fn.retired[halves[addr][0]] = fn.retired[addr]
+            del fn.retired[addr]
     parts: dict[str, list[str]] = {}  # a union value -> its tag and its payload's bits (uparts)
     before: dict[str, list[Ins]] = {}  # "j:x" -> ops to put before op x of block j
     after: dict[str, list[Ins]] = {}  # "j:x" -> ops to put after it

@@ -265,14 +265,25 @@ def gen_keep_bindings(self) -> list[IFn]:
         if fn.f.gen or (fn.fx & collects == 0 and not (fn.fx & FXBIT["R"] != 0 and len(fn.tries) > 0)):
             continue
         # (a local's slot, or under id() its identity box's; not the compiler's own slots, and not
-        # those of names whose bindings end before a return: IFn.unkept)
+        # those of names whose bindings end before a return: IFn.unkept, nor an old slot whose
+        # rebinding store a pass took away, so that nothing marks where its binding ends)
+        unended: dict[str, bool] = {}
+        if len(fn.retired) > 0:
+            stored: dict[str, bool] = {}
+            for b in fn.blocks:
+                for i in b.code:
+                    if i.op == "mem.store":
+                        stored[i.a[0].v] = True
+            for r in fn.retired:
+                if r not in stored:
+                    unended[fn.retired[r]] = True
         slots: list[Ins] = []
         named: dict[str, bool] = {}
         for s in fn.slots:
             if s.k != 0 or s.s == "":
                 continue
             named[s.s] = True
-            if ("." not in s.s or (every and s.s.endswith(".box"))) and slot_register(s) not in fn.unkept and lt(s.t) == "ptr" and (every or keep_reaches(self, s.t, related)):
+            if ("." not in s.s or (every and s.s.endswith(".box"))) and slot_register(s) not in fn.unkept and slot_register(s) not in unended and lt(s.t) == "ptr" and (every or keep_reaches(self, s.t, related)):
                 slots.append(s)
         # (a parameter is kept by its local's slot, which holds it until it is bound again, as
         # CPython's frame does: the argument is then kept only where no slot holds the name)

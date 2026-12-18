@@ -122,13 +122,18 @@ class RoundTripTests(unittest.TestCase):
 
     def test_a_local_bound_again_to_another_type_clears_its_old_slot(self):
         # (keep_bindings: the store into the name's new slot first clears its old one, so that the
-        # keep of the old slot at each return holds its object only where the return comes first)
+        # keep of the old slot at each return holds its object only where the return comes first;
+        # the store into its tag where unionslots splits the new slot, and in kernel's version for
+        # its known callback too, whose entry in kernel returns its result)
         module, _ = self.module("tests/programs/library/lib_weakref_bound_rebind.py")
-        for symbol, fresh_type in (("@f.rebound", "int"), ("@f.to_class", "Other")):
+        expected = {"@f.rebound": ("a", "int", 2), "@f.to_class": ("a", "Other", 1), "@f.to_union": ("a.tag", "int", 1),
+                    "@f.kernel": ("a", "int", 2), "@f.kernel.callback1": ("a", "int", 1)}
+        for symbol in expected:
+            fresh_text, fresh_type, exits = expected[symbol]
             with self.subTest(function=symbol):
                 record = next(r for r in module["functions"] if r["symbol"] == symbol)
-                slots = {x["type"]: f"%a.{x['results'][0]}" for x in record["slots"] if x["text"] == "a"}
-                old, fresh = slots["Node"], slots[fresh_type]
+                old = next(f"%a.{x['results'][0]}" for x in record["slots"] if x["text"] == "a" and x["type"] == "Node")
+                fresh = next(f"%{fresh_text}.{x['results'][0]}" for x in record["slots"] if x["text"] == fresh_text and x["type"] == fresh_type)
                 rebinds, returns = 0, 0
                 for block in record["blocks"]:
                     ops = block["operations"]
@@ -141,7 +146,20 @@ class RoundTripTests(unittest.TestCase):
                             returns += 1
                             loads = {f"%t{x['results'][0]}" for x in ops[:k] if x["op"] == "mem.load" and x["operands"][0]["value"] == old}
                             self.assertEqual(len([x for x in ops[:k] if x["op"] == "keep" and x["operands"][0]["value"] in loads]), 1)
-                self.assertEqual((rebinds, returns), (1, 2 if symbol == "@f.rebound" else 1))
+                self.assertEqual((rebinds, returns), (1, exits))
+                if symbol.startswith("@f.kernel"):  # (nor a slot of b, which del unbinds: IFn.unkept)
+                    self.assertEqual(self.kept(record, "b"), (1, []))
+        # (where charslots takes away the store into the new slot, nothing marks where the old
+        # binding ends: its slot is not kept, nor cleared, as before keep_bindings)
+        record = next(r for r in module["functions"] if r["symbol"] == "@f.to_char")
+        self.assertEqual(self.kept(record, "a"), (1, []))
+        self.assertEqual([x for b in record["blocks"] for x in b["operations"] if x["op"] == "mem.store" and x["operands"][1]["value"] == "null"], [])
+
+    def kept(self, record, name):
+        # (how many slots of name record has of an object type, and the keeps of what they hold)
+        held = {f"%{name}.{x['results'][0]}" for x in record["slots"] if x["text"] == name and x["type"] != "int"}
+        loads = {f"%t{x['results'][0]}" for b in record["blocks"] for x in b["operations"] if x["op"] == "mem.load" and x["operands"][0]["value"] in held}
+        return len(held), [x for b in record["blocks"] for x in b["operations"] if x["op"] == "keep" and x["operands"][0]["value"] in loads]
 
     def test_compile_mode_writes_the_compilers_llvm(self):
         program = "tests/programs/classes/inheritance_union_family.py"
