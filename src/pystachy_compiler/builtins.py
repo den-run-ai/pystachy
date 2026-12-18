@@ -1213,6 +1213,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         vals = [self.big_opt_narrow(v) for v in vals]  # (the others take an int | None's 64-bit int: bigints.py)
     if name == "os.path.relpath" and len(vals) == 1:
         vals = vals + [Val(self.sconst("."), "str")]  # (start is os.curdir where it is not given)
+    if (name == "os.path.commonpath" or name == "os.path.commonprefix") and len(vals) == 1 and (vals[0].t == "vtuple[str]" or (is_tuple(vals[0].t) and len(targs(vals[0].t)) > 0 and all([t == "str" for t in targs(vals[0].t)]))):
+        vals = [self.as_list(vals[0], name)]  # (a tuple of paths: its items as a list)
     key = f"{name}({','.join([v.t for v in vals])})"
     asked = key  # (math's calls convert their arguments below; a rejection names them as given)
     if self.rtmode and name.startswith("_rt."):

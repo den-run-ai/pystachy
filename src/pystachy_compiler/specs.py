@@ -205,6 +205,7 @@ CALLS: dict[str, str] = {
     "os.path.isabs(str)": "pys_path_isabs:bool", "os.path.normpath(str)": "pys_path_normpath:str",
     "os.path.abspath(str)": "pys_path_abspath:str", "os.path.relpath(str,str)": "pys_path_relpath:str",
     "os.path.expanduser(str)": "pys_path_expanduser:str", "os.path.commonprefix(list[str])": "pys_path_commonprefix:str",
+    "os.path.splitdrive(str)": "pys_path_splitdrive:tuple[str,str]", "os.path.commonpath(list[str])": "pys_path_commonpath:str",
     "math.floor(float)": "pys_floor:int", "math.ceil(float)": "pys_ceil:int", "math.trunc(float)": "pys_m_trunc:int",
     "math.gcd(int,int)": "pys_m_gcd:int", "math.lcm(int,int)": "pys_m_lcm:int", "math.isqrt(int)": "pys_m_isqrt:int",
     "math.factorial(int)": "pys_m_factorial:int", "math.comb(int,int)": "pys_m_comb:int", "math.perm(int,int)": "pys_m_perm:int",
@@ -746,7 +747,7 @@ NONEARG: dict[str, str] = {"len": "object of type 'NoneType' has no len()", "dic
                            "os.path.exists": "stat: path should be string, bytes, os.PathLike or integer, not NoneType"}
 for _k in "hex oct bin".split():
     NONEARG[_k] = NONEARG["chr"]
-for _k in "basename dirname split splitext isabs abspath expanduser".split():
+for _k in "basename dirname split splitext splitdrive isabs abspath expanduser".split():
     NONEARG["os.path." + _k] = NONEARG["os.fspath"]  # (posixpath's take os.fspath() of the path first)
 NONEARG["os.path.normpath"] = "_path_normpath: path should be string, bytes or os.PathLike, not NoneType"  # (posix's, in C)
 OPTARG: list[str] = "str repr ascii bool input min max sys.exit exit quit".split()
@@ -1562,7 +1563,7 @@ RUNTIME: dict[str, str] = {
     "path_join": "str:str,str|A|", "path_basename": "str:str|A|", "path_dirname": "str:str|A|", "path_split": "tuple[str,str]:str|A|",
     "path_splitext": "tuple[str,str]:str|A|", "path_isabs": "bool:str||", "path_normpath": "str:str|R A|",
     "path_abspath": "str:str|R A I|", "path_relpath": "str:str,str|R A I|", "path_expanduser": "str:str|R A I|",
-    "path_commonprefix": "str:list[str]|R A rL|",
+    "path_commonprefix": "str:list[str]|R A rL|", "path_splitdrive": "tuple[str,str]:str|A|", "path_commonpath": "str:list[str]|R A rL|",
     "realpath": "str:str|R A I|", "getenv": "R:str,opt[str]|R A I|", "remove": "None:str|R A I|", "rmdir": "None:str|R A I|",
     "environ_set": "None:str,str|R A I|", "environ_pop": "str:str,str|R A I|",
     "environ_get": "str:str|R A I|", "environ_del": "None:str|R A I|", "makedirs": "None:str,int,bool|R A I|",
