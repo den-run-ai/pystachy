@@ -17,4 +17,9 @@ yield 2
 yield x
 yield 3
 48 xxxxxx
+TypeError must be real number, not str
+TypeError must be real number, not str
+after
+after
+xxxxxx xxxxxxxxxxxx
 [exit 0]

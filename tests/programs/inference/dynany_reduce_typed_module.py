@@ -2,7 +2,7 @@
 # math.fsum() and math.prod() in modules that compile Any statically (lib's statistics and a
 # typed helper) take an opted-in caller's Any items as CPython does
 import statistics
-from typing import Any
+from typing import Any, Iterator
 
 import typedreduce
 
@@ -68,3 +68,21 @@ except TypeError as e:
     print("TypeError", e)
 g2: Any = (x for x in [2, 3, 4])
 print(typedreduce.product_from(g2, 2), typedreduce.product(gen()))
+
+
+# A generator of Any items handed to the typed module as it is, or as an opted-in generator
+# expression: fsum() stops at the item that fails, before the generator prints "after", and
+# prod() takes each item as it comes
+def items() -> Iterator[Any]:
+    yield 2
+    yield "x"
+    print("after")
+    yield 3
+
+
+for xs in [items(), (x for x in items())]:
+    try:
+        print(typedreduce.total(xs))
+    except TypeError as e:
+        print("TypeError", e)
+print(typedreduce.product(items()), typedreduce.product_from(items(), 2))

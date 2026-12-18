@@ -1018,6 +1018,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         ka = IterArg(mk("tuple", "", self.line, [a.kids[0] for a in kws])) if len(kws) > 0 and lazy else None
         self.gencall = ""
         v0 = self.consume(args[0], w, ka, resultsoft)
+        if (v0.t == "dyn" or (is_gen(v0.t) and gelem(v0.t) == "dyn")) and (name == "math.fsum" or name == "math.prod") and ka is None:
+            # an Any iterable or a generator of Any items in a module that compiles Any statically:
+            # its items as they come, as CPython's fsum() and prod() take them (dyn_stream), not a
+            # list of them made first, which would not see items added while it runs or stop a
+            # generator at a failing item
+            return self.dyn_stream(name, self.vnode(v0), None)
         if is_gen(v0.t) and ka is None and (name == "sum" or name == "min" or name == "max" or name == "any" or name == "all" or name == "math.fsum" or name == "math.prod"):
             # (a generator's items as they come, as of a generator expression: any() and all()
             # stop at the deciding one, and nothing is kept)
@@ -1042,11 +1048,6 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             item = made_var("__item", self.line)
             g = mk("listcomp", "gen", self.line, [item, item, self.vnode(v0)])
             return self.listcomp(g, "", name) if name == "any" or name == "all" else self.reduce(name, [g], "")
-        if v0.t == "dyn" and (name == "math.fsum" or name == "math.prod") and (len(kws) == 0 or (name == "math.prod" and len(kws) == 1 and kws[0].s == "start" and ka is None)):
-            # an Any iterable in a module that compiles Any statically: its items as they come, as
-            # CPython's fsum() and prod() take them (dyn_stream), not a list of them made first,
-            # which would not see items added while it runs or stop a generator at a failing item
-            return self.dyn_stream(name, self.vnode(v0), self.vnode(kvals[0]) if len(kws) == 1 else None)
         vals = [self.as_list(v0, name)]
         fresh = fresh or is_set(v0.t) or self.iter_object(v0.t)  # (the list of a set's elements, or an iterator's items, is a new one)
         if v0.t == "tuple[]" and is_list(w):
@@ -1115,10 +1116,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             vals = [self.big_narrow(v) for v in vals]  # (keyed min/max and int | None compare their values as they are)
     if (name == "sum" or name == "math.prod") and len(vals) == 2 and vals[1].t == "bool":
         self.err(f"{name}() with a bool start is not supported: it returns the bool for an empty iterable, else a number; use int(start) for a numeric result")
-    if (name == "math.fsum" or name == "math.prod") and len(kws) == 0 and 1 <= len(vals) <= (1 if name == "math.fsum" else 2) and dyn_items(vals[0].t):
+    if (name == "math.fsum" or name == "math.prod") and len(kws) == 0 and 1 <= len(vals) <= (1 if name == "math.fsum" else 2) and dyn_items(vals[0].t) and not (args[0].kind == "listcomp" and args[0].s == "gen") and not self.iterator_call(args[0]):
         # Any items in a module that compiles Any statically, where dyn_iterable() does not ask
         # (lib's statistics.fmean() given an opted-in caller's list): taken as an opted-in module
-        # takes them (dyn_stream), once every argument is evaluated
+        # takes them (dyn_stream), once every argument is evaluated. Not a generator expression's
+        # or an iterator call's: those were made a list above, where CPython takes each item as it
+        # comes, so they stay unsupported here
         return self.dyn_stream(name, self.vnode(vals[0]), self.vnode(vals[1]) if len(vals) == 2 else None)
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and self.sum_objects(gelem(vals[0].t) if is_gen(vals[0].t) else self.iter_elem(unopt(vals[0].t)), vals[1].t if len(vals) == 2 else ""):
         # (objects: each added by its class's methods as it comes, see sum_object_item)
