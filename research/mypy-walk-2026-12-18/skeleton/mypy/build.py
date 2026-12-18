@@ -368,7 +368,7 @@ def build(
     """
     # If we were not given a flush_errors, we use one that will populate those
     # fields for callers that want the traditional API.
-    messages = []
+    messages: list[str] = []
 
     # This is mostly for the benefit of tests that use builtins fixtures.
     instance_cache.reset()
