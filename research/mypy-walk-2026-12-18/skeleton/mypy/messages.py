@@ -3377,7 +3377,7 @@ def find_defining_module(modules: dict[str, MypyFile], typ: CallableType) -> Myp
 
 
 # For hard-coding suggested missing member alternatives.
-COMMON_MISTAKES: Final[dict[str, Sequence[str]]] = {"add": ("append", "extend")}
+COMMON_MISTAKES: Final[dict[str, Sequence[str]]] = {"add": ["append", "extend"]}
 
 
 def _real_quick_ratio(a: str, b: str) -> float:
