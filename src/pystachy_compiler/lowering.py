@@ -5,7 +5,7 @@ from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, param_name, slot_regist
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
 from src.pystachy_compiler.structure import Structure
-from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
+from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, ITERS, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
 from src.pystachy_compiler.utils import two_words, atomic_dict, atomic_list, gelem, generator_identity, generator_slots, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
 
 
@@ -253,8 +253,9 @@ def gen_keep_bindings(self) -> list[IFn]:
     # Runtime mode's functions keep nothing: no Python binding is theirs. Nor does a generator
     # function: a value kept to its end would be spilled to its frame, which keeps it once the
     # generator has finished, while the generator object is held (coro.free frees nothing), where
-    # CPython's finished frame holds no local. (The functions it changed: finalize_program verifies
-    # them.)
+    # CPython's finished frame holds no local. Nor a binding of a generator or an iterator
+    # (keep_opaque), whose frame or field may hold an object CPython's has dropped. (The functions
+    # it changed: finalize_program verifies them.)
     out: list[IFn] = []
     if self.rtmode or (len(self.weakcls) == 0 and len(self.idseen) == 0):
         return out
@@ -283,14 +284,14 @@ def gen_keep_bindings(self) -> list[IFn]:
             if s.k != 0 or s.s == "":
                 continue
             named[s.s] = True
-            if ("." not in s.s or (every and s.s.endswith(".box"))) and slot_register(s) not in fn.unkept and slot_register(s) not in unended and lt(s.t) == "ptr" and (every or keep_reaches(self, s.t, related)):
+            if ("." not in s.s or (every and s.s.endswith(".box"))) and slot_register(s) not in fn.unkept and slot_register(s) not in unended and lt(s.t) == "ptr" and keeps(self, s.t, related, every):
                 slots.append(s)
         # (a parameter is kept by its local's slot, which holds it until it is bound again, as
         # CPython's frame does: the argument is then kept only where no slot holds the name)
         kept: list[Val] = []
         for j in fn.ps:
             t = fn.f.ptypes[j]
-            if j < len(fn.f.params) and fn.f.params[j] not in named and lt(t) == "ptr" and (every or keep_reaches(self, t, related)):
+            if j < len(fn.f.params) and fn.f.params[j] not in named and lt(t) == "ptr" and keeps(self, t, related, every):
                 kept.append(Val(param_name(j, False), t))
         if len(kept) == 0 and len(slots) == 0:
             continue
@@ -320,6 +321,15 @@ def gen_keep_bindings(self) -> list[IFn]:
             code.append(last)
             b.code = code
     return out
+
+
+def keeps(self, t: str, related: dict[str, bool], every: bool) -> bool:
+    # does keep_bindings keep a binding of type t? One that may hold an object of a related class
+    # (keep_reaches), and under id() of an Any value any object, but for a generator or an
+    # iterator (keep_opaque) where a weak reference may observe what it holds
+    if every and (len(self.weakcls) == 0 or not keep_opaque(t[: t.find("[")] if "[" in t else t)):
+        return True
+    return keep_reaches(self, t, related)
 
 
 def clear_retired(fn: IFn, slots: list[Ins]) -> None:
@@ -409,17 +419,39 @@ def keep_related(self) -> dict[str, bool]:
 
 def keep_reaches(self, t: str, related: dict[str, bool]) -> bool:
     # may a value of type t hold an object of a related class (keep_related), as itself or as
-    # one of the types it takes (list[C], opt[C], tuple[int,C])? Any value, a callable, a
-    # generator, an iterator and what else holds what its type does not say may hold any
+    # one of the types it takes (list[C], opt[C], tuple[int,C])? Any value, a callable and what
+    # else holds what its type does not say may hold any. A generator or an iterator (keep_opaque)
+    # counts as holding none, with the types it takes
     word = ""
+    skip = 0  # (the depth of the brackets of a generator's types, skipped)
     for c in t + "]":
-        if c == "[" or c == "]" or c == "," or c == " " or c == ":":
-            if word != "" and " " + word + " " not in KEEP_NEUTRAL and not word.startswith("%") and (word != "exc" or "exc" in related):
+        if skip > 0:
+            if c == "[":
+                skip += 1
+            elif c == "]":
+                skip -= 1
+        elif c == "[" or c == "]" or c == "," or c == " " or c == ":":
+            if c == "[" and keep_opaque(word):
+                skip = 1
+            elif word != "" and " " + word + " " not in KEEP_NEUTRAL and not word.startswith("%") and (word != "exc" or "exc" in related) and not keep_opaque(word):
                 if word not in self.classes or word in related:
                     return True
             word = ""
         else:
             word += c
+    return False
+
+
+def keep_opaque(word: str) -> bool:
+    # a type word of a generator, of an iterator class of lib/_pystachy_iterators.py or of an
+    # iteration protocol (whose box may hold either): keep_bindings keeps none of these, as
+    # CPython's frees what one holds once it is finished, closed or exhausted, which a finished
+    # generator's frame or an exhausted iterator's field here may still hold (#2160)
+    if word == "gen" or word.startswith(ITERS + "$"):
+        return True
+    for p in ["typing$Iterator", "typing$Iterable", "typing$Generator"]:
+        if word == p or word.startswith(p + "-"):
+            return True
     return False
 
 
@@ -852,6 +884,15 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
                 if zs.k != 1:
                     zt = "[" + str(tslots(zs.t)) + " x i64]" if zs.k == 2 else lt(zs.t)
                     o.append(f"  store {zt} zeroinitializer, ptr {slot_register(zs)}")
+            # (nor the value it yielded last, its promoting int's pointer or its identity box,
+            # which the frame keeps: nothing reads them once it has finished, as its return's do)
+            o.append("  store i64 0, ptr %coro.promise")
+            if int_program():
+                o.append(f"  {tmpname(i.r[0])}.lasthi = getelementptr i64, ptr %coro.promise, i64 {GENVALP}")
+                o.append(f"  store ptr null, ptr {tmpname(i.r[0])}.lasthi")
+            if generator_identity(gelem(fn.f.ret), dynamic_program()):
+                o.append(f"  {tmpname(i.r[0])}.lastid = getelementptr i64, ptr %coro.promise, i64 {promise_slots(self.gproto)}")
+                o.append(f"  store ptr null, ptr {tmpname(i.r[0])}.lastid")
         o.append("  br label %coro.final")
     elif op == "gen.promise":
         if len(i.a) == 0:

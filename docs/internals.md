@@ -600,7 +600,8 @@ lives in a scanned stack frame. A finished generator's frame stays while its obj
 reachable, with each slot LLVM left in memory (at `-O0`, all of them): in a program that can
 observe when an object dies (a weak reference or an `id()` of an `Any` value, the programs
 [`keep`](typed-ir.md#binding-lifetime) serves), `gen.ret` zeroes the slots before the final
-suspend, as CPython's finished frame holds no local.
+suspend, as CPython's finished frame holds no local, and the promise's last yielded value
+(with its promoting int's pointer and identity box), which nothing reads once it is finished.
 
 A generator object is the coroutine's handle, so every generator that yields `Y` has the type
 `gen[Y]` (shown as `Generator[Y]`), whatever function made it; one whose function takes `S` from

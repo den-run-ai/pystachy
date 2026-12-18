@@ -322,6 +322,8 @@ final:
         self.assertEqual(len(done), 1)
         stores = [(i.args[0].v, i.args[1].v) for i in done[0].code if i.op == "mach.store"]
         self.assertLess(stores.index(("%a.1", "0")), stores.index(("%wasm.state", str(T.GENDONE))))
+        # (nor the value it yielded last, which the frame keeps)
+        self.assertLess(stores.index(("%wasm.value", "0")), stores.index(("%wasm.state", str(T.GENDONE))))
         self.assertIn(b"__indirect_function_table", emit(source))
 
     def test_generator_drops_call_a_closing_helper_where_cleanup_can_run(self):

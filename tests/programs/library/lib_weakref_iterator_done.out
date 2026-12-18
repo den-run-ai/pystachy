@@ -1,0 +1,5 @@
+list 2 True 2 1000 True
+values 2 True 1 1000 True
+mixed False 1 True 1 1000 True
+mixed True 1 True 1 1000 True
+[exit 0]

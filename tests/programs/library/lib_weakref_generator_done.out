@@ -1,3 +1,8 @@
 1 2 0
 finished True 1000
+last 2 True
+raised raised
+thrown thrown
+sent 1
+failed 4 1000 True
 [exit 0]

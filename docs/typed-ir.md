@@ -1236,7 +1236,12 @@ program's own modules (`Gen.idseen`; not `lib/`'s), every pointer slot and box s
 kept. A program that makes no weak reference (`Gen.weakcls`) and has no such `id()` gets
 no keep, nor do runtime mode, generator functions (a value kept to `gen.ret` would stay
 in the finished frame) and slots that `IFn.unkept` names (comprehension variables, and
-names that `del` or an `except ... as` clause's end unbinds). A name bound again to a
+names that `del` or an `except ... as` clause's end unbinds). Nor is a binding of a
+generator, a `lib/_pystachy_iterators.py` iterator or an iteration protocol kept
+(`keep_opaque`, with the types it takes; under `id()` only where the program makes no weak
+reference): a finished, closed or thrown-into generator's frame and an exhausted
+iterator's field may still hold what CPython's have dropped
+([#2174](https://github.com/den-run-ai/pystachy/issues/2174)). A name bound again to a
 value of another type takes a new slot there (`IFn.retired`), whose first store on each
 path ends the old slot's binding: `clear_retired` stores null into the old slot before
 it, so a return after it keeps no object. Nothing keeps the old object from its last read
