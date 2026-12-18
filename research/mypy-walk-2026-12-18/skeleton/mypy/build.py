@@ -621,7 +621,7 @@ def load_plugins_from_config(
     if line == -1:
         line = 1  # We need to pick some line number that doesn't look too confusing
 
-    def plugin_error(message: str) -> NoReturn:
+    def plugin_error(message: str) -> None:
         errors.report(line, 0, message)
         errors.raise_error(use_stdout=False)
 

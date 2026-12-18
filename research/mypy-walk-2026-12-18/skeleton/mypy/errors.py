@@ -1009,7 +1009,7 @@ class Errors:
                 return True
         return False
 
-    def raise_error(self, use_stdout: bool = True) -> NoReturn:
+    def raise_error(self, use_stdout: bool = True) -> None:
         """Raise a CompileError with the generated messages.
 
         Render the messages suitable for displaying.
@@ -1331,7 +1331,7 @@ def report_internal_error(
     options: Options,
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
-) -> NoReturn:
+) -> None:
     """Report internal error and exit.
 
     This optionally starts pdb or shows a traceback.
