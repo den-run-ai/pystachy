@@ -7,6 +7,7 @@ from librt.internal import ReadBuffer
 from mypy import errorcodes as codes
 from mypy.cache import read_int
 from mypy.errors import Errors
+from mypy.nativeparse import State, deserialize_imports, read_statements
 from mypy.nodes import FileRawData, MypyFile, ParseError, StrExpr
 from mypy.options import Options
 from mypy.types import ProperType
@@ -70,8 +71,6 @@ def load_from_raw(
     If imports_only is true, only deserialize imports and return a mostly
     empty AST.
     """
-    from mypy.nativeparse import State, deserialize_imports, read_statements
-
     state = State(options, is_stub=fnam.endswith(".pyi"))
     if imports_only:
         defs = []
