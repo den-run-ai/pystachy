@@ -3465,7 +3465,7 @@ def log_configuration(manager: BuildManager, sources: list[BuildSource]) -> None
         ("Mypy Version", __version__),
         ("Config File", (config_file or "Default")),
         ("Configured Executable", manager.options.python_executable or "None"),
-        ("Current Executable", sys.executable),
+        ("Current Executable", "native"),
         ("Cache Dir", manager.options.cache_dir),
         ("Compiled", str(not __file__.endswith(".py"))),
         ("Exclude", manager.options.exclude),
