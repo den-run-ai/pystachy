@@ -268,6 +268,18 @@ had seven, on a library without `base64`, `decimal`, `gc`, `hashlib`, `pprint` o
 Compiling a pyperf 2.10.0 worker, which is outside the census, stopped at
 `shutil.which`, which `pyperf/_utils.py` imports.
 
+### v0.12.0 to v0.13.0
+
+The v0.12.0 and v0.13.0 Linux x86-64 release binaries ran the census command on the
+pinned sdist on 18 December 2026. v0.12.0 compiled the nine files above. v0.13.0 also
+compiles `barnes_hut` and `float`, whose fields now take the type of their first store.
+Six more files that stopped at an uninferred field now stop later: `bpe_tokeniser` at a
+`Counter()` without an element type, `go` at a missing attribute, `hexiom` at an empty
+list, `pyflate` at a `raise`, and `richards` and `richards_super` where a `Packet` field
+holds a `Packet`. `chaos` gets past `__rmul__ = __mul__` and stops at a class used as a
+value, and `mdp` imports `fractions` and stops at a dict display's value type. The tables
+below still record `299d12ad`.
+
 <a id="sources-without-a-delivered-port"></a>
 <a id="scope-and-remaining-candidates"></a>
 

@@ -1,6 +1,6 @@
-# Methods of the 5,905-method selection that v0.12.0 passed (PASS, a match or a promoting-integer match)
+# Methods of the 5,905-method selection that v0.13.0 passed (PASS, a match or a promoting-integer match)
 # or ran with a different result (DIFFERS). UNSTABLE is unseeded and varies between runs; see core-sweep.md.
-# v0.12.0 (537f0765b): checksum-verified Linux x86-64 release binary, JIT, LLVM 18.1.3; CPython 3.13.18;
+# v0.13.0 (d3f771c45): checksum-verified Linux x86-64 release binary, JIT, LLVM 18.1.3; CPython 3.13.18;
 # qualified.json SHA-256 4181efaf26a347ef.
 PASS Lib/test/test_augassign.py AugAssignTest.testBasic
 PASS Lib/test/test_augassign.py AugAssignTest.testSequences
@@ -39,6 +39,7 @@ PASS Lib/test/test_bytes.py BytesTest.test_rpartition
 PASS Lib/test/test_bytes.py BytesTest.test_rsplit_unicodewhitespace
 PASS Lib/test/test_bytes.py BytesTest.test_split_unicodewhitespace
 PASS Lib/test/test_call.py FunctionCalls.test_kwargs_order_preserved
+PASS Lib/test/test_call.py FunctionCalls.test_kwargs_order_preserved_in_methods
 PASS Lib/test/test_collections.py TestCounter.test_copy_subclass
 PASS Lib/test/test_colorsys.py ColorsysTest.test_hls_roundtrip
 PASS Lib/test/test_colorsys.py ColorsysTest.test_hls_values
@@ -586,6 +587,10 @@ PASS Lib/test/test_set.py TestOnlySetsDict.test_difference_update
 PASS Lib/test/test_set.py TestOnlySetsDict.test_intersection_update
 PASS Lib/test/test_set.py TestOnlySetsDict.test_sym_difference_update
 PASS Lib/test/test_set.py TestOnlySetsDict.test_update
+PASS Lib/test/test_set.py TestOnlySetsGenerator.test_difference_update
+PASS Lib/test/test_set.py TestOnlySetsGenerator.test_intersection_update
+PASS Lib/test/test_set.py TestOnlySetsGenerator.test_sym_difference_update
+PASS Lib/test/test_set.py TestOnlySetsGenerator.test_update
 PASS Lib/test/test_set.py TestOnlySetsOperator.test_eq_ne
 PASS Lib/test/test_set.py TestOnlySetsTuple.test_difference_update
 PASS Lib/test/test_set.py TestOnlySetsTuple.test_intersection_update
@@ -612,6 +617,33 @@ PASS Lib/test/test_set.py TestUpdateOps.test_union_overlap
 PASS Lib/test/test_set.py TestUpdateOps.test_union_subset
 PASS Lib/test/test_set.py TestUpdateOps.test_union_superset
 PASS Lib/test/test_set.py TestWeirdBugs.test_iter_and_mutate
+PASS Lib/test/test_shlex.py ShlexTest.testCompat
+PASS Lib/test/test_shlex.py ShlexTest.testEmptyStringHandling
+PASS Lib/test/test_shlex.py ShlexTest.testErrorLeaderOverrides
+PASS Lib/test/test_shlex.py ShlexTest.testErrorLeaderTracksPosition
+PASS Lib/test/test_shlex.py ShlexTest.testJoin
+PASS Lib/test/test_shlex.py ShlexTest.testJoinRoundtrip
+PASS Lib/test/test_shlex.py ShlexTest.testLinenoAfterComment
+PASS Lib/test/test_shlex.py ShlexTest.testLinenoAfterNewLine
+PASS Lib/test/test_shlex.py ShlexTest.testNoClosingQuotation
+PASS Lib/test/test_shlex.py ShlexTest.testNoEscapedCharacter
+PASS Lib/test/test_shlex.py ShlexTest.testPunctuationInWordChars
+PASS Lib/test/test_shlex.py ShlexTest.testPunctuationWithPosix
+PASS Lib/test/test_shlex.py ShlexTest.testPunctuationWithWhitespaceSplit
+PASS Lib/test/test_shlex.py ShlexTest.testPushSourceStream
+PASS Lib/test/test_shlex.py ShlexTest.testPushSourceString
+PASS Lib/test/test_shlex.py ShlexTest.testPushToken
+PASS Lib/test/test_shlex.py ShlexTest.testPushTokenLifo
+PASS Lib/test/test_shlex.py ShlexTest.testQuote
+PASS Lib/test/test_shlex.py ShlexTest.testSplitNone
+PASS Lib/test/test_shlex.py ShlexTest.testSplitPosix
+PASS Lib/test/test_shlex.py ShlexTest.testSyntaxSplitAmpersandAndPipe
+PASS Lib/test/test_shlex.py ShlexTest.testSyntaxSplitCustom
+PASS Lib/test/test_shlex.py ShlexTest.testSyntaxSplitParen
+PASS Lib/test/test_shlex.py ShlexTest.testSyntaxSplitRedirect
+PASS Lib/test/test_shlex.py ShlexTest.testSyntaxSplitSemicolon
+PASS Lib/test/test_shlex.py ShlexTest.testTokenTypes
+PASS Lib/test/test_shlex.py ShlexTest.testUnicodeHandling
 PASS Lib/test/test_sort.py TestBase.test_small_stability
 PASS Lib/test/test_sort.py TestDecorateSortUndecorate.test_decorated
 PASS Lib/test/test_sort.py TestDecorateSortUndecorate.test_key_with_exception
@@ -661,6 +693,8 @@ PASS Lib/test/test_textwrap.py ShortenTestCase.test_placeholder
 PASS Lib/test/test_textwrap.py ShortenTestCase.test_simple
 PASS Lib/test/test_textwrap.py ShortenTestCase.test_whitespace
 PASS Lib/test/test_textwrap.py ShortenTestCase.test_width_too_small_for_placeholder
+PASS Lib/test/test_time.py TimeTestCase.test_perf_counter
+PASS Lib/test/test_time.py TimeTestCase.test_sleep
 PASS Lib/test/test_tuple.py TupleTest.test_lexicographic_ordering
 PASS Lib/test/test_tuple.py TupleTest.test_repr
 PASS Lib/test/test_tuple.py TupleTest.test_tupleresizebug
@@ -701,6 +735,10 @@ PASS Lib/test/test_urlparse.py Utility_Tests.test_splitvalue
 PASS Lib/test/test_urlparse.py Utility_Tests.test_to_bytes
 PASS Lib/test/test_weakref.py ReferencesTestCase.test_hashing
 PASS Lib/test/test_with.py AssignmentTargetTestCase.testWithExtendedTargets
+PASS Lib/test/test_with.py ExceptionalTestCase.testRaisedGeneratorExit1
+PASS Lib/test/test_with.py ExceptionalTestCase.testRaisedGeneratorExit2
+PASS Lib/test/test_with.py ExceptionalTestCase.testRaisedStopIteration1
+PASS Lib/test/test_with.py ExceptionalTestCase.testRaisedStopIteration2
 PASS Lib/test/test_with.py ExitSwallowsExceptionTestCase.testExitFalseDoesntSwallowException
 PASS Lib/test/test_with.py ExitSwallowsExceptionTestCase.testExitTrueSwallowsException
 DIFFERS Lib/test/test_bytes.py BytesTest.test_empty_sequence
