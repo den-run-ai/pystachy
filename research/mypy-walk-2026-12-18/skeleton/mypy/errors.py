@@ -1004,7 +1004,8 @@ class Errors:
             return True
         if self._watchers:
             _watcher = self._watchers[-1]
-            if _watcher._filter is True and _watcher._filtered is None:
+            _watcher_filter = _watcher._filter
+            if isinstance(_watcher_filter, bool) and _watcher_filter and _watcher._filtered is None:
                 # Errors are filtered
                 return True
         return False
