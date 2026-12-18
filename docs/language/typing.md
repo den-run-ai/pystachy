@@ -1961,7 +1961,12 @@ as visitors are written (`def accept(self, visitor: RTypeVisitor[T]) -> T`), ret
 an argument whose class derives from `RTypeVisitor[str]`. That is decided before its body
 compiles, so a visitor's methods may call `accept()` again, and a field stored from
 `self.accept(TupleNameVisitor())` takes it too
-([test](../../tests/programs/classes/generic_visitor_postponed.py)). A variable annotated with
+([test](../../tests/programs/classes/generic_visitor_postponed.py)). A local of that method
+annotated with the type variable, `ret: T = visitor.visit_rtuple(self)`, is a `str` there as
+well ([test](../../tests/programs/classes/generic_visitor_local.py),
+[optional and union bindings](../../tests/programs/classes/generic_visitor_local_optional.py)); a visitor whose class
+binds nothing gives such a local no type
+([error test](../../tests/errors/classes/generic_visitor_local_unbound.py)). A variable annotated with
 the base holds any visitor, whose methods then dispatch to every visitor class and need one
 return type ([error test](../../tests/errors/classes/generic_visitor_base_variable.py)). A class
 derives from one specialization of a generic class whose `__init__` binds its type variables,
