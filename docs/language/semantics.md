@@ -29,6 +29,8 @@ common type; items of types no one type holds need an annotation (`body: list[in
 Loops can consume ranges, lists, strings, dictionaries, sets, files, homogeneous tuples and
 NamedTuples, supported objects, and dictionary `items()`, `keys()` and `values()`.
 `enumerate(..., start=...)`, `zip()` and `reversed()` work in supported contexts.
+A loop or a comprehension also takes `enumerate(zip(...))`, with or without `start`, as in
+`for i, (a, b) in enumerate(zip(xs, ys), 1)`; other nested wrappers need a list first.
 A dictionary or set whose size changes while its iterator is active raises `RuntimeError`.
 `zip()` creates its operands' iterators in order, before iteration starts, then takes one
 item of each in turn and stops at the first exhausted one.
