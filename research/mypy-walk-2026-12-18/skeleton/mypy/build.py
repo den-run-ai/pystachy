@@ -3288,7 +3288,7 @@ def exist_removed_submodules(dependencies: list[str], manager: BuildManager) -> 
         if dep in manager.source_set.source_modules:
             # We still know it is definitely a module.
             continue
-        direct_ancestor, _ = dep.rsplit(".", maxsplit=1)
+        direct_ancestor, _ = dep.rsplit(".", 1)
         if direct_ancestor not in dependencies_set:
             continue
         if find_module_simple(dep, manager) is None:
