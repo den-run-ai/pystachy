@@ -276,19 +276,19 @@ Targ = TypeVar("Targ", int, str, tuple[int, ...])
 
 
 def fixed_comparison(left: Targ, op: str, right: Targ) -> int:
-    rmap = {False: ALWAYS_FALSE, True: ALWAYS_TRUE}
+    rmap = {0: ALWAYS_FALSE, 1: ALWAYS_TRUE}
     if op == "==":
-        return rmap[left == right]
+        return rmap[int(left == right)]
     if op == "!=":
-        return rmap[left != right]
+        return rmap[int(left != right)]
     if op == "<=":
-        return rmap[left <= right]
+        return rmap[int(left <= right)]
     if op == ">=":
-        return rmap[left >= right]
+        return rmap[int(left >= right)]
     if op == "<":
-        return rmap[left < right]
+        return rmap[int(left < right)]
     if op == ">":
-        return rmap[left > right]
+        return rmap[int(left > right)]
     return TRUTH_VALUE_UNKNOWN
 
 
