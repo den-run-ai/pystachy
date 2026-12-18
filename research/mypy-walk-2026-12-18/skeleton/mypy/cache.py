@@ -136,57 +136,11 @@ class CacheMeta:
         self.plugin_data = plugin_data  # config data from plugins
 
     def serialize(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "path": self.path,
-            "mtime": self.mtime,
-            "size": self.size,
-            "hash": self.hash,
-            "data_mtime": self.data_mtime,
-            "dependencies": self.dependencies,
-            "suppressed": self.suppressed,
-            "imports_ignored": {str(line): codes for line, codes in self.imports_ignored.items()},
-            "options": self.options,
-            "suppressed_deps_opts": self.suppressed_deps_opts.hex(),
-            "dep_prios": self.dep_prios,
-            "dep_lines": self.dep_lines,
-            "dep_hashes": [dep.hex() for dep in self.dep_hashes],
-            "interface_hash": self.interface_hash.hex(),
-            "trans_dep_hash": self.trans_dep_hash.hex(),
-            "version_id": self.version_id,
-            "ignore_all": self.ignore_all,
-            "plugin_data": self.plugin_data,
-        }
+        raise NotImplementedError('cache metadata as JSON')
 
     @classmethod
     def deserialize(cls, meta: dict[str, Any], data_file: str) -> CacheMeta | None:
-        try:
-            return CacheMeta(
-                id=meta["id"],
-                path=meta["path"],
-                mtime=meta["mtime"],
-                size=meta["size"],
-                hash=meta["hash"],
-                dependencies=meta["dependencies"],
-                data_mtime=meta["data_mtime"],
-                data_file=data_file,
-                suppressed=meta["suppressed"],
-                imports_ignored={
-                    int(line): codes for line, codes in meta["imports_ignored"].items()
-                },
-                options=meta["options"],
-                suppressed_deps_opts=bytes.fromhex(meta["suppressed_deps_opts"]),
-                dep_prios=meta["dep_prios"],
-                dep_lines=meta["dep_lines"],
-                dep_hashes=[bytes.fromhex(dep) for dep in meta["dep_hashes"]],
-                interface_hash=bytes.fromhex(meta["interface_hash"]),
-                trans_dep_hash=bytes.fromhex(meta["trans_dep_hash"]),
-                version_id=meta["version_id"],
-                ignore_all=meta["ignore_all"],
-                plugin_data=meta["plugin_data"],
-            )
-        except (KeyError, ValueError):
-            return None
+        raise NotImplementedError('cache metadata as JSON')
 
     def write(self, data: WriteBuffer) -> None:
         write_str(data, self.id)
