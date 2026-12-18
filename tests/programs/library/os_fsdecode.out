@@ -1,0 +1,16 @@
+'abc' 3 True 'abc'
+'' 0 True ''
+'né ü' 4 True 'n\xe9 \xfc'
+'ab\udcff' 3 True 'ab\udcff'
+'\udc80\udcfe/x' 4 True '\udc80\udcfe/x'
+'日本\udcc3' 3 True '\u65e5\u672c\udcc3'
+x b'z' b'y' q b'w'
+True True
+d/.git/refs/heads/main
+['a', 'b\udce9'] [b'a', b'b\xe9']
+k TypeError: expected str, bytes or os.PathLike object, not NoneType b'k' b'TypeError: expected str, bytes or os.PathLike object, not NoneType'
+UnicodeEncodeError
+b'lone \xff' b'\xc3\xa9'
+UnicodeEncodeError for a high surrogate
+.git/refs/heads/main True
+[exit 0]

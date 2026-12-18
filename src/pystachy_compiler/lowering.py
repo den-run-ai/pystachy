@@ -71,10 +71,15 @@ def gen_lower(self, fn: IFn) -> None:
     epilogue = len(o)
     if fn.coro:
         # where a generator's suspends go when it is destroyed (coro.free: nothing to free, the
-        # collector reclaims the frame) and when it suspends (its caller or resumer goes on)
+        # collector reclaims the frame) and when it suspends (its caller or resumer goes on). One
+        # destroyed before it finishes (a loop or close() left it) releases its frame there, as a
+        # finished one has (release_frame)
         o.append("coro.final:")  # (resuming a generator there is never done: coro.unreach)
         o.append("  %coro.last = call i8 @llvm.coro.suspend(token none, i1 true)")
         o.append("  switch i8 %coro.last, label %coro.ret [i8 0, label %coro.unreach i8 1, label %coro.cleanup]")
+        o.append("coro.release:")
+        self.release_frame(fn, o, "%coro.rel")
+        o.append("  br label %coro.cleanup")
         o.append("coro.cleanup:")
         o.append("  %coro.free = call ptr @llvm.coro.free(token %coro.id, ptr %coro.hdl)")
         o.append("  br label %coro.ret")
@@ -488,7 +493,10 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         # (None: null, but a dynamic value's, which is its constant box: dynamic.py)
         o.append("  ret void" if fn.f.ret == "None" else f"  ret ptr {self.rtdata('pys_dyn_none_box')}" if fn.f.ret == "dyn" else "  ret ptr null")
     elif op == "raise":
-        # (nomerge: with line tables, LLVM keeps each raise apart, whose line a traceback shows)
+        # (nomerge: with line tables, LLVM keeps each raise apart, whose line a traceback shows;
+        # finished: a generator's landing raises as it finishes, its frame released first)
+        if i.k == 1 and fn.coro:
+            self.release_frame(fn, o, f"%fin.{self.llvm.function.lowblk}")
         o.append(f"  call void @pys_raise(ptr {i.a[0].v}, ptr {i.a[1].v}){' nomerge' if self.source_lines.enabled else ''}")
         o.append("  unreachable")
     elif op == "unreachable":
@@ -592,6 +600,8 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append(f"  store ptr {tmpname(r[1])}, ptr {i.a[0].v}")
         o.append(f"  br label %{i.b[0]}")
     elif op == "throw":
+        if i.k == 1 and fn.coro:
+            self.release_frame(fn, o, f"%fin.{self.llvm.function.lowblk}")
         o.append(f"  call void @pys_throw(ptr {i.a[0].v}){' nomerge' if self.source_lines.enabled else ''}")
         o.append("  unreachable")
     elif op == "exc.match":
@@ -619,7 +629,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             o.append(f"  %coro.new = getelementptr i64, ptr %coro.promise, i64 {GENSTATE}")
             o.append(f"  store i64 {GENNEW}, ptr %coro.new")
         o.append("  %coro.first = call i8 @llvm.coro.suspend(token none, i1 false)")
-        o.append(f"  switch i8 %coro.first, label %coro.ret [i8 0, label %{i.b[0]} i8 1, label %coro.cleanup]")
+        o.append(f"  switch i8 %coro.first, label %coro.ret [i8 0, label %{i.b[0]} i8 1, label %coro.release]")
     elif op == "gen.yield":
         # the value in the promise (and an int's pointer, GENVALP), the state (k: whether closing it
         # here runs code of its), suspend
@@ -633,7 +643,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append(f"  {tmpname(i.r[0])} = getelementptr i64, ptr %coro.promise, i64 {GENSTATE}")
         o.append(f"  store i64 {i.k}, ptr {tmpname(i.r[0])}")
         o.append(f"  {tmpname(i.r[1])} = call i8 @llvm.coro.suspend(token none, i1 false)")
-        o.append(f"  switch i8 {tmpname(i.r[1])}, label %coro.ret [i8 0, label %{i.b[0]} i8 1, label %coro.cleanup]")
+        o.append(f"  switch i8 {tmpname(i.r[1])}, label %coro.ret [i8 0, label %{i.b[0]} i8 1, label %coro.release]")
     elif op == "gen.ret":
         # the value returned, finished; then the final suspend, which LLVM requires to be one
         o.append(f"  {tmpname(i.r[0])} = getelementptr i64, ptr %coro.promise, i64 {GENRET}")
@@ -648,6 +658,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             o.append(f"  store ptr {i.a[1].v}, ptr {tmpname(i.r[0])}.hi")
         o.append(f"  {tmpname(i.r[1])} = getelementptr i64, ptr %coro.promise, i64 {GENSTATE}")
         o.append(f"  store i64 {GENDONE}, ptr {tmpname(i.r[1])}")
+        self.release_frame(fn, o, tmpname(i.r[0]))
         o.append("  br label %coro.final")
     elif op == "gen.promise":
         if len(i.a) == 0:
@@ -668,6 +679,33 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         self.llvm.gendrops = True
     else:
         fail(f"internal error: no lowering for IR op {op}", 0)
+
+def gen_release_frame(self, fn: IFn, o: list[str], name: str) -> None:
+    # A generator that finishes (gen.ret, or a raise or throw that leaves its landing: finished) or
+    # is destroyed holds none of its objects, as CPython clears the frame of one that finishes or
+    # is closed: the value it yielded last (a promoting int's word and a number's identity box too)
+    # and every word of its frame past the promise, LLVM's spills and the slots it keeps there.
+    # The frame's end is coro.size, which CoroSplit makes a constant in each part; its words are
+    # addressed from the handle (coro.promise's), not from the promise's alloca. Nothing reads them
+    # then: the state is GENDONE, so nothing resumes it, a landing has read what it raises, and
+    # destroying it again goes to coro.release, then coro.cleanup, which frees nothing
+    identity = generator_identity(gelem(fn.f.ret), dynamic_program())
+    o.append("  store i64 0, ptr %coro.promise")
+    if int_program():
+        o.append(f"  {name}.valhi = getelementptr i64, ptr %coro.promise, i64 {GENVALP}")
+        o.append(f"  store ptr null, ptr {name}.valhi")
+    if identity:
+        o.append(f"  {name}.valid = getelementptr i64, ptr %coro.promise, i64 {promise_slots(self.gproto)}")
+        o.append(f"  store ptr null, ptr {name}.valid")
+    o.append(f"  {name}.frame = call ptr @llvm.coro.promise(ptr %coro.hdl, i32 8, i1 false)")
+    o.append(f"  {name}.past = getelementptr i8, ptr {name}.frame, i64 {8 * promise_slots(self.gproto, identity)}")
+    o.append(f"  {name}.size = call i64 @llvm.coro.size.i64()")
+    o.append(f"  {name}.end = getelementptr i8, ptr %coro.hdl, i64 {name}.size")
+    o.append(f"  {name}.from = ptrtoint ptr {name}.past to i64")
+    o.append(f"  {name}.to = ptrtoint ptr {name}.end to i64")
+    o.append(f"  {name}.len = sub i64 {name}.to, {name}.from")
+    o.append(f"  call void @llvm.memset.p0.i64(ptr {name}.past, i8 0, i64 {name}.len, i1 false)")
+    self.runtime("llvm.memset.p0.i64")
 
 def promise_slots(gproto: bool, identity: bool = False) -> int:
     # the i64 slots of a generator's promise (specs.GENSLOTS): seven in a program that uses send()

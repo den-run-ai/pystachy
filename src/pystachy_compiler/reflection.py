@@ -1268,7 +1268,7 @@ def gen_refl_getattr(self, args: list[Node], want: str, split: bool = False) -> 
                 self.br(end)
             continue
         if d.t == "" and (h == "n" or lf.c == "None"):
-            cn = "NoneType" if lf.c == "None" else short(lf.c)
+            cn = "NoneType" if lf.c == "None" else own_name(lf.c)
             self.raise_("AttributeError", self.sconst(f"'{cn}' object has no attribute '{a}'"))
             continue
         if d.t == "" and (h == "p" or h == "f"):
@@ -3126,7 +3126,7 @@ def gen_refl_lookup(self, n: Node) -> RText:
         if d.t != "":
             self.mstore('int', '0', r.sel)
         else:
-            cn = "NoneType" if lf.c == "None" else short(lf.c)
+            cn = "NoneType" if lf.c == "None" else own_name(lf.c)
             m = self.rt("pys_str_add", "ptr", [f"ptr {self.sconst(chr(39) + cn + chr(39) + ' object has no attribute ' + chr(39))}", f"ptr {nv.v}"])
             m = self.rt("pys_str_add", "ptr", [f"ptr {m}", f"ptr {self.sconst(chr(39))}"])
             self.raise_("AttributeError", m)
@@ -3193,7 +3193,7 @@ def gen_refl_arm_text(self, r: RText, arm: RArm, conv: str) -> Val:
         q = short(f.cls if f.cls in self.classes else c)
         return Val(self.sconst(f"<bound method {q}.{arm.name} of <class '{self.refl_type_name(c, '__module__')}.{short(c)}'>>"), "str")
     how = self.refl_otext(c, arm.name)
-    cn = "NoneType" if c == "None" else short(c)
+    cn = "NoneType" if c == "None" else own_name(c)
     if how.startswith("="):
         text = how[1:]
         if conv == "repr" and (arm.name == "__module__" or arm.name == "__doc__") and text != "None":
@@ -3243,7 +3243,7 @@ def gen_refl_setattr_runtime(self, args: list[Node]) -> Val:
             self.err("setattr() of a run-time name on a frozen dataclass is not supported (#489)")
         names = self.refl_names(lf.c)
         idx = self.refl_find(lf.c, nv)
-        cn = short(lf.c)
+        cn = own_name(lf.c)
         for j in range(len(names)):
             nm = names[j][0]
             kind = names[j][1]

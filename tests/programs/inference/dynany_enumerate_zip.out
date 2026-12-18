@@ -1,0 +1,12 @@
+1 1 a
+2 2 b
+1 1.5 [1]
+2 None {2: 3}
+0 1 a 1
+1 two b 2
+0 (1, 10)
+1 ('two', 20)
+[(2, 5), (3, 6)]
+TypeError 'int' object is not iterable
+TypeError 'str' object cannot be interpreted as an integer
+[exit 0]
