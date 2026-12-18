@@ -230,6 +230,12 @@ class bytearray:
         _repeat(r, self, count)
         return r
 
+    def __rmul__(self, count: int) -> "bytearray":
+        # (count * b: CPython's sequence_repeat, as b * count)
+        r = bytearray()
+        _repeat(r, self, count)
+        return r
+
     def __imul__(self, count: int) -> "bytearray":
         t = bytearray()
         _repeat(t, self, count)
