@@ -1305,13 +1305,20 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # ceil() its PyFloat_AsDouble() (__float__(), else __index__()), else CPython's TypeError
         protocol = name[5:] + (".promote" if self.int_policy(self.line) else "")
         return self.dyn_call(self.dyn_dispatcher(protocol, ["dyn"], "dyn", PROTOCOL_MATH[name]), [vals[0]])
-    if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and "dyn" in [v.t for v in vals]:
-        # an Any argument of a math function: what its parameter takes, once every argument is
-        # evaluated, as CPython's function converts them in order: a float as PyFloat_AsDouble()
-        # gives it (dyn_real), an int by the index protocol
+    if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and len([v for v in vals if v.t == "dyn" or v.t in self.classes]) > 0:
+        # an Any or object argument of a math function: what its parameter takes, once every
+        # argument is evaluated, as CPython's function converts them in order: a float as
+        # PyFloat_AsDouble() gives it (dyn_real, math_real), an int by the index protocol
         mathsigs = [k[len(name) + 1 : -1].split(",") for k in CALLS if k.startswith(name + "(") and len(k[len(name) + 1 : -1].split(",")) == len(vals)]
         for i in range(len(vals)):
-            if vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
+            if name == "math.log" and i == 1 and (vals[0].t in ["float", "int", "bool"] or self.num_union(vals[0].t)):
+                # CPython's math.log(x, base) takes the logarithm of x, with its domain check,
+                # before it converts base: a nonpositive x raises without base's __float__ running
+                vals[0] = self.usplit("float", [vals[0]], 0, "float") if self.num_union(vals[0].t) else self.as_float(vals[0])
+                self.guard(self.num_cmp("<=", vals[0], Val(fbits("0.0"), "float")).v, "ValueError: math domain error")
+            if vals[i].t in self.classes and len([s for s in mathsigs if s[i] == "float"]) > 0:
+                vals[i] = math_real(self, vals[i])
+            elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
                 vals[i] = self.dyn_real(vals[i])
             elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "int"]) > 0:
                 vals[i] = self.dyn_index(vals[i], "TypeError: 'NoneType' object cannot be interpreted as an integer")
@@ -3777,6 +3784,47 @@ def gen_isclose(self, args: list[Node]) -> Val:
             self.err(f"must be real number, not {tname(v.t)} (argument '{nm}' of math.isclose())")
         fs.append(f"double {self.as_float(v).v}")  # (a promoting int's float, as CPython's PyFloat_AsDouble gives it: OverflowError past the float range)
     return self.rres(self.rt("pys_m_isclose", "i64", fs), "bool")
+
+def math_real(self, v: Val) -> Val:
+    # object v where a math function takes a float, as CPython's PyFloat_AsDouble() gives it:
+    # its class's __float__(), which returns a float, else __index__() as a float; a class with
+    # neither raises CPython's TypeError. When no class v may be of has either, v stays as it
+    # is, which the call rejects
+    t = v.t
+    kinds = self.refl_concrete(t)
+    chosen = ["__float__" if "__float__" in self.classes[c].methods else "__index__" if "__index__" in self.classes[c].methods else "" for c in kinds]
+    protocol = "__float__" if "__float__" in self.classes[t].methods else "__index__" if "__index__" in self.classes[t].methods else ""
+    if len([p for p in chosen if p != ""]) == 0 and protocol == "":
+        return v
+    self.notnone(v, "TypeError: must be real number, not NoneType")
+    if len([p for p in chosen if p != protocol]) == 0:
+        conv = self.method(v, protocol, [], special=True)
+        if protocol == "__float__" and conv.t != "float":
+            self.err(f"{tname(t)}.__float__ returned non-float (type {tname(conv.t)})")
+        if protocol != "__float__" and conv.t != "int" and conv.t != BIG:
+            self.err(f"{protocol} returned non-int (type {tname(conv.t)})")
+        return conv if protocol == "__float__" else self.as_float(conv)
+    # A class derived from t defines a method that t has not: CPython asks the object's own
+    # class, so each class the object may be of calls its own, and one with neither raises
+    arms: list[Val] = []
+    blocks: list[str] = []
+    end = self.label()
+    for lf in self.refl_split_class(v):
+        self.place(lf.label)
+        own = chosen[kinds.index(lf.c)]
+        if own == "":
+            self.raise_("TypeError", self.sconst(f"must be real number, not {tname(lf.c)}"))
+            continue
+        conv = self.method(lf.v, own, [], special=True)
+        if own == "__float__" and conv.t != "float":
+            self.err(f"{tname(lf.c)}.__float__ returned non-float (type {tname(conv.t)})")
+        if own != "__float__" and conv.t != "int" and conv.t != BIG:
+            self.err(f"{own} returned non-int (type {tname(conv.t)})")
+        if not self.term:
+            arms.append(conv if own == "__float__" else self.as_float(conv))
+            blocks.append(self.cur)
+            self.br(end)
+    return self.refl_phi(arms, blocks, end, "a math function's argument")
 
 def dyn_items(t: str) -> bool:
     # are the items of a value of type t Any values: an Any iterable's, or a list's, a tuple's or a
