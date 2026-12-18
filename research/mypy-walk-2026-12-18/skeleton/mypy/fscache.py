@@ -61,6 +61,16 @@ from mypy.util import hash_digest
 
 @mypyc_attr(allow_interpreted_subclasses=True)  # for tests
 class FileSystemCache:
+    stat_or_none_cache: dict[str, StatResult | None]
+    listdir_cache: dict[str, list[str]]
+    listdir_error_cache: dict[str, OSError]
+    isfile_case_cache: dict[str, bool]
+    exists_case_cache: dict[str, bool]
+    read_cache: dict[str, bytes]
+    read_error_cache: dict[str, Exception]
+    hash_cache: dict[str, str]
+    fake_package_cache: set[str]
+
     def __init__(self) -> None:
         # The package root is not flushed with the caches.
         # It is set by set_package_root() below.
