@@ -1,0 +1,15 @@
+get
+value 300
+call byte must be in range(0, 256) bytearray(b'xyz')
+get
+value 66
+value 67
+call bytearray(b'xBCz')
+value 65
+value 256
+attr byte must be in range(0, 256) bytearray(b'xyz')
+range bytearray(b'ABBCz')
+reversed bytearray(b'BABCz')
+get
+call range bytearray(b'BA01')
+[exit 0]

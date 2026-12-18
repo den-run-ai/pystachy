@@ -1,0 +1,10 @@
+index 65
+bytearray(b'A') 0
+index 67
+bytearray(b'xCz')
+bytearray(b'FGyz')
+index 72
+bytearray(b'HIyz')
+index 300
+ValueError byte must be in range(0, 256) bytearray(b'xyz')
+[exit 0]
