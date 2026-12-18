@@ -6,7 +6,7 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.analysis import iter_fields
+from src.pystachy_compiler.analysis import iter_fields, iter_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
@@ -366,7 +366,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 timing_end("program.load", loaded)
                 parsed = LAMBDAS[0]
                 tables = loaded_tables()
-                declares = any([iter_fields(m.body) for m in mods])
+                far = iter_names([m.body for m in mods])
+                declares = any([iter_fields(m.body, far) for m in mods])
             else:
                 restore_tables(tables)
             if declares and not facts.iterfields:

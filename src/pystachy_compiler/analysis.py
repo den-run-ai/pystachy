@@ -1464,31 +1464,57 @@ def protocol_iterates(body: Node) -> bool:
     return False
 
 
-def iter_fields(body: Node) -> bool:
-    # does a class of module body declare a field with an annotation that names Iterable (span:
-    # Iterable[int]), or a type alias of the module that does (Ints = Iterable[int]): a
-    # compilation that holds these as stored interfaces (diagnostics.ITERFIELDS) calls iter() of
-    # builtin containers in their tables, as an iterating Protocol's does (protocol_iterates). A
-    # false True only loads the module, after compiling a rejected program a second time
-    names: dict[str, str] = {"Iterable": "Iterable"}
-    typing_aliases(body, names)
-    iters = [k for k in names if names[k] == "Iterable"]
-    # the aliases first, wherever the module binds them: a postponed annotation may name one
-    # that a later statement binds, which may itself name a later one
+def iter_names(bodies: list[Node]) -> list[str]:
+    # the names that stand for Iterable in the modules bodies: the name itself, one a from-import
+    # binds to it (from typing import Iterable as It) and a type alias that names it (Ints =
+    # Iterable[int]), also another module's (Ints = aliases.Ints; from aliases import Ints as
+    # Far). A name counts in every module: a false one only gives iter_fields a false True
+    binds: list[tuple[str, str]] = []
+    for body in bodies:
+        from_imports(body, binds)
+    iters = ["Iterable"]
+    # the aliases, wherever a module binds them: a postponed annotation may name one that a
+    # later statement binds, which may itself name a later one, or one of a module read later
     grew = True
     while grew:
         grew = False
-        for st in body.kids:
-            v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
-            nm = st.kids[0].s if v is not None and st.kids[0].kind == "name" else ""
-            if st.kind == "typealias" and len(st.kids) > 0:
-                # (type Ints = Iterable[int], and Ints: TypeAlias = "Iterable[int]" as the loader
-                # holds it: the alias's name, and its value in the node of its type parameters)
-                v = st.kids[0].kids[0]
-                nm = st.s
-            if v is not None and nm != "" and nm not in iters and (mentions(v, iters) or iterable_named(v, iters)):
-                iters.append(nm)
+        for bind in binds:
+            if bind[1] in iters and bind[0] not in iters:
+                iters.append(bind[0])
                 grew = True
+        for body in bodies:
+            for st in body.kids:
+                v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
+                nm = st.kids[0].s if v is not None and st.kids[0].kind == "name" else ""
+                if st.kind == "typealias" and len(st.kids) > 0:
+                    # (type Ints = Iterable[int], and Ints: TypeAlias = "Iterable[int]" as the loader
+                    # holds it: the alias's name, and its value in the node of its type parameters)
+                    v = st.kids[0].kids[0]
+                    nm = st.s
+                if v is not None and nm != "" and nm not in iters and (mentions(v, iters) or iterable_named(v, iters)):
+                    iters.append(nm)
+                    grew = True
+    return iters
+
+
+def from_imports(n: Node, out: list[tuple[str, str]]) -> None:
+    # the names that code n's from-imports bind, each with its name in the module it is from
+    # (from aliases import Ints as Far: Far, Ints), also in its if and try statements and its
+    # functions
+    if n.kind == "import" and n.s == "from":
+        for a in n.kids:
+            out.append((a.s, a.kids[0].s[len(a.kids[1].s) + 1 :]))
+    for k in n.kids:
+        from_imports(k, out)
+
+
+def iter_fields(body: Node, iters: list[str]) -> bool:
+    # does a class of module body declare a field with an annotation that names Iterable (span:
+    # Iterable[int]) or another name that stands for it in the program (iters: iter_names of
+    # its modules): a compilation that holds these as stored interfaces (diagnostics.ITERFIELDS)
+    # calls iter() of builtin containers in their tables, as an iterating Protocol's does
+    # (protocol_iterates). A false True only loads the module, after compiling a rejected
+    # program a second time
     for st in body.kids:
         if st.kind == "class" or st.kind == "subclass":
             for d in (st.kids[0] if st.kind == "subclass" else st).kids[0].kids:
@@ -1498,10 +1524,10 @@ def iter_fields(body: Node) -> bool:
 
 
 def iterable_named(n: Node, iters: list[str]) -> bool:
-    # does code n name Iterable as a module's attribute (typing.Iterable[int]) or in a string
-    # annotation, where a name of iters stands for it too (from typing import Iterable as It:
-    # "It[int]"; any string that holds the name counts)
-    if (n.kind == "attr" and n.s == "Iterable") or (n.kind == "str" and any([k in n.s for k in iters])):
+    # does code n name Iterable, or another name of iters, as a module's attribute
+    # (typing.Iterable[int], aliases.Ints) or in a string annotation (from typing import
+    # Iterable as It: "It[int]"; any string that holds the name counts)
+    if (n.kind == "attr" and (n.s == "Iterable" or n.s in iters)) or (n.kind == "str" and any([k in n.s for k in iters])):
         return True
     return any([iterable_named(k, iters) for k in n.kids])
 

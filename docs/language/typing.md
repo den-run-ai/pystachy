@@ -1280,7 +1280,12 @@ through a type alias of its module, assigned or declared
 ([spellings](../../tests/programs/classes/class_iterable_field_alias.py),
 [`TypeAlias`](../../tests/programs/classes/class_iterable_field_alias_string.py),
 [`type`](../../tests/programs/classes/class_iterable_field_type_statement.py),
-[bound later](../../tests/programs/classes/class_iterable_field_forward_alias.py)), holds the same
+[bound later](../../tests/programs/classes/class_iterable_field_forward_alias.py)), or of
+another module
+([rebound](../../tests/programs/classes/class_iterable_field_module_alias.py),
+[imported](../../tests/programs/classes/class_iterable_field_from_alias.py),
+[qualified](../../tests/programs/classes/class_iterable_field_qualified_alias.py),
+[chained](../../tests/programs/classes/class_iterable_field_chained_alias.py)), holds the same
 stored interface: the object stored, not a copy, whatever its type
 ([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
 that class's `__init__`, and of a subclass's, take the interface too, so the class is no

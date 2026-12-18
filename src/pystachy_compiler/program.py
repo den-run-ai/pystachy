@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, iter_fields, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, iter_fields, iter_names, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
 from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
@@ -2617,7 +2617,8 @@ def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
         # Dynamic next, length hints and getattr(default) catch protocol exceptions.
         # module_reads also finds qualified/imported/aliased builtin references.
         self.eh = True
-    if any(protocol_iterates(m.body) or (ITERFIELDS[0] == 2 and iter_fields(m.body)) for m in mods):
+    far = iter_names([m.body for m in mods]) if ITERFIELDS[0] == 2 else []
+    if any(protocol_iterates(m.body) or (ITERFIELDS[0] == 2 and iter_fields(m.body, far)) for m in mods):
         # (an interface's __next__ or __iter__ entry, whose StopIteration a loop over its values
         # catches: interfaces.py; also the stored interface of a class's Iterable field)
         self.eh = True
