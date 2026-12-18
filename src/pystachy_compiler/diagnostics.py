@@ -336,9 +336,10 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
 
 
 class Unmade(Exception):
-    # a class template's specialization that an annotation would make while Gen.lazyspec is set,
-    # not made: gen_late_fields leaves that field to the first store compiled, as a method that
-    # the program never calls makes nothing
+    # a class that reading a late store would make while Gen.lazyspec is set (a class template's
+    # specialization, a generic Protocol's or an iterator's interface), not made: raised before
+    # anything records it, so that gen_late_fields leaves that field to the first store compiled,
+    # as a method that the program never calls makes nothing
     pass
 
 
