@@ -59,6 +59,14 @@ from src.pystachy_compiler.utils import (
 )
 
 
+def sentinel_attempt(self, f: FnInfo) -> str:
+    # the optional attempt of passing a sentinel parameter of f the sentinel as an object where
+    # it is read from a global of Any's type (dynamic Any): call_fn. The instance this compiles
+    # decides p is S; one that does not compile declines it, and the next pass passes the
+    # dynamic value, which the instance tests at run time, as before
+    return "sentinel-object:" + self.fnkey(f)
+
+
 def unreached(want: str) -> Val:
     # the value of a call that never returns, after its unreachable: of the type its context
     # expects (return fail("bad") in a function returning int), else None. A promoting int is an
@@ -2119,6 +2127,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     hint = self.want_params(f.cls, context) if f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and f.cls in self.tparams else []
     late = False  # (an argument that compiles f for its own type: see ann_param)
     storage_retry = False
+    sentinel_try = ""  # (an argument passed as the sentinel object: sentinel_attempt)
     for i in range(np):
         own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
         v = pre[i] if i < len(pre) else Val("", "")
@@ -2171,6 +2180,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # comprehension's variable or a local spelled so: globread)
         sent = f.params[j] in f.sentinels and e.kind == "name" and e.s not in self.compvars and ((e.s == f.sentinels[f.params[j]] and self.globread(e.s)) or (e.s in self.curfn.sentinels and self.curfn.sentinels[e.s] == f.sentinels[f.params[j]] and ((self.static_type(e) == OBJECTC and e.s not in self.nlw) or self.static_type(e) == "dyn")))
         pt = f.sentann[f.params[j]] if f.params[j] in f.sentinels and not sent else f.ptypes[j]
+        if sent and pt == "" and e.s == f.sentinels[f.params[j]] and self.globread(e.s) and self.static_type(e) == "dyn" and not self.is_declined(sentinel_attempt(self, f)):
+            # (the sentinel global itself, of an Any annotation under dynamic Any: the one
+            # object() that its only binding makes, passed as an object as without the directive,
+            # so the callee's tests 'is S' are decided, not tested beside a T that cannot become
+            # Any; an instance that does not compile so declines it: sentinel_attempt)
+            pt = OBJECTC
+            sentinel_try = sentinel_attempt(self, f)
         if lits is not None and f.params[j] in lits:
             pt = self.selector_type(pt, lits[f.params[j]])
         try:
@@ -2245,6 +2261,11 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 if lits is not None and f.params[j] in lits:
                     t = self.selector_type(t, lits[f.params[j]])
                 vals[j] = self.pcoerce(self.expr(f.defaults[j], t), t, f, j)
+            if f.params[j] in f.sentinels and vals[j].t == "dyn" and not self.is_declined(sentinel_attempt(self, f)):
+                # (a sentinel parameter's default, of an Any annotation under dynamic Any: the
+                # sentinel itself, passed as an object as a given one is, see sent above)
+                vals[j] = self.coerce(vals[j], OBJECTC, "")
+                sentinel_try = sentinel_attempt(self, f)
             if vals[j].t != f.ptypes[j] and bparameter(self, f, j, vals[j].t):
                 late = True  # (a shared default keeps its actual tagged item layout)
     for fl in self.dc_fields(self.classes[f.cls]) if len(facs) > 0 else []:
@@ -2314,7 +2335,14 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 nnp.append(f.params[j])
         # A direct return-call keeps the open-result marker for an empty callee,
         # while forwarding the caller's separate fresh-display context.
-        f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm)
+        outer = self.xtry
+        if sentinel_try != "":
+            self.xtry = sentinel_try  # (an error compiling the instance declines it: sentinel_attempt)
+        try:
+            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm)
+        finally:
+            if sentinel_try != "":
+                self.xtry = outer
     if (len(self.newhints) > 0 or len(self.hint_scan("parameter-items:" + self.fnkey(f) + "|")) > 0) and inferred_container_arguments(self, f, sources, vals, df):
         return Val("undef", f.ret if f.ret != "" else "None")
     if got is not None or self.curfn.ll.startswith("@o.x."):

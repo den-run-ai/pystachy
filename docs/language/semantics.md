@@ -267,7 +267,11 @@ is, which decides `items is _MISSING`: only the branch that runs is compiled, in
 `x if items is _MISSING else items` and in `if items is _MISSING: items = ...`. Another `object()`
 as the argument is an error, and a `T` that can hold an `object()` (such as `object`) keeps the
 test for run time ([test](../../tests/programs/classes/object_sentinel_params.py)), as does a
-parameter that a nested function assigns (`nonlocal items`).
+parameter that a nested function assigns (`nonlocal items`). With dynamic `Any`, a sentinel
+annotated `Final[Any]` reaches the parameter as the sentinel too, so a `list` of objects need not
+become `Any` ([test](../../tests/programs/classes/object_sentinel_items_dynamic.py)); a function
+that does not compile so, such as one storing an `Any` value in the parameter, takes the dynamic
+value and tests it at run time ([test](../../tests/programs/classes/object_sentinel_any_store_dynamic.py)).
 
 ## Complex numbers
 
