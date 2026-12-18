@@ -150,13 +150,4 @@ class ClassPattern(Pattern):
         return visitor.visit_class_pattern(self)
 
 
-ConcretePattern: TypeAlias = (
-    AsPattern
-    | OrPattern
-    | ValuePattern
-    | SingletonPattern
-    | SequencePattern
-    | StarredPattern
-    | MappingPattern
-    | ClassPattern
-)
+ConcretePattern: TypeAlias = Pattern
