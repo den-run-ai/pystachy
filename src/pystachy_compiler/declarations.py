@@ -2825,7 +2825,7 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     # program compiles, which types its value, gives the field its type
                     # (deferred_field_store)
                     t = FIELDVAR
-                    ci.fdeferred[name] = True
+                    ci.fdeferred[name] = st.kids[-1]
                 if t == "" and why == "":
                     why = f"cannot infer the type of field '{name}'; annotate it (self.{name}: T = ...)"
                 if t == "" and ci.mod == "":
@@ -4171,7 +4171,20 @@ def gen_deferred_field_store(self, o: Val, name: str, v: Val) -> None:
         if c.ftypes.get(name, "") == FIELDVAR and (c is root or self.derives(c.name, root.name)):
             self.set_ftype(c, name, t)
     if t == NONEVAR:
-        root.fnone[name] = self.nokey
+        # (the value of __init__ that gave it its None, where this store is that value's, as for a
+        # None there: set_elsewhere; a read that finds only None makes a later store of another
+        # value an error, none_field_store)
+        given = root.fdeferred[name] if name in root.fdeferred else self.nokey
+        root.fnone[name] = given if given is not self.nokey and holds_node(self.curfn.node, given) else self.nokey
+
+def holds_node(n: Node, x: Node) -> bool:
+    # is node x n or a node within it
+    if n is x:
+        return True
+    for k in n.kids:
+        if holds_node(k, x):
+            return True
+    return False
 
 def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     # o.name = v, where only None has been given to field name of o's class so far: a value of
