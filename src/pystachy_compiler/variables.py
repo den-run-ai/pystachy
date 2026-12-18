@@ -2971,15 +2971,15 @@ def bytearray_slice_value(self, v: Val) -> Val:
     # v (not a bytearray) assigned to a slice of a bytearray held in Any, as CPython's
     # bytearray_ass_subscript copies it before it converts the bounds again (bytearray(v):
     # PyByteArray_FromObject), whatever v's type (so that no program the list's case compiles for
-    # fails to compile for this one): a bytes as it is; a list of ints copied, each item checked to
-    # be a byte (bytearray_bytes); a number or a str CPython's TypeError; None, or an object of a
-    # class that cannot be iterated, its "cannot convert" TypeError; another value's items one at a
-    # time (bytearray_items). An Any value that holds a bytearray is taken by the caller
-    # (slice_change)
+    # fails to compile for this one): a bytes as it is; a list of ints, or one of items a box can
+    # hold, read item by item, each checked to be a byte (bytearray_bytes); a number or a str
+    # CPython's TypeError; None, or an object of a class that cannot be iterated, its "cannot
+    # convert" TypeError; another value's items one at a time (bytearray_items). An Any value that
+    # holds a bytearray is taken by the caller (slice_change)
     if v.t == "bytes":
         return v
-    if v.t == "list[int]":
-        return bytearray_bytes(self, v)
+    if v.t == "list[int]" or (is_list(v.t) and self.dyn_boxable(v.t) != "" and self.dyn_boxable(self.rec_type(elem(v.t))) == ""):
+        return bytearray_bytes(self, v)  # (a list no box can hold as it is: read as it changes)
     if v.t in ["int", "bool", "float", "str"]:
         self.raise_("TypeError", self.sconst("can assign only bytes, buffers, or iterables of ints in range(0, 256)"))
         return Val("undef", "list[int]")
@@ -3035,8 +3035,10 @@ def bytearray_byte(self, x: Val) -> Val:
     return x
 
 def bytearray_bytes(self, items: Val) -> Val:
-    # the ints of list[int] items as a new list[int], as CPython's bytearray takes a list's items:
-    # in order, each checked to be a byte (ValueError), the list's length read again after each
+    # the bytes of list items as a new list[int], as CPython's bytearray takes a list's items: in
+    # order, each read only when it is converted (an int as it is, any other item boxed and
+    # converted by its __index__(), which may change the list) and checked to be a byte
+    # (ValueError), the list's length read again after each
     result = Val(self.rt("pys_list_new", "ptr", ["i64 0"], t="list[int]"), "list[int]")
     ctr = self.alloca("int", "")
     self.mstore("int", "0", ctr)
@@ -3048,7 +3050,10 @@ def bytearray_bytes(self, items: Val) -> Val:
     i = self.mload("int", ctr)
     self.cbr(self.num_cmp("<", Val(i, "int"), Val(self.mload("int", items.v), "int")).v, body, end)
     self.place(body)
-    x = bytearray_byte(self, self.list_item(items, Val(i, "int"), True))
+    item = self.list_item(items, Val(i, "int"), True)
+    if item.t != "int" and item.t != BIG:
+        item = self.dyn_index(self.dyn_box(item), "TypeError: 'NoneType' object cannot be interpreted as an integer", True)
+    x = bytearray_byte(self, item)
     self.list_store(result, x, "append")
     self.mstore("int", self.scalar("add", [Val(i, "int"), Val("1", "int")]), ctr)
     self.br(head)
