@@ -143,60 +143,11 @@ class CacheMeta:
         raise NotImplementedError('cache metadata as JSON')
 
     def write(self, data: WriteBuffer) -> None:
-        write_str(data, self.id)
-        write_str(data, self.path)
-        write_int(data, self.mtime)
-        write_int(data, self.size)
-        write_str(data, self.hash)
-        write_str_list(data, self.dependencies)
-        write_int(data, self.data_mtime)
-        write_str_list(data, self.suppressed)
-        write_int_bare(data, len(self.imports_ignored))
-        for line, codes in self.imports_ignored.items():
-            write_int(data, line)
-            write_str_list(data, codes)
-        write_json(data, self.options)
-        write_bytes(data, self.suppressed_deps_opts)
-        write_int_list(data, self.dep_prios)
-        write_int_list(data, self.dep_lines)
-        write_bytes_list(data, self.dep_hashes)
-        write_bytes(data, self.interface_hash)
-        write_bytes(data, self.trans_dep_hash)
-        write_str(data, self.version_id)
-        write_bool(data, self.ignore_all)
-        # Plugin data may be not a dictionary, so we use
-        # a more generic write_json_value() here.
-        write_json_value(data, self.plugin_data)
+        raise NotImplementedError('cache metadata')
 
     @classmethod
     def read(cls, data: ReadBuffer, data_file: str) -> CacheMeta | None:
-        try:
-            return CacheMeta(
-                id=read_str(data),
-                path=read_str(data),
-                mtime=read_int(data),
-                size=read_int(data),
-                hash=read_str(data),
-                dependencies=read_str_list(data),
-                data_mtime=read_int(data),
-                data_file=data_file,
-                suppressed=read_str_list(data),
-                imports_ignored={
-                    read_int(data): read_str_list(data) for _ in range(read_int_bare(data))
-                },
-                options=read_json(data),
-                suppressed_deps_opts=read_bytes(data),
-                dep_prios=read_int_list(data),
-                dep_lines=read_int_list(data),
-                dep_hashes=read_bytes_list(data),
-                interface_hash=read_bytes(data),
-                trans_dep_hash=read_bytes(data),
-                version_id=read_str(data),
-                ignore_all=read_bool(data),
-                plugin_data=read_json_value(data),
-            )
-        except (ValueError, AssertionError):
-            return None
+        raise NotImplementedError('cache metadata')
 
 
 class CacheMetaEx:
@@ -215,42 +166,18 @@ class CacheMetaEx:
         self.error_lines = error_lines
 
     def serialize(self) -> dict[str, Any]:
-        return {
-            "dependencies": self.dependencies,
-            "suppressed": self.suppressed,
-            "dep_hashes": [dep.hex() for dep in self.dep_hashes],
-            "error_lines": self.error_lines,
-        }
+        raise NotImplementedError('cache metadata')
 
     @classmethod
     def deserialize(cls, meta: dict[str, Any]) -> CacheMetaEx | None:
-        try:
-            return CacheMetaEx(
-                dependencies=meta["dependencies"],
-                suppressed=meta["suppressed"],
-                dep_hashes=[bytes.fromhex(dep) for dep in meta["dep_hashes"]],
-                error_lines=[tuple(err) for err in meta["error_lines"]],
-            )
-        except (KeyError, ValueError):
-            return None
+        raise NotImplementedError('cache metadata')
 
     def write(self, data: WriteBuffer) -> None:
-        write_str_list(data, self.dependencies)
-        write_str_list(data, self.suppressed)
-        write_bytes_list(data, self.dep_hashes)
-        write_errors(data, self.error_lines)
+        raise NotImplementedError('cache metadata')
 
     @classmethod
     def read(cls, data: ReadBuffer) -> CacheMetaEx | None:
-        try:
-            return CacheMetaEx(
-                dependencies=read_str_list(data),
-                suppressed=read_str_list(data),
-                dep_hashes=read_bytes_list(data),
-                error_lines=read_errors(data),
-            )
-        except (ValueError, AssertionError):
-            return None
+        raise NotImplementedError('cache metadata')
 
 
 # Always use this type alias to refer to type tags.
