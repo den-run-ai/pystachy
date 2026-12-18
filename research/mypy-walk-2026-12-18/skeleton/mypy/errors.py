@@ -320,7 +320,7 @@ class IterationDependentErrors:
     # One list of revealed types for each `reveal_type` statement.  Each created list
     # can grow during the iteration.  Meaning of the tuple items: line, column,
     # end_line, end_column:
-    revealed_types: dict[tuple[int, int, int | None, int | None], list[Type]]
+    revealed_types: defaultdict[tuple[int, int, int | None, int | None], list[Type]]
 
     # One dictionary of non-overlapping types per iteration step:
     nonoverlapping_types: list[dict[NonOverlapErrorInfo, tuple[Type, Type]]]
@@ -471,7 +471,7 @@ class Errors:
     skipped_lines: dict[str, set[int]]
 
     # Lines on which an error was actually ignored.
-    used_ignored_lines: dict[str, dict[int, list[str]]]
+    used_ignored_lines: defaultdict[str, defaultdict[int, list[str]]]
 
     # Files where all errors should be ignored.
     ignored_files: set[str]
@@ -492,7 +492,7 @@ class Errors:
     # Set this flag to record all raw report() calls. Recorded error (per file) can
     # be replayed using by calling set_file() and add_error_info().
     global_watcher = False
-    recorded: dict[str, list[ErrorInfo]]
+    recorded: defaultdict[str, list[ErrorInfo]]
 
     _watchers: list[ErrorWatcher]
 
