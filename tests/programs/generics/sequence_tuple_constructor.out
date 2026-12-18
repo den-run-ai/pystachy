@@ -1,0 +1,9 @@
+a[] 0
+b[a[], type] 2
+b[a[], type] 2
+b[a[]] 1
+e[a[], b[a[], type]] 2
+True True 0
+def [b[a[], type], e[a[], b[a[], type]]] -> a[] def [b[a[], type], e[a[], b[a[], type]]] -> b[a[], type] def [] -> a[]
+group(a[], type) 2 True group(a[], a[], a[]) 3 group() group() 2
+[exit 0]

@@ -1,0 +1,4 @@
+Point(1.682942) Point(2.727892) Point(0.958851)
+2 Box['a', 'a'] Box[2.5, 2.5] int float
+N(4, N(2, N(0, None))) True 2
+[exit 0]

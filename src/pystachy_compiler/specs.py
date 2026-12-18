@@ -133,6 +133,7 @@ EMPTYFS = "emptyfs"  # frozenset() where nothing types its elements: it is empty
 # why a runtime-length tuple cannot hold items of a type (Gen.vtuple_holds)
 VTUPLE_ITEMS = "runtime-length tuple elements must be int, float, bool, str or their optional types, or objects of the program's classes (not exceptions or NamedTuples)"
 NONE_ITEM = "opt[?]"  # the item type of a container that holds only None so far (Gen.none_container)
+FIELDVAR = "?field"  # the type of a field whose value's syntax shows none: its first compiled store decides it (Gen.deferred_field_store)
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)
 JOINS = 8  # the passes after the first that a program's joins may take (driver.compile_program; Gen.join_spent names it)
 # the type of an int in a module that opts in to promoting ints (# pystachy: python-int): two words,
@@ -413,7 +414,7 @@ MODFUNCS: dict[str, bool] = {}
 for _k in CALLS:
     if "." in _k[: _k.find("(")] and not _k.startswith("os.environ."):
         MODFUNCS[_k[: _k.find("(")]] = True
-for _k in "os.path.join os.path.normcase os.fspath sys.exit math.fsum math.prod math.isclose select.select".split():
+for _k in "os.path.join os.path.normcase os.fspath os.fsdecode os.fsencode sys.exit math.fsum math.prod math.isclose select.select".split():
     MODFUNCS[_k] = True
 # the modules a program may import; their functions and attributes are the CALLS entries and modattr()
 MODULES: dict[str, bool] = {}
@@ -736,6 +737,8 @@ NONEARG: dict[str, str] = {"len": "object of type 'NoneType' has no len()", "dic
                            "ord": "ord() expected string of length 1, but NoneType found",
                            "os.system": "expected str, bytes or os.PathLike object, not NoneType",
                            "os.fspath": "expected str, bytes or os.PathLike object, not NoneType",
+                           "os.fsdecode": "expected str, bytes or os.PathLike object, not NoneType",
+                           "os.fsencode": "expected str, bytes or os.PathLike object, not NoneType",
                            "os.makedirs": "expected str, bytes or os.PathLike object, not NoneType",
                            "os.path.normcase": "expected str, bytes or os.PathLike object, not NoneType",
                            "abs": "bad operand type for abs(): 'NoneType'", "round": "type NoneType doesn't define __round__ method",
