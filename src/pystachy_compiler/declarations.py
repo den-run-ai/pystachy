@@ -2889,11 +2889,18 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 if mine and len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], y.s, ms, [])]) > 0:
                     continue  # (or to one that runs after the store whose setter this is)
                 if not mine and y.kind == "attr" and self_target(y, f.params[0]) and y.s in ms and ms[y.s].prop and y.s + ".setter" in ms:
-                    # (a property target whose setter assigns a field that such a statement
-                    # declares is left unscanned, as on main: that statement types the field)
+                    # (a property target is left unscanned, as on main, where every field that its
+                    # setter, or a setter that one runs, assigns is declared: a scan would declare
+                    # nothing, and a target repeated in the chain, or a property that two targets'
+                    # setters both assign, would be scanned again at each level of nested setters.
+                    # So is one whose setter assigns a field that such a statement declares: that
+                    # statement types the field)
+                    owner = ci.origin if ci.origin != "" else ci.name
                     sets: list[str] = []
-                    setter_fields(ms[y.s + ".setter"], ms, [y.s], sets)
-                    if len([n for n in sets if n not in ci.ftypes and (len([x for x in later if declares_field(x, f.params[0], n, ms, [])]) > 0 or len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], n, ms, [])]) > 0)]) > 0:
+                    if ms[y.s + ".setter"].cls == owner:
+                        setter_fields(ms[y.s + ".setter"], ms, owner, [y.s], sets)
+                    undeclared = [n for n in sets if n not in ci.ftypes]
+                    if len(undeclared) == 0 or len([n for n in undeclared if len([x for x in later if declares_field(x, f.params[0], n, ms, [])]) > 0 or len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], n, ms, [])]) > 0]) > 0:
                         continue
                 if mine and ek != "":
                     ns = ", ".join(["'" + n + "'" for n in fs[:-1]]) + " and '" + fs[-1] + "'"
@@ -2956,10 +2963,11 @@ def declares_field(st: Node, me: str, name: str, ms: dict[str, FnInfo], seen: li
                 return True
     return False
 
-def setter_fields(g: FnInfo, ms: dict[str, FnInfo], seen: list[str], out: list[str]) -> None:
+def setter_fields(g: FnInfo, ms: dict[str, FnInfo], owner: str, seen: list[str], out: list[str]) -> None:
     # the fields that setter g assigns, me.x = v or me.x: T = v among its statements (nested
-    # ones too), and those that the setters of the properties it assigns assign: each setter
-    # once (seen: the properties visited)
+    # ones too, and in tuple or list targets), and those that the setters of the properties it
+    # assigns assign where class owner defines them, as scan_fields scans them: each setter once
+    # (seen: the properties visited)
     if len(g.params) == 0:
         return
     me = g.params[0]
@@ -2967,16 +2975,26 @@ def setter_fields(g: FnInfo, ms: dict[str, FnInfo], seen: list[str], out: list[s
     scan_order(g.node.kids[2].kids, body)
     for st in body:
         xs = st.kids[:-1] if st.kind == "assign" else st.kids[:1] if st.kind == "annassign" else []
+        ys: list[Node] = []
         for x in xs:
-            for y in x.kids if x.kind == "tuple" or x.kind == "list" else [x]:
-                if y.kind != "attr" or y.kids[0].kind != "name" or y.kids[0].s != me:
-                    continue
-                if y.s in ms and ms[y.s].prop:
-                    if y.s + ".setter" in ms and y.s not in seen:
-                        seen.append(y.s)
-                        setter_fields(ms[y.s + ".setter"], ms, seen, out)
-                elif y.s not in out:
-                    out.append(y.s)
+            target_attrs(x, ys)
+        for y in ys:
+            if y.kids[0].kind != "name" or y.kids[0].s != me:
+                continue
+            if y.s in ms and ms[y.s].prop:
+                if y.s + ".setter" in ms and ms[y.s + ".setter"].cls == owner and y.s not in seen:
+                    seen.append(y.s)
+                    setter_fields(ms[y.s + ".setter"], ms, owner, seen, out)
+            elif y.s not in out:
+                out.append(y.s)
+
+def target_attrs(x: Node, out: list[Node]) -> None:
+    # the attribute targets of assignment target x: x itself, or those of tuple or list target x
+    if x.kind == "attr":
+        out.append(x)
+    elif x.kind == "tuple" or x.kind == "list":
+        for y in x.kids:
+            target_attrs(y, out)
 
 def attr_named(x: Node, me: str, name: str) -> bool:
     # is assignment target x, or a target of tuple or list target x, me.name
