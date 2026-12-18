@@ -1309,6 +1309,11 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # __eq__, whose guard is decided here, compares its children first. The
                 # first-return path refuses another type)
                 g.ret = "bool"
+            elif self.tv_self(f, ts) != "":
+                # (a generic class's method that returns the class's own type variable, as a
+                # visitor's helpers do, def query(self, xs) -> T: what the receiver's class
+                # binds it to, class V(Query[int]). Its first return keeps to it: recursed)
+                g.ret = self.tv_self(f, ts)
             else:
                 self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type")
         if g.ll in self.building:
@@ -1364,6 +1369,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     g.tvresult = f.tvresult
     g.tvars = dict(f.tvars)
     g.tvouter = f.tvouter
+    g.tvself = f.tvself
+    g.tvselfpos = f.tvselfpos
     g.ret = want if yield_context else f.ret
     g.infer = f.ret == ""
     if f.tvret != "" and g.ret == "":

@@ -120,6 +120,12 @@ class FnInfo:
         self.tvbparams: list[int] = []
         self.tvbclass: list[str] = []
         self.tvbpos: list[int] = []
+        # a method of a generic class G that returns G's own type variable (class Query(Visitor[T]):
+        # def query(self, xs) -> T): G, and that variable's position among G's, which a receiver
+        # whose class derives from G[..., X, ...] binds where a recursive call needs the return
+        # type before a return statement gives it (tv_self)
+        self.tvself = ""
+        self.tvselfpos = 0
         # Original generic annotations remain inference hints for ordinary calls. A local
         # annotation or an otherwise-unbound stored Callable may ask for their lexical
         # bindings. The instance owns them; a closure retains its defining instance.

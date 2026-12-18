@@ -1079,7 +1079,7 @@ def gen_stmt_main(self, n: Node) -> None:
                 t = v.t
                 if self.optional(t) != t and self.optional(t) != "" and self.returned_none():
                     t = self.optional(t)  # after a return of None: T | None (before it calls itself)
-                if used != "" and used != t and not self.rtmode and "?" not in t:
+                if used != "" and used != t and not self.rtmode and ("?" not in t or self.tv_self(self.curfn, self.curfn.ptypes) == used):
                     v = self.recursed(v, t, used)
                     t = used
                 self.ret = t
@@ -1496,10 +1496,14 @@ def gen_recursed(self, v: Val, t: str, used: str) -> Val:
     # the first return with a value of a template's function, v as a t, where a call of the
     # function made before that value was returned already took it to return used (templates.py's
     # instance: the annotation, in an instance whose argument is an int for a float parameter, a
-    # member or a container subclass). The code of that call reads a used, so no return may give
-    # it another type: the next pass compiles the function with t, as if annotated, before any
-    # call reads what it returns (a join's hint: see join_hint), and this return is dropped
-    if self.last_pass() or "?" in used:
+    # member or a container subclass; or what the receiver's class binds its generic class's type
+    # variable to, tv_self). The code of that call reads a used, so no return may give it
+    # another type: v as a used where the class's binding takes it as it is or boxed, as an
+    # annotation would; else the next pass compiles the function with t, as if annotated, before
+    # any call reads what it returns (a join's hint: see join_hint), and this return is dropped
+    if used == self.tv_self(self.curfn, self.curfn.ptypes) and (self.widens(t, used) or self.boxes(t, used) or ("?" in t and same_kind(t, used))):
+        return self.coerce(v, used)
+    if self.last_pass() or "?" in t or "?" in used:
         self.err(f"cannot infer what {short(self.curfn.name)}() returns: recursion already used {typestr(used)}, and it returns {typestr(t)}; annotate its return type")
     key = f"{self.fnkey(self.curfn)}|return"
     if key not in self.newhints:

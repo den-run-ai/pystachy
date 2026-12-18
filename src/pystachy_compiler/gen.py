@@ -861,6 +861,7 @@ from src.pystachy_compiler.declarations import (
     gen_iter_ann as declarations_iter_ann,
     gen_tv_plan as declarations_tv_plan,
     gen_tv_bound as declarations_tv_bound,
+    gen_tv_self as declarations_tv_self,
     gen_tv_through as declarations_tv_through,
     gen_iter_item as declarations_iter_item,
     gen_join as declarations_join,
@@ -3838,6 +3839,9 @@ class Gen:
 
     def tv_bound(self, f: FnInfo, ts: list[str]) -> str:
         return declarations_tv_bound(self, f, ts)
+
+    def tv_self(self, f: FnInfo, ts: list[str]) -> str:
+        return declarations_tv_self(self, f, ts)
 
     def tv_through(self, c: str, g: str, k: int) -> str:
         return declarations_tv_through(self, c, g, k)
