@@ -102,15 +102,39 @@ reverse_op_method_set: Final = set(reverse_op_methods.values())
 
 unary_op_methods: Final = {"-": "__neg__", "+": "__pos__", "~": "__invert__"}
 
+def _int_eq(a: int, b: int) -> bool:
+    return a == b
+
+
+def _int_ne(a: int, b: int) -> bool:
+    return a != b
+
+
+def _int_lt(a: int, b: int) -> bool:
+    return a < b
+
+
+def _int_le(a: int, b: int) -> bool:
+    return a <= b
+
+
+def _int_gt(a: int, b: int) -> bool:
+    return a > b
+
+
+def _int_ge(a: int, b: int) -> bool:
+    return a >= b
+
+
 int_op_to_method: Final = {
-    "==": int.__eq__,
-    "is": int.__eq__,
-    "<": int.__lt__,
-    "<=": int.__le__,
-    "!=": int.__ne__,
-    "is not": int.__ne__,
-    ">": int.__gt__,
-    ">=": int.__ge__,
+    "==": _int_eq,
+    "is": _int_eq,
+    "<": _int_lt,
+    "<=": _int_le,
+    "!=": _int_ne,
+    "is not": _int_ne,
+    ">": _int_gt,
+    ">=": _int_ge,
 }
 
 flip_ops: Final = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}
