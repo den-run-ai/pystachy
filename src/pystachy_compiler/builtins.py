@@ -3274,6 +3274,26 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         return self.bytes_method(o, m, args)
     if (o.t == "str" or o.t == "bytes") and m == "replace" and len(args) == 3 and args[2].kind == "kw" and args[2].s == "count":
         args = args[:2] + [args[2].kids[0]]  # (count may be given by name, as of Python 3.13)
+    if (o.t == "str" or o.t == "bytes") and m in ["split", "rsplit", "splitlines", "expandtabs"] and len(args) > 0 and args[-1].kind == "kw":
+        # sep and maxsplit, keepends and tabsize may be given by name. Named in the order of the
+        # parameters, after the positional ones, they become positional, with None for a sep
+        # that maxsplit alone follows; another order, which the arguments are evaluated in, a
+        # repeated or another name stay rejected below
+        names = ["sep", "maxsplit"] if m == "split" or m == "rsplit" else ["keepends"] if m == "splitlines" else ["tabsize"]
+        npos = len([a for a in args if a.kind != "kw"])
+        pos = args[:npos]
+        at = npos
+        for a in args[npos:]:
+            if a.kind != "kw" or a.s not in names[at:]:
+                pos = []
+                break
+            while names[at] != a.s:
+                pos.append(mk("None", "", a.line, []))  # (only sep precedes another parameter)
+                at += 1
+            pos.append(a.kids[0])
+            at += 1
+        if len(pos) > 0:
+            args = pos
     if ((o.t == "bytes" and m == "decode") or (o.t == "str" and m == "encode")) and len(args) > 0 and args[-1].kind == "kw":
         # encoding and errors may be given by name. Named in that order they become positional, with
         # encoding's default (UTF-8) before errors alone; another order, which the arguments are
