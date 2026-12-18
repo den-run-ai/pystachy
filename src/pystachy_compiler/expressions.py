@@ -318,7 +318,8 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # a loop: what it binds (in body, and its target tgt) may be None on its later passes, and
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
     # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
-    # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...)
+    # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...),
+    # but for x := x, which leaves x the value it was (walrus_changes)
     self.path_void()
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
@@ -328,7 +329,7 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
         names_in(tgt, tn)
         for nm in tn:
             names[nm] = True
-        walrus_names(tgt, names)
+        walrus_changes(tgt, names)
         self.narrowed = dict(self.narrowed)
         for nm in names:
             if nm in self.narrowed:
