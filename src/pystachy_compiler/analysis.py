@@ -231,6 +231,23 @@ def walrus_changes(e: Node, out: dict[str, bool]) -> None:
             walrus_changes(k, out)
 
 
+def walrus_sources(e: Node, x: str, out: dict[str, bool], inner: bool = False) -> bool:
+    # the variables v of each x := v in e (out), but x itself. False where one binds x to
+    # another kind of value, or is in a comprehension, a generator expression or a lambda in e
+    # (inner), whose own variables v may name
+    ok = True
+    if e.kind == "walrus" and e.s == x:
+        v = e.kids[0]
+        if v.kind != "name" or inner:
+            ok = False
+        elif v.s != x:
+            out[v.s] = True
+    deeper = inner or e.kind == "listcomp" or e.kind == "asynccomp" or e.kind == "lambda"
+    for k in e.kids:
+        ok = walrus_sources(k, x, out, deeper) and ok
+    return ok
+
+
 def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
     # the names that := in the generator expressions of code n assigns (walrus_names): variables
     # of n's function, which a generator made a value (Gen.genexp_value) assigns when it runs. Not
