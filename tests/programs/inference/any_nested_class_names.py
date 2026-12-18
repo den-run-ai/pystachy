@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
 # An Any value of a nested class: type(a).__name__ is the class's own name (D), and errors name it
-# so, as CPython's do; __qualname__ keeps Outer.D
+# so, as CPython's do; __qualname__ and repr() keep Outer.D
 from typing import Any
 
 
@@ -19,6 +19,7 @@ class Outer:
 
 def names(a: Any) -> None:
     print(type(a).__name__, type(a).__qualname__, type(a).__module__)
+    print(type(a), repr(a).split(" object at ")[0])
 
 
 def read(a: Any) -> None:

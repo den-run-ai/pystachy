@@ -1,4 +1,5 @@
 D Outer.D __main__
+<class '__main__.Outer.D'> <__main__.Outer.D
 'D' object has no attribute 'zz'
 'D' object has no attribute 'yy'
 unhashable type: 'H'
