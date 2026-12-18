@@ -141,8 +141,7 @@ from mypy.util import (
     time_spent_us,
 )
 
-if TYPE_CHECKING:
-    from mypy.report import Reports  # Avoid unconditional slow import
+from mypy.report import Reports
 
 from mypy import errorcodes as codes
 from mypy.config_parser import get_config_module_names, parse_mypy_comments
