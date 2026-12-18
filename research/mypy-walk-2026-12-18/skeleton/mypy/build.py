@@ -918,7 +918,7 @@ class BuildManager:
         self.plugins_snapshot = plugins_snapshot
         self.old_plugins_snapshot = read_plugins_snapshot(self)
         if self.verbosity() >= 2:
-            self.trace(f"Plugins snapshot (fresh) {json.dumps(self.plugins_snapshot)}")
+            self.trace(f"Plugins snapshot (fresh) {str(self.plugins_snapshot)}")
         self.quickstart_state = read_quickstart_file(options, self.stdout)
         # Fine grained targets (module top levels and top level functions) processed by
         # the semantic analyzer, used only for testing. Currently used only by the new
