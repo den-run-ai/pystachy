@@ -55,6 +55,13 @@ class SemanticAnalyzerPreAnalysis(TraverserVisitor):
     shouldn't be processed in Python 3.10 mode, even if the module happens to exist.
     """
 
+    platform: str
+    cur_mod_id: str
+    cur_mod_node: MypyFile
+    options: Options
+    is_global_scope: bool
+    skipped_lines: set[int]
+
     def visit_file(self, file: MypyFile, fnam: str, mod_id: str, options: Options) -> None:
         self.platform = options.platform
         self.cur_mod_id = mod_id
