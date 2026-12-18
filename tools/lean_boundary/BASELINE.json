@@ -346,6 +346,7 @@
   "tests/programs/reflection/reflect_runtime_getattr.py": {"fields": [["@main.init", "unsupported"]]},
   "tests/programs/reflection/reflect_vars_union.py": {"union": [["@main.init", "rejected"]]},
   "tests/programs/runtime/gc_wide_objects.py": {"access": [["@m.W130.total", "unsupported"]], "fields": [["@f.churn130", "unsupported"]]},
+  "tests/programs/strings/bytearray_any_extend_index.py": {"fields": [["@f.re$_parse", "unsupported"]], "union": [["@init.string", "unsupported"]]},
   "tests/programs/strings/bytearray_any_setslice_number.py": {"union": [["@f.union_store", "unsupported"]]},
   "tests/programs/strings/bytearray_bool_count.py": {"null": [["@main.init", "rejected"]]},
   "tests/programs/strings/bytearray_construct.py": {"null": [["@main.init", "rejected"]]},
