@@ -192,12 +192,17 @@ class SemanticAnalyzerInterface(SemanticAnalyzerCoreInterface):
         tvar_scope: TypeVarLikeScope | None = None,
         allow_tuple_literal: bool = False,
         allow_unbound_tvars: bool = False,
-        allow_typed_dict_special_forms: bool = False,
         allow_placeholder: bool = False,
+        allow_typed_dict_special_forms: bool = False,
+        allow_final: bool = False,
+        allow_param_spec_literals: bool = False,
+        allow_unpack: bool = False,
         report_invalid_types: bool = True,
         prohibit_self_type: str | None = None,
         prohibit_special_class_field_types: str | None = None,
-    ) -> Type | None:
+        allow_type_any: bool = False,
+        analyzing_tvar_def: bool = False,
+        ) -> Type | None:
         raise NotImplementedError
 
     @abstractmethod
