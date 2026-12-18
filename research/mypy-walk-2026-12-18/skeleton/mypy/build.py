@@ -3411,7 +3411,7 @@ def module_not_found(
         for note in notes:
             if "{stub_dist}" in note:
                 assert dist is not None
-                note = note.format(stub_dist=dist)
+                note = note.replace("{stub_dist}", dist)
             manager.note(line, note, only_once=True, code=code)
         if reason is ModuleNotFoundReason.APPROVED_STUBS_NOT_INSTALLED:
             assert dist is not None
