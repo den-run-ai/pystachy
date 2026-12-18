@@ -6303,6 +6303,17 @@ def dyn_class_calls(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
             self.place(hit)
             dyn_builtin_fn_call(self, f, key, f"fn[b:{b}]", args, DYN)  # (list() is a list of Any values, as a: Any = list() is)
             self.place(rest)
+    for c in [k for k in self.classes if k.startswith(ITERS + "$") and self.classes[k].origin == ""]:
+        # (an iterator's class, type(iter(x)) of a list, a range, a dict's view...: CPython's has
+        # no constructor, so calling it raises TypeError, whatever the arguments)
+        r = "@pys.refl." + refl_record_key(self, c)
+        if r in self.reflrecs:
+            hit = self.label()
+            rest = self.label()
+            self.cbr(self.scalar_cmp("eq", rec, Val(r, "%ptr")), hit, rest)
+            self.place(hit)
+            self.raise_("TypeError", self.sconst(f"cannot create '{self.refl_type_name(c, '__name__')}' instances"))
+            self.place(rest)
     self.raise_("NotImplementedError", self.sconst("calling a class held as an Any value is not supported"))
 
 

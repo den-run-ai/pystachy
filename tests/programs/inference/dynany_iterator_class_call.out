@@ -1,0 +1,11 @@
+TypeError cannot create 'range_iterator' instances
+TypeError cannot create 'list_iterator' instances
+TypeError cannot create 'tuple_iterator' instances
+TypeError cannot create 'str_ascii_iterator' instances
+TypeError cannot create 'dict_keyiterator' instances
+TypeError cannot create 'dict_itemiterator' instances
+TypeError cannot create 'set_iterator' instances
+TypeError cannot create 'range_iterator' instances
+True
+made
+[exit 0]

@@ -787,6 +787,10 @@ and `isinstance()` follow CPython
 these stays a `generator` (`tests/programs/generators/dynany_generator_standin_names.py`).
 In other programs, `type()` of one is `generator`.
 
+The class of a builtin container's iterator, such as `type(iter([]))` or `type(iter(range(0)))`,
+held as an `Any` value and called raises CPython's `TypeError` (`cannot create 'list_iterator'
+instances`), whatever its arguments (`tests/programs/inference/dynany_iterator_class_call.py`).
+
 ### Unsupported protocols and errors
 
 Legacy iteration through `__getitem__` and the `__len__`/`__getitem__` reverse
