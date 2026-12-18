@@ -1579,34 +1579,7 @@ def read_expression(state: State, data: ReadBuffer) -> Expression:
         expect_end_tag(data)
         return expr
     elif tag == nodes.TSTRING_EXPR:
-        nparts = read_int(data)
-        titems: list[Expression | tuple[Expression, str, str | None, Expression | None]] = []
-        for _ in range(nparts):
-            if read_bool(data):
-                e = read_expression(state, data)
-                s = read_str(data)
-                if read_bool(data):
-                    conv = read_str(data)
-                else:
-                    conv = None
-                if read_bool(data):
-                    # Parse format spec as a JoinedStr, this matches the old parser behavior.
-                    format_spec = read_fstring_items(state, data)
-                else:
-                    format_spec = None
-                titems.append((e, s, conv, format_spec))
-            else:
-                s = StrExpr(read_str(data))
-                read_loc(data, s)
-                titems.append(s)
-        expr = TemplateStrExpr(titems)
-        expr.has_surrogates = read_bool(data)
-        read_loc(data, expr)
-        state.check_min_version(
-            "t-strings", (3, 14), expr.line, expr.column, enforce_in_stubs=True
-        )
-        expect_end_tag(data)
-        return expr
+        raise NotImplementedError("t-strings")
     elif tag == nodes.LAMBDA_EXPR:
         arguments, has_ann = read_parameters(state, data)
         body = read_block(state, data)

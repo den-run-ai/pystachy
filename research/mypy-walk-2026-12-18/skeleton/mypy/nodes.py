@@ -2950,11 +2950,11 @@ class TemplateStrExpr(Expression):
     #   - a tuple (value_expr, source_text, conversion, format_spec_expr)
     #     where conversion is str | None ("r", "s", "a", or None)
     #     and format_spec_expr is Expression | None
-    items: list[Expression | tuple[Expression, str, str | None, Expression | None]]
+    items: list[Expression]
     has_surrogates: bool
 
     def __init__(
-        self, items: list[Expression | tuple[Expression, str, str | None, Expression | None]]
+        self, items: list[Expression]
     ) -> None:
         super().__init__()
         self.items = items
