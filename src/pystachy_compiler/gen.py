@@ -373,6 +373,7 @@ from src.pystachy_compiler.unions import (
     gen_to_union as unions_to_union,
     gen_narrow_val as unions_narrow_val,
     gen_class_union as unions_class_union,
+    gen_union_base as unions_union_base,
     gen_unarrowed as unions_unarrowed,
     gen_path_key as unions_path_key,
     gen_path_void as unions_path_void,
@@ -918,6 +919,7 @@ from src.pystachy_compiler.emission import (
     gen_converts as emission_converts,
     gen_deref as emission_deref,
     gen_err as emission_err,
+    gen_err_ends as emission_err_ends,
     gen_guard as emission_guard,
     gen_hole as emission_hole,
     gen_decide_hole as emission_decide_hole,
@@ -3338,6 +3340,9 @@ class Gen:
     # ---- emission helpers
     def err(self, msg: str, marks: dict[str, str] | None = None) -> None:
         return emission_err(self, msg, marks)
+
+    def err_ends(self, msg: str) -> bool:
+        return emission_err_ends(self, msg)
 
     def save(self) -> Frame:
         return emission_save(self)
@@ -7015,6 +7020,9 @@ class Gen:
 
     def class_union(self, v: Val, nt: str) -> Val:
         return unions_class_union(self, v, nt)
+
+    def union_base(self, v: Val, t: str) -> Val:
+        return unions_union_base(self, v, t)
 
     def narrow_val(self, v: Val, nt: str) -> Val:
         return unions_narrow_val(self, v, nt)

@@ -1057,6 +1057,12 @@ whose type holds its objects: `Base | Child` and `datetime | date` are the base 
 a whole declared member is supported, while narrowing a base member to a subclass is not yet
 implemented.
 
+A union whose members all derive from one class is taken where that class is expected, as an
+argument, a return value, an annotated variable, a field, a list's item or a dict's value: the
+object it holds, the same object, or `None`. A tuple's item is not converted. Neither is a
+variable that `isinstance(x, (A, B))` narrowed to a union: where it goes as the base class, its
+function is compiled without that narrowing.
+
 Reference unions cannot mix with exception types. Container members are limited to a
 `list` or `dict` together with subclasses of that same container type, as described under
 [subclasses of list and dict](#subclasses-of-list-and-dict); scalar members may join

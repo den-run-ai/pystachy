@@ -650,6 +650,35 @@ def gen_class_union(self, v: Val, nt: str) -> Val:
     self.place(end)
     return Val(self.phi(ph), nt).identity(v)
 
+def gen_union_base(self, v: Val, t: str) -> Val:
+    # v, a union of classes' objects (or that | None), as a value of class t (or t | None) that
+    # each member derives from: the object its box holds, selected by the box's tag as a method
+    # call selects its member (umethod), and None where the box is null, as a class's value is
+    members = umembers(unopt(v.t))
+    u = Val(v.v, unopt(v.t))
+    end = self.label()
+    ph = Ins("phi", t, "")
+    if is_opt(v.t) or v.v not in self.nn:
+        some = self.label()
+        self.incoming(ph, "null", self.cur)
+        self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, end, some)
+        self.place(some)
+    tag = self.mload('int', v.v)
+    for i in range(len(members)):
+        hit = self.label()
+        miss = self.label() if i + 1 < len(members) else ""
+        if miss != "":
+            self.cbr(self.num_cmp('==', Val(tag, "int"), Val(str(self.utag(members[i])), "int")).v, hit, miss)
+        else:
+            self.br(hit)
+        self.place(hit)
+        self.incoming(ph, self.uget(u, members[i]).v, self.cur)
+        self.br(end)
+        if miss != "":
+            self.place(miss)
+    self.place(end)
+    return Val(self.phi(ph), t).identity(v)
+
 def gen_unarrowed(self, v: Val) -> str:
     # the hint for an error about value v that only some of its types support, where it is a
     # union's (or a union | None's): narrow it first; else ""
