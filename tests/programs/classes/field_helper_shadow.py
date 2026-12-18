@@ -1,4 +1,5 @@
-# error: cannot infer the type of field 'value'
+# A field stored from an unannotated helper's result, where a local shadows a helper name,
+# takes the type of the value its first compiled store gives it.
 def retain(value):
     return value
 

@@ -1,5 +1,4 @@
-# error: unary_neg_method.py:13: error: cannot infer the type of field 'n'; annotate it (self.n: T = ...)
-# -v is what V.__neg__ returns, which a field's type is not inferred from (as for v + v).
+# -v is what V.__neg__ returns, which types the field at its first compiled store.
 class V:
     def __init__(self, x: int) -> None:
         self.x = x

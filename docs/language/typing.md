@@ -2070,9 +2070,24 @@ to `None` takes `T | None` from the first other value the program gives it, or h
 `None` (see [optional values](#optional-values-and-narrowing)). When specializing a class
 template, a field can also use an ordinary generic function's inferred return type if its
 positional arguments and omitted defaults have known types. This uses normal function
-specialization and does not execute the helper or its defaults during inference. Keyword or
-unpacked arguments, local call targets, and helpers whose return is needed before class
-specialization still require an explicit field annotation.
+specialization and does not execute the helper or its defaults during inference.
+
+In a class of the main module, a field that no rule here types (a helper called with a keyword
+argument, an operator method's result, a global bound to values of different types) takes the
+type of the value that the first store of it the program compiles gives it, as a variable's
+first assignment does, and later stores join it as for other inferred fields
+([test](../../tests/programs/inference/field_deferred_joins.py)). A class template's calls with
+different argument types make different specializations, whose fields each call's `__init__`
+types, and messages name such a specialization by those types, `Box(int)`
+([test](../../tests/programs/inference/field_deferred_template_args.py)). A read compiled before any
+store first compiles the functions and methods that store the field
+([test](../../tests/programs/inference/field_deferred_read_first.py)); where none can, as in a
+class template's specialization whose methods read it first, the read is rejected
+([rejection](../../tests/errors/inference/field_deferred_template_read.py)). The value must
+have a type of its own at that store: a mix of types (`n or s` of an `int` and a `str`), or an
+object whose type only a later use gives (`defaultdict(set)`), is rejected; annotate the field
+then ([rejection](../../tests/errors/inference/field_boolop_mixed.py)). In a class of an
+imported module, such a field needs its annotation.
 
 A field can also be stored from a module constant: a global that one module-level assignment
 binds (`WIDTH = 8`, `HAVE_IMMORTAL: Final = sys.version_info >= (3, 12)`, or a from-import of
@@ -2081,11 +2096,12 @@ such a name), whose value types it as that value types it in its own module
 several module-level assignments bind, also in the branches of `if` statements, to values of
 one type ([test](../../tests/programs/inference/field_global_branches.py)). A global that
 values of different types or another kind of statement bind, or a constant of a module whose
-ints promote, still needs the field annotated. A constant of a module that opts in to dynamic
-`Any` types the field too, as `Any` where it holds an `Any` value
-([test](../../tests/programs/inference/dynany_field_constants.py)), unless its value reads a
-list, set or dict display whose items differ in type, which that module holds as `Any` values
-([rejection](../../tests/errors/inference/dynany_field_constant_mixed.py)).
+ints promote, types the field at its first compiled store, as above
+([test](../../tests/programs/inference/field_global_branches_differ.py)). A constant of a
+module that opts in to dynamic `Any` types the field too, as `Any` where it holds an `Any`
+value ([test](../../tests/programs/inference/dynany_field_constants.py)), and also where its
+value reads a list, set or dict display whose items differ in type, which that module holds as
+`Any` values ([test](../../tests/programs/inference/dynany_field_constant_mixed.py)).
 
 Construction requires `__init__` to return `None`. A different result raises a catchable
 `TypeError` after the initializer runs, including for inherited initializers, exception

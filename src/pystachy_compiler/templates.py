@@ -9,6 +9,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.names import own_name, retoken, short
 from src.pystachy_compiler.specs import (
     BIG,
+    FIELDVAR,
     SPECIAL,
     SPECSHOW,
     TEMPLATE_BYTES,
@@ -248,6 +249,11 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
         key += "".join([f";{x}={retoken(s.tvars[x], name, '@')}" for x in self.tparams.get(c, [])])
         key += "".join([f";{x}={lit_key(lits[x])}" for x in init.params if x in lits])  # (its __init__ reads them)
         key += f";base={p}" if p != "" else ""
+        deferred = any(s.ftypes[x] == FIELDVAR for x in s.fields)
+        if deferred:
+            # (a field whose type the __init__ instance for these argument types decides,
+            # deferred_field_store: not the same layout as another call's)
+            key += ";args=" + ",".join(recorded)
         if key in t.specs:
             del self.classes[name]
             self.nts.pop(name, False)
@@ -278,6 +284,8 @@ def gen_specialize(self, c: str, ts: list[str], given: dict[str, str], named: bo
             for x in self.tparams[c]:
                 shown_ts.extend([typestr(y) for y in targs(s.tvars[x])] if x in self.tvtuples else [typestr(s.tvars[x])])
         SPECSHOW[name] = f"{short(c)}[{', '.join(shown_ts)}]"
+        if deferred and c not in self.tparams:
+            SPECSHOW[name] = f"{short(c)}({args})"  # (named, as its key, by its arguments' types)
         if len(lits) > 0:
             # (one of a class that specializes on literals: its arguments, or their types)
             shown_args: list[str] = []
