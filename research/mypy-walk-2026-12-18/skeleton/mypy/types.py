@@ -2283,7 +2283,7 @@ class CallableType(FunctionLike):
             fallback=fallback if fallback is not _dummy else self.fallback,
             name=name if name is not _dummy else self.name,
             definition=definition if definition is not _dummy else self.definition,
-            variables=variables if variables is not _dummy else list(self.variables),
+            variables=variables if variables is not _dummy else self.variables,
             line=line if line != _dummy_int else self.line,
             column=column if column != _dummy_int else self.column,
             is_ellipsis_args=(
