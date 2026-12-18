@@ -1,0 +1,3 @@
+TypeError '<' not supported between instances of 'str' and 'int'
+['a', 'b', 'c']
+[exit 0]

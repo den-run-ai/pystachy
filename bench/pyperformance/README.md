@@ -103,7 +103,9 @@ pyperformance 1.14.0 sdist, `pyperformance-1.14.0.tar.gz`, SHA-256
 `python3 tools/bench_pyperformance.py --census pyperformance-1.14.0.tar.gz` checks these hashes,
 checks that each changed hunk of a port carries a `# Pystachy port:` note and that each port
 times what pyperf times, and compiles each upstream file with only pyperf's runner replaced,
-reporting the first compiler error. An extracted `pyperformance/data-files/benchmarks`
+reporting the first compiler error. Where an upstream function takes the runner and its parsed
+arguments (`chaos`'s `main`), module-level stand-ins with the parser's defaults take their place.
+An extracted `pyperformance/data-files/benchmarks`
 directory is also accepted. In that mode each source hash is verified and the archive
 hash is unmeasured (`null`).
 

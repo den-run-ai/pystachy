@@ -29,6 +29,8 @@ common type; items of types no one type holds need an annotation (`body: list[in
 Loops can consume ranges, lists, strings, dictionaries, sets, files, homogeneous tuples and
 NamedTuples, supported objects, and dictionary `items()`, `keys()` and `values()`.
 `enumerate(..., start=...)`, `zip()` and `reversed()` work in supported contexts.
+A loop or a comprehension also takes `enumerate(zip(...))`, with or without `start`, as in
+`for i, (a, b) in enumerate(zip(xs, ys), 1)`; other nested wrappers need a list first.
 A dictionary or set whose size changes while its iterator is active raises `RuntimeError`.
 `zip()` creates its operands' iterators in order, before iteration starts, then takes one
 item of each in turn and stops at the first exhausted one.
@@ -89,9 +91,17 @@ A class body rejects a `match` statement as it rejects an `if` statement there. 
 pattern tests `isinstance()` and reads the typed fields of the object it finds. In its case,
 a Protocol subject's local and an `as` capture [narrow](../../tests/programs/language/match_protocol_narrow.py)
 to that class, as after `isinstance()`, until assigned again, where the function needs that to
-compile; an earlier case's capture or guard that may bind the local again leaves it unnarrowed,
+compile, also one whose [return is inferred](../../tests/programs/language/match_protocol_narrow_inferred.py);
+an earlier case's capture or guard that may bind the local again leaves it unnarrowed,
 and a function that [compiles without it](../../tests/programs/language/match_protocol_narrow_joins.py)
-keeps the Protocol's type. A union
+keeps the Protocol's type. A subject read from an [attribute](../../tests/programs/language/match_protocol_narrow_paths.py)
+(`match self.r:`) or, in module code, from a [module variable](../../tests/programs/language/match_protocol_narrow_module.py)
+narrows that attribute's or variable's reads in the case as `isinstance()` of an attribute does, until a
+call, a `yield` or a [store](../../tests/errors/language/match_protocol_path_rebound.py) that may
+change it (in module code, a store to any module variable), also where the program
+[uses dynamic `Any`](../../tests/programs/language/match_protocol_narrow_dynany.py); code that
+[compiles without it](../../tests/programs/language/match_protocol_narrow_paths_joins.py) keeps the
+Protocol's type there too. A union
 subject or a pattern naming a protocol as its class is rejected.
 A sequence pattern decides a fixed tuple's length during compilation and tests a list's, a
 runtime-length tuple's or a `range`'s where the match runs. `*rest` captures a new list of the items between
@@ -259,7 +269,11 @@ is, which decides `items is _MISSING`: only the branch that runs is compiled, in
 `x if items is _MISSING else items` and in `if items is _MISSING: items = ...`. Another `object()`
 as the argument is an error, and a `T` that can hold an `object()` (such as `object`) keeps the
 test for run time ([test](../../tests/programs/classes/object_sentinel_params.py)), as does a
-parameter that a nested function assigns (`nonlocal items`).
+parameter that a nested function assigns (`nonlocal items`). With dynamic `Any`, a sentinel
+annotated `Final[Any]` reaches the parameter as the sentinel too, so a `list` of objects need not
+become `Any` ([test](../../tests/programs/classes/object_sentinel_items_dynamic.py)); a function
+that does not compile so, such as one storing an `Any` value in the parameter, takes the dynamic
+value and tests it at run time ([test](../../tests/programs/classes/object_sentinel_any_store_dynamic.py)).
 
 ## Complex numbers
 
