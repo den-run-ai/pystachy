@@ -454,6 +454,8 @@ class Errors:
     # Current error context: nested import context/stack, as a list of (path, line) pairs.
     import_ctx: list[tuple[str, int]]
 
+    function_or_member: list[str | None]  # skeleton: first assigned in initialize(), and only [None]
+
     # Path name prefix that is removed from all paths, if set.
     ignore_prefix: str | None = None
 
@@ -515,7 +517,7 @@ class Errors:
         self.error_info_map = {}
         self.flushed_files = set()
         self.import_ctx = []
-        self.function_or_member: list[str | None] = [None]  # skeleton: a list of None alone
+        self.function_or_member = [None]
         self.ignored_lines = {}
         self.skipped_lines = {}
         self.used_ignored_lines = defaultdict(lambda: defaultdict(list))
