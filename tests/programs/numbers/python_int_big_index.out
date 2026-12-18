@@ -1,0 +1,97 @@
+list get IndexError cannot fit 'int' into an index-sized integer
+list set IndexError cannot fit 'int' into an index-sized integer
+list del IndexError cannot fit 'int' into an index-sized integer
+list aug IndexError cannot fit 'int' into an index-sized integer
+str IndexError cannot fit 'int' into an index-sized integer
+ord IndexError cannot fit 'int' into an index-sized integer
+bytes IndexError cannot fit 'int' into an index-sized integer
+tuple IndexError cannot fit 'int' into an index-sized integer
+fixed tuple IndexError cannot fit 'int' into an index-sized integer
+2.5
+field IndexError cannot fit 'int' into an index-sized integer
+index IndexError cannot fit 'Idx' into an index-sized integer
+subclass index IndexError cannot fit 'Sub' into an index-sized integer
+None TypeError 'NoneType' object is not subscriptable
+[1, 2, 3] 3 2
+bytearray get IndexError cannot fit 'int' into an index-sized integer
+bytearray set IndexError cannot fit 'int' into an index-sized integer
+bytearray byte ValueError byte must be in range(0, 256)
+bytearray both IndexError cannot fit 'int' into an index-sized integer
+bytearray byte first ValueError byte must be in range(0, 256)
+bytearray del IndexError cannot fit 'int' into an index-sized integer
+bytearray aug IndexError cannot fit 'int' into an index-sized integer
+bytearray aug byte ValueError byte must be in range(0, 256)
+bytearray(b'xB{') 120 123
+list get IndexError cannot fit 'int' into an index-sized integer
+list set IndexError cannot fit 'int' into an index-sized integer
+list del IndexError cannot fit 'int' into an index-sized integer
+list aug IndexError cannot fit 'int' into an index-sized integer
+str IndexError cannot fit 'int' into an index-sized integer
+ord IndexError cannot fit 'int' into an index-sized integer
+bytes IndexError cannot fit 'int' into an index-sized integer
+tuple IndexError cannot fit 'int' into an index-sized integer
+fixed tuple IndexError cannot fit 'int' into an index-sized integer
+2.5
+field IndexError cannot fit 'int' into an index-sized integer
+index IndexError cannot fit 'Idx' into an index-sized integer
+subclass index IndexError cannot fit 'Sub' into an index-sized integer
+None TypeError 'NoneType' object is not subscriptable
+[1, 2, 3] 3 2
+bytearray get IndexError cannot fit 'int' into an index-sized integer
+bytearray set IndexError cannot fit 'int' into an index-sized integer
+bytearray byte ValueError byte must be in range(0, 256)
+bytearray both IndexError cannot fit 'int' into an index-sized integer
+bytearray byte first ValueError byte must be in range(0, 256)
+bytearray del IndexError cannot fit 'int' into an index-sized integer
+bytearray aug IndexError cannot fit 'int' into an index-sized integer
+bytearray aug byte ValueError byte must be in range(0, 256)
+bytearray(b'xB{') 120 123
+list get IndexError cannot fit 'int' into an index-sized integer
+list set IndexError cannot fit 'int' into an index-sized integer
+list del IndexError cannot fit 'int' into an index-sized integer
+list aug IndexError cannot fit 'int' into an index-sized integer
+str IndexError cannot fit 'int' into an index-sized integer
+ord IndexError cannot fit 'int' into an index-sized integer
+bytes IndexError cannot fit 'int' into an index-sized integer
+tuple IndexError cannot fit 'int' into an index-sized integer
+fixed tuple IndexError cannot fit 'int' into an index-sized integer
+2.5
+field IndexError cannot fit 'int' into an index-sized integer
+index IndexError cannot fit 'Idx' into an index-sized integer
+subclass index IndexError cannot fit 'Sub' into an index-sized integer
+None TypeError 'NoneType' object is not subscriptable
+[1, 2, 3] 3 2
+bytearray get IndexError cannot fit 'int' into an index-sized integer
+bytearray set IndexError cannot fit 'int' into an index-sized integer
+bytearray byte ValueError byte must be in range(0, 256)
+bytearray both IndexError cannot fit 'int' into an index-sized integer
+bytearray byte first ValueError byte must be in range(0, 256)
+bytearray del IndexError cannot fit 'int' into an index-sized integer
+bytearray aug IndexError cannot fit 'int' into an index-sized integer
+bytearray aug byte ValueError byte must be in range(0, 256)
+bytearray(b'xB{') 120 123
+list get IndexError cannot fit 'int' into an index-sized integer
+list set IndexError cannot fit 'int' into an index-sized integer
+list del IndexError cannot fit 'int' into an index-sized integer
+list aug IndexError cannot fit 'int' into an index-sized integer
+str IndexError cannot fit 'int' into an index-sized integer
+ord IndexError cannot fit 'int' into an index-sized integer
+bytes IndexError cannot fit 'int' into an index-sized integer
+tuple IndexError cannot fit 'int' into an index-sized integer
+fixed tuple IndexError cannot fit 'int' into an index-sized integer
+2.5
+field IndexError cannot fit 'int' into an index-sized integer
+index IndexError cannot fit 'Idx' into an index-sized integer
+subclass index IndexError cannot fit 'Sub' into an index-sized integer
+None TypeError 'NoneType' object is not subscriptable
+[1, 2, 3] 3 2
+bytearray get IndexError cannot fit 'int' into an index-sized integer
+bytearray set IndexError cannot fit 'int' into an index-sized integer
+bytearray byte ValueError byte must be in range(0, 256)
+bytearray both IndexError cannot fit 'int' into an index-sized integer
+bytearray byte first ValueError byte must be in range(0, 256)
+bytearray del IndexError cannot fit 'int' into an index-sized integer
+bytearray aug IndexError cannot fit 'int' into an index-sized integer
+bytearray aug byte ValueError byte must be in range(0, 256)
+bytearray(b'xB{') 120 123
+[exit 0]

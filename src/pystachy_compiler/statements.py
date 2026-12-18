@@ -16,6 +16,7 @@ from src.pystachy_compiler.specs import (
     ABCS,
     BIG,
     BIGOPT,
+    BYTEARRAYC,
     EMPTYFS,
     ABCSMORE,
     ABCSOTHER,
@@ -1241,7 +1242,7 @@ def gen_stmt_main(self, n: Node) -> None:
             if o.t == "dyn":
                 self.dyn_delitem(o, self.expr(dt.kids[1], "dyn"))  # (by its box's type: dynamic.py)
             elif is_list(unopt(o.t)):
-                ix = self.ival(dt.kids[1], "", True, o, nodel)
+                ix = self.ival(dt.kids[1], "", True, o, nodel, True)
                 self.rt("pys_list_del", "void", [f"ptr {self.unwrap(o, nodel).v}", f"i64 {ix.v}"])
             elif is_dict(unopt(o.t)):
                 # del d[k] looks k up as d[k] does (dkey): a key that may be None raises
@@ -1275,6 +1276,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 # del o[k]: o.__delitem__(k)
                 ik = self.expr(dt.kids[1], self.argtype(o.t, "__delitem__", 1, f"'{tname(o.t)}' object doesn't support item deletion"))
                 self.notnone(o, nodel)
+                if unopt(o.t) == BYTEARRAYC:
+                    ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
                 self.protocol(o, "__delitem__", [ik])
             elif is_kw(o.t):
                 self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
@@ -1697,15 +1700,18 @@ def gen_augassign(self, n: Node) -> None:
             ix = self.expr(t.kids[1], "int")
             indexed = ix.t == "dyn" or (ix.t in self.classes and "__index__" in self.classes[ix.t].methods)
             noindex = "TypeError: list indices must be integers or slices, not NoneType"
-            if indexed:
+            if indexed or ix.t == BIG:
                 o = self.unwrap(o, sub)
-            i = self.coerce(self.as_int(self.index_of(ix, noindex)), "int")
+            # (past 64 bits, where ints promote, CPython's IndexError: big_index)
+            got = self.dyn_index(ix, noindex, True) if ix.t == "dyn" else self.index_of(ix, noindex)
+            i = self.coerce(self.as_int(self.big_index(got, ix)), "int")
             o = self.unwrap(o, sub)
             cur = self.list_item(o, i)
             r = self.list_hold(self.inplace(op, cur, n.kids[1]), et)
             if indexed:
                 # (an object: CPython's store asks it for its __index__() again)
-                i = self.coerce(self.as_int(self.index_of(ix, noindex)), "int")
+                got = self.dyn_index(ix, noindex, True) if ix.t == "dyn" else self.index_of(ix, noindex)
+                i = self.coerce(self.as_int(self.big_index(got, ix)), "int")
             self.list_store(o, r, "set", i.v)
         elif is_dict(unopt(o.t)):
             # d[k] op= v stores k where d[k] has found it: k is looked up as d[k] does (dkey),
@@ -1759,8 +1765,13 @@ def gen_augassign(self, n: Node) -> None:
             self.stkkey = self.nokey
             self.argtype(o.t, "__setitem__", 1, f"'{tname(o.t)}' object does not support item assignment")
             self.notnone(o, sub)
+            if unopt(o.t) == BYTEARRAYC:
+                ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
             cur = self.protocol(o, "__getitem__", [ik])
-            self.protocol(o, "__setitem__", [ik, self.inplace(op, cur, n.kids[1])])
+            r = self.inplace(op, cur, n.kids[1])
+            if unopt(o.t) == BYTEARRAYC and r.t == BIG:
+                r = self.big_byte(r)
+            self.protocol(o, "__setitem__", [ik, r])
         elif is_kw(o.t):
             self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
         else:
@@ -2327,20 +2338,29 @@ def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not i
             self.err(f"cannot iterate over {typestr(v.t)}: its items have different types")
     return self.as_list(v, "iter")
 
-def gen_ival(self, n: Node, none: str = "", index: bool = True, recv: Val | None = None, recvnone: str = "") -> Val:
+def gen_ival(self, n: Node, none: str = "", index: bool = True, recv: Val | None = None, recvnone: str = "", sub: bool = False) -> Val:
     # an index, slice bound or range() argument: an int, or a bool used as one (as CPython does);
     # an int | None that is None raises none ("Kind: text"). With index, an object gives its
     # __index__() (enumerate()'s start too), which the sequence recv asks for: one that is None
-    # raises recvnone before the call
+    # raises recvnone before the call. sub: the index of a builtin sequence's subscript, which
+    # past 64 bits (where ints promote) raises CPython's IndexError (big_index), after recv's
     v = self.expr(n, "int")
     if is_sopt(v.t) and none != "":
         v = self.unwrap(v, none)
+    given = v
+    checked = False
     if index and (v.t == "dyn" or (v.t in self.classes and "__index__" in self.classes[v.t].methods)):
         if recv is not None and is_opt(recv.t):
             self.guard(self.ptr_cmp("==", recv, Val("null", "None")).v, recvnone)
+            checked = True
         # (an Any value that is no index raises the sequence's TypeError, which names its type)
         listed = v.t == "dyn" and recv is not None and is_list(unopt(recv.t))
-        v = self.index_of(v, none if none != "" else "TypeError: list indices must be integers or slices, not NoneType" if listed else "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        msg = none if none != "" else "TypeError: list indices must be integers or slices, not NoneType" if listed else "TypeError: 'NoneType' object cannot be interpreted as an integer"
+        v = self.dyn_index(v, msg, True) if sub and v.t == "dyn" else self.index_of(v, msg)
+    if sub and v.t == BIG:
+        if recv is not None and is_opt(recv.t) and not checked:
+            self.guard(self.ptr_cmp("==", recv, Val("null", "None")).v, recvnone)
+        v = self.big_index(v, given)
     return self.coerce(self.as_int(v), "int")
 
 def gen_range_args(self, args: list[Node]) -> list[str]:
