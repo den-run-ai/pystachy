@@ -1485,8 +1485,9 @@ can still need an explicit `list[Any]` destination.
   bytearray's bounds are converted again after it copies the value (any value but another
   bytearray) and checks each item, one at a time, as CPython converts them. An object held in
   `Any` whose class cannot be iterated raises `TypeError: 'C' object is not iterable` there, where
-  CPython says `cannot convert 'C' object to bytearray`. Assigning to or deleting another value's
-  slice raises `TypeError`.
+  CPython says `cannot convert 'C' object to bytearray`, and the items of `map()` or `filter()`
+  are all taken before the first is checked, where CPython stops at the first that is not a byte.
+  Assigning to or deleting another value's slice raises `TypeError`.
 
 - A static or class method read through an object or class held in `Any` is its value, as
   CPython's is: a static method's function (`o.sm is C.sm`), a class method bound to the

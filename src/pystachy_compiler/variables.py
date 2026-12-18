@@ -3085,6 +3085,30 @@ def gen_slice_store(self, o: Val, bnd: list[str], v: Val) -> None:
     v = self.coerce(v, o.t)
     self.rt("pys_list_set_slice", "void", [f"ptr {o.v}", f"i64 {bnd[0]}", f"i64 {bnd[1]}", f"i64 {st}", f"ptr {v.v}"])
 
+def slice_takes_iterator(self, o: Node, g: Node) -> bool:
+    # whether o[a:b] = g, an iterator call, map() or a generator expression, gives o's store the
+    # iterator itself (slice_iterator) rather than a list of its items (slice_assign): a
+    # bytearray's, whose _setslice stops at its first item that is not a byte, as CPython's
+    # bytearray(v) does, and an Any value's where the program has bytearrays (bytearray_items takes
+    # the items one at a time). An Any value's map() or filter() is taken whole, as before: the
+    # function it evaluates now cannot be held by a generator (a deviation, tests/deviations)
+    t = unopt(self.target_type(o, True))
+    if t == BYTEARRAYC:
+        return True
+    if BYTEARRAYC not in self.classes or is_list(t):
+        return False
+    if t == "":
+        t = unopt(self.dry(o))
+    return t == BYTEARRAYC or (t == "dyn" and not self.is_mapcall(g))
+
+def slice_iterator(self, g: Node) -> Node:
+    # g assigned to a slice whose store takes the iterator itself (slice_takes_iterator), as the
+    # value to evaluate: range(), reversed(), enumerate() or zip() as (x for x in it), which makes
+    # it as CPython does, now, as that generator's first iterable; anything else as it is
+    if self.iterator_call(g):
+        return mk("listcomp", "gen", g.line, [mk("name", "__item", g.line, []), made_var("__item", g.line), g])
+    return g
+
 def gen_slice_assign(self, t: Node, g: Node) -> None:
     # t[lo:hi:st] = g, an iterator call (range(), zip(), ...), map(), filter() or a generator
     # expression, as CPython runs it: its iterator is made, then the target and the bounds are
@@ -3098,7 +3122,8 @@ def gen_slice_assign(self, t: Node, g: Node) -> None:
     bnd: list[str] = []
     written: list[Val] = []
     o = self.slice_target(t, bnd, "TypeError: 'NoneType' object does not support item assignment", None, None, written)
-    self.slice_check(bnd[2])
+    if len(bnd) == 3:
+        self.slice_check(bnd[2])  # (a typed bytearray's bounds are its _setslice's: slice_target)
     self.br(arg.trav)
     self.place(back)
     if len(written) > 0:
