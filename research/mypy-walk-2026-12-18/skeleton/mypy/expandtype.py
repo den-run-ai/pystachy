@@ -263,6 +263,7 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
             )
         elif isinstance(repl, Parameters):
             assert isinstance(t.upper_bound, ProperType) and isinstance(t.upper_bound, Instance)
+            upper_bound_: Instance = t.upper_bound
             if t.flavor == ParamSpecFlavor.BARE:
                 return Parameters(
                     self.expand_types(t.prefix.arg_types) + repl.arg_types,
@@ -274,11 +275,11 @@ class ExpandTypeVisitor(TrivialSyntheticTypeTranslator):
             elif t.flavor == ParamSpecFlavor.ARGS:
                 assert all(k.is_positional() for k in t.prefix.arg_kinds)
                 return self._possible_callable_varargs(
-                    repl, list(t.prefix.arg_types), t.upper_bound
+                    repl, list(t.prefix.arg_types), upper_bound_
                 )
             else:
                 assert t.flavor == ParamSpecFlavor.KWARGS
-                return self._possible_callable_kwargs(repl, t.upper_bound)
+                return self._possible_callable_kwargs(repl, upper_bound_)
         else:
             # We could encode Any as trivial parameters etc., but it would be too verbose.
             # TODO: assert this is a trivial type, like Any, Never, or object.
