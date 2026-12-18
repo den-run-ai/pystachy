@@ -92,3 +92,27 @@ try:
     root(Plain())
 except TypeError as e:
     print("TypeError", e)
+
+
+# math.log(x, base) takes x's logarithm, and its domain check, before it converts base: a
+# nonpositive x raises CPython's ValueError without base's __float__() running.
+class Loud:
+    def __float__(self) -> float:
+        print("base converted")
+        return 2.0
+
+
+def log_of(x: float | int) -> None:
+    try:
+        print(math.log(x, Loud()))
+    except ValueError as e:
+        print("ValueError", e)
+
+
+for x in [-1.0, 0.0, -3, 0, 8.0, 8]:
+    log_of(x)
+try:
+    print(math.log(Meters(-4.0), Loud()))
+except ValueError as e:
+    print("ValueError", e)
+print(math.log(float("nan"), Loud()), math.log(Meters(16.0), Loud()))

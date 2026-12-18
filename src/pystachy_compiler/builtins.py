@@ -1311,6 +1311,11 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # PyFloat_AsDouble() gives it (dyn_real, math_real), an int by the index protocol
         mathsigs = [k[len(name) + 1 : -1].split(",") for k in CALLS if k.startswith(name + "(") and len(k[len(name) + 1 : -1].split(",")) == len(vals)]
         for i in range(len(vals)):
+            if name == "math.log" and i == 1 and (vals[0].t in ["float", "int", "bool"] or self.num_union(vals[0].t)):
+                # CPython's math.log(x, base) takes the logarithm of x, with its domain check,
+                # before it converts base: a nonpositive x raises without base's __float__ running
+                vals[0] = self.usplit("float", [vals[0]], 0, "float") if self.num_union(vals[0].t) else self.as_float(vals[0])
+                self.guard(self.num_cmp("<=", vals[0], Val(fbits("0.0"), "float")).v, "ValueError: math domain error")
             if vals[i].t in self.classes and len([s for s in mathsigs if s[i] == "float"]) > 0:
                 vals[i] = math_real(self, vals[i])
             elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
