@@ -2826,9 +2826,9 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 # (a chained assignment the setter makes leaves a target to a statement that runs
                 # after this one and declares it, as one of this method does: see below)
                 at = len(self.scanlater)
-                order: list[Node] = []
-                scan_order(f.node.kids[2].kids, order)
-                for x in stmts_after(order, st):
+                caller: list[Node] = []
+                scan_order(f.node.kids[2].kids, caller)
+                for x in stmts_after(caller, st):
                     self.scanlater.append(x)
                     self.scanme.append(f.params[0])
                 self.scanning[ci.name + "." + name] = True
