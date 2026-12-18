@@ -323,28 +323,11 @@ ParseError: _TypeAlias = dict[str, int | str | bool]
 
 
 def write_parse_error(data: WriteBuffer, err: ParseError) -> None:
-    write_int(data, err["line"])
-    write_int(data, err["column"])
-    write_str(data, err["message"])
-    if (blocker := err.get("blocker")) is not None:
-        write_bool(data, blocker)
-    else:
-        write_tag(data, LITERAL_NONE)
-    write_str_opt(data, err.get("code"))
+    raise NotImplementedError('cache serialization of a TypedDict')
 
 
 def read_parse_error(data: ReadBuffer) -> ParseError:
-    err: ParseError = {"line": read_int(data), "column": read_int(data), "message": read_str(data)}
-    tag = read_tag(data)
-    if tag == LITERAL_TRUE:
-        err["blocker"] = True
-    elif tag == LITERAL_FALSE:
-        err["blocker"] = False
-    else:
-        assert tag == LITERAL_NONE
-    if (code := read_str_opt(data)) is not None:
-        err["code"] = code
-    return err
+    raise NotImplementedError('cache serialization of a TypedDict')
 
 
 class FileRawData:
