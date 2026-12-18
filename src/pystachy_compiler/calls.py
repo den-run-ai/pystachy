@@ -1655,6 +1655,8 @@ def gen_method_value(self, o: Val, name: str, dropped: bool = False) -> Val:
         if name in ci.ftypes or name not in ci.methods:
             return Val("", "")
         f = ci.methods[name]
+        if f.name == "__init__" and len(ci.fresh) > 0:
+            self.fresh_again(t)  # (also through another name, reset = __init__)
         if f.prop:
             self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{name}'")
             return hook_prop(self, f, o, name)
@@ -2126,6 +2128,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     inferred_container_signature(self, f)
     if f.bad != "":
         self.err(f.bad)  # (before its arguments, whose types may be placeholders')
+    if f.name == "__init__" and f.cls in self.classes and len(self.classes[f.cls].fresh) > 0:
+        self.fresh_again(f.cls)
     if f.name == "importlib$import_module" and lib_source(f.node.line, self.libdir, "importlib/__init__.py"):
         # (the loader writes the import statement of a call that binds a variable to the module a
         # string constant names: loader.import_module_calls. Any other call reaches lib's function)
@@ -2181,6 +2185,8 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     late = False  # (an argument that compiles f for its own type: see ann_param)
     storage_retry = False
     sentinel_try = ""  # (an argument passed as the sentinel object: sentinel_attempt)
+    making = f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and pre[0].t == f.cls and f.cls in self.tmpl and len(hint) == 0
+    made: dict[str, str] = {}  # (the parameters given an empty display that the object's __init__ makes: fresh_param)
     for i in range(np):
         own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
         v = pre[i] if i < len(pre) else Val("", "")
@@ -2219,6 +2225,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         sources[j] = e
         if f.extern and self.ffi_at(e):
             vals[j] = self.at_arg(e, f, j, offs)
+            continue
+        if making and self.fresh_param(f, j, e) != "":
+            # (C(..., []) of a class template whose __init__ only stores that parameter: the
+            # specialization makes the display where it stores it, fresh_param; a None, which
+            # is not passed, holds its place)
+            made[f.params[j]] = self.fresh_param(f, j, e)
+            vals[j] = Val("null", "None")
             continue
         quiet = identity_abi(f) and not f.generic and f.cls not in self.tmpl and f.scalar_args and f.params[j] not in f.idnames and numeric_identity(f.ptypes[j]) and self.scalar_read_value(e)
         held = self.fn.build.scalar_reads
@@ -2376,7 +2389,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             for j in range(len(union_args)):
                 vals[j + 1] = self.pcoerce(vals[j + 1], union_args[j], f, j + 1)
         # (of the class called, whose __init__ f is: a template hierarchy's member's is its base's)
-        sc = self.specialize(pre[0].t, [v.t for v in vals[1:]], self.want_tvars(f.cls, context), False, self.literal_args(f, args) if self.literal_class(f.cls) else {})
+        sc = self.specialize(pre[0].t, [v.t for v in vals[1:]], self.want_tvars(f.cls, context), False, self.literal_args(f, args) if self.literal_class(f.cls) else {}, False, made)
         vals[0] = self.new_obj(sc)
         pre[0] = vals[0]
         f = self.classes[sc].methods["__init__"]

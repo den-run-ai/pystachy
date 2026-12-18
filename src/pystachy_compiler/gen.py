@@ -1569,6 +1569,8 @@ from src.pystachy_compiler.templates import (
     gen_bind as templates_bind,
     gen_constructor_unions as templates_constructor_unions,
     gen_fn_sig as templates_fn_sig,
+    gen_fresh_again as templates_fresh_again,
+    gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
     gen_generic_ann as templates_generic_ann,
@@ -6440,8 +6442,14 @@ class Gen:
     def tests(self, ns: list[Node], p: str) -> bool:
         return calls_tests(self, ns, p)
 
-    def specialize(self, c: str, ts: list[str], given: dict[str, str], named: bool, lits: dict[str, Node], factory: bool = False) -> str:
-        return templates_specialize(self, c, ts, given, named, lits, factory)
+    def specialize(self, c: str, ts: list[str], given: dict[str, str], named: bool, lits: dict[str, Node], factory: bool = False, fresh: dict[str, str] | None = None) -> str:
+        return templates_specialize(self, c, ts, given, named, lits, factory, fresh)
+
+    def fresh_param(self, f: FnInfo, j: int, e: Node) -> str:
+        return templates_fresh_param(self, f, j, e)
+
+    def fresh_again(self, c: str) -> None:
+        templates_fresh_again(self, c)
 
     def factory_types(self, ts: list[str]) -> list[str]:
         return templates_factory_types(self, ts)

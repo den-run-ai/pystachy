@@ -1657,6 +1657,17 @@ the same types share a specialization: `Box(1)` and `Box(2)` share one, while `B
 uses another. Methods compile when needed; non-template special methods compile when the
 specialization is created.
 
+An empty `[]` or `{}` argument for an unannotated parameter that `__init__` only stores, in a
+top-level `self.x = p`, is made by that statement instead, so the field takes its type from its
+first fill, as for `self.x = []` (`Node(pos, [])`;
+[test](../../tests/programs/classes/field_fresh_arg.py)). This applies to a main-module class
+without a decorator, base class, `__new__` or `__setattr__`, to a parameter without a default
+that the body names nowhere else, and where `x` is no property, method or class attribute; other
+cases still need an annotation ([rejection](../../tests/errors/inference/field_fresh_rebind.py)).
+Calling such an object's `__init__` again is rejected
+([rejection](../../tests/errors/inference/field_fresh_reinit.py)), and `Node(0, [])` and
+`Node(1, [5])` make objects of different specializations.
+
 When every initialized instance field has a concrete class-body annotation or an inline
 annotation before its first unannotated store in source order,
 constructor code can specialize without changing the class's layout. For example,
