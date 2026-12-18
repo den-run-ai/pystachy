@@ -1,0 +1,16 @@
+Key.__index__ 65
+Key.__index__ 66
+ bytearray(b'ABz') 2
+Key.__index__ 65
+Key.__index__ 67
+other bytearray(b'ACz') 2
+Key.__index__ 65
+Key.__index__ 66
+self RuntimeError dictionary keys changed during iteration bytearray(b'xyz') 2
+Elem.__index__ 1
+Elem.__index__ 3
+bytearray(b'\x01\x03z') 2
+Elem2.__index__ 1
+Elem2.__index__ 3
+bytearray(b'\x01\x03z') 2
+[exit 0]
