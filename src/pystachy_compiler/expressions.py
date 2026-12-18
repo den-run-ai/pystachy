@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -276,10 +276,14 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool =
     # narrowing is not kept (pre), less the names a := in them may have bound since. With
     # guarded, such a name keeps a fact that says only that an object of its class or protocol
     # is not None: each use of that value tests None at run time and raises as CPython does, so
-    # the programs that read the name there before es were looked at compile as they did
+    # the programs that read the name there before es were looked at compile as they did; and a
+    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value
     w: dict[str, bool] = {}
     for e in es:
-        walrus_names(e, w)
+        if guarded:
+            walrus_changes(e, w)
+        else:
+            walrus_names(e, w)
     if len(w) == 0:
         return pre
     out: dict[str, str] = {}
