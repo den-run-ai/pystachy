@@ -1,0 +1,3 @@
+False DFLT
+{'a': 1} {'a': 1} ['__weakref__', 'a', 'never']
+[exit 0]

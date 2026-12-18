@@ -1,4 +1,4 @@
-# error: class _weakrefset.WeakSet is not supported: cannot infer the type of field 'data'
+# error: class 'WeakSet' cannot be used as a value: it is a class template
 import weakref
 
 

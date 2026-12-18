@@ -353,6 +353,8 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
 - `find`, `index` and `count` with start and end bounds, including `None`.
 - `startswith` and `endswith`, including a tuple of strings of fixed or run-time length (`tuple[str, ...]`).
 - `split`, `rsplit`, `partition`, `rpartition`, `splitlines`, `removeprefix` and `removesuffix`.
+  `sep=` and `maxsplit=`, `keepends=` and `expandtabs`'s `tabsize=` may be given by name, in the
+  parameters' order, for a `str` or `bytes`.
 - `replace` with a count, also given as `count=`.
 - `center`, `ljust` and `rjust` with a fill character; `zfill`, `expandtabs`, `capitalize`,
   `title` and `swapcase`.
@@ -361,6 +363,9 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
 - `tuple.index()` with start and stop, and `tuple.count()`, also of NamedTuples and
   runtime-length tuples.
 - `int.bit_length()` and `int.bit_count()`, including on a `bool`.
+- `x.__repr__()`, `x.__str__()`, `x.__len__()`, `x.__hash__()` and `x.__bool__()` of a builtin
+  value, as `repr(x)`, `str(x)`, `len(x)`, `hash(x)` and `bool(x)`, where its type defines the
+  method. Special methods called with arguments or read as values are rejected.
 - `str.format()` and `str.format_map()` of a string literal (see
   [formatting](semantics.md#literals-and-formatting)).
 
@@ -392,7 +397,7 @@ arguments. Supported iteration contexts and other restrictions are in the
 | `sys.float_info` | `max`, `max_exp`, `max_10_exp`, `min`, `min_exp`, `min_10_exp`, `dig`, `mant_dig`, `epsilon`, `radix`, `rounds`, matching CPython for IEEE 754 doubles. `sys.float_info` itself is not a value. |
 | `os` | `system`, `execv`, `set_inheritable`, `dup`, `dup2` (two descriptors), `close`, `getpid`, `getcwd`, `chdir` (a `str` path), `getenv`, `remove`, `unlink`, `rmdir`, `mkdir`, `makedirs` (`mode` and `exist_ok` by position or by name, in that order), `listdir`, `rename`, `replace`, `fspath`, `fsdecode` and `fsencode` (a `str` or `bytes` argument; the file system encoding is UTF-8 with `surrogateescape`); `name`, `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `linesep`, `devnull`. |
 | `os.environ` | `os.environ[name]` reads (`KeyError` for a name that is not set), assignments and `del`; `name in os.environ`; `get(name)` and `get(name, default)`; direct `__setitem__(name, value)` and `pop(name, default)` calls, with `str` arguments. They read and update the process environment and `os.getenv()` together; `pop` requires an explicit `str` default. The mapping itself (iteration, `items()`, a value passed on) and saved bound methods are unsupported. |
-| `os.path` | `exists`, `lexists`, `isdir`, `isfile`, `islink`, `samefile`, `realpath`, `join`, `normcase`, `getsize`, `getmtime`, `getctime`; of `str` paths, `basename`, `dirname`, `split`, `splitext`, `isabs`, `normpath`, `abspath`, `relpath`, `expanduser` and `commonprefix` (of a `list[str]`); `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `devnull`. |
+| `os.path` | `exists`, `lexists`, `isdir`, `isfile`, `islink`, `samefile`, `realpath`, `join`, `normcase`, `getsize`, `getmtime`, `getctime`; of `str` paths, `basename`, `dirname`, `split`, `splitext`, `isabs`, `normpath`, `abspath`, `relpath`, `expanduser` and `splitdrive`; `commonprefix` and `commonpath` (of a `list[str]` or a tuple of `str`); `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `devnull`. |
 | `time` | `time`, `time_ns`, `monotonic`, `perf_counter`, `process_time`, their `_ns` forms, and `sleep`. |
 | `tempfile` | `mkdtemp`. |
 | `errno` | The errno constants. |

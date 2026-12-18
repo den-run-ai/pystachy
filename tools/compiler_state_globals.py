@@ -16,13 +16,14 @@ PREFIX = "src.pystachy_compiler."
 # a container or a post-import writer requires an explicit ownership decision.
 LOOKUP = set("""
 analysis.BINDERS analysis.READS_ONLY_FNS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
+builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO
 ctypes_schema.SCALARS ctypes_schema.MARKERS
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
 containers.SEARCH_SCALARS specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BITEM builtin_bases.BSTORE
 builtin_bases.BDEL builtin_bases.BLEN builtin_bases.BTRUTH builtin_bases.BIN builtin_bases.BSHOW
 builtin_bases.BREPR builtin_bases.BARITH builtin_bases.BCMP builtin_bases.BITERATE
 cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
-diagnostics.PRAGMAS
+declarations.LATEHOOKS diagnostics.PRAGMAS
 cache_toolchain.SYSTEM_INPUTS
 diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
 dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
@@ -87,6 +88,7 @@ RESET = {
 RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
     "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
+    "diagnostics.ITERFIELDS": "whether a class body's Iterable field is a stored interface (#1404): compile_program sets it for each attempt, 2 for those of the second compilation that an Again began, and clears it after each",
     "diagnostics.LISTSTUBS": "whether check --stubs asked for the stubs: main sets it before compiling, for the whole command",
     "diagnostics.STUBS": "check --stubs' record of the compiler's NotImplementedError raises: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and stub_lines lists only those the finished IR keeps",
     "diagnostics.PRAGMAWARNED": "the places of the pragma warnings printed: compile_program clears them as it starts, kept across the attempts and loads that follow so each warns once",
@@ -139,6 +141,7 @@ WRITERS = {
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
     "diagnostics.FORCEDYN": {"driver.compile_program"},
+    "diagnostics.ITERFIELDS": {"driver.compile_program"},
     "diagnostics.LISTSTUBS": {"driver.main"},
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
     "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},

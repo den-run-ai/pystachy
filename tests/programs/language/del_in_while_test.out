@@ -1,0 +1,17 @@
+was 1
+scalar 1 cannot access local variable 'x' where it is not associated with a value
+items 1 cannot access local variable 'xs' where it is not associated with a value
+text 1 cannot access local variable 's' where it is not associated with a value
+was 1
+was 1
+last_pass 2 cannot access local variable 'x' where it is not associated with a value
+nested 1 cannot access local variable 'x' where it is not associated with a value
+body 3
+body 2
+rebound 0 2
+left cannot access local variable 'x' where it is not associated with a value
+was 9
+before 1 cannot access local variable 'x' where it is not associated with a value
+restored abbb 3
+never 6 0
+[exit 0]

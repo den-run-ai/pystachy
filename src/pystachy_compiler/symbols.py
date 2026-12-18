@@ -120,6 +120,12 @@ class FnInfo:
         self.tvbparams: list[int] = []
         self.tvbclass: list[str] = []
         self.tvbpos: list[int] = []
+        # a method of a generic class G that returns G's own type variable (class Query(Visitor[T]):
+        # def query(self, xs) -> T): G, and that variable's position among G's, which a receiver
+        # whose class derives from G[..., X, ...] binds where a recursive call needs the return
+        # type before a return statement gives it (tv_self)
+        self.tvself = ""
+        self.tvselfpos = 0
         # Original generic annotations remain inference hints for ordinary calls. A local
         # annotation or an otherwise-unbound stored Callable may ask for their lexical
         # bindings. The instance owns them; a closure retains its defining instance.
@@ -228,6 +234,8 @@ class ClassInfo:
         self.fnone: dict[str, Node] = {}  # field -> the value of __init__ that gave it its first value, None (Gen.none_field)
         self.fguess: dict[str, bool] = {}  # the fields whose type __init__'s values gave them (not annotations: Gen.join_hint)
         self.fdeferred: dict[str, Node] = {}  # field -> the value of __init__ whose syntax shows no type: its first compiled store types it (FIELDVAR: Gen.deferred_field_store)
+        self.flate: dict[str, str] = {}  # the fields a method other than __init__ assigns first: "" until a store of one is compiled, "s" then, else where a reflection read it as absent (Gen.late_fields)
+        self.setscans: dict[str, bool] = {}  # the properties whose setters scan_fields has scanned for these fields: a chained target of one is not scanned again
         self.fann: dict[str, bool] = {}  # the fields annotated float, int or str, which hold an int or an enum member too once given one (unions.ann_takes)
         self.slots: list[str] = []  # literal __slots__, including inherited slots
         self.slotlimit = False  # every ordinary base and this class omit an instance dict
@@ -276,6 +284,9 @@ class ClassInfo:
         self.specargs: list[str] = []
         self.specgiven: dict[str, str] = {}
         self.specnamed = False
+        # a specialization whose __init__ makes the empty list or dict that the call gave a
+        # parameter (fresh_param): those parameters, and the kind of display, "list" or "dict"
+        self.fresh: dict[str, str] = {}
         # a specialization of a generic class (Gen.tparams): the types its type variables are bound
         # to, by the call that made it (Gen.bind); a TypeVarTuple's is a tuple type of its types
         self.tvars: dict[str, str] = {}

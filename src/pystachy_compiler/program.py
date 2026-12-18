@@ -2,9 +2,9 @@
 from __future__ import annotations
 from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
-from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
+from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, iter_fields, iter_names, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
+from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
 from src.pystachy_compiler.ir import Val
@@ -932,8 +932,8 @@ def stores_enum_class(n: Node, me: str, classes: dict[str, ClassInfo]) -> bool:
 
 
 def fixed_ann_shape(a: Node, classes: dict[str, ClassInfo]) -> bool:
-    if a.kind == "str" or a.kind == "noann":
-        return False
+    if a.kind == "str" or a.kind == "noann" or a.kind == "ifacetype":
+        return False  # (a stored interface, which its first use makes: interfaces.py's gen_iter_field_class)
     if a.kind == "index" and a.kids[0].kind == "name" and a.kids[0].s in classes:
         return False
     return all([fixed_ann_shape(k, classes) for k in a.kids])
@@ -2617,9 +2617,10 @@ def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
         # Dynamic next, length hints and getattr(default) catch protocol exceptions.
         # module_reads also finds qualified/imported/aliased builtin references.
         self.eh = True
-    if any(protocol_iterates(m.body) for m in mods):
+    far = iter_names([m.body for m in mods]) if ITERFIELDS[0] == 2 else []
+    if any(protocol_iterates(m.body) or (ITERFIELDS[0] == 2 and iter_fields(m.body, far)) for m in mods):
         # (an interface's __next__ or __iter__ entry, whose StopIteration a loop over its values
-        # catches: interfaces.py)
+        # catches: interfaces.py; also the stored interface of a class's Iterable field)
         self.eh = True
     if any(defines(m.body, "__len__") for m in mods) and any(defines(m.body, "__iter__") for m in mods):
         self.eh = True  # typed consumers also ignore TypeError from optional length hints
@@ -2967,6 +2968,9 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
             m = latemod[st.line] if st.line in latemod else pm
             self.line = st.line
             why = ""
+            if (st.kind == "class" or st.kind == "subclass") and ITERFIELDS[0] == 2:
+                # (before its annotations are read for its problems and for a class template)
+                self.iter_field_class(st)
             if st.kind == "class" or st.kind == "subclass":
                 self.hook(st)
             if (st.kind == "class" or st.kind == "subclass") and class_counts.get(st.s, 0) > 1:

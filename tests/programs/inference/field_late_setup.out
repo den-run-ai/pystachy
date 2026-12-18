@@ -1,0 +1,7 @@
+AttributeError 'Counter' object has no attribute 'n'
+False -1 False
+7 True 7 True
+6 b2
+1
+one
+[exit 0]

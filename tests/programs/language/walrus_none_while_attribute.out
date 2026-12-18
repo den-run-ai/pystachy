@@ -1,0 +1,27 @@
+10
+10
+14
+attribute 4 3
+was None
+10
+was 1
+10
+was 2
+cleared 3 2 None
+10
+10
+10
+flag 4 3
+was None
+10 4
+was 1
+11 4
+was 2
+subclass 3 3
+was None
+10 0
+was 1
+20 2
+was 2
+stored 3 2 None
+[exit 0]

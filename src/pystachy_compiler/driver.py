@@ -6,7 +6,8 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.analysis import iter_fields, iter_names
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -153,6 +154,9 @@ class Facts:
         # parameters named (Gen.selectors): an attempt whose only other outcome was an error added
         # one (NeedSelectors), and each attempt after it keeps them, as it keeps the joins found
         self.selectors: dict[str, str] = {}
+        # (the second compilation of a program that declares an Iterable field in a class body:
+        # each attempt of it takes the field as a stored interface, diagnostics.ITERFIELDS, #1404)
+        self.iterfields = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -309,8 +313,15 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # dynamic Any (and is not static) makes the program compile from the start with that module opted
     # in, once per module, and a warning names it with the error (diagnostics.Fallback, #1529); a
     # program that compiles without it compiles as before.
+    # A class body's field annotated Iterable[X] is unsupported, and an error only
+    # where the program uses an imported module's class. A program that declares one and does not
+    # compile is compiled from the start once more (diagnostics.Again), now with the field as the
+    # stored interface of X (ITERFIELDS, #1404), and that compilation reports what it finds; a
+    # program that compiles without it compiles as before.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
+    ITERFIELDS[0] = 0
+    declares = False  # (the program as loaded declares such a field)
     STUBS.clear()
     PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
     WARNED[0] = False
@@ -345,6 +356,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
+            ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
             if reload:
                 loaded = timing_start()
                 kept = len(facts.keeps)
@@ -354,8 +366,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 timing_end("program.load", loaded)
                 parsed = LAMBDAS[0]
                 tables = loaded_tables()
+                far = iter_names([m.body for m in mods])
+                declares = any([iter_fields(m.body, far) for m in mods])
             else:
                 restore_tables(tables)
+            if declares and not facts.iterfields:
+                ITERFIELDS[0] = 1
             WRITING[0] = True
             diagnostics.FALLBACK = fallback  # (the program's code; not its load, nor a backend's)
             # Alternate backends take the finalized IR before LLVM consumes its
@@ -392,7 +408,23 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             FORCEDYN[fell.file] = True
             # (printed before the retry, which may still fail: the error it reports then follows)
             print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            second = facts.iterfields
             facts = Facts()
+            facts.iterfields = second
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
+        except Again:
+            # (compiled again from the start, as the first attempt was, and with no module that a
+            # fallback opted in: not a round from mark A)
+            around = None
+            WRITES.clear()
+            if len(FORCEDYN) > 0:
+                print("pystachy: warning: retrying from the start, without those modules compiled with dynamic Any, with the Iterable fields that classes declare as stored interfaces", file=sys.stderr)
+            FORCEDYN.clear()
+            facts = Facts()
+            facts.iterfields = True
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -434,6 +466,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         finally:
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             diagnostics.FALLBACK = False
+            ITERFIELDS[0] = 0
             timing_end("program.attempt", attempt)
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;

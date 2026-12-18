@@ -1,0 +1,91 @@
+None
+1
+2
+read 3
+tested 3 3
+1 None
+2 0
+3 1
+second 3 2
+None
+1
+continued 2
+None
+1
+2
+smallest 3
+None
+1
+2
+[1, 2]
+None
+1
+2
+consumed 3
+None
+1
+2
+condition 3
+None
+1
+2
+keyword 3
+None
+None
+1
+1
+2
+2
+literal 3
+was None
+mid 1
+finally 1
+was 1
+was 2
+finally 3
+was 3
+mid 4
+finally 4
+was 4
+else None
+optional None 10
+was None
+was 1
+was 2
+[1, 2, -1]
+was None
+was 1
+was 2
+else
+[1, 2, -1]
+['a', 'b', 'c']
+body None
+body 1
+copied 2 3
+None
+body 2 [1, 2]
+1
+body 4 [2, 3]
+2
+else 3
+closures 3
+(3, 3)
+None
+1
+body 20
+2
+body None
+3
+narrowed 4 None
+None
+body 2
+1
+body 11
+2
+body 21
+3
+kept 4 None
+was None
+body 0
+either 0
+[exit 0]

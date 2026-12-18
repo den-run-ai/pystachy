@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -34,6 +34,7 @@ from src.pystachy_compiler.specs import (
     IRT,
     ITERS,
     MODATTRS,
+    HELD,
     NONEVAR,
     COMPLEXC,
     COMPLEXS,
@@ -277,7 +278,10 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool =
     # guarded, such a name keeps a fact that says only that an object of its class or protocol
     # is not None: each use of that value tests None at run time and raises as CPython does, so
     # the programs that read the name there before es were looked at compile as they did; and a
-    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value
+    # name that each := binds to itself (x := x) keeps its fact, as it keeps its value. So does
+    # one that each := binds to a variable of the type the fact gives it (x := v): it holds a
+    # value of that type before and after. A variable that es bind more than once does not
+    # count: two for clauses may give one name two types, of which ltype has the last
     w: dict[str, bool] = {}
     for e in es:
         if guarded:
@@ -288,9 +292,25 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node], guarded: bool =
         return pre
     out: dict[str, str] = {}
     for nm in pre:
+        if nm.startswith(HELD):
+            if nm[len(HELD) :] not in w:
+                out[nm] = pre[nm]  # (what a name that was not bound again still holds)
+            continue
         t = self.ltype.get(nm, "")
         if nm not in w or (guarded and is_opt(t) and unopt(t) == pre[nm] and (pre[nm] in self.classes or self.is_iface(pre[nm]))):
             out[nm] = pre[nm]
+        elif guarded:
+            vs: dict[str, bool] = {}
+            same = True
+            for e in es:
+                same = walrus_sources(e, nm, vs) and same
+            for v in vs:
+                often = 0
+                for e in es:
+                    often += binds_count(e, v)
+                same = same and often <= 1 and self.ltype.get(v, "") == pre[nm]
+            if same:
+                out[nm] = pre[nm]
     return out
 
 def gen_narrowable(self, name: str) -> bool:
@@ -329,6 +349,8 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
         for nm in names:
             if nm in self.narrowed:
                 del self.narrowed[nm]
+            if HELD + nm in self.narrowed:
+                del self.narrowed[HELD + nm]
     return dict(self.narrowed)
 
 # ---- tests the static types decide
@@ -526,6 +548,8 @@ def gen_has(self, t: str, a: str) -> int:
             self.err(f"hasattr() of '{a}' on an object of a class deriving from a class of collections.abc is not supported (ABCMeta gives it attributes of its own)")
         if opaque_class(ci, self.libdir) and self.curfn.mod != ci.mod and a not in ci.methods and (a in ci.ftypes or a in HASATTR["obj"].split() or a in ["__orig_bases__", "__parameters__", "__type_params__"]):
             return 0  # (the module's own fields: CPython's object has none, nor a __dict__ or the attributes of a Python class)
+        if self.late_absent(ci, a):
+            return 0  # (a field no compiled store assigns yet: Gen.late_fields)
         if a in ci.fflag and t + "." + a not in self.cvars:
             return -2
         if a in ci.methods or a in ci.ftypes:
@@ -1216,7 +1240,7 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
     if not held and self.idhere() and n.kind != "int" and self.scalar_read_index(n):
         fn.build.scalar_reads = True
     try:
-        return self.ival(n, msg, True, recv, recvnone)
+        return self.ival(n, msg, True, recv, recvnone, True)
     finally:
         fn.build.scalar_reads = held
 
@@ -3989,7 +4013,7 @@ def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
             # t[i] of a variable i: the item there, of the items' type or their union, or
             # CPython's IndexError past either end
             o = self.unwrap(o, sub)
-            at = self.as_int(i)
+            at = self.as_int(self.big_index(i, i))  # (past 64 bits, CPython's IndexError: bigints.py)
             at = Val(self.select(self.num_cmp('<', at, Val('0', "int")).v, Val(self.scalar('add', [at, Val(str(len(ts)), "int")]), "int"), at), "int")
             msg = Val(self.sconst("tuple index out of range"), "str").v
             return self.pick(o, [self.num_cmp('==', at, Val(str(x), "int")) for x in range(len(ts))], "IndexError", msg, f"indexing a {typestr(t)} with a variable index", want)
@@ -4014,6 +4038,8 @@ def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
         ik = self.expr(n.kids[1], keyt)
         self.stkkey = self.nokey
         self.notnone(o, sub)
+        if t == BYTEARRAYC:
+            ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
         return self.protocol(o, "__getitem__", [ik])
     self.err(f"'{tname(t) if is_gen(t) else t}' object is not subscriptable")
     return o

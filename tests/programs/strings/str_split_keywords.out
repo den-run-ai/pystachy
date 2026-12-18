@@ -1,0 +1,16 @@
+['a.b.c', 'd'] ['a', 'b', 'c.d'] ['a', 'b', 'c', 'd'] ['a.b.c', 'd']
+['a', 'b c '] [' a  b', 'c'] ['a', 'b', 'c'] ['a', 'b c ']
+evaluated sep
+evaluated maxsplit
+['a', 'b.c.d']
+evaluated sep
+evaluated maxsplit
+['a.b.c.d'] ['a', 'b', 'c', 'd']
+['a\n', 'b\r\n', 'c'] ['a', 'b']
+evaluated tabsize
+a   b ab 3
+[b'a.b.c', b'd'] [b'a', b'b', b'c', b'd'] [b'a', b'b', b'c.d'] [b'a', b'b ']
+[b'a\n', b'b\r\n', b'c']
+['a', 'b', 'c.d'] a.b.c d [['k', 'v=w'], ['novalue']]
+ValueError empty separator
+[exit 0]

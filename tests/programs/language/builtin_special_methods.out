@@ -1,0 +1,12 @@
+7 3 -1
+5 5 2.5 2.5 True True
+'ab' ab 2 3 1 2 2
+[1, 2, 3] {'k': 1} (1, 'a') bad ValueError('bad') b'xy'
+5 True True 1 True
+True False True False True
+3 -1 1099511627776 -3
+None None
+evaluated receiver
+evaluated item
+12 1
+[exit 0]

@@ -1,0 +1,29 @@
+true true false
+true true false
+Sub.__bool__
+Sub.__bool__
+103 206 -1 104 -1
+3 7 -1
+Flag.__bool__
+Flag.__bool__
+Bag.__len__
+Bag.__len__
+true false true false true false
+Sub.__bool__
+Sub.__bool__
+true false
+Flag.__bool__
+Flag.__bool__
+Bag.__len__
+Bag.__len__
+Flag.__bool__
+Flag.__bool__
+Bag.__len__
+Bag.__len__
+and or bool / - - - / - or bool / - or -
+yes no ['made', 'made']
+2 0 0
+Sub.__bool__
+Sub.__bool__
+[1, 0, 1, 0, 1]
+[exit 0]

@@ -1,0 +1,10 @@
+True True True True False
+Info root a root a 2 deep root deep 3 root
+root a 2 True
+[1, 2] 3
+deep root deep 3 True
+[3, 4, 5] 12
+root p 0 False
+root r 0 False
+True [0, 1] [['x', 'y']] [['k']] None
+[exit 0]
