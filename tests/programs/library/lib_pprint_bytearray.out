@@ -1,0 +1,100 @@
+bytearray(b'abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd'
+          b'efghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij')
+20
+bytearray(b'abcd'
+          b'efgh'
+          b'ijab'
+          b'cdef'
+          b'ghij'
+          b'abcd'
+          b'efgh'
+          b'ijab'
+          b'cdef'
+          b'ghij'
+          b'abcd'
+          b'efgh'
+          b'ijab'
+          b'cdef'
+          b'ghij'
+          b'abcd'
+          b'efgh'
+          b'ijab'
+          b'cdef'
+          b'ghij'
+          b'abcd'
+          b'efgh'
+          b'ijab'
+          b'cdef'
+          b'ghij'
+          b'abcd'
+          b'efgh'
+          b'ijab'
+          b'cdef'
+          b'ghij')
+40
+bytearray(b'abcdefghijabcdefghijabcd'
+          b'efghijabcdefghijabcdefgh'
+          b'ijabcdefghijabcdefghijab'
+          b'cdefghijabcdefghijabcdef'
+          b'ghijabcdefghijabcdefghij')
+60
+bytearray(b'abcdefghijabcdefghijabcdefghijabcdefghijabcd'
+          b'efghijabcdefghijabcdefghijabcdefghijabcdefgh'
+          b'ijabcdefghijabcdefghijabcdefghij')
+80
+bytearray(b'abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcd'
+          b'efghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij')
+bytearray(b'abcdefghijabcdefghijabcdefghijabcdef'
+          b'ghijabcdefghijabcdefghijabcdefghijab'
+          b'cdefghijabcdefghijabcdefghijabcdefgh'
+          b'ijabcdefghij')
+bytearray(b'abcd')
+bytearray(b'abcd'
+          b'e')
+bytearray(b'')
+bytearray(b'\x00\xff\'"'
+          b'\\\n\x00\xff'
+          b'\'"\\\n'
+          b'\x00\xff\'"'
+          b'\\\n\x00\xff'
+          b'\'"\\\n'
+          b'\x00\xff\'"'
+          b'\\\n\x00\xff'
+          b'\'"\\\n'
+          b'\x00\xff\'"'
+          b'\\\n\x00\xff'
+          b'\'"\\\n'
+          b'\x00\xff\'"'
+          b'\\\n\x00\xff'
+          b'\'"\\\n')
+[bytearray(b'0123456789012345'
+           b'6789012345678901'
+           b'2345678901234567'
+           b'89'),
+ bytearray(b'xy')]
+{'key': bytearray(b'0123456789012345'
+                  b'6789012345678901'
+                  b'2345678901234567'
+                  b'89'),
+ 'other': bytearray(b'z')}
+(bytearray(b'0123456789012345'
+           b'6789012345678901'
+           b'2345678901234567'
+           b'89'),
+ 7)
+[[bytearray(b'abcdefgh'
+            b'abcdefgh'
+            b'abcdefgh'
+            b'abcdefgh'
+            b'abcdefgh'
+            b'abcdefgh'
+            b'abcdefgh'
+            b'abcdefgh')]]
+True
+True
+bytearray(b'abcdefghijabcdefghijabcd'
+          b'efghijabcdefghijabcdefgh'
+          b'ijabcdefghijabcdefghijab'
+          b'cdefghijabcdefghijabcdef'
+          b'ghijabcdefghijabcdefghij')
+[exit 0]
