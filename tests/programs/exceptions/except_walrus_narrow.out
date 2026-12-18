@@ -1,0 +1,14 @@
+clause 1
+clause 2
+81 102 -1
+clause 1
+clause 1
+44 2 102
+clause 3
+finally 3
+caught 3
+3
+AttributeError: 'NoneType' object has no attribute 'a'
+-2
+TypeError: unsupported operand type(s) for +: 'NoneType' and 'int'
+[exit 0]

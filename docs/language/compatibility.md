@@ -45,9 +45,9 @@ raises only after the whole expression is evaluated
 holds: `bytes(b)`, a slice and a method's result are copies, and two names of one bytearray share
 its changes. It has CPython's constructor forms, items, slices (read, assigned and deleted, with
 steps; a generator assigned to one is read as CPython reads it), `append`, `extend`, `insert`,
-`pop`, `remove`, `reverse`, `+`, `+=`, `*`, comparisons with `bytes` and bytearrays on either side,
-and the methods `bytes` has here. Rejected as the program compiles: `bytes + bytearray` and
-`int * bytearray` (reflected operators), `bytes | bytearray` annotations, `%` formatting, `title()`,
+`pop`, `remove`, `reverse`, `+`, `+=`, `*` (`int * bytearray` too), comparisons with `bytes` and
+bytearrays on either side, and the methods `bytes` has here. Rejected as the program compiles:
+`bytes + bytearray` (a reflected operator), `bytes | bytearray` annotations, `%` formatting, `title()`,
 `istitle()` and `expandtabs()` (which `bytes` lacks too), a `range(...)` passed to `extend()` and a
 `range()`, `map()`, `filter()` or `reversed()` assigned to a slice (pass `list(...)`), and a
 bytearray given to `struct`, a file or another library function, which take `bytes(b)`. There is no
