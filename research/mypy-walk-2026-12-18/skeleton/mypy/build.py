@@ -336,8 +336,8 @@ def build(
     alt_lib_path: str | None = None,
     flush_errors: Callable[[str | None, list[str], bool], None] | None = None,
     fscache: FileSystemCache | None = None,
-    stdout: TextIO | None = None,
-    stderr: TextIO | None = None,
+    stdout: TextIO = sys.stdout,
+    stderr: TextIO = sys.stderr,
     extra_plugins: Sequence[Plugin] | None = None,
     worker_env: Mapping[str, str] | None = None,
 ) -> BuildResult:
@@ -380,8 +380,6 @@ def build(
         messages.extend(new_messages)
 
     flush_errors = flush_errors or default_flush_errors
-    stdout = stdout or sys.stdout
-    stderr = stderr or sys.stderr
     extra_plugins = extra_plugins or []
 
     # Create metastore before workers to avoid race conditions.
@@ -4261,13 +4259,12 @@ def dump_line_checking_stats(path: str, graph: Graph) -> None:
                 f.write(f"{line:>5} {line_time/1000:8.1f}\n")
 
 
-def dump_graph(graph: Graph, stdout: TextIO | None = None) -> None:
+def dump_graph(graph: Graph, stdout: TextIO = sys.stdout) -> None:
     """Dump the graph as a JSON string to stdout.
 
     This copies some of the work by process_graph()
     (sorted_components() and order_ascc()).
     """
-    stdout = stdout or sys.stdout
     nodes = []
     sccs = sorted_components(graph)
     for i, ascc in enumerate(sccs):
