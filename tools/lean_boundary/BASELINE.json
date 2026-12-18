@@ -2,6 +2,7 @@
  "version": 1,
  "programs": {
   "tests/deviations/classvar_bound_read_is.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
+  "tests/deviations/classvar_descriptor_read.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
   "tests/deviations/classvar_unbindable_field.py": {"fields": [["@main.init", "rejected"]]},
   "tests/deviations/complex_union_none.py": {"union": [["@main.init", "rejected"]]},
   "tests/deviations/dynany_class_construct_deferred.py": {"fields": [["@f.re$_parse", "unsupported"]]},
@@ -88,6 +89,8 @@
   "tests/programs/classes/classvar_callable_closure.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/classvar_callable_defaults.py": {"fields": [["@main.init", "rejected"]]},
   "tests/programs/classes/classvar_callable_factory.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
+  "tests/programs/classes/classvar_optional_field_bind.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
+  "tests/programs/classes/classvar_path_bind.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/dynany_enum_class_issubclass_value.py": {"fields": [["@main.init", "unsupported"]]},
   "tests/programs/classes/dynany_isinstance_builtin_bases.py": {"gc": [["@main.init", "rejected"]]},
   "tests/programs/classes/float_field_int.py": {"union": [["@f.describe", "rejected"], ["@m.P.dot", "rejected"], ["@main.init", "rejected"]]},
