@@ -2838,10 +2838,15 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
             fs = [y.s for y in st.kids[:-1] if y.kind == "attr" and self_target(y, f.params[0]) and not (y.s in ms and ms[y.s].prop)]
             ek = self.empty_of(v) if len(fs) > 1 else ""
             ek = ek if ek != "" or len(fs) < 2 or (none_display(v) != "list" and not none_comp(v)) else "list of None items"
+            order: list[Node] = []
+            scan_order(f.node.kids[2].kids, order)
+            later = order[[i for i in range(len(order)) if order[i] is st][0] + 1:] if len([x for x in order if x is st]) > 0 else []
             for y in st.kids[:-1]:
                 mine = y.kind == "attr" and self_target(y, f.params[0]) and y.s in fs
                 if mine and y.s in ci.ftypes or y.kind == "name":
                     continue
+                if mine and len([x for x in later if declares_field(x, f.params[0], y.s, ms, [])]) > 0:
+                    continue  # (left to a later statement of the method that declares it)
                 if mine and ek != "":
                     ns = ", ".join(["'" + n + "'" for n in fs[:-1]]) + " and '" + fs[-1] + "'"
                     why = f"cannot infer the types of fields {ns}, which a chained assignment gives one empty {ek}; annotate them (self.{y.s}: T = ...)"
@@ -2864,6 +2869,37 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                 self.scan_fields(ci, f, kid.kids, known)
             elif kid.kind == "except":
                 self.scan_fields(ci, f, kid.kids[1].kids, known)
+
+def scan_order(body: list[Node], out: list[Node]) -> None:
+    # the statements of body, nested ones included, in the order scan_fields visits them
+    for st in body:
+        out.append(st)
+        for kid in st.kids:
+            if kid.kind == "block":
+                scan_order(kid.kids, out)
+            elif kid.kind == "except":
+                scan_order(kid.kids[1].kids, out)
+
+def declares_field(st: Node, me: str, name: str, ms: dict[str, FnInfo], seen: list[str]) -> bool:
+    # does statement st declare field name of me as scan_fields reads it: me.name = v, alone,
+    # chained or in a tuple target, me.name: T = v, or me.p = v of a property whose setter does
+    xs = st.kids[:-1] if st.kind == "assign" else st.kids[:1] if st.kind == "annassign" else []
+    for x in xs:
+        if attr_named(x, me, name):
+            return True
+        if x.kind == "attr" and x.kids[0].kind == "name" and x.kids[0].s == me and x.s in ms and ms[x.s].prop and x.s + ".setter" in ms and x.s not in seen:
+            g = ms[x.s + ".setter"]
+            body: list[Node] = []
+            scan_order(g.node.kids[2].kids, body)
+            if len(g.params) > 0 and len([y for y in body if declares_field(y, g.params[0], name, ms, seen + [x.s])]) > 0:
+                return True
+    return False
+
+def attr_named(x: Node, me: str, name: str) -> bool:
+    # is assignment target x, or a target of tuple or list target x, me.name
+    if x.kind == "attr":
+        return x.s == name and x.kids[0].kind == "name" and x.kids[0].s == me
+    return (x.kind == "tuple" or x.kind == "list") and len([y for y in x.kids if attr_named(y, me, name)]) > 0
 
 def self_target(x: Node, me: str) -> bool:
     # is assignment target x, or a target of tuple or list target x, an attribute of me
