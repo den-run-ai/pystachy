@@ -127,9 +127,7 @@ type_constructors: Final = {
     "typing.Tuple",
     "typing.Type",
     "typing.Union",
-    *LITERAL_TYPE_NAMES,
-    *ANNOTATED_TYPE_NAMES,
-}
+} | set(LITERAL_TYPE_NAMES) | set(ANNOTATED_TYPE_NAMES)
 
 ARG_KINDS_BY_CONSTRUCTOR: Final = {
     "mypy_extensions.Arg": ARG_POS,
