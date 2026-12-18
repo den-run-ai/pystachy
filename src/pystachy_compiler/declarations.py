@@ -2823,9 +2823,22 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                     h.ptypes = [ci.name, g.ptypes[1] if g.ptypes[1] != "" else self.guess(st.kids[-1], f)]
                     h.acc = g.acc
                     g = h
+                # (a chained assignment the setter makes leaves a target to a statement that runs
+                # after this one and declares it, as one of this method does: see below)
+                at = len(self.scanlater)
+                order: list[Node] = []
+                scan_order(f.node.kids[2].kids, order)
+                for x in stmts_after(order, st):
+                    self.scanlater.append(x)
+                    self.scanme.append(f.params[0])
                 self.scanning[ci.name + "." + name] = True
-                self.scan_fields(ci, g, g.node.kids[2].kids, {})
-                del self.scanning[ci.name + "." + name]
+                try:
+                    self.scan_fields(ci, g, g.node.kids[2].kids, {})
+                finally:
+                    # (also where a compile restarts from a raise in the scan: Rejoin)
+                    del self.scanning[ci.name + "." + name]
+                    self.scanlater = self.scanlater[:at]
+                    self.scanme = self.scanme[:at]
                 self.line = st.line
         if k == "assign" and len(st.kids) > 2:
             # self.a = self.b = v (#757): each target, left to right as CPython stores them,
@@ -2840,13 +2853,15 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
             ek = ek if ek != "" or len(fs) < 2 or (none_display(v) != "list" and not none_comp(v)) else "list of None items"
             order: list[Node] = []
             scan_order(f.node.kids[2].kids, order)
-            later = order[[i for i in range(len(order)) if order[i] is st][0] + 1:] if len([x for x in order if x is st]) > 0 else []
+            later = stmts_after(order, st)
             for y in st.kids[:-1]:
                 mine = y.kind == "attr" and self_target(y, f.params[0]) and y.s in fs
                 if mine and y.s in ci.ftypes or y.kind == "name":
                     continue
                 if mine and len([x for x in later if declares_field(x, f.params[0], y.s, ms, [])]) > 0:
                     continue  # (left to a later statement of the method that declares it)
+                if mine and len([i for i in range(len(self.scanlater)) if declares_field(self.scanlater[i], self.scanme[i], y.s, ms, [])]) > 0:
+                    continue  # (or to one that runs after the store whose setter this is)
                 if mine and ek != "":
                     ns = ", ".join(["'" + n + "'" for n in fs[:-1]]) + " and '" + fs[-1] + "'"
                     why = f"cannot infer the types of fields {ns}, which a chained assignment gives one empty {ek}; annotate them (self.{y.s}: T = ...)"
@@ -2854,7 +2869,15 @@ def gen_scan_fields(self, ci: ClassInfo, f: FnInfo, body: list[Node], known: dic
                         self.err(why)
                     ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
                     continue
-                self.scan_fields(ci, f, [Node("assign", "", st.line, [y, v])], known)
+                at = len(self.scanlater)
+                for x in later:
+                    self.scanlater.append(x)
+                    self.scanme.append(f.params[0])
+                try:
+                    self.scan_fields(ci, f, [Node("assign", "", st.line, [y, v])], known)
+                finally:
+                    self.scanlater = self.scanlater[:at]
+                    self.scanme = self.scanme[:at]
                 self.line = st.line
         if k == "assign" and len(st.kids) == 2 and (st.kids[0].kind == "tuple" or st.kids[0].kind == "list") and self_target(st.kids[0], f.params[0]):
             # self.a, self.b = v: fields typed by the items of v, all of whose types come first
@@ -2879,6 +2902,11 @@ def scan_order(body: list[Node], out: list[Node]) -> None:
                 scan_order(kid.kids, out)
             elif kid.kind == "except":
                 scan_order(kid.kids[1].kids, out)
+
+def stmts_after(order: list[Node], st: Node) -> list[Node]:
+    # the statements of order that follow st (none if st, a statement made up, is not one)
+    at = [i for i in range(len(order)) if order[i] is st]
+    return order[at[0] + 1:] if len(at) > 0 else []
 
 def declares_field(st: Node, me: str, name: str, ms: dict[str, FnInfo], seen: list[str]) -> bool:
     # does statement st declare field name of me as scan_fields reads it: me.name = v, alone,

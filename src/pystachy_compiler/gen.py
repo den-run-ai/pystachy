@@ -2183,6 +2183,11 @@ class Gen:
         self.ntdflts: dict[str, str] = {}  # the type of each one's _field_defaults, once its global is declared (nt_defaults)
         self.hasfrozen = False  # a @dataclass(frozen=True) class: except clauses list dataclasses.FrozenInstanceError
         self.scanning: dict[str, bool] = {}  # the properties whose setters scan_fields is scanning (C.x)
+        # the statements that run after each store whose setter scan_fields is scanning, outermost
+        # first (those of its method that follow it, or a chained assignment's that follow it),
+        # and the name of the object each of those methods assigns fields of (its first parameter)
+        self.scanlater: list[Node] = []
+        self.scanme: list[str] = []
         # "C.x": class attribute x of plain class C, which the program assigns through the class
         # (C.x = v, cls.x += 1): a global that objects read until they assign x (see cvar_stores)
         self.cvars: dict[str, bool] = {}

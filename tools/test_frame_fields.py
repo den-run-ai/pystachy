@@ -146,6 +146,8 @@ SCOPED = {
     "whole": "static() for the if at this line (fills): static_whole saves, sets and restores it",
     "unsure": "a type not known yet left static_whole's test undecided: read right after",
     "scanning": "properties whose setters scan_fields scans: a recursion guard",
+    "scanlater": "statements after the stores whose setters scan_fields scans: pushed and truncated around each",
+    "scanme": "the receiver names of scanlater's statements: pushed and truncated with it",
     "resolving": "aliases that alias_ann expands: a cycle check, pushed and popped",
     "unaliased": "the node count of the annotation unalias expands: reset per expansion",
     "convedge": "the block convert_at's conversion ends in: set there, read right after as the phi's edge",
