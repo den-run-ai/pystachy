@@ -34,6 +34,7 @@ from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
+from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
     clone,
     elem,
@@ -165,6 +166,8 @@ def gen_load_name(self, name: str) -> Val:
         val = Val(r, t)
         if name in self.gidbox and numeric_identity(t) and self.idhere():
             self.dyn_id_read(val, self.gidbox[name])
+        if self.modlevel and len(self.narrowed) > 0:
+            return global_fact(self, name, val)  # (a match statement's class pattern narrowed it: unions.py)
         return val
     if name == "__name__":
         return Val(self.sconst("__main__"), "str")
@@ -2649,13 +2652,13 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         if is_dict(o.t):
             kval = self.expr(t.kids[1], "")
             self.refine(t.kids[0].s, self.ctype("dict", [kval.t, v.t], NONE_ITEM not in o.t))
-            if NONE_ITEM in o.t:
-                v = self.coerce(v, targs(self.qtype(t.kids[0].s))[1])  # (into a dict of None values: T | None)
-            elif self.qtype(t.kids[0].s) == "dict[dyn,dyn]":
-                kval = self.store_key(kval, "dyn")  # (a dict of Any containers holds boxes, keys too: ctype)
-                v = self.coerce(v, "dyn")
-            ks = self.to_slot(kval)
-            self.dict_store(o.v, ks, v, targs(self.qtype(t.kids[0].s)))
+            dt = self.qtype(t.kids[0].s)
+            kv = targs(dt)
+            # (k and v as the dict holds them, as d[k] = v stores them where d's type is known: a
+            # promoting int key by its entry, a tuple of ints in the held layout, T | None into a
+            # dict of None values, an Any container's boxes, keys too: key_coerce, list_hold)
+            kc = self.key_coerce(kval, kv[0])
+            self.dict_put(Val(o.v, dt), kc, self.key_slot(kc), self.list_hold(v, kv[1]), kv)
         else:
             ix = self.ival(t.kids[1])
             self.refine(t.kids[0].s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
@@ -2664,6 +2667,8 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             elif self.qtype(t.kids[0].s) == "list[dyn]":
                 v = self.coerce(v, "dyn")  # (an Any container's box, which a list of them holds: ctype)
             self.list_store(Val(o.v, self.qtype(t.kids[0].s)), self.list_hold(v, v.t), "set", ix.v)
+    elif k == "index" and self.hole_field(t.kids[0]) != "":
+        self.field_hole_store(t, v)  # (o.name[k] = v of a field that held an empty dict or None items so far)
     elif k == "index":
         o = self.expr(t.kids[0], self.default_want(t.kids[0], "[]", [t.kids[1]], v.t))
         o = bborrow(self, o, BSTORE)

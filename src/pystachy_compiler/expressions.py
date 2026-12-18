@@ -57,7 +57,7 @@ from src.pystachy_compiler.specs import (
 )
 from src.pystachy_compiler.syntax import Node, comp_names, made_var, mk, names_in
 from src.pystachy_compiler.union_arithmetic import unarith
-from src.pystachy_compiler.unions import field_value
+from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
     holds_dyn,
     holds_no_object,
@@ -218,29 +218,40 @@ def gen_narrows(self, n: Node, truth: bool, out: dict[str, str]) -> None:
     elif k == "matchclass" and truth:
         # A class pattern that matched a Protocol subject proved its object of that class, as
         # isinstance() does: the subject's, and the local it was read from where no earlier case
-        # may have bound that again (=NAME, mark_alias). A value of the class does not go where
-        # one of the Protocol did ([p, q] with q another Reader), so this is an attempt, as for
-        # isinstance() of a class tuple above: made only where the function does not compile
-        # without it, and declined by any error it meets, which a program that compiles without
-        # it never reaches
+        # may have bound that again (=NAME, mark_alias), or the attribute path or module
+        # variable, while nothing can have stored it since the subject's read (match_subject:
+        # its fact, which a call or a store voids, as isinstance()'s of an attribute). A value
+        # of the class does not go where one of the Protocol did ([p, q] with q another Reader),
+        # so each is an attempt, as for isinstance() of a class tuple above: made only where the
+        # function does not compile without it, and declined by any error it meets, which a
+        # program that compiles without it never reaches. Unlike that one's, it is also made where
+        # the function infers its return and in module code: what the class may take to code
+        # outside the attempt there, such as a return's type, is of a program that does not
+        # compile without it. The path's is an attempt of its own, made after the locals', so that
+        # an error of its narrowing alone declines it alone
         names = ([n.kids[0].s] if n.kids[0].kind == "name" else []) + [w[1:] for w in n.s.split() if w.startswith("=")]
         hit: list[str] = []
         for nm in names:
             t = out[nm] if nm in out else self.now_type(nm) if nm in self.ltype else ""
             if self.narrowable(nm) and self.is_iface(t):
                 hit.append(nm)
-        nt = self.iface_narrow(n.kids[1]) if len(hit) > 0 else ""
-        if nt == "":
+        ps = match_subject_fact(self, n.kids[0].s) if n.kids[0].kind == "name" else []
+        nt = self.iface_narrow(n.kids[1]) if len(hit) > 0 or len(ps) > 0 else ""
+        if nt == "" or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
             return
-        attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{hit[0]}:{nt}"
-        if self.is_declined(attempt) or self.curfn.infer or self.curfn.ret == "" or self.modlevel or (dynamic_program() and self.xtry != "" and not self.xtry.startswith("narrow:")):
-            return
-        if not self.is_wanted(attempt):
-            self.ncand[attempt] = True
-            return
-        for nm in hit:
-            out[nm] = nt
-        self.xtry = attempt
+        for key in ([hit[0]] if len(hit) > 0 else []) + ([ps[0]] if len(ps) > 0 else []):
+            attempt = f"narrow:{self.fnkey(self.curfn)}:{n.line}:{key}:{nt}"
+            if self.is_declined(attempt):
+                continue
+            if not self.is_wanted(attempt):
+                self.ncand[attempt] = True
+                continue
+            if len(ps) > 0 and key == ps[0]:
+                out[key] = nt + "\t" + "\t".join(ps[2:])  # (path_fact)
+            else:
+                for nm in hit:
+                    out[nm] = nt
+            self.xtry = attempt
     elif k == "matchbind" and truth and n.kids[0].kind == "walrus" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s in out and self.narrowable(n.kids[0].s):
         # (case C() as q: the capture, and then q, of a subject that the class test narrowed)
         t = self.ltype[n.kids[0].s]

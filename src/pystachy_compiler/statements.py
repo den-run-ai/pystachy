@@ -42,7 +42,7 @@ from src.pystachy_compiler.specs import (
 )
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
-from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes
+from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
 from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature
 from src.pystachy_compiler.utils import (
     clsof,
@@ -765,6 +765,8 @@ def gen_stmt(self, n: Node) -> None:
         self.id_stmt(n)  # (lazy field locals and moves: dynamic.py)
     else:
         self.stmt_main(n)
+    if n.kind == "assign" and n.kids[0].kind == "name" and n.kids[0].s.startswith("__pys_match_subject_"):
+        match_subject(self, n)  # (a match statement's subject, which its class patterns may narrow: unions.py)
 
 
 def gen_stmt_main(self, n: Node) -> None:
@@ -826,6 +828,8 @@ def gen_stmt_main(self, n: Node) -> None:
             self.str_append(t0, val.kids[1], "")
         elif len(n.kids) == 2 and t0.kind == "name" and ekind != "" and (self.target_type(t0) == "" or "?" in self.target_type(t0)):
             self.assign(t0, self.empty(ekind, t0.s))
+        elif len(n.kids) == 2 and t0.kind == "attr" and (ekind != "" or none_display(val) == "list" or (val.kind == "listcomp" and val.s == "" and val.kids[0].kind == "None")) and self.hole_field(t0) != "":
+            self.assign(t0, self.field_empty(t0, val))  # (its first fill types it: refine_field_hole)
         elif len(n.kids) == 2 and t0.kind == "name" and none_display(val) != "" and self.target_type(t0) == "" and (t0.s not in self.gtypes and t0.s not in self.noneglobals if self.is_global(t0.s) else t0.s not in self.ltype):
             self.assign(t0, self.none_container(val))  # ([None] * n: its first fill types it)
         elif len(n.kids) == 2 and t0.kind == "name" and val.kind == "call" and len(val.kids) == 2 and val.kids[0].kind == "name" and val.kids[0].s == "dict" and not self.bound("dict") and val.kids[1].kind == "name" and self.static_type(val.kids[1]) == "kw[]" and (self.target_type(t0) == "" or "?" in self.target_type(t0)):
@@ -1046,6 +1050,8 @@ def gen_stmt_main(self, n: Node) -> None:
             # the first return of a template's function with a value decides what the function
             # returns; a return of None before it is lowered from what that decided
             v = self.retval(n.kids[0], "") if len(n.kids) > 0 else Val("null", "None")
+            # (what a call of the function, made inside the value or before it, took it to return)
+            used = self.curfn.ret if self.curfn.ll in self.retseen else ""
             if self.curfn.ret == "None" and v.t != "None":
                 # Compiling the expression may have recursively called this
                 # instance and fixed its old void ABI, including via another function.
@@ -1060,6 +1066,9 @@ def gen_stmt_main(self, n: Node) -> None:
                 t = v.t
                 if self.optional(t) != t and self.optional(t) != "" and self.returned_none():
                     t = self.optional(t)  # after a return of None: T | None (before it calls itself)
+                if used != "" and used != t and not self.rtmode and "?" not in t:
+                    v = self.recursed(v, t, used)
+                    t = used
                 self.ret = t
                 self.curfn.ret = t
                 v = self.coerce(v, t)
@@ -1468,6 +1477,20 @@ def gen_nonemix(self, f: FnInfo, t: str) -> str:
         k = tname(t)
         return f"{short(f.name)}() returns None and an empty {k} whose items' type it does not show; annotate its return type (-> {k}[{'T' if k == 'list' else 'K, V'}] | None)"
     return f"{short(f.name)}() returns both None and {typestr(t)}, and None/Optional is only supported for {OPTTYPES}"
+
+def gen_recursed(self, v: Val, t: str, used: str) -> Val:
+    # the first return with a value of a template's function, v as a t, where a call of the
+    # function made before that value was returned already took it to return used (templates.py's
+    # instance: the annotation, in an instance whose argument is an int for a float parameter, a
+    # member or a container subclass). The code of that call reads a used, so no return may give
+    # it another type: the next pass compiles the function with t, as if annotated, before any
+    # call reads what it returns (a join's hint: see join_hint), and this return is dropped
+    if self.last_pass() or "?" in used:
+        self.err(f"cannot infer what {short(self.curfn.name)}() returns: recursion already used {typestr(used)}, and it returns {typestr(t)}; annotate its return type")
+    key = f"{self.fnkey(self.curfn)}|return"
+    if key not in self.newhints:
+        self.newhints[key] = t
+    return Val("undef", used)
 
 def gen_reopt(self, t: str) -> None:
     # the template's function being compiled, which returned a T, returns None too: T | None
