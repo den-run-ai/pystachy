@@ -4508,7 +4508,7 @@ def gen_field_hole_store(self, t: Node, v: Val) -> None:
         return
     if not is_list(o.t):
         self.err(f"cannot infer the type of field '{x.s}', an empty set so far, from an item assignment; annotate it (self.{x.s}: T = ...)")
-    ix = self.ival(t.kids[1])
+    ix = self.ival(t.kids[1], "", True, None, "", True)
     if "?" in self.classes[c].ftypes[x.s]:
         self.refine_field_hole(c, x.s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
     ft = self.classes[c].ftypes[x.s]

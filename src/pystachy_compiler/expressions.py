@@ -1240,7 +1240,7 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
     if not held and self.idhere() and n.kind != "int" and self.scalar_read_index(n):
         fn.build.scalar_reads = True
     try:
-        return self.ival(n, msg, True, recv, recvnone)
+        return self.ival(n, msg, True, recv, recvnone, True)
     finally:
         fn.build.scalar_reads = held
 
@@ -4013,7 +4013,7 @@ def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
             # t[i] of a variable i: the item there, of the items' type or their union, or
             # CPython's IndexError past either end
             o = self.unwrap(o, sub)
-            at = self.as_int(i)
+            at = self.as_int(self.big_index(i, i))  # (past 64 bits, CPython's IndexError: bigints.py)
             at = Val(self.select(self.num_cmp('<', at, Val('0', "int")).v, Val(self.scalar('add', [at, Val(str(len(ts)), "int")]), "int"), at), "int")
             msg = Val(self.sconst("tuple index out of range"), "str").v
             return self.pick(o, [self.num_cmp('==', at, Val(str(x), "int")) for x in range(len(ts))], "IndexError", msg, f"indexing a {typestr(t)} with a variable index", want)
@@ -4038,6 +4038,8 @@ def gen_subscript(self, n: Node, o: Val, want: str = "") -> Val:
         ik = self.expr(n.kids[1], keyt)
         self.stkkey = self.nokey
         self.notnone(o, sub)
+        if t == BYTEARRAYC:
+            ik = self.big_index(ik, ik)  # (a bytearray's, as CPython's: bigints.py)
         return self.protocol(o, "__getitem__", [ik])
     self.err(f"'{tname(t) if is_gen(t) else t}' object is not subscriptable")
     return o

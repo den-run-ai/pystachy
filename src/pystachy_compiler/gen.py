@@ -52,6 +52,8 @@ from src.pystachy_compiler.bigints import (
     gen_big_hash as bigints_big_hash,
     gen_big_float as bigints_big_float,
     gen_big_narrow as bigints_big_narrow,
+    gen_big_index as bigints_big_index,
+    gen_big_byte as bigints_big_byte,
     gen_big_parse as bigints_big_parse,
     gen_big_item as bigints_big_item,
     gen_big_tuple_hash as bigints_big_tuple_hash,
@@ -2358,6 +2360,12 @@ class Gen:
 
     def big_narrow(self, v: Val) -> Val:
         return bigints_big_narrow(self, v)
+
+    def big_index(self, v: Val, of: Val) -> Val:
+        return bigints_big_index(self, v, of)
+
+    def big_byte(self, v: Val) -> Val:
+        return bigints_big_byte(self, v)
 
     def big_parse(self, s: Val, base: Val) -> Val:
         return bigints_big_parse(self, s, base)
@@ -5488,8 +5496,8 @@ class Gen:
     def iterable(self, v: Val, msg: str="TypeError: 'NoneType' object is not iterable") -> Val:
         return statements_iterable(self, v, msg)
 
-    def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='') -> Val:
-        return statements_ival(self, n, none, index, recv, recvnone)
+    def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='', sub: bool=False) -> Val:
+        return statements_ival(self, n, none, index, recv, recvnone, sub)
 
     def range_args(self, args: list[Node]) -> list[str]:
         return statements_range_args(self, args)

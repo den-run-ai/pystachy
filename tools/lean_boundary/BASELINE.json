@@ -340,6 +340,7 @@
   "tests/programs/numbers/float_var_int.py": {"union": [["@c.0", "rejected"], ["@f.closure", "rejected"]]},
   "tests/programs/numbers/math_prod_union_none.py": {"union": [["@f.classes", "unsupported"], ["@main.init", "unsupported"]]},
   "tests/programs/numbers/mpz_dynamic.py": {"union": [["@m.mpz$mpz.__init__", "rejected"]]},
+  "tests/programs/numbers/python_int_big_index.py": {"union": [["@f.fixed", "unsupported"]]},
   "tests/programs/numbers/python_int_tuples.py": {"fields": [["@main.init", "unsupported"]]},
   "tests/programs/optional/optional_scalar_slots_unbound.py": {"union": [["@f.annotated", "rejected"], ["@f.inferred", "rejected"]]},
   "tests/programs/reflection/getattr_hook_lookup.py": {"fields": [["@main.init", "unsupported"]], "gc": [["@main.init", "unsupported"]]},

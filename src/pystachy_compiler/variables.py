@@ -2668,7 +2668,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             kc = self.key_coerce(kval, kv[0])
             self.dict_put(Val(o.v, dt), kc, self.key_slot(kc), self.list_hold(v, kv[1]), kv)
         else:
-            ix = self.ival(t.kids[1])
+            ix = self.ival(t.kids[1], "", True, None, "", True)
             self.refine(t.kids[0].s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
             if NONE_ITEM in o.t:
                 v = self.coerce(v, elem(self.qtype(t.kids[0].s)))  # (into a list of None: T | None)
@@ -2688,7 +2688,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             self.dyn_setitem(o, self.expr(t.kids[1], "dyn"), v)  # (by its box's type: dynamic.py)
             return
         if is_list(unopt(o.t)):
-            ix = self.ival(t.kids[1], "", True, o, nosub)
+            ix = self.ival(t.kids[1], "", True, o, nosub, True)
             o = self.unwrap(o, nosub)
             if inferred_container_item(self, t.kids[0], o.t, v.t):
                 return
@@ -2710,6 +2710,10 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             ik = self.expr(t.kids[1], keyt)
             self.stkkey = self.nokey
             self.notnone(o, nosub)
+            if unopt(o.t) == BYTEARRAYC:
+                # (a bytearray's index past 64 bits, then its byte, as CPython checks them: bigints.py)
+                ik = self.big_index(ik, ik)
+                v = self.big_byte(v)
             self.protocol(o, "__setitem__", [ik, v])
         elif is_kw(o.t):
             self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
