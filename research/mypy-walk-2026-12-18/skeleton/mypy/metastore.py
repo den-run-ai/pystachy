@@ -124,7 +124,7 @@ class FilesystemMetadataStore(MetadataStore):
                 f.write(data)
             os.replace(tmp_filename, path)
             if mtime is not None:
-                os.utime(path, times=(mtime, mtime))
+                os.utime(path, (mtime, mtime))
 
         except OSError:
             return False
