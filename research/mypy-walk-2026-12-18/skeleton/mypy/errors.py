@@ -515,7 +515,7 @@ class Errors:
         self.error_info_map = {}
         self.flushed_files = set()
         self.import_ctx = []
-        self.function_or_member = [None]
+        self.function_or_member: list[str | None] = [None]  # skeleton: a list of None alone
         self.ignored_lines = {}
         self.skipped_lines = {}
         self.used_ignored_lines = defaultdict(lambda: defaultdict(list))
