@@ -878,7 +878,7 @@ class BuildManager:
             and not has_reporters
         )
         self.fscache = fscache
-        self.cwd = os.getcwd()
+        self.cwd: str = os.getcwd()
         self.find_module_cache = FindModuleCache(
             self.search_paths, self.fscache, self.options, source_set=self.source_set
         )
