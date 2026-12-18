@@ -3222,6 +3222,8 @@ def gen_guess(self, e: Node, f: FnInfo) -> str:
         return "" if "__call__" not in ms else ms["__call__"].ret if ms["__call__"].bad == "" else "!" + ms["__call__"].bad
     if k == "call" and len(e.kids) == 2 and (self.imported_ref(e.kids[0]) == "os.fspath" or self.imported_ref(e.kids[0]) == "os.path.normcase") and unopt(self.guess(e.kids[1], f)) == "str":
         return "str"  # (a str path is its own file system path, and its own posixpath normcase())
+    if k == "call" and len(e.kids) == 2 and (self.imported_ref(e.kids[0]) == "os.fsdecode" or self.imported_ref(e.kids[0]) == "os.fsencode") and unopt(self.guess(e.kids[1], f)) in ["str", "bytes"]:
+        return "str" if self.imported_ref(e.kids[0]) == "os.fsdecode" else "bytes"
     if k == "call" and e.kids[0].kind == "name":
         c = e.kids[0].s
         if c in ["__pys_mpz_from_int", "__pys_mpz_from_str", "__pys_mpz_binop", "__pys_mpz_unary", "__pys_mpz_shift", "__pys_mpz_pow"] and f.mod == "mpz" and lib_source(f.node.line, self.libdir, "mpz.py"):

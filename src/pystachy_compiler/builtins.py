@@ -1249,6 +1249,14 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return Val("null", "None")
     if (name == "os.fspath" or name == "os.path.normcase") and len(vals) == 1 and vals[0].t == "str":
         return vals[0]  # a str path is its own file system path, and posixpath's normcase() of it
+    if (name == "os.fsdecode" or name == "os.fsencode") and len(vals) == 1 and (vals[0].t == "str" or vals[0].t == "bytes"):
+        # os.fsdecode() of a str and os.fsencode() of bytes return the argument. The other is in the
+        # file system encoding, taken as UTF-8 with surrogateescape (CPython's on POSIX wherever
+        # the locale's encoding is UTF-8, and under the C and POSIX locales, which it coerces)
+        if (vals[0].t == "str") == (name == "os.fsdecode"):
+            return vals[0]
+        codec = [f"ptr {vals[0].v}", f"ptr {self.sconst('utf-8')}", f"ptr {self.sconst('surrogateescape')}"]
+        return Val(self.rt("pys_bytes_decode", "ptr", codec), "str") if name == "os.fsdecode" else Val(self.rt("pys_str_encode", "ptr", codec), "bytes")
     if (name == "os.getenv" or name == "os.environ.get") and (len(vals) == 1 or (len(vals) == 2 and vals[1].t == "None")):
         # without a default the result is the variable's value or None
         return Val(self.rt("pys_getenv", "ptr", [f"ptr {self.coerce(vals[0], 'str', f'argument 1 of {name}()').v}", "ptr null"], "", "opt[str]"), "opt[str]")

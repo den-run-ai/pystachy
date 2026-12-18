@@ -412,7 +412,7 @@ MODFUNCS: dict[str, bool] = {}
 for _k in CALLS:
     if "." in _k[: _k.find("(")] and not _k.startswith("os.environ."):
         MODFUNCS[_k[: _k.find("(")]] = True
-for _k in "os.path.join os.path.normcase os.fspath sys.exit math.fsum math.prod math.isclose select.select".split():
+for _k in "os.path.join os.path.normcase os.fspath os.fsdecode os.fsencode sys.exit math.fsum math.prod math.isclose select.select".split():
     MODFUNCS[_k] = True
 # the modules a program may import; their functions and attributes are the CALLS entries and modattr()
 MODULES: dict[str, bool] = {}
@@ -735,6 +735,8 @@ NONEARG: dict[str, str] = {"len": "object of type 'NoneType' has no len()", "dic
                            "ord": "ord() expected string of length 1, but NoneType found",
                            "os.system": "expected str, bytes or os.PathLike object, not NoneType",
                            "os.fspath": "expected str, bytes or os.PathLike object, not NoneType",
+                           "os.fsdecode": "expected str, bytes or os.PathLike object, not NoneType",
+                           "os.fsencode": "expected str, bytes or os.PathLike object, not NoneType",
                            "os.makedirs": "expected str, bytes or os.PathLike object, not NoneType",
                            "os.path.normcase": "expected str, bytes or os.PathLike object, not NoneType",
                            "abs": "bad operand type for abs(): 'NoneType'", "round": "type NoneType doesn't define __round__ method",
