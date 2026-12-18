@@ -4,7 +4,7 @@ from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_program
 from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, slot_register, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
-from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENNAME, GENNEW, GENRET, GENRETP, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
+from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENEXC, GENNAME, GENNEW, GENRET, GENRETP, GENSEND, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
 from src.pystachy_compiler.utils import two_words, atomic_dict, atomic_list, gelem, generator_identity, generator_slots, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
 
 
@@ -683,8 +683,9 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
 def gen_release_frame(self, fn: IFn, o: list[str], name: str) -> None:
     # A generator that finishes (gen.ret, or a raise or throw that leaves its landing: finished) or
     # is destroyed holds none of its objects, as CPython clears the frame of one that finishes or
-    # is closed: the value it yielded last (a promoting int's word and a number's identity box too)
-    # and every word of its frame past the promise, LLVM's spills and the slots it keeps there.
+    # is closed: the value it yielded last (a promoting int's word and a number's identity box too),
+    # the value sent and exception thrown into it last, and every word of its frame past the
+    # promise, LLVM's spills and the slots it keeps there.
     # The frame's end is coro.size, which CoroSplit makes a constant in each part; its words are
     # addressed from the handle (coro.promise's), not from the promise's alloca. Nothing reads them
     # then: the state is GENDONE, so nothing resumes it, a landing has read what it raises, and
@@ -697,6 +698,13 @@ def gen_release_frame(self, fn: IFn, o: list[str], name: str) -> None:
     if identity:
         o.append(f"  {name}.valid = getelementptr i64, ptr %coro.promise, i64 {promise_slots(self.gproto)}")
         o.append(f"  store ptr null, ptr {name}.valid")
+    if self.gproto:
+        # (and the value sent or exception thrown into it last: a send() whose step raised skips
+        # its own clearing, and nothing reads either once the generator has finished)
+        o.append(f"  {name}.sent = getelementptr i64, ptr %coro.promise, i64 {GENSEND}")
+        o.append(f"  store i64 0, ptr {name}.sent")
+        o.append(f"  {name}.thrown = getelementptr i64, ptr %coro.promise, i64 {GENEXC}")
+        o.append(f"  store i64 0, ptr {name}.thrown")
     o.append(f"  {name}.frame = call ptr @llvm.coro.promise(ptr %coro.hdl, i32 8, i1 false)")
     o.append(f"  {name}.past = getelementptr i8, ptr {name}.frame, i64 {8 * promise_slots(self.gproto, identity)}")
     o.append(f"  {name}.size = call i64 @llvm.coro.size.i64()")

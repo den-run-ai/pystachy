@@ -353,7 +353,7 @@ def gen_class_default(self, ci: ClassInfo, fl: str) -> None:
     if fl not in h.fglob:
         self.set_fglob(h, fl, f"@d.c.{h.name}.{fl}")
         self.global_var(h.fglob[fl], h.ftypes[fl])
-        if is_callable(h.ftypes[fl]) and h.name + "." + fl in self.cvars:
+        if is_callable(unopt(h.ftypes[fl])) and h.name + "." + fl in self.cvars:
             self.global_var(h.fglob[fl] + ".bound", RTPTR)
         if numeric_identity(h.ftypes[fl]) and self.class_identity(h):
             self.global_var(h.fglob[fl] + ".box", "dyn")
