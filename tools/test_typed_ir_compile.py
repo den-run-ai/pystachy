@@ -164,8 +164,8 @@ class RoundTripTests(unittest.TestCase):
         return len(held), [x for b in record["blocks"] for x in b["operations"] if x["op"] == "keep" and x["operands"][0]["value"] in loads]
 
     def test_a_finished_generator_clears_the_value_it_yielded_last(self):
-        # (gen.ret, where a lifetime is observable: the frame, which a caller keeps while it holds
-        # the generator, keeps neither its slots nor the value it yielded last)
+        # (gen.ret: the frame, which a caller keeps while it holds the generator, keeps neither its
+        # slots nor the value it yielded last, release_frame)
         _, llvm = self.module("tests/programs/library/lib_weakref_generator_done.py")
         lines = llvm.split("\n")
         ends = [k for k in range(len(lines)) if lines[k] == "  br label %coro.final"]
@@ -174,9 +174,9 @@ class RoundTripTests(unittest.TestCase):
             start = max(j for j in range(k) if lines[j].endswith(":") and not lines[j].startswith(" "))
             self.assertIn("  store i64 0, ptr %coro.promise", lines[start:k])
 
-    def test_a_generator_or_an_iterator_binding_is_not_kept(self):
-        # (keep_opaque: a finished, closed or thrown-into generator's frame, or an exhausted
-        # iterator's field, may hold what CPython's has dropped; the Node in each is kept)
+    def test_a_generator_or_an_iterator_binding_is_kept(self):
+        # (as any other binding: a finished, closed or thrown-into generator's frame and an
+        # exhausted iterator hold nothing, as CPython's, which the programs check; and the Node)
         cases = {"tests/programs/library/lib_weakref_generator_done.py": {"@f.run": "g", "@f.last": "g", "@f.failed": "g c t s"},
                  "tests/programs/library/lib_weakref_iterator_done.py": {"@f.lists": "it", "@f.values": "vi", "@f.mixed": "m"}}
         for program in cases:
@@ -185,7 +185,9 @@ class RoundTripTests(unittest.TestCase):
                 record = next(r for r in module["functions"] if r["symbol"] == symbol)
                 for name in cases[program][symbol].split():
                     with self.subTest(function=symbol, name=name):
-                        self.assertEqual(self.kept(record, name), (1, []))
+                        held, keeps = self.kept(record, name)
+                        self.assertEqual(held, 1)
+                        self.assertGreaterEqual(len(keeps), 1)
                 if symbol == "@f.failed" or program.endswith("iterator_done.py"):
                     held, keeps = self.kept(record, "here")
                     self.assertEqual(held, 1)

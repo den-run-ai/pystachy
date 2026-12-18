@@ -126,11 +126,10 @@ name's binding that a value of another type ends
 [lib_weakref_bound_rebind.py](../tests/programs/library/lib_weakref_bound_rebind.py)) and
 a generator function's locals
 ([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept: once code no longer reads them,
-their objects may be collected before CPython would collect them. Nor are bindings of
-generators, iterators and `Iterator` values, which may still hold what CPython's have
-dropped once finished or exhausted
-([#2174](https://github.com/den-run-ai/pystachy/issues/2174),
-[lib_weakref_iterator_done.py](../tests/programs/library/lib_weakref_iterator_done.py)). An
+their objects may be collected before CPython would collect them. A binding of a
+generator or an iterator is kept like any other, and a finished generator or an exhausted
+iterator holds nothing, as CPython's
+([lib_weakref_iterator_done.py](../tests/programs/library/lib_weakref_iterator_done.py)). An
 exception's traceback does not keep the frames it left.
 
 The conservative collector may retain an unreachable object because an old
