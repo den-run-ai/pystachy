@@ -231,6 +231,152 @@ def walrus_changes(e: Node, out: dict[str, bool]) -> None:
             walrus_changes(k, out)
 
 
+def body_leaves(body: list[Node]) -> bool:
+    # does every pass of a loop body that holds no continue end in a break, a return or a raise,
+    # so that the loop's test runs once: the body's last statement is one, or an if with an else
+    # whose branches both end so
+    if len(body) == 0:
+        return False
+    st = body[-1]
+    if st.kind == "break" or st.kind == "return" or st.kind == "raise":
+        return True
+    return st.kind == "if" and len(st.kids) == 3 and body_leaves(st.kids[1].kids) and body_leaves(st.kids[2].kids)
+
+
+def literal_truth(e: Node) -> int:
+    # 1 or 0 where the syntax of expression e gives its truth, else -1: a literal (True, None, text,
+    # a number by its value, with its sign), a display with no items or with some, a lambda or a
+    # generator expression, and a not, an and, an or, a conditional or a := of such
+    k = e.kind
+    if k == "True" or k == "False" or k == "None":
+        return 1 if k == "True" else 0
+    if k == "str" or k == "bytes":
+        return 1 if e.s != "" else 0
+    if k == "fstr":
+        return 1 if any([c.kind == "str" and c.s != "" for c in e.kids]) else -1  # (a field may be "")
+    if k == "int":
+        return 1 if e.s.strip("0") != "" else 0  # (its digits: the literal may not fit an int)
+    if k == "float" or k == "complex":
+        return 1 if float(e.s if k == "float" else e.s[:-1]) != 0.0 else 0  # (1e-999 is 0.0)
+    if k == "ellipsis" or k == "lambda" or (k == "listcomp" and e.s == "gen"):
+        return 1
+    if k == "tuple" or k == "list" or k == "set" or k == "dict":
+        if len(e.kids) == 0:
+            return 0
+        return -1 if any([c.kind == "starred" or c.kind == "dstar" for c in e.kids]) else 1  # (a starred item may add none)
+    if k == "unary":
+        o = e.kids[0]
+        r = literal_truth(o)
+        if e.s == "not":
+            return r if r < 0 else 1 - r
+        signed = o.kind in ["int", "float", "complex", "True", "False"] or (o.kind == "unary" and o.s != "not")
+        return r if (e.s == "-" or e.s == "+") and signed else -1
+    if k == "walrus":
+        return literal_truth(e.kids[0])
+    if k == "boolop":
+        a = literal_truth(e.kids[0])
+        b = literal_truth(e.kids[1])
+        if e.s == "and":
+            return 0 if a == 0 or b == 0 else 1 if a == 1 and b == 1 else -1
+        return 1 if a == 1 or b == 1 else 0 if a == 0 and b == 0 else -1
+    if k == "ifexp":
+        c = literal_truth(e.kids[0])
+        if c >= 0:
+            return literal_truth(e.kids[1 if c == 1 else 2])
+        a = literal_truth(e.kids[1])
+        return a if a == literal_truth(e.kids[2]) else -1
+    return -1
+
+
+def no_items(e: Node) -> bool:
+    # is expression e, by its syntax, nothing to loop over: (), [], {}, "", or a choice among such
+    k = e.kind
+    if k == "walrus":
+        return no_items(e.kids[0])
+    if k == "boolop" or k == "ifexp":
+        t = literal_truth(e.kids[0])
+        if k == "ifexp":
+            return no_items(e.kids[1 if t == 1 else 2]) if t >= 0 else no_items(e.kids[1]) and no_items(e.kids[2])
+        if t >= 0:
+            return no_items(e.kids[0 if (t == 0) == (e.s == "and") else 1])  # (the operand that is the value)
+        return no_items(e.kids[0]) and no_items(e.kids[1])
+    return k in ["tuple", "list", "dict", "str", "bytes"] and literal_truth(e) == 0
+
+
+def reads_before(e: Node, x: str, unused: bool) -> int:
+    # as expression e runs: 1 where it may read variable x before a := of x has run, 2 where a
+    # := of x always runs before any read of it, else 0. A := in an operand that may not run
+    # (of and, or or a chained comparison, or inside a comprehension) binds nothing for the
+    # reads after that operand; a conditional expression binds x where both its arms do. An
+    # operand that a literal decides (False and y, y if True else z) runs or does not, as the
+    # literal says; a comparison, a call or arithmetic may go either way. A comprehension's
+    # clauses run before its element. A lambda's body runs later, and so does a generator
+    # expression's past its first iterable: never, where its value is unused, which is where
+    # e's is only tested for truth (a while test, a condition, an operand of not or one that
+    # decides an and or an or) or is such a value's operand or its display's or comprehension's
+    # item
+    k = e.kind
+    if k == "name":
+        return 1 if e.s == x else 0
+    if k == "walrus" and e.s == x:
+        return 1 if reads_before(e.kids[0], x, False) == 1 else 2
+    if k == "ifexp":
+        r = reads_before(e.kids[0], x, True)
+        t = literal_truth(e.kids[0])
+        if r != 0 or t >= 0:
+            return r if r != 0 else reads_before(e.kids[1 if t == 1 else 2], x, unused)
+        a = reads_before(e.kids[1], x, unused)
+        b = reads_before(e.kids[2], x, unused)
+        return 1 if a == 1 or b == 1 else 2 if a == 2 and b == 2 else 0
+    always = e.kids  # (the operands that always run, in the order they do; then the others)
+    maybe: list[Node] = []
+    if k == "lambda":
+        always = [p.kids[1] for p in e.kids[0].kids]
+    elif k == "call":
+        # (the function, then the positional arguments, starred ones too, then the keyword ones)
+        always = [c for c in e.kids if c.kind != "kw" and c.kind != "dstar"] + [c for c in e.kids if c.kind == "kw" or c.kind == "dstar"]
+    elif k == "boolop":
+        t = literal_truth(e.kids[0])
+        # (its first operand is the value only where it decides: a true one is never an and's)
+        r = reads_before(e.kids[0], x, unused or t == (1 if e.s == "and" else 0))
+        if r != 0 or (t >= 0 and (t == 0) == (e.s == "and")):
+            return r  # (False and y, True or y: y never runs)
+        r = reads_before(e.kids[1], x, unused)
+        return r if t >= 0 else 1 if r == 1 else 0
+    elif k == "cmp":
+        always = e.kids[:2]
+        maybe = e.kids[2:]
+    elif k == "listcomp" or k == "asynccomp":
+        names: list[str] = []
+        comp_names(e, names)
+        r = reads_before(e.kids[2], x, False)  # (its first iterable; the rest reads its own x, if it has one)
+        if r != 0 or x in names or no_items(e.kids[2]) or (e.s == "gen" and unused):
+            return r
+        # one pass of its loops, in the order it runs: the later clauses (a for clause's
+        # iterable, a condition), then the element, and none of it after a clause that a
+        # literal ends (if False, for i in ()). A := in it binds for the rest of that pass, not
+        # after the comprehension, whose loops may run no pass
+        for c in e.kids[3:]:
+            part = c.kids[1] if c.kind == "compfor" else c.kids[0] if c.kind == "compif" else c
+            r = reads_before(part, x, c.kind != "compfor")  # (a condition is only tested for truth)
+            if r != 0:
+                return 1 if r == 1 else 0
+            if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
+                return 0
+        return 1 if reads_before(e.kids[0], x, unused) == 1 else 0  # (an unused list's items are unused)
+    # do the operands' values stay unused: those of not, and of an unused display or set or
+    # dict comprehension (a starred item is looped over: its own node passes that on)
+    sub = (k == "unary" and e.s == "not") or (unused and k in ["tuple", "list", "set", "dict", "dictstar", "setcomp", "dictcomp"])
+    for c in always:
+        r = reads_before(c, x, sub)
+        if r != 0:
+            return r
+    for c in maybe:
+        if reads_before(c, x, sub) == 1:
+            return 1
+    return 0
+
+
 def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
     # the names that := in the generator expressions of code n assigns (walrus_names): variables
     # of n's function, which a generator made a value (Gen.genexp_value) assigns when it runs. Not

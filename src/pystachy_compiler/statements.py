@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
-from src.pystachy_compiler.analysis import appends_to, builtin_has, local_names, none_display, short_modulus
+from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.interfaces import iface_read
@@ -41,7 +41,7 @@ from src.pystachy_compiler.specs import (
     is_excname,
 )
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
-from src.pystachy_compiler.syntax import Node, mk, names_in, starred_target
+from src.pystachy_compiler.syntax import Node, has_kind, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
 from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, slice_iterator, slice_takes_iterator
 from src.pystachy_compiler.utils import (
@@ -68,6 +68,7 @@ from src.pystachy_compiler.utils import (
     none_key,
     lib_source,
     meet,
+    meet_copies,
     numeric_identity,
     same_kind,
     selem,
@@ -573,12 +574,53 @@ def gen_while_(self, n: Node) -> None:
     lp = Loop("while", l1, l2, l1, l3)
     self.fn.loops.append(lp)
     after = self.forget(n.kids[1].kids + [mk("expr", "", n.line, [n.kids[0]])], n.kids[1])  # (and what a := in its test binds)
+    # the parameters whose argument is None (nonevars) that a := in the test may give a value:
+    # a read of one before that is of the constant None, which is wrong from the second pass
+    # on, where it holds what the first pass's := gave it. So those passes run a second copy of
+    # the test (again), compiled where the parameter has its type, which the body and each
+    # continue go on to. There is no second pass where the test's literals make it false, or
+    # every pass of the body ends in a break, a return or a raise (body_leaves) and it has no
+    # continue
+    bound: dict[str, bool] = {}
+    walrus_names(n.kids[0], bound)
+    nones = [x for x in bound if x in self.nonevars and x not in self.ltype and x not in self.compvars]
     self.place(l1)
     self.cbr(self.cond(n.kids[0]), l2, l3)
-    self.place(l2)
-    self.narrow_by(n.kids[0], True)
+    body = n.kids[1].kids
+    once = literal_truth(n.kids[0]) == 0 or (body_leaves(body) and not has_kind(n.kids[1], "continue"))
+    again = False
+    for x in nones:
+        again = again or (x in self.ltype and not once and reads_before(n.kids[0], x, True) == 1)
+    if again:
+        # the second copy is code of the loop, which starts at its body (the first test runs
+        # once): it starts from what holds at each pass (after), without what the first copy
+        # read or remembered of its nodes (stmt_main), and gives no other parameter that is
+        # None its first value (branch). The body follows either copy, so it starts with what
+        # both leave (meet_copies); only the first, where the static types make the second
+        # false (static): its code never goes on to the body
+        self.narrow_by(n.kids[0], True)
+        first = self.narrowed
+        lp.head = l2
+        lp.step = self.label()
+        self.place(lp.step)
+        self.narrowed = dict(after)
+        self.preadn = []
+        self.preadv = []
+        self.preads = []
+        self.preadb = []
+        self.dmemo = []
+        self.branch += 1
+        never = self.static(n.kids[0]) == 0
+        self.cbr(self.cond(n.kids[0]), l2, l3)
+        self.branch -= 1
+        self.narrow_by(n.kids[0], True)
+        self.narrowed = first if never else meet_copies(first, self.narrowed)
+        self.place(l2)
+    else:
+        self.place(l2)
+        self.narrow_by(n.kids[0], True)
     brks = self.loop(n.kids[1].kids, lp)
-    self.br(l1)
+    self.br(lp.step)
     self.narrowed = after
     # after the loop: what holds where its test is false (never for while True) and at each
     # break that leaves it here (a loop with an else block breaks past it)

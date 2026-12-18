@@ -1,0 +1,9 @@
+10
+attribute 1 None
+10
+local 1 5
+local 1 None
+skipped 1 10
+16
+negated 2 7
+[exit 0]
