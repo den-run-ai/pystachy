@@ -1,0 +1,2 @@
+--
+main.py:1: error: Incompatible types in assignment (expression has type "str", variable has type "int")

@@ -133,9 +133,9 @@ class topsort(Iterator[set[T]]):  # noqa: N801
                         in_degree[dep] = 0
                         ready.add(dep)
 
-        self.in_degree = in_degree
-        self.rev = rev
-        self.ready = ready
+        self.in_degree: dict[T, int] = in_degree
+        self.rev: dict[T, list[T]] = rev
+        self.ready: set[T] = ready
         self.remaining = len(in_degree) - len(ready)
 
     def __iter__(self) -> Iterator[set[T]]:
