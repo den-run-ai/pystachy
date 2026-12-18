@@ -3659,7 +3659,7 @@ class TypeType(ProperType):
 
     def __init__(
         self,
-        item: Bogus[Instance | AnyType | TypeVarType | TupleType | NoneType | CallableType],
+        item: Bogus[ProperType],
         *,
         line: int = -1,
         column: int = -1,
