@@ -4399,8 +4399,9 @@ def process_stale_scc_implementation(
         todo = []
         # Passing impl_only will select only "leaf" nodes (not the TypeInfos).
         for _, node, info in tree.local_definitions(impl_only=True):
-            assert isinstance(node.node, (FuncDef, OverloadedFuncDef, Decorator))
-            todo.append(DeferredNode(node.node, info))
+            node_node = node.node
+            assert isinstance(node_node, (FuncDef, OverloadedFuncDef, Decorator))
+            todo.append(DeferredNode(node_node, info))
         graph[id].type_check_second_pass(todo=todo, impl_only=True)
         if not checker.deferred_nodes:
             unfinished_modules.discard(id)
