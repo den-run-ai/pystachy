@@ -279,25 +279,29 @@ def no_items(e: Node) -> bool:
     return k in ["tuple", "list", "dict", "str", "bytes"] and literal_truth(e) == 0
 
 
-def reads_before(e: Node, x: str) -> int:
+def reads_before(e: Node, x: str, unused: bool) -> int:
     # as expression e runs: 1 where it may read variable x before a := of x has run, 2 where a
     # := of x always runs before any read of it, else 0. A := in an operand that may not run
     # (of and, or or a chained comparison, or inside a comprehension) binds nothing for the
     # reads after that operand; a conditional expression binds x where both its arms do. An
     # operand that a literal decides (False and y, y if True else z) runs or does not, as the
-    # literal says. A comprehension's clauses run before its element. A lambda's body runs later
+    # literal says; a comparison, a call or arithmetic may go either way. A comprehension's
+    # clauses run before its element. A lambda's body runs later, and so does a generator
+    # expression's past its first iterable: never, where its value is unused, which is where
+    # e's is only tested for truth (a while test, an operand of not, and their operands and
+    # the items of their displays)
     k = e.kind
     if k == "name":
         return 1 if e.s == x else 0
     if k == "walrus" and e.s == x:
-        return 1 if reads_before(e.kids[0], x) == 1 else 2
+        return 1 if reads_before(e.kids[0], x, False) == 1 else 2
     if k == "ifexp":
-        r = reads_before(e.kids[0], x)
+        r = reads_before(e.kids[0], x, True)
         t = literal_truth(e.kids[0])
         if r != 0 or t >= 0:
-            return r if r != 0 else reads_before(e.kids[1 if t == 1 else 2], x)
-        a = reads_before(e.kids[1], x)
-        b = reads_before(e.kids[2], x)
+            return r if r != 0 else reads_before(e.kids[1 if t == 1 else 2], x, unused)
+        a = reads_before(e.kids[1], x, unused)
+        b = reads_before(e.kids[2], x, unused)
         return 1 if a == 1 or b == 1 else 2 if a == 2 and b == 2 else 0
     always = e.kids  # (the operands that always run, in the order they do; then the others)
     maybe: list[Node] = []
@@ -316,8 +320,8 @@ def reads_before(e: Node, x: str) -> int:
     elif k == "listcomp" or k == "asynccomp":
         names: list[str] = []
         comp_names(e, names)
-        r = reads_before(e.kids[2], x)  # (its first iterable; the rest reads its own x, if it has one)
-        if r != 0 or x in names or no_items(e.kids[2]):
+        r = reads_before(e.kids[2], x, False)  # (its first iterable; the rest reads its own x, if it has one)
+        if r != 0 or x in names or no_items(e.kids[2]) or (e.s == "gen" and unused):
             return r
         # one pass of its loops, in the order it runs: the later clauses (a for clause's
         # iterable, a condition), then the element, and none of it after a clause that a
@@ -325,18 +329,20 @@ def reads_before(e: Node, x: str) -> int:
         # after the comprehension, whose loops may run no pass
         for c in e.kids[3:]:
             part = c.kids[1] if c.kind == "compfor" else c.kids[0] if c.kind == "compif" else c
-            r = reads_before(part, x)
+            r = reads_before(part, x, False)
             if r != 0:
                 return 1 if r == 1 else 0
             if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
                 return 0
-        return 1 if reads_before(e.kids[0], x) == 1 else 0
+        return 1 if reads_before(e.kids[0], x, False) == 1 else 0
+    # do the operands' values stay unused: those of not, and of an unused and, or, tuple or list
+    sub = (k == "unary" and e.s == "not") or (unused and k in ["boolop", "tuple", "list"])
     for c in always:
-        r = reads_before(c, x)
+        r = reads_before(c, x, sub)
         if r != 0:
             return r
     for c in maybe:
-        if reads_before(c, x) == 1:
+        if reads_before(c, x, sub) == 1:
             return 1
     return 0
 

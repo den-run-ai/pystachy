@@ -581,7 +581,7 @@ def gen_while_(self, n: Node) -> None:
     self.place(l1)
     self.cbr(self.cond(n.kids[0]), l2, l3)
     for x in nones:
-        if x in self.ltype and reads_before(n.kids[0], x) == 1:
+        if x in self.ltype and reads_before(n.kids[0], x, True) == 1:
             self.err(f"'{x}' is None here, and a while test that reads it before its := gives it a value is not supported (annotate the parameter)")
     self.place(l2)
     self.narrow_by(n.kids[0], True)

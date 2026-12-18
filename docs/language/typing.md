@@ -1389,6 +1389,8 @@ So is a `while` test that reads such a parameter before a `:=` in the test gives
 as the read on a later pass is of that value: annotate the parameter
 ([test](../../tests/programs/language/walrus_none_while.py),
 [error](../../tests/errors/language/walrus_none_while_read.py)).
+The check follows the order the test runs in and the literals that decide it; a read that only
+a comparison, a call or arithmetic keeps from running counts as one that may run.
 A template returning objects or optional values returns `None`
 when it falls through; a template that always raises can use the result type expected by
 its caller.

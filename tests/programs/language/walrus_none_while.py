@@ -93,6 +93,14 @@ def literal_values(p=None) -> None:
     print("literal values", p)
 
 
+def unused_generator(p=None) -> None:
+    # a generator expression that nothing runs reads nothing
+    n = 0
+    while ((print(p) for i in range(1)), not (print(p) for i in range(1)), (p := n + 1)) and n < 2:
+        n += 1
+    print("unused generator", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -152,6 +160,7 @@ filter_first()
 dead_clause()
 generator_filter()
 literal_values()
+unused_generator()
 closure()
 stays_none()
 narrowed()
