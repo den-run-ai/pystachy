@@ -999,7 +999,9 @@ unions. A tagged box retains the original object or file pointer: passing throug
 storage preserves object identity, mutation and file position. The box and referenced
 object remain reachable through normal GC roots. As with other Pystachy class types,
 a union containing a class permits `None`; method calls on it raise `AttributeError`
-before evaluating their arguments.
+before evaluating their arguments. A truth test of the union (`if u:`, `not u`, `and`, `or`,
+`bool(u)`) is false for `None` and otherwise the object's own, by `__bool__` or else `__len__`,
+and leaves out `None` where it holds.
 
 Method calls dispatch on the union member and use ordinary native class dispatch
 within that member's family. Every member must declare the requested method, and

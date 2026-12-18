@@ -84,7 +84,8 @@ def gen_uop(self, v: Val, op: str) -> Val:
         return self.refl_union_str(v, "__str__")  # (each class's: reflection.py)
     calls = op == "truth" and is_union(unopt(v.t)) and all([m in ["int", "float", "bool", "str"] or is_list(m) or is_dict(m) or is_callable(m) for m in umembers(unopt(v.t))])
     objects = self.object_union(v.t) and op != "len"  # (each member's own, an object's by its methods; repr() too)
-    if not self.value_union(v.t) and not calls and not objects and not self.tuple_union(v.t):
+    refs = op == "truth" and self.reference_union(v.t)  # (A | B: None is false, then each class's own truth)
+    if not self.value_union(v.t) and not calls and not objects and not refs and not self.tuple_union(v.t):
         if len([m for m in umembers(unopt(v.t)) if is_callable(m)]) > 0:
             self.err("a union that holds a Callable requires narrowing with isinstance() or callable() first")
         self.err("closed reference union operations require narrowing with isinstance() first")
@@ -93,7 +94,7 @@ def gen_uop(self, v: Val, op: str) -> Val:
         self.notnone(v, "TypeError: object of type 'NoneType' has no len()")
     end = self.label()
     ph = Ins("phi", t, "")
-    if (is_opt(v.t) or (objects and v.v not in self.nn)) and op != "len":
+    if (is_opt(v.t) or ((objects or refs) and v.v not in self.nn)) and op != "len":
         arm = self.label()
         self.incoming(ph, "false" if op == "truth" else self.sconst("None"), self.cur)
         self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, end, arm)
