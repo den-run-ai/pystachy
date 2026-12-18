@@ -78,14 +78,21 @@ def gen_try_(self, n: Node) -> None:
     # at the end of each way that goes on (ends)
     hst = self.unnarrowed([n.kids[0].kids])
     fst = self.unnarrowed([n.kids[0].kids, orelse] + [h.kids[1].kids for h in hs])
-    # a clause whose classes values hold (catch_values, typed as where the clause runs, hst)
+    # a clause's expression may bind too, by := (except f(x := v):): clause j's runs after those
+    # of the clauses before it (hsts[j]) and its body after its own (hsts[j + 1]); F on the way
+    # out of an exception may follow any of them
+    hsts: list[dict[str, str]] = []
+    for j in range(len(hs) + 1):
+        hsts.append(self.forget_walrus(hst, [h.kids[0] for h in hs[:j]], True))
+    fst = self.forget_walrus(fst, [h.kids[0] for h in hs], True)
+    # a clause whose classes values hold (catch_values, typed as where the clause runs, hsts)
     # tests them at run time, "\2" for its set
     vals: list[bool] = []
     sets: list[str] = []
     before = self.narrowed
     for h in hs:
         self.line = h.line
-        self.narrowed = dict(hst)
+        self.narrowed = dict(hsts[len(vals)])
         vals.append(self.catch_values(h.kids[0]))
         self.narrowed = before
         sets.append("\x02" if vals[-1] else self.catches(h))
@@ -148,8 +155,9 @@ def gen_try_(self, n: Node) -> None:
                     self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{c.s}.def'), 'bool'), Val('true', 'bool')]), self.unbound(c.s))
             if vals[j]:
                 # the clause's expression, evaluated when an exception gets to the clause (where
-                # what held before the statement holds), then its classes tested in turn
-                self.narrowed = dict(hst)
+                # what held before the statement holds, but for what the clauses before it bound),
+                # then its classes tested in turn
+                self.narrowed = dict(hsts[j])
                 l = self.label()
                 nxt = self.label()
                 self.cbr(self.catch_test(e, h.kids[0]).v, l, nxt)
@@ -159,7 +167,7 @@ def gen_try_(self, n: Node) -> None:
                 nxt = self.label()
                 self.cbr(self.exc_match(e, sets[j]), l, nxt)
                 self.place(l)
-            self.narrowed = dict(hst)
+            self.narrowed = dict(hsts[j + 1])
             if h.s != "":
                 self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h))
             x = Exit("handler", old, self.handler)
@@ -272,16 +280,17 @@ def gen_assert_fails(self, n: Node) -> None:
         self.raise_("AssertionError", self.to_str(v).v)
 
 def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
-    # a copy of narrowed without the names that the code of bodies binds or deletes: what
-    # holds wherever an exception may come from in them. No attribute path's fact does (its key
-    # has a "."): what stored the attribute before the raise may be in a branch that ends there,
-    # whose stores the code after that branch does not follow (unions.py's path_undo)
+    # a copy of narrowed without the names that the code of bodies binds or deletes (a def or
+    # class statement binds its name): what holds wherever an exception may come from in them.
+    # No attribute path's fact does (its key has a "."): what stored the attribute before the
+    # raise may be in a branch that ends there, whose stores the code after that branch does not
+    # follow (unions.py's path_undo)
     out: dict[str, str] = {}
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         for b in bodies:
             collect(b, names)
-            deleted(b, names)
+            deleted(b, names, True)
         for nm in self.narrowed:
             if nm not in names and "." not in nm:
                 out[nm] = self.narrowed[nm]
@@ -1269,8 +1278,8 @@ def gen_class_defaults(self, o: Val) -> None:
             v = field_value(self, ci, fl, Val(self.mload(h.ftypes[fl], h.fglob[fl]), h.ftypes[fl])) if fl in h.fglob else field_value(self, ci, fl, self.expr(ci.fdefault[fl], t))
             if identity:
                 self.dyn_id_read(v, self.class_slot(ci, fl, True).v)
-            if is_callable(t):
-                v = self.instance_callback(o, fl, v)
+            if is_callable(unopt(t)):
+                v = self.instance_callback(o, fl, v)  # (an optional Callable's too)
             self.setfield(o, self.field(o, fl), fl, v)
 
 def gen_exc_keep(self, o: Val, vals: list[Val], coded: bool = True) -> None:

@@ -1,0 +1,3 @@
+read
+TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'C' object
+[exit 0]
