@@ -160,8 +160,8 @@ class FileSystemCache:
         ok = False
 
         # skip if on a different drive
-        current_drive, _ = os.path.splitdrive(os.getcwd())
-        drive, _ = os.path.splitdrive(path)
+        current_drive = ""  # POSIX paths have no drive
+        drive = ""
         if drive != current_drive:
             return False
         if os.path.isabs(path):
