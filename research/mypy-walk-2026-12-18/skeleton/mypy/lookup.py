@@ -35,7 +35,7 @@ def lookup_fully_qualified(
         # TODO: this logic is not correct as it confuses a submodule and a local symbol.
         # A potential solution may be to use format like pkg.mod:Cls.method for fullname,
         # but this is a relatively big change.
-        head, tail = head.rsplit(".", maxsplit=1)
+        head, tail = head.rsplit(".", 1)
         rest.append(tail)
         mod = modules.get(head)
         if mod is not None:
@@ -74,7 +74,7 @@ def lookup_stdlib_typeinfo(fullname: str, modules: dict[str, MypyFile]) -> TypeI
     This fast path assumes that the type exists at module top-level, use this
     function only for common types like `builtins.object` or `typing.Iterable`.
     """
-    module, name = fullname.rsplit(".", maxsplit=1)
+    module, name = fullname.rsplit(".", 1)
     sym = modules[module].names[name]
     assert isinstance(sym.node, TypeInfo)
     return sym.node

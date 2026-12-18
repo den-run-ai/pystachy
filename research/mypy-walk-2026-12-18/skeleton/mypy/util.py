@@ -756,7 +756,7 @@ class FancyFormatter:
         for i, error in enumerate(messages):
             # TODO: detecting source code highlights through an indent can be surprising.
             if not error.startswith(CODE_START) and ": error:" in error:
-                loc, msg = error.split("error:", maxsplit=1)
+                loc, msg = error.split("error:", 1)
                 msg = soft_wrap(msg, width, first_offset=len(loc) + len("error: "))
                 new_messages[i] = loc + "error:" + msg
             elif error.startswith(CODE_START) and not self.is_marker_line(error):
@@ -792,7 +792,7 @@ class FancyFormatter:
                 return self.style(error, "none", dim=True)
             return self.style(error, "red")
         elif ": error:" in error:
-            loc, msg = error.split("error:", maxsplit=1)
+            loc, msg = error.split("error:", 1)
             if self.hide_error_codes:
                 return (
                     loc + self.style("error:", "red", bold=True) + self.highlight_quote_groups(msg)
@@ -810,7 +810,7 @@ class FancyFormatter:
                 + self.style(code, "yellow")
             )
         elif ": note:" in error:
-            loc, msg = error.split("note:", maxsplit=1)
+            loc, msg = error.split("note:", 1)
             formatted = self.highlight_quote_groups(self.underline_link(msg))
             return loc + self.style("note:", "blue") + formatted
         else:

@@ -2631,7 +2631,7 @@ class ExpressionChecker(ExpressionVisitor[Type], ExpressionCheckerSharedApi):
         self, object_type: Type, callable_name: str, context: Context
     ) -> None:
         if isinstance(object_type, ProperType) and isinstance(object_type, Instance):
-            _, var_name = callable_name.rsplit(".", maxsplit=1)
+            _, var_name = callable_name.rsplit(".", 1)
             node = object_type.type.get(var_name)
             if node is not None and isinstance(node.node, Var):
                 if not node.node.is_inferred and not node.node.is_classvar:

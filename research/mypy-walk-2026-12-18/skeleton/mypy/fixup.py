@@ -155,7 +155,7 @@ class NodeFixer(NodeVisitor[None]):
                 # appears to refer to itself. Replace the entry with a
                 # placeholder to avoid a crash. We can't delete the entry,
                 # as it would stop dependency propagation.
-                short_name = cross_ref.rsplit(".", maxsplit=1)[-1]
+                short_name = cross_ref.rsplit(".", 1)[-1]
                 value._node = Var(short_name + "@deleted")
             else:
                 assert stnode.node is not None, cross_ref

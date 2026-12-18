@@ -119,7 +119,7 @@ def find_module_by_fullname(fullname: str, modules: dict[str, State]) -> State |
     while True:
         if "." not in head:
             return None
-        head, tail = head.rsplit(".", maxsplit=1)
+        head, tail = head.rsplit(".", 1)
         mod = modules.get(head)
         if mod is not None:
             return mod
@@ -605,7 +605,7 @@ class InspectionEngine:
         result = self.run_inspection(location, self.expression_def)
         if "out" in result and not result["out"]:
             # None of the expressions found turns out to be a RefExpr.
-            _, location = location.split(":", maxsplit=1)
+            _, location = location.split(":", 1)
             result["out"] = f"No name or member expressions at {location}"
             result["status"] = 1
         return result
@@ -614,12 +614,12 @@ class InspectionEngine:
 def parse_location(location: str) -> tuple[str, list[int]]:
     if location.count(":") < 2:
         raise ValueError("Format should be file:line:column[:end_line:end_column]")
-    parts = location.rsplit(":", maxsplit=2)
+    parts = location.rsplit(":", 2)
     start, *rest = parts
     # Note: we must allow drive prefix like `C:` on Windows.
     if start.count(":") < 2:
         return start, [int(p) for p in rest]
-    parts = start.rsplit(":", maxsplit=2)
+    parts = start.rsplit(":", 2)
     start, *start_rest = parts
     if start.count(":") < 2:
         return start, [int(p) for p in start_rest + rest]

@@ -6648,17 +6648,17 @@ class SemanticAnalyzer(
                 fullname = info.module_name
             else:
                 # global function/variable
-                fullname = node.fullname.rsplit(".", maxsplit=1)[0]
+                fullname = node.fullname.rsplit(".", 1)[0]
         else:
             # Some nodes (currently only TypeVarLikeExpr subclasses) don't store
             # module fullname explicitly, infer it from the node fullname iteratively.
             # TODO: this is not 100% robust for type variables nested within a class
             # with a name that matches name of a submodule.
-            fullname = node.fullname.rsplit(".", maxsplit=1)[0]
+            fullname = node.fullname.rsplit(".", 1)[0]
             if fullname == self.cur_mod_id:
                 return
             while "." in fullname and fullname not in self.modules:
-                fullname = fullname.rsplit(".", maxsplit=1)[0]
+                fullname = fullname.rsplit(".", 1)[0]
         if fullname != self.cur_mod_id:
             self.cur_mod_node.module_refs.add(fullname)
 
@@ -7012,7 +7012,7 @@ class SemanticAnalyzer(
         Note that this can't be used for names nested in class namespaces.
         """
         # TODO: unify/clean-up/simplify lookup methods, see #4157.
-        module, name = fullname.rsplit(".", maxsplit=1)
+        module, name = fullname.rsplit(".", 1)
 
         if module in self.modules:
             # If the module exists, look up the name in the module.
