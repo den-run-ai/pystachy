@@ -1,0 +1,9 @@
+gen ValueError byte must be in range(0, 256)
+anygen ValueError byte must be in range(0, 256)
+neg ValueError byte must be in range(0, 256)
+list ValueError byte must be in range(0, 256)
+anylist ValueError byte must be in range(0, 256)
+obj ValueError byte must be in range(0, 256)
+ok bytearray(b'\x08@yz')
+bytearray(b'\x08AByz')
+[exit 0]

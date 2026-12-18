@@ -219,6 +219,18 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
             walrus_names(k, out)
 
 
+def walrus_changes(e: Node, out: dict[str, bool]) -> None:
+    # walrus_names(), less those that only x := x binds: x is then the value it was
+    if e.kind == "walrus" and not (e.kids[0].kind == "name" and e.kids[0].s == e.s):
+        out[e.s] = True
+    if e.kind == "lambda":
+        for p in e.kids[0].kids:
+            walrus_changes(p.kids[1], out)
+    else:
+        for k in e.kids:
+            walrus_changes(k, out)
+
+
 def literal_truth(e: Node) -> int:
     # 1 or 0 where the syntax of expression e gives its truth, else -1: a literal (True, None, text,
     # a number by its value, with its sign), a display with no items or with some, a lambda or a
