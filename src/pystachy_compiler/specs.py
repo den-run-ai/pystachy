@@ -133,6 +133,14 @@ EMPTYFS = "emptyfs"  # frozenset() where nothing types its elements: it is empty
 # why a runtime-length tuple cannot hold items of a type (Gen.vtuple_holds)
 VTUPLE_ITEMS = "runtime-length tuple elements must be int, float, bool, str or their optional types, or objects of the program's classes (not exceptions or NamedTuples)"
 NONE_ITEM = "opt[?]"  # the item type of a container that holds only None so far (Gen.none_container)
+# Before a local's name, the key of Gen.narrowed's entry for the class of the object the local
+# holds, where an assignment gave it one of a class derived from its own (item: Type, then
+# item = get_proper_type(item)). The local keeps its type, and so do its reads: a read's value
+# only carries the class (Val.held), which coerce() takes it as where it would otherwise report
+# the local's own type as a mismatch. The entry follows branches and joins as a test's does, and
+# goes where the name's own would: at its next store (store_name), in a loop or a try statement
+# that binds it (forget, unnarrowed), after a := that may not run (forget_walrus) and at del
+HELD = "~"
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)
 JOINS = 8  # the passes after the first that a program's joins may take (driver.compile_program; Gen.join_spent names it)
 # the type of an int in a module that opts in to promoting ints (# pystachy: python-int): two words,

@@ -1,0 +1,9 @@
+q ['q'] ['q']
+q p1 q1
+q1 p1 q1 q1
+p1q1 q Qq1 p1
+done p1
+['q', 'q'] True p1
+['q', 't']
+not a P
+[exit 0]

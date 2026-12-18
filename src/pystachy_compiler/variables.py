@@ -32,7 +32,7 @@ from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, owner, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
@@ -151,7 +151,9 @@ def gen_load_name(self, name: str) -> Val:
                 # Read the checked member from that snapshot: storage proofs need
                 # not survive the cache write or another closure reading the cell.
                 return self.dyn_unbox(Val(val.idfrom, "dyn"), self.narrowed[name]).identity(val)
-            return self.narrow_val(val, self.narrowed[name])  # known not to be None here, or a member
+            val = self.narrow_val(val, self.narrowed[name])  # known not to be None here, or a member
+        if HELD + name in self.narrowed and val.t in self.classes and self.derives(self.narrowed[HELD + name], val.t):
+            val.held = self.narrowed[HELD + name]  # (the class of the object an assignment gave it: specs.py's HELD)
         return val
     self.read_ahead(name)
     if name in self.gtypes:
@@ -2395,6 +2397,10 @@ def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
             self.narrowed.pop(name, "")
         else:
             self.narrowed[name] = held  # (it holds a value, of type held)
+        if name not in self.nlw and name not in self.compvars and t in self.classes and v.t in self.classes and v.t != t and self.derives(v.t, t) and not self.is_iface(t) and not self.is_iface(v.t):
+            self.narrowed[HELD + name] = v.t  # (see held_class)
+        else:
+            self.narrowed.pop(HELD + name, "")
 
 def gen_assigned_to(self, v: Val, t: str, name: str) -> str:
     # what names value v assigned to variable name of type t, for coerce's error

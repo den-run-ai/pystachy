@@ -562,6 +562,8 @@ def gen_to_union(self, v: Val, t: str, what: str) -> Val:
         if len(bases) != 1:
             if self.join_hint(t, v.t):
                 return Val("undef", t)  # (see join_hint)
+            if v.held != "" and len([m for m in ms if m in self.classes and (v.held == m or self.derives(v.held, m))]) == 1:
+                return self.coerce(Val(v.v, v.held), t, what)  # (a local's object, of a class that fits: specs.py's HELD)
             hint = self.join_spent(t, v.t)
             if hint == "" and self.curfn.ll in self.guessed:
                 hint = f" (perhaps because {self.guessed[self.curfn.ll]})"

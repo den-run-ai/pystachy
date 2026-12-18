@@ -34,6 +34,7 @@ from src.pystachy_compiler.specs import (
     IRT,
     ITERS,
     MODATTRS,
+    HELD,
     NONEVAR,
     COMPLEXC,
     COMPLEXS,
@@ -281,7 +282,7 @@ def gen_forget_walrus(self, pre: dict[str, str], es: list[Node]) -> dict[str, st
         return pre
     out: dict[str, str] = {}
     for nm in pre:
-        if nm not in w:
+        if nm not in w and not (nm.startswith(HELD) and nm[len(HELD) :] in w):
             out[nm] = pre[nm]
     return out
 
@@ -318,6 +319,8 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
         for nm in names:
             if nm in self.narrowed:
                 del self.narrowed[nm]
+            if HELD + nm in self.narrowed:
+                del self.narrowed[HELD + nm]
     return dict(self.narrowed)
 
 # ---- tests the static types decide

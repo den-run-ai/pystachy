@@ -340,6 +340,8 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         # Only where this error ends the pass: one that another hint or a declined comparison
         # retries (err) may not be the program's, and must not change what its annotations mean
         self.newhints["abstract-sets"] = "1"
+    if v.held != "" and self.widens(v.held, t):
+        return self.coerce(Val(v.v, v.held), t, what)  # (a local's object, of a class that fits: specs.py's HELD)
     hint = " (write a float literal like 1.0, or use float())" if t == "float" and v.t == "int" else ""
     if t == COMPLEXC and v.t in ["int", "float", "bool", BIG]:
         hint = " (write a complex literal like 2+0j, or use complex())"
