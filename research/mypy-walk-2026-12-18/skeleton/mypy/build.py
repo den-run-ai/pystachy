@@ -3828,14 +3828,7 @@ class NodeInfo:
 
     def dumps(self) -> str:
         """Convert to JSON string."""
-        total_size = sum(self.sizes.values())
-        return "[{}, {}, {},\n     {},\n     {}]".format(
-            json.dumps(self.node_id),
-            json.dumps(total_size),
-            json.dumps(self.scc),
-            json.dumps(self.sizes),
-            json.dumps(self.deps),
-        )
+        raise NotImplementedError('json.dumps of list[str]/dict[str,int]')
 
 
 def dump_timing_stats(path: str, graph: Graph) -> None:
