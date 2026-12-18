@@ -349,6 +349,9 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
 - `tuple.index()` with start and stop, and `tuple.count()`, also of NamedTuples and
   runtime-length tuples.
 - `int.bit_length()` and `int.bit_count()`, including on a `bool`.
+- `x.__repr__()`, `x.__str__()`, `x.__len__()`, `x.__hash__()` and `x.__bool__()` of a builtin
+  value, as `repr(x)`, `str(x)`, `len(x)`, `hash(x)` and `bool(x)`, where its type defines the
+  method. Special methods called with arguments or read as values are rejected.
 - `str.format()` and `str.format_map()` of a string literal (see
   [formatting](semantics.md#literals-and-formatting)).
 
