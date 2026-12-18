@@ -516,29 +516,7 @@ class Options:
 
     def apply_changes(self, changes: dict[str, object]) -> Options:
         # Note: effects of this method *must* be idempotent.
-        new_options = Options()
-        # Under mypyc, we don't have a __dict__, so we need to do worse things.
-        replace_object_state(new_options, self, copy_dict=True)
-        for key, value in changes.items():
-            setattr(new_options, key, value)
-        if changes.get("ignore_missing_imports"):
-            # This is the only option for which a per-module and a global
-            # option sometimes beheave differently.
-            new_options.ignore_missing_imports_per_module = True
-
-        # These two act as overrides, so apply them when cloning.
-        # Similar to global codes enabling overrides disabling, so we start from latter.
-        new_options.disabled_error_codes = self.disabled_error_codes.copy()
-        new_options.enabled_error_codes = self.enabled_error_codes.copy()
-        for code_str in new_options.disable_error_code:
-            code = error_codes[code_str]
-            new_options.disabled_error_codes.add(code)
-            new_options.enabled_error_codes.discard(code)
-        for code_str in new_options.enable_error_code:
-            code = error_codes[code_str]
-            new_options.enabled_error_codes.add(code)
-            new_options.disabled_error_codes.discard(code)
-        return new_options
+        raise NotImplementedError('per-module option overrides')
 
     def compare_stable(self, other_snapshot: dict[str, object]) -> bool:
         """Compare options in a way that is stable for snapshot() -> apply_changes() roundtrip.
