@@ -1,0 +1,27 @@
+float 1.5
+float nan
+float inf
+True True True
+index 16
+float 1.0
+index 1
+4.0 0.7853981633974483
+index 3
+float -0.0
+float 7.5
+-3.0 1.5
+index 4611686018427387904
+1.5811388300841898 2147483648.0
+float 4.0
+2.0
+float -1.0
+ValueError math domain error
+TypeError must be real number, not NoneType
+index 1
+TypeError must be real number, not NoneType
+True False True
+2.0 1.0
+ValueError cannot convert signaling NaN to float
+0.5 3.0 2.5
+TypeError must be real number, not Plain
+[exit 0]
