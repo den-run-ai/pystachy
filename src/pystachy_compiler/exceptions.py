@@ -1269,8 +1269,8 @@ def gen_class_defaults(self, o: Val) -> None:
             v = field_value(self, ci, fl, Val(self.mload(h.ftypes[fl], h.fglob[fl]), h.ftypes[fl])) if fl in h.fglob else field_value(self, ci, fl, self.expr(ci.fdefault[fl], t))
             if identity:
                 self.dyn_id_read(v, self.class_slot(ci, fl, True).v)
-            if is_callable(t):
-                v = self.instance_callback(o, fl, v)
+            if is_callable(unopt(t)):
+                v = self.instance_callback(o, fl, v)  # (an optional Callable's too)
             self.setfield(o, self.field(o, fl), fl, v)
 
 def gen_exc_keep(self, o: Val, vals: list[Val], coded: bool = True) -> None:

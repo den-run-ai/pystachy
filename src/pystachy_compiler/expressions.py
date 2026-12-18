@@ -1965,7 +1965,7 @@ def gen_class_slot(self, ci: ClassInfo, a: str, box: bool = False, binding: bool
             self.cshadowed[shadow] = True
             self.global_var(shadow, h.ftypes[a])
             self.global_var(shadow + ".set", "bool")
-            if is_callable(h.ftypes[a]):
+            if is_callable(unopt(h.ftypes[a])):
                 self.global_var(shadow + ".bound", RTPTR)
             if numeric_identity(h.ftypes[a]) and self.class_identity(h):
                 self.global_var(shadow + ".box", "dyn")
@@ -2083,13 +2083,14 @@ def gen_class_store(self, ci: ClassInfo, a: str, v: Val, initial: bool = False) 
         self.class_slot(ci, a)  # declares the slot and its absent/present flag
         slot = shadow
     self.mstore(ci.ftypes[a], field_value(self, ci, a, v).v, slot)
-    if is_callable(ci.ftypes[a]) and ci.name + "." + a in self.cvars:
+    if is_callable(unopt(ci.ftypes[a])) and ci.name + "." + a in self.cvars:
         # Only the initializer can use the class body's source information.
         # A subsequent store of an unknown callback clears the binding code.
+        # (An optional Callable's function binds as the Callable's; None has no code.)
         ft, prefix = self.callback_source(ci, a) if initial else (v.t, "")
-        code = self.bound_callback_code(ci.name, ci.ftypes[a], ft, prefix)
+        code = self.bound_callback_code(ci.name, unopt(ci.ftypes[a]), ft, prefix)
         if code == "null":
-            code = self.unbound_callback_code(ci.name, ci.ftypes[a], ft)  # (one that raises where binding does not compile)
+            code = self.unbound_callback_code(ci.name, unopt(ci.ftypes[a]), ft)  # (one that raises where binding does not compile)
         self.mstore(RTPTR, code, slot + ".bound")
     if numeric_identity(ci.ftypes[a]) and self.class_identity(ci):
         self.dyn_id_store(slot + ".box", v, ci.ftypes[a])
