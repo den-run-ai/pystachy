@@ -512,6 +512,7 @@ check-fast: lint-python typecheck check-repository
 	$(PY) -m unittest discover -s tools -p test_numeric_identity.py
 	$(PY) -m unittest discover -s tools -p test_identity_scope.py
 	$(PY) -m unittest discover -s tools -p test_dynany_fallback.py
+	$(PY) -m unittest discover -s tools -p test_iter_field_retry.py
 	$(PY) -m unittest discover -s tools -p test_stub_listing.py
 	$(PY) -m unittest discover -s tools -p test_pragma_warnings.py
 	$(PY) -m unittest discover -s tools -p test_opt_in_setting.py

@@ -284,6 +284,8 @@ from src.pystachy_compiler.interfaces import (
     ITab,
     gen_iface_adapter as interfaces_iface_adapter,
     gen_iface_ann as interfaces_iface_ann,
+    gen_iter_field_ann as interfaces_iter_field_ann,
+    gen_iter_field_class as interfaces_iter_field_class,
     gen_iface_box as interfaces_iface_box,
     gen_iface_call as interfaces_iface_call,
     gen_iface_cmp as interfaces_iface_cmp,
@@ -4172,6 +4174,12 @@ class Gen:
 
     def iface_ann(self, a: Node) -> Node:
         return interfaces_iface_ann(self, a)
+
+    def iter_field_ann(self, a: Node) -> bool:
+        return interfaces_iter_field_ann(self, a)
+
+    def iter_field_class(self, st: Node) -> None:
+        interfaces_iter_field_class(self, st)
 
     def iface_of(self, c: str, ts: list[str]) -> str:
         return interfaces_iface_of(self, c, ts)

@@ -36,6 +36,8 @@ from src.pystachy_compiler.analysis import (
     local_types,
     mark,
     may_end,
+    iter_fields,
+    iter_names,
     module_reads,
     names_name,
     protocol_iterates,
@@ -58,7 +60,7 @@ from src.pystachy_compiler.analysis import (
 )
 from src.pystachy_compiler.argparse_schema import lower_argparse, parser_import
 from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
-from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, INTSPANS, LINES, MODDUNDERS, OBJSTORE, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma, pragma_warnings
+from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, ITERFIELDS, INTSPANS, LINES, MODDUNDERS, OBJSTORE, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma, pragma_warnings
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
@@ -2897,11 +2899,13 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[COMPLEXS] = True
-        users = [x for x in self.order if module_reads(x.body, "iter") or protocol_iterates(x.body)] if not self.rtmode and len(self.dirs) > 0 and ITERS not in self.mods else []
+        far = iter_names([x.body for x in self.order]) if ITERFIELDS[0] == 2 else []
+        users = [x for x in self.order if module_reads(x.body, "iter") or protocol_iterates(x.body) or (ITERFIELDS[0] == 2 and iter_fields(x.body, far))] if not self.rtmode and len(self.dirs) > 0 and ITERS not in self.mods else []
         if len(users) > 0:
             # iter() makes iterator objects of builtin containers: of lib's classes, whose module
             # nothing imports (it imports nothing either, so it comes first). A Protocol that
-            # iterates calls it in its tables (interfaces.py)
+            # iterates calls it in its tables (interfaces.py), as a class's Iterable field that
+            # is a stored interface does (diagnostics.ITERFIELDS)
             self.load(ITERS, self.dirs[-1] + "/" + ITERS + ".py", "")
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
