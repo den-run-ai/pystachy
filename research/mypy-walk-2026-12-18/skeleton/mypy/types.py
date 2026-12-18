@@ -1575,7 +1575,7 @@ class ExtraAttrs:
         self.mod_name = mod_name
 
     def __hash__(self) -> int:
-        return hash((tuple(self.attrs.items()), tuple(sorted(self.immutable))))
+        return hash((tuple(sorted(self.attrs)), tuple(sorted(self.immutable))))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ExtraAttrs):
