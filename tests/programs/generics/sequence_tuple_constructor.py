@@ -2,9 +2,9 @@
 # tuple(args) of a tuple of a run-time length is that tuple, and a parameter whose default is a
 # module's sentinel passes the class's own tuple on
 from collections.abc import Sequence
-from typing import Any, Final
+from typing import Final
 
-_dummy: Final[Any] = object()
+_dummy: Final = object()
 
 
 class Type:

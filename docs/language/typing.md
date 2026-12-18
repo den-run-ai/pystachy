@@ -151,8 +151,8 @@ returning it as a `Sequence[T]`, or adding a `T` to a subclass's list
 [appended](../../tests/errors/generics/sequence_subclass_list_append.py),
 [extended](../../tests/errors/generics/sequence_subclass_list_extend.py)).
 Functions, constructors, nested functions and the methods of a class that has no base or
-subclass among the program's classes compile again, also where the function is a value given a
-tuple ([values](../../tests/programs/generics/sequence_tuple_values.py)). The list only is taken
+subclass among the program's classes compile again, also as a bound method's or a `partial`'s
+value ([values](../../tests/programs/generics/sequence_tuple_values.py)). The list only is taken
 by the methods of a class in a hierarchy, static and class methods, generators, operators
 (`v == (1, 2)`), a default other than the empty tuple below, `Union[Sequence[T], None]` and a
 value typed `Callable[[Sequence[T]], R]`

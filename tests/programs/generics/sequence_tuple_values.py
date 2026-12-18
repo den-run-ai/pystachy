@@ -40,8 +40,6 @@ class Box:
 
 
 def main() -> None:
-    pairs: list[tuple[int, int]] = [(1, 2), (3, 0)]
-    print(sorted(pairs, key=size), list(map(size, pairs)))
     held: Callable[[tuple[int, ...]], int] = size
     print(held((1, 2)), held(()))
     part = functools.partial(scaled, (1, 2))
