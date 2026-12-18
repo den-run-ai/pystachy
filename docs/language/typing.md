@@ -1276,8 +1276,10 @@ dictionaries, sets, generators and objects with `__iter__` alike
 ([test](../../tests/programs/classes/protocol_iterable.py)).
 
 A class body's field declared `Iterable[X]` (`span: Iterable[int]`), also
-through a type alias of its module
-([spellings](../../tests/programs/classes/class_iterable_field_alias.py)), holds the same
+through a type alias of its module, assigned or declared
+([spellings](../../tests/programs/classes/class_iterable_field_alias.py),
+[`TypeAlias`](../../tests/programs/classes/class_iterable_field_alias_string.py),
+[`type`](../../tests/programs/classes/class_iterable_field_type_statement.py)), holds the same
 stored interface: the object stored, not a copy, whatever its type
 ([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
 that class's `__init__`, and of a subclass's, take the interface too, so the class is no
