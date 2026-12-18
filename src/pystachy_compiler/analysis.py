@@ -1473,16 +1473,23 @@ def iter_fields(body: Node) -> bool:
     names: dict[str, str] = {"Iterable": "Iterable"}
     typing_aliases(body, names)
     iters = [k for k in names if names[k] == "Iterable"]
+    # the aliases first, wherever the module binds them: a postponed annotation may name one
+    # that a later statement binds, which may itself name a later one
+    grew = True
+    while grew:
+        grew = False
+        for st in body.kids:
+            v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
+            nm = st.kids[0].s if v is not None and st.kids[0].kind == "name" else ""
+            if st.kind == "typealias" and len(st.kids) > 0:
+                # (type Ints = Iterable[int], and Ints: TypeAlias = "Iterable[int]" as the loader
+                # holds it: the alias's name, and its value in the node of its type parameters)
+                v = st.kids[0].kids[0]
+                nm = st.s
+            if v is not None and nm != "" and nm not in iters and (mentions(v, iters) or iterable_named(v, iters)):
+                iters.append(nm)
+                grew = True
     for st in body.kids:
-        v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
-        nm = st.kids[0].s if v is not None and st.kids[0].kind == "name" else ""
-        if st.kind == "typealias" and len(st.kids) > 0:
-            # (type Ints = Iterable[int], and Ints: TypeAlias = "Iterable[int]" as the loader
-            # holds it: the alias's name, and its value in the node of its type parameters)
-            v = st.kids[0].kids[0]
-            nm = st.s
-        if v is not None and nm != "" and (mentions(v, iters) or iterable_named(v, iters)):
-            iters.append(nm)
         if st.kind == "class" or st.kind == "subclass":
             for d in (st.kids[0] if st.kind == "subclass" else st).kids[0].kids:
                 if d.kind == "annassign" and d.kids[0].kind == "name" and (mentions(d.kids[1], iters) or iterable_named(d.kids[1], iters)):
