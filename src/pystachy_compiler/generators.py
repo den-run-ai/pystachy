@@ -14,7 +14,7 @@ from __future__ import annotations
 from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound, globals_in, loads_name, walrus_names
 from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
-from src.pystachy_compiler.ir import Ins, Try, Val, tmpname
+from src.pystachy_compiler.ir import Blk, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import (
@@ -112,6 +112,13 @@ def reads_cause(n: Node) -> bool:
         if reads_cause(k):
             return True
     return False
+
+
+def finished_exit(b: Blk) -> None:
+    # (the raise or throw that ends block b leaves a generator that has finished: lowering releases
+    # its frame first, as at gen.ret)
+    if len(b.code) > 0 and (b.code[len(b.code) - 1].op == "raise" or b.code[len(b.code) - 1].op == "throw"):
+        b.code[len(b.code) - 1].k = 1
 
 
 def gen_pep479(self, e: Val) -> None:
@@ -378,7 +385,8 @@ def gen_gen_end(self, f: FnInfo) -> None:
     # (exceptions on): an exception that leaves its body finishes it too. Closed by its loop (a
     # command, gen.drop), the GeneratorExit raised at its yield ends it, and anything else is
     # reported as CPython reports an exception it ignores; else the exception goes on, a
-    # StopIteration as RuntimeError (PEP 479)
+    # StopIteration as RuntimeError (PEP 479), by a raise or throw that the generator has finished
+    # (finished: lowering clears its frame first, as at gen.ret, which nothing reads after)
     fn = self.fn
     if not self.term:
         self.gen_none_end()
@@ -418,8 +426,10 @@ def gen_gen_end(self, f: FnInfo) -> None:
         self.cbr(self.exc_match(e, self.builtin_catch("StopIteration")), ls, lo)
         self.place(ls)
         self.pep479(e)
+        finished_exit(self.blk)
         self.place(lo)
         self.throw(e)
+        finished_exit(self.blk)
     f.noret = False
 
 
@@ -686,16 +696,16 @@ def gen_yield_from(self, x: Node) -> Val:
         self.err(f"{short(f.name)}() yields {typestr(y)}, but yield from delegates to a generator that yields {typestr(t)}")
     if self.gproto:
         return self.yield_from_proto(v, t, y, callee)
+    r = callee.gret if callee is not None else ""
     head = self.label()
     done = self.label()
     self.br(head)
     self.place(head)
-    p = self.gen_next(v, done)
+    p = self.gen_next(v, done, r != "" and r != "None")
     w = self.gen_words(p, t, y, v if callee is not None else None)
     self.gen_suspend(w[0], 1 if self.eh else 0, v if self.eh else Val("", ""), "", w[1], w[2])
     self.br(head)
     self.place(done)
-    r = callee.gret if callee is not None else ""
     res = Val("null", "None") if r == "None" else Val("", "")
     if r != "" and r != "None":
         res = self.gen_returned(v, r)
@@ -712,6 +722,8 @@ def gen_yield_from_proto(self, v: Val, t: str, y: str, callee: FnInfo | None) ->
     # v returns (where its type is known: callee)
     f = self.curfn
     fs = f.gsend
+    r = callee.gret if callee is not None else ""
+    returned = r != "" and r != "None"
     if fs != "None" and gsend(v.t) != fs:
         self.err(f"{short(f.name)}() takes {typestr(fs)} from send(), which yield from sends on to a generator that takes {typestr(gsend(v.t))}: annotate them with the same send type")
     ys = self.alloca("int", "")
@@ -723,7 +735,7 @@ def gen_yield_from_proto(self, v: Val, t: str, y: str, callee: FnInfo | None) ->
     thrown = self.label() if self.eh else ""
     self.br(head)
     self.place(head)
-    p = self.gen_next(v, done)
+    p = self.gen_next(v, done, returned)
     if fs != "None":
         self.mstore("int", "0", self.maddr("int", p, str(GENSEND)))  # (taken where v resumed)
     self.gen_keep(self.gen_words(p, t, y, v if callee is not None else None), ys, yh, yi)
@@ -747,13 +759,12 @@ def gen_yield_from_proto(self, v: Val, t: str, y: str, callee: FnInfo | None) ->
         self.gen_close(v)
         self.throw(e)
         self.place(lt)
-        p2 = self.gen_throw_into(v, e, done)
+        p2 = self.gen_throw_into(v, e, done, returned)
         self.gen_keep(self.gen_words(p2, t, y, v if callee is not None else None), ys, yh, yi)
         self.br(susp)
     self.place(done)
-    r = callee.gret if callee is not None else ""
     res = Val("null", "None") if r == "None" else Val("", "")
-    if r != "" and r != "None":
+    if returned:
         res = self.gen_returned(v, r)
     if callee is not None:
         self.gen_drop(v)
@@ -863,12 +874,25 @@ def gen_gen_value_type(self, t: str) -> str:
 
 def gen_gen_returned(self, h: Val, r: str) -> Val:
     # the value that finished generator h returned, of type r (the value of a yield from): a
-    # promoting int's pointer is in GENRETP
+    # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget)
     pr = self.gen_promise(h)
     s = self.mload("int", self.maddr("int", pr, str(GENRET)))
     if r == BIG:
-        return self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
-    return self.from_word(s, r)
+        v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
+    else:
+        v = self.from_word(s, r)
+    self.gen_forget(pr)
+    return v
+
+
+def gen_gen_forget(self, p: str) -> None:
+    # the value that the generator whose promise is at p returned (GENRET, and a promoting int's
+    # pointer in GENRETP), once the step that finished it has given it to its consumer or to no
+    # one: forgotten, as CPython's generator keeps no reference to it, only the StopIteration of
+    # that step does (#2174)
+    self.mstore("int", "0", self.maddr("int", p, str(GENRET)))
+    if int_program():
+        self.mstore("int", "0", self.maddr("int", p, str(GENRETP)))
 
 
 def gen_yield_from_iter(self, what: str) -> None:
@@ -889,12 +913,12 @@ def gen_hidden_loop(self, loop: Node, own: list[str], names: list[str]) -> None:
         saved.append(self.ltype.get(nm, "") + " " + self.lreg.get(nm, ""))
         held.append(self.compvars.get(nm, 0))
         boxes.append(self.idbox.get(nm, ""))
-    pre = self.narrowed
+    pre = dict(self.narrowed)  # (a copy: the loop's own variables' facts go to the dict it has)
     share = self.compshare
     self.compshare = {}
     self.for_(loop, own)
     self.compshare = share
-    self.narrowed = pre
+    self.narrowed = self.forget_walrus(pre, [loop], True)  # (the loop binds no outer local, but by :=)
     for i in range(len(names)):
         nm = names[i]
         sp = saved[i].find(" ")
@@ -929,10 +953,11 @@ def gen_gen_resume_enter(self, st: str) -> str:
     return self.scalar("sub", [Val(entered, "int"), Val("1", "int")])
 
 
-def gen_gen_next(self, h: Val, done: str) -> str:
+def gen_gen_next(self, h: Val, done: str, returned: bool = False) -> str:
     # the next step of generator h: done if it has finished (so a finished generator is never
     # resumed), else it is resumed (a ValueError if it is running: it resumed itself), and done
-    # if it finishes then. The address of its promise, where the value it yielded is
+    # if it finishes then, its return value forgotten unless the code at done reads it (returned:
+    # gen_returned). The address of its promise, where the value it yielded is
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
@@ -946,11 +971,23 @@ def gen_gen_next(self, h: Val, done: str) -> str:
     i.a = [h]
     self.add(i)
     self.rt("pys_recursion_restore", "void", [f"i64 {resumed}"])
+    self.gen_finished(p, st, done, returned)
+    return p
+
+
+def gen_gen_finished(self, p: str, st: str, done: str, returned: bool) -> None:
+    # after a step of the generator whose promise is at p and state word at st: to done if it
+    # has finished, its return value forgotten (gen_forget) unless the code at done reads it
+    # (returned), else on here
     s1 = self.mload("int", st)
     got = self.label()
-    self.cbr(self.num_cmp("==", Val(s1, "int"), Val(str(GENDONE), "int")).v, done, got)
+    fin = done if returned else self.label()
+    self.cbr(self.num_cmp("==", Val(s1, "int"), Val(str(GENDONE), "int")).v, fin, got)
+    if not returned:
+        self.place(fin)
+        self.gen_forget(p)
+        self.br(done)
     self.place(got)
-    return p
 
 
 def gen_gen_drop(self, h: Val) -> None:
@@ -1193,13 +1230,15 @@ def gen_gen_raised(self, e: Val) -> None:
     self.throw(e)
 
 
-def gen_gen_close(self, h: Val) -> None:
+def gen_gen_close(self, h: Val, returned: bool = False) -> None:
     # h.close() of generator h (also as a yield from closes the generator it delegates to): one
     # suspended where closing it runs code of its (GENCLEAN) is resumed with close()'s command, which
     # raises GeneratorExit at its yield; what it raises then is raised here (its landing block
     # leaves it for pys_gen_closed: a StopIteration as RuntimeError), and if it yields instead,
-    # RuntimeError (it stays suspended there). Any other one (not started, suspended where nothing
-    # handles GeneratorExit, finished) is finished at once; a running one raises ValueError
+    # RuntimeError (it stays suspended there); if it returns, what it returns is forgotten unless
+    # the caller reads it (returned: dyn_generator_close). Any other one (not started, suspended
+    # where nothing handles GeneratorExit, finished) is finished at once; a running one raises
+    # ValueError
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
@@ -1230,18 +1269,25 @@ def gen_gen_close(self, h: Val) -> None:
         self.place(lok)
         s1 = self.mload("int", st)
         lign = self.label()
-        self.cbr(self.num_cmp("!=", Val(s1, "int"), Val(str(GENDONE), "int")).v, lign, end)
+        lret = end if returned else self.label()
+        self.cbr(self.num_cmp("!=", Val(s1, "int"), Val(str(GENDONE), "int")).v, lign, lret)
+        if not returned:
+            self.place(lret)
+            self.gen_forget(p)
+            self.br(end)
         self.place(lign)
         self.mstore("int", "0", ca)
         self.raise_("RuntimeError", self.sconst("generator ignored GeneratorExit"))
         self.place(fin)
         self.mstore("int", str(GENDONE), st)
+        self.gen_drop(h)  # (finished: destroying it releases its frame, as finishing does)
         self.br(end)
         self.place(end)
         return
     self.br(fin)
     self.place(fin)
     self.mstore("int", str(GENDONE), st)
+    self.gen_drop(h)
 
 
 def gen_exc_operand(self, e: Node) -> Val:
@@ -1262,11 +1308,11 @@ def gen_exc_operand(self, e: Node) -> Val:
     return self.exc_value("OSError" if name == "IOError" or name == "EnvironmentError" else name, vals)
 
 
-def gen_gen_throw_into(self, h: Val, e: Val, done: str) -> str:
+def gen_gen_throw_into(self, h: Val, e: Val, done: str, returned: bool = False) -> str:
     # exception e thrown into generator h (Gen.gproto): raised at the yield where h is suspended,
     # if a try, with or yield from there may handle it (GENCLEAN): it is resumed with throw()'s
-    # command, and goes to done if it finishes then, else (it yields again) the address of its
-    # promise is returned. Elsewhere nothing in h handles it: it is raised here as it is (h has not
+    # command, and goes to done if it finishes then (gen_finished: returned), else (it yields
+    # again) the address of its promise is returned. Elsewhere nothing in h handles it: it is raised here as it is (h has not
     # started, or has finished), or as it leaves h (suspended at a yield outside any handler: a
     # StopIteration as RuntimeError), and h is finished. A running one raises ValueError
     p = self.gen_promise(h)
@@ -1282,9 +1328,11 @@ def gen_gen_throw_into(self, h: Val, e: Val, done: str) -> str:
     self.cbr(self.num_cmp("==", Val(s0, "int"), Val("0", "int")).v, lsusp, lraw)
     self.place(lsusp)
     self.mstore("int", str(GENDONE), st)
+    self.gen_drop(h)  # (finished: destroying it releases its frame, as finishing does)
     self.gen_raised(e)
     self.place(lraw)
     self.mstore("int", str(GENDONE), st)
+    self.gen_drop(h)
     self.throw(e)
     self.place(go)
     resumed = self.gen_resume_enter(st)
@@ -1295,10 +1343,7 @@ def gen_gen_throw_into(self, h: Val, e: Val, done: str) -> str:
     i.a = [h]
     self.add(i)
     self.rt("pys_recursion_restore", "void", [f"i64 {resumed}"])
-    s1 = self.mload("int", st)
-    got = self.label()
-    self.cbr(self.num_cmp("==", Val(s1, "int"), Val(str(GENDONE), "int")).v, done, got)
-    self.place(got)
+    self.gen_finished(p, st, done, returned)
     return p
 
 

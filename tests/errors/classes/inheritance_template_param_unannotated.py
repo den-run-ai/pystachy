@@ -1,8 +1,7 @@
-# error: inheritance_template_param_unannotated.py:11: error: cannot infer the type of field 'recorded'; annotate it (self.recorded: T = ...)
-# (the class that the hierarchy's __init__ takes stores a class-template object into a field
-# that nothing annotates: only the object types it, so the class is a template, and so is the
-# hierarchy's, whose subclass without an __init__ of its own is supported (#962); the field's
-# type is not known where the object is made, as without the hierarchy)
+# error: defaultdict() cannot bind its type variables from the argument for 'default_factory', a <built-in function list>
+# (the class that the hierarchy's __init__ takes stores defaultdict(list) into a field that
+# nothing annotates: the field's first compiled store makes the object, whose type nothing there
+# gives, as the item fill comes after it; annotating the field gives it one)
 from collections import defaultdict
 
 

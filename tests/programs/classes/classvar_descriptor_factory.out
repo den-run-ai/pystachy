@@ -1,0 +1,10 @@
+abc def GHI
+arg XyZ
+TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'C' object
+arg XyZ
+TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'D' object
+arg XyZ
+TypeError descriptor 'upper' for 'str' objects doesn't apply to a 'E' object
+arg Q
+TypeError descriptor 'lower' for 'str' objects doesn't apply to a 'D' object
+[exit 0]
