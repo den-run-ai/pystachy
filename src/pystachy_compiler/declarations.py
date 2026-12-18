@@ -35,6 +35,7 @@ from src.pystachy_compiler.specs import (
     ITERS,
     METHODS,
     MODFUNCS,
+    PYFUNCS,
     FIELDVAR,
     HOLE_FILLS,
     NONE_ITEM,
@@ -4304,7 +4305,8 @@ def gen_glue_field(self, o: Val, name: str) -> None:
         self.err(f"'{tshown}' object has no attribute '{name}'")
 
 def binds_receiver(self, t: str) -> bool:
-    return (t.startswith("fn[f:") and not lib_standin(t[5:-1], self.funcs, self.libdir)) or t.startswith("fn[c:") or t.startswith("fn[u:")
+    # (a builtin here that CPython implements in Python binds as a def does: PYFUNCS)
+    return (t.startswith("fn[f:") and not lib_standin(t[5:-1], self.funcs, self.libdir)) or t.startswith("fn[c:") or t.startswith("fn[u:") or (t.startswith("fn[b:") and t[5:-1] in PYFUNCS)
 
 
 def gen_callback_source(self, ci: ClassInfo, field: str) -> tuple[str, str]:
@@ -4406,7 +4408,8 @@ def default_binds(self, ci: ClassInfo, name: str) -> bool:
     # does the class attribute name that ci's class body binds hold a function that CPython binds
     # to an object read through (gen_fn_attr_read), which ci's objects do not hold bound to them
     t = ci.ftypes.get(name, "")
-    if is_callable(t) and not self.is_dc(ci.name):
+    if is_callable(unopt(t)) and not self.is_dc(ci.name):
+        # (an optional Callable's function binds as a Callable's: instance_callback)
         # Instance assignments shadow the descriptor (instance_callback). Objects of a class
         # whose function replaces a base's hold it bound to them where the binding compiles.
         source, _ = self.callback_source(ci, name)
@@ -4473,7 +4476,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
                     if sub.name + "." + name in self.cvars or not is_const(sub.fdefault[name]) or box != "":
                         self.class_default(sub, name)
                         dv = self.coerce(self.mem_load(self.class_slot(sub, name)), p.t)
-                        if is_callable(p.t) and sub.ftypes[name] == p.t and sub.name + "." + name in self.cvars:
+                        if is_callable(unopt(p.t)) and sub.ftypes[name] == p.t and sub.name + "." + name in self.cvars:
                             bound = self.mem_load(self.class_slot(sub, name, binding=True))
                             code = self.select(match, bound, Val(code, RTPTR))
                     else:
@@ -4489,7 +4492,7 @@ def gen_getfield(self, o: Val, p: Val, name: str, plain: bool = False) -> Val:
         else:
             self.class_default(ci, name)
             r = self.select(own, fv, self.coerce(self.mem_load(self.class_slot(ci, name)), p.t))
-            if is_callable(p.t):
+            if is_callable(unopt(p.t)):
                 code = self.mem_load(self.class_slot(ci, name, binding=True)).v
                 r = self.bind_callback(o, p.t, own, code, r)
             if is_opt(p.t) or is_union(p.t):
