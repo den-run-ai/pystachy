@@ -798,6 +798,9 @@ def gen_class_function_value(self, ci: ClassInfo, fl: str, e: Node, t: str) -> V
             return field_value(self, ci, fl, self.expr(e, t))
         finally:
             self.xtry = previous
+    # (e is still read, for its checks: a def that the module defines after the class statement
+    # raises NameError there, as CPython's does)
+    self.expr(e, ft)
     error = f"calling {typestr(ft)} through class {short(ci.name)} with a first argument of type {typestr(ts[1])}, which its first parameter (a '{short(p)}') does not take, is not supported here (CPython calls a function that a class attribute holds unbound)"
     code = callable_adapter(self, ft, t, f"{ft}? {t}", error, "", "NotImplementedError")
     g = f"@cvo.{code[4:]}"
