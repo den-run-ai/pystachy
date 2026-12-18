@@ -637,8 +637,7 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 Other rejections:
 
 - **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
-  literals, including a constructor argument that `__init__` does more with than store
-  ([class templates](typing.md#class-templates-and-generic-classes)); an empty field of a class in an imported module, or one read
+  literals; an empty field of a class in an imported module, or one read
   before code that fills it; empty template returns whose default `list[int]` /
   `dict[int, int]` type does not fit and whose context supplies none. See
   [inference](typing.md#variables-and-empty-containers) and
