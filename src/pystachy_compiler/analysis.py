@@ -1451,6 +1451,34 @@ def protocol_iterates(body: Node) -> bool:
     return False
 
 
+def iter_fields(body: Node) -> bool:
+    # does a class of module body declare a field with an annotation that names Iterable (span:
+    # Iterable[int]), or a type alias of the module that does (Ints = Iterable[int]): a
+    # compilation that holds these as stored interfaces (diagnostics.ITERFIELDS) calls iter() of
+    # builtin containers in their tables, as an iterating Protocol's does (protocol_iterates). A
+    # false True only loads the module, after compiling a rejected program a second time
+    names: dict[str, str] = {"Iterable": "Iterable"}
+    typing_aliases(body, names)
+    iters = [k for k in names if names[k] == "Iterable"]
+    for st in body.kids:
+        v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
+        if v is not None and st.kids[0].kind == "name" and (mentions(v, iters) or iterable_named(v)):
+            iters.append(st.kids[0].s)
+        if st.kind == "class" or st.kind == "subclass":
+            for d in (st.kids[0] if st.kind == "subclass" else st).kids[0].kids:
+                if d.kind == "annassign" and d.kids[0].kind == "name" and (mentions(d.kids[1], iters) or iterable_named(d.kids[1])):
+                    return True
+    return False
+
+
+def iterable_named(n: Node) -> bool:
+    # does code n name Iterable as a module's attribute (typing.Iterable[int]) or in a string
+    # annotation
+    if (n.kind == "attr" and n.s == "Iterable") or (n.kind == "str" and "Iterable" in n.s):
+        return True
+    return any([iterable_named(k) for k in n.kids])
+
+
 def typing_aliases(n: Node, out: dict[str, str]) -> None:
     # the names that code n's from-imports bind to Protocol, Iterator or Iterable of typing,
     # typing_extensions or collections.abc (also in its functions), to that name

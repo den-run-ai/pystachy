@@ -188,6 +188,72 @@ def gen_iface_ann(self, a: Node) -> Node:
     return mk(a.kind, a.s, a.line, [self.iface_ann(x) for x in a.kids])
 
 
+def gen_iter_field_ann(self, a: Node) -> bool:
+    # does annotation a (also as a string) name Iterable[X], also inside another type
+    # (Iterable[int] | None, tuple[str, Iterable[int]]): one that iface_ann makes the stored
+    # interface of X. Not one that also names Iterator (which annotates a generator there, as it
+    # did), Any, a type variable or Literal (whose strings are values)
+    if a.kind == "str":
+        a = self.parse_expr(a.s)
+    if self.any_in([a]) or self.typevar_in([a], []) != "":
+        return False
+    bases: list[str] = []
+    ann_bases(self, a, bases)
+    return "iterable" in bases and "iterator" not in bases and "literal" not in bases
+
+
+def ann_bases(self, a: Node, out: list[str]) -> None:
+    # what each subscripted name or attribute of annotation a is (ann_base)
+    if a.kind == "index" and (a.kids[0].kind == "name" or a.kids[0].kind == "attr"):
+        out.append(self.ann_base(a.kids[0]))
+    for k in a.kids:
+        ann_bases(self, k, out)
+
+
+def iface_in(a: Node) -> bool:
+    # does annotation a hold a stored interface (iface_ann's ifacetype)
+    return a.kind == "ifacetype" or any([iface_in(k) for k in a.kids])
+
+
+def gen_iter_field_class(self, st: Node) -> None:
+    # Class statement st in a compilation that takes a class body's field annotated Iterable[X]
+    # (span: Iterable[int]; diagnostics.ITERFIELDS, #1404), before admission reads its
+    # annotations for its problems and for whether it is a class template. The field holds the
+    # stored interface of X, a value of any iterable of X items, as a Protocol's method takes one
+    # (iface_ann). So do the Iterable parameters of the __init__ of a class that declares one, or
+    # derives from one that does, which then make it no class template: the object's fields are
+    # typed by its class, as the declaration says, and an argument becomes the interface where
+    # the call passes it. A decorated class (a dataclass), a NamedTuple, a generic class and a
+    # class with a base that is no ordinary class of the program (an exception class, a builtin
+    # type, Protocol) are left as they were
+    node = st.kids[0] if st.kind == "subclass" else st
+    if len(node.kids) != 1 or st.s in self.nts or st.s in self.tparams:
+        return
+    for b in st.kids[1:] if st.kind == "subclass" else []:
+        if b.kind != "name" or b.s not in self.classes or self.classes[b.s].exc != "":
+            return
+    declares = False
+    c = st.kids[1].s if st.kind == "subclass" else ""
+    while c in self.classes:
+        for d in self.classes[c].node.kids[0].kids:
+            if d.kind == "annassign" and iface_in(d.kids[1]):
+                declares = True
+        # (a class template under an ordinary class has its base in tbases)
+        c = self.classes[c].base if self.classes[c].base != "" else self.tbases.get(c, "")
+    for d in node.kids[0].kids:
+        if d.kind == "annassign" and d.kids[0].kind == "name":
+            if iface_in(d.kids[1]):
+                declares = True  # (as an admission that was backed out left it)
+            elif self.iter_field_ann(d.kids[1]):
+                declares = True
+                put_kid(d, 1, self.iface_ann(d.kids[1]))
+    for d in node.kids[0].kids if declares else []:
+        if d.kind == "def" and d.s == "__init__" and len(d.kids) == 3:
+            for p in d.kids[0].kids[1:]:
+                if p.kind == "param" and self.iter_field_ann(p.kids[0]):
+                    put_kid(p, 0, self.iface_ann(p.kids[0]))
+
+
 def iface_copies(faces: dict[str, Iface]) -> dict[str, Iface]:
     # copies of interface records, which code compiled after mark A adds to (Iface.used, the
     # operations iface_op asks for): program.py's gen_normalized and gen_normal_carry

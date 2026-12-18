@@ -24,7 +24,7 @@ unsupported forms, see [compatibility](compatibility.md).
 | `type[object]`, `type` | The class object of any class: an ordinary class of the program or a builtin class |
 | `TextIO` | Text files |
 | `IO[str]` | Native text files and, when imported, the shipped `io.StringIO` |
-| `Generator[Y, S, R]`; `Iterator[T]` or `Iterable[T]` as a generator function's return | Generator objects that yield `Y` (any generator function's) and take `S` from `send()`; see [generators](semantics.md#generators). Elsewhere `Iterator[T]` and `Iterable[T]` type nothing ([iterators](semantics.md#iterators)), but in a protocol's methods |
+| `Generator[Y, S, R]`; `Iterator[T]` or `Iterable[T]` as a generator function's return | Generator objects that yield `Y` (any generator function's) and take `S` from `send()`; see [generators](semantics.md#generators). Elsewhere `Iterator[T]` and `Iterable[T]` type nothing ([iterators](semantics.md#iterators)), but in a protocol's methods and, for `Iterable[T]`, in a class body's field declarations ([stored interfaces](#protocols-and-stored-interfaces)) |
 | `typing.Protocol` classes | Objects of any class that defines the protocol's methods ([stored interfaces](#protocols-and-stored-interfaces)) |
 
 A `bytes` value comes from a literal (`b"\x00ab"`, `rb"..."`), `bytes()` (empty, `bytes(n)` zero
@@ -1208,6 +1208,27 @@ interfaces too: a `def __iter__(self) -> Iterator[int]` accepts lists, tuples, r
 dictionaries, sets, generators and objects with `__iter__` alike
 ([test](../../tests/programs/classes/protocol_iterable.py)).
 
+A class body's field declared `Iterable[X]` (`span: Iterable[int]`), also
+through a type alias of its module
+([spellings](../../tests/programs/classes/class_iterable_field_alias.py)), holds the same
+stored interface: the object stored, not a copy, whatever its type
+([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
+that class's `__init__`, and of a subclass's, take the interface too, so the class is no
+[class template](#class-templates), annotations can name it and it keeps its base
+([inheritance](../../tests/programs/classes/class_iterable_field_inherit.py),
+[bases](../../tests/programs/classes/class_iterable_field_base.py),
+[imported](../../tests/programs/classes/class_iterable_field_import.py)). Such a field was an
+unsupported annotation, so it is read this way only in a second compilation, which a program
+that declares one and was rejected gets: a program that compiled is compiled once, as
+before, including one that leaves an imported class with such a field unused. The second
+compilation reports its own errors. A dataclass, a `NamedTuple`, a generic class, an exception
+class and a class that derives from a builtin type keep the earlier rule. So do an
+`Iterable[Any]` field and an `Iterator[X]` field, which holds a generator. As for a
+protocol's value, `isinstance()` with a builtin class and `type()` of the field's value are
+compilation errors. So are an empty `()` or `[]` stored without an item type, `a or b` whose
+operands have different types (annotate the parameter as the field), and an `Any` value
+stored into the field.
+
 A protocol's value is its object, whose class only the run time knows: these operations run
 as the object's class runs them, each by an entry of the object's table that compiles the
 operation for its implementation.
@@ -1595,7 +1616,8 @@ main module. Fixed-layout constructors also support ordinary inheritance, inheri
 initializers and `super().__init__`, including imported and aliased classes. All generic
 initializers in the hierarchy must meet the same storage rule. This path excludes
 explicit `Generic` classes, inferred fields, stored
-`Iterable`/`Iterator` fields, property stores, initialization delegated through `self`
+`Iterable`/`Iterator` fields (a class body that declares an `Iterable` one holds a
+[stored interface](#protocols-and-stored-interfaces) instead), property stores, initialization delegated through `self`
 (including aliases and helpers), callable-controlled constructor layouts,
 deferred string field annotations and fields annotated with a specialization of another
 class template.

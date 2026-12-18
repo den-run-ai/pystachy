@@ -73,6 +73,14 @@ def dynamic_file(k: int) -> bool:
 # source does not (Loader.pragmas), each after an attempt failed in its code (Fallback)
 FORCEDYN: dict[str, bool] = {}
 
+# A class body's field annotated Iterable[X] (span: Iterable[int], #1404). 0: the
+# annotation is unsupported, as before. 1: also, but the compilation's program declares such a
+# field, and an error that it would report compiles the program from the start instead (Again).
+# 2: that second compilation, which reports what it finds: the field holds the stored interface
+# of X, and so do the Iterable parameters of its class's __init__ (interfaces.py's
+# gen_iter_field_class). A program that compiles without it compiles as before
+ITERFIELDS: list[int] = [0]
+
 # PYSTACHY_OPT_IN (docs/dynamic-any.md#opting-in-a-whole-program, #1208): the opt-ins that a
 # compilation gives every module of its program as if its source began with their comments
 # (Loader.pragmas), as driver.compile_program reads them: "dynamic-any", "python-int", and "lib"
@@ -302,6 +310,11 @@ class Untried(Exception):
 FALLBACK = False
 
 
+class Again(Exception):
+    # fail() while ITERFIELDS is 1, where no fallback takes the error
+    pass
+
+
 class Fallback(Exception):
     # fail() while FALLBACK, in the code of file (as FILES spells it): where and what it would have
     # reported (FILE:LINE: message)
@@ -329,6 +342,8 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
     fell = fell if fell != "" else fallback_file(line)
     if fell != "":
         raise Fallback(fell, f"{where(line)}: {shown(msg)}")
+    if ITERFIELDS[0] == 1:
+        raise Again()
     if CAPTURE:
         CAPTURED.append(Diagnostic(msg, line, [] if context is None else context))
     print(f"{where(line)}: error: {shown(msg)}", file=sys.stderr)

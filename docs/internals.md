@@ -194,6 +194,12 @@ syntax, so it may still reach code that never compiles (a loop over `()`); the a
 it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
 narrowing or class boxes, the program is compiled from the start without its admissions,
 which that compilation reports as before.
+A class body's `Iterable[X]` field takes the opposite order. The first
+compilation rejects the annotation as before. An error that it would report, once no trial
+or fallback takes it, starts a second compilation from the start instead (`diagnostics.Again`),
+in which the field is a [stored interface](language/typing.md#protocols-and-stored-interfaces)
+(`ITERFIELDS`, `gen_iter_field_class`) and which reports what it finds. A program that
+compiles is therefore compiled once, to the IR it had (`tools/test_iter_field_retry.py`).
 Unrelated imported descendants stay deferred. A speculative adapter can still decline
 without admitting any of its constructor dependencies.
 A self-reference names the prospective nominal layout, including a subclass not yet
