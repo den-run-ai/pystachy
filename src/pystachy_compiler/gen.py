@@ -887,6 +887,7 @@ from src.pystachy_compiler.declarations import (
     gen_typing_forms as declarations_typing_forms,
     gen_typing_name as declarations_typing_name,
     gen_typing_ref as declarations_typing_ref,
+    gen_seq_ann as declarations_seq_ann,
     gen_seq_default as declarations_seq_default,
     gen_unalias as declarations_unalias,
     gen_unalias_all as declarations_unalias_all,
@@ -3751,6 +3752,9 @@ class Gen:
 
     def typing_ref(self, n: Node) -> str:
         return declarations_typing_ref(self, n)
+
+    def seq_ann(self, a: Node) -> bool:
+        return declarations_seq_ann(self, a)
 
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)

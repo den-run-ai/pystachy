@@ -128,9 +128,44 @@ The supported `collections.abc` annotations use concrete container types:
 | `Set[T]` | `set[T]`, or an abstract set (below) once the program gives one a frozenset |
 | `Callable[[A, B], R]` | The same `Callable` as `typing` |
 
-These types are invariant: a tuple or string is not a `Sequence` here. `isinstance()` and
+These types are invariant: a string is not a `Sequence` here, and a tuple is one only as a
+call's argument (below). `isinstance()` and
 `issubclass()` with `collections.abc`'s classes answer as CPython's do, by the value's type
-([`collections.abc`](../../lib/compatibility.md#collectionsabc)). A `Sequence[T]` parameter's
+([`collections.abc`](../../lib/compatibility.md#collectionsabc)).
+
+A call may give a `Sequence[T]` parameter (also `Sequence[T] | None`) a tuple of `T`s, of a fixed
+or a run-time length, or a list of objects of a subclass of `T`. The function then compiles
+again for that argument, as a function without annotations does for its argument types, so its
+body reads the argument itself: `tuple(xs)` is the tuple, `isinstance(xs, tuple)` is true and a
+list stays the caller's list
+([tuples](../../tests/programs/generics/sequence_tuple_argument.py),
+[constructors](../../tests/programs/generics/sequence_tuple_constructor.py),
+[subclass lists](../../tests/programs/generics/sequence_subclass_list.py),
+[nested functions](../../tests/programs/generics/sequence_tuple_nested.py)).
+A fixed tuple of objects of different classes converts to a `tuple[T, ...]`, a
+[new object](compatibility.md#functions-and-object-identity). Code that needs the list is a
+compile-time error naming the call: storing the tuple in a field that also holds a list,
+returning it as a `Sequence[T]`, or adding a `T` to a subclass's list
+([stored](../../tests/errors/generics/sequence_tuple_argument_stored.py),
+[returned](../../tests/errors/generics/sequence_tuple_argument_returned.py),
+[appended](../../tests/errors/generics/sequence_subclass_list_append.py),
+[extended](../../tests/errors/generics/sequence_subclass_list_extend.py)).
+Functions, constructors, nested functions and the methods of a class that has no base or
+subclass among the program's classes compile again, also where the function is a value given a
+tuple ([values](../../tests/programs/generics/sequence_tuple_values.py)). The list only is taken
+by the methods of a class in a hierarchy, static and class methods, generators, operators
+(`v == (1, 2)`), a default other than the empty tuple below, `Union[Sequence[T], None]` and a
+value typed `Callable[[Sequence[T]], R]`
+([overridden](../../tests/errors/generics/sequence_tuple_argument_virtual.py),
+[static](../../tests/errors/generics/sequence_tuple_argument_static.py),
+[`Callable`](../../tests/errors/generics/sequence_tuple_argument_callable.py),
+[default](../../tests/errors/generics/sequence_tuple_argument_default.py),
+[`Union`](../../tests/errors/generics/sequence_tuple_argument_union.py)).
+A call through an [`Any` value](../dynamic-any.md#the-typeddynamic-contract) converts its
+argument to the list, so a tuple raises the annotation's `TypeError` there
+([test](../../tests/deviations/sequence_tuple_argument_any.py)).
+
+A `Sequence[T]` parameter's
 empty tuple default, `= ()`, is an empty list where the function only reads the parameter's
 items: it loops over it, tests membership (last in a chain) or truth, or passes it as the
 iterable that `len()`, `sorted()`, `sum()` and similar builtins read, but never indexes, compares,

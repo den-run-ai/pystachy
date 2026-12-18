@@ -1,7 +1,7 @@
 """Templates component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, nonlocal_decls, read_names
-from src.pystachy_compiler.builtin_bases import bparameter
+from src.pystachy_compiler.builtin_bases import bparameter, seq_parameter
 from src.pystachy_compiler.diagnostics import int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
@@ -1243,6 +1243,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     g.dtypes = f.dtypes
     g.sentinels = f.sentinels
     g.sentann = f.sentann
+    g.seqs = f.seqs
     g.uflags = f.uflags
     g.mod = f.mod
     g.tvnames = f.tvnames
@@ -1277,7 +1278,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
         missing = {a: self.classes[cmpfields].ftypes[a] for a in self.classes[cmpfields].ftypes if a not in actual.ftypes and a not in actual.methods}
         if g.cmprebind == "":
             comparison_missing(g.node.kids[2], comparison_aliases(g.node.kids[2], f.params[1]), missing)
-    late = [j for j in range(len(ts)) if j < len(f.ptypes) and ((f.ptypes[j] in ANNTYPES and ts[j] != f.ptypes[j] and ann_takes(self, f.ptypes[j], ts[j])) or bparameter(self, f, j, ts[j]))]
+    late = [j for j in range(len(ts)) if j < len(f.ptypes) and ((f.ptypes[j] in ANNTYPES and ts[j] != f.ptypes[j] and ann_takes(self, f.ptypes[j], ts[j])) or bparameter(self, f, j, ts[j]) or seq_parameter(self, f, j, ts[j]))]
     if len(late) > 0 and cmpfields == "":
         # an int for a float parameter, an enum member for an int or str one, or a list/dict
         # subclass for its container annotation (see ann_param): in
@@ -1316,6 +1317,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     if len(nums) > 0 and cmpfields == "":
         why += f", which passes an int for the float parameter {' and '.join(nums)}: pass a float, as in 1.0 or float(x), to compile it as annotated"
     for j in late if cmpfields == "" else []:
+        if seq_parameter(self, f, j, ts[j]):
+            why += f", which passes a {typestr(ts[j]) if size <= 256 else 'tuple'} for the Sequence parameter {f.params[j]}: pass a {typestr(unopt(f.ptypes[j]))} to compile it as annotated"
         if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
             # (an enum member for an int or str parameter: ann_param)
             why += f", which passes a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])} for the {f.ptypes[j]} parameter {f.params[j]}: pass its .value to compile it as annotated"
