@@ -71,6 +71,20 @@ def filter_first(p=None) -> None:
     print("filter first", p)
 
 
+def dead_clause(p=None) -> None:
+    n = 0
+    while ([print(p) for i in range(1) if False], (p := n + 1)) and n < 2:
+        n += 1
+    print("dead clause", p)
+
+
+def generator_filter(p=None) -> None:
+    n = 0
+    while (list(print(p) for i in range(1) if (p := None) is None), (p := n + 1)) and n < 2:
+        n += 1
+    print("generator filter", p)
+
+
 def closure(p=None) -> None:
     n = 0
     while (p := n + 1) and (lambda: p)() < 3:
@@ -127,6 +141,8 @@ cleared()
 both_arms()
 literal_skip()
 filter_first()
+dead_clause()
+generator_filter()
 closure()
 stays_none()
 narrowed()

@@ -220,19 +220,30 @@ def walrus_names(e: Node, out: dict[str, bool]) -> None:
 
 
 def literal_truth(e: Node) -> int:
-    # 1 or 0 where expression e is a literal whose truth its syntax gives (True, None, 0, "",
-    # and not of one), else -1
+    # 1 or 0 where expression e is a literal whose truth its syntax gives (True, None, 0, "", a
+    # display with no items or with some, and not of one), else -1
     k = e.kind
     if k == "True" or k == "False" or k == "None":
         return 1 if k == "True" else 0
-    if k == "str":
+    if k == "str" or k == "bytes":
         return 1 if e.s != "" else 0
     if k == "int" and e.s.isdigit():
         return 1 if int(e.s) != 0 else 0
+    if k == "float":
+        return 0 if all([ch in "0._" for ch in e.s.lower().split("e")[0]]) else 1
+    if k == "tuple" or k == "list" or k == "set" or k == "dict":
+        if len(e.kids) == 0:
+            return 0
+        return -1 if any([c.kind == "starred" or c.kind == "dstar" for c in e.kids]) else 1  # (a starred item may add none)
     if k == "unary" and e.s == "not":
         r = literal_truth(e.kids[0])
         return r if r < 0 else 1 - r
     return -1
+
+
+def no_items(e: Node) -> bool:
+    # is expression e a literal with nothing to loop over: (), [], {}, ""
+    return e.kind in ["tuple", "list", "dict", "str", "bytes"] and literal_truth(e) == 0
 
 
 def reads_before(e: Node, x: str) -> int:
@@ -273,20 +284,20 @@ def reads_before(e: Node, x: str) -> int:
         names: list[str] = []
         comp_names(e, names)
         r = reads_before(e.kids[2], x)  # (its first iterable; the rest reads its own x, if it has one)
-        if r != 0 or x in names:
+        if r != 0 or x in names or no_items(e.kids[2]):
             return r
-        if e.s == "gen":
-            always = []  # (a generator expression's loops run when it is consumed)
-            maybe = e.kids[:1] + e.kids[3:]
-        else:
-            # one pass of its loops, in the order it runs: the later clauses (a for clause's
-            # iterable, a condition), then the element. A := in it binds for the rest of that
-            # pass, not after the comprehension, whose loops may run no pass
-            for c in e.kids[3:] + e.kids[:1]:
-                r = reads_before(c.kids[1] if c.kind == "compfor" else c, x)
-                if r != 0:
-                    return 1 if r == 1 else 0
-            return 0
+        # one pass of its loops, in the order it runs: the later clauses (a for clause's
+        # iterable, a condition), then the element, and none of it after a clause that a
+        # literal ends (if False, for i in ()). A := in it binds for the rest of that pass, not
+        # after the comprehension, whose loops may run no pass
+        for c in e.kids[3:]:
+            part = c.kids[1] if c.kind == "compfor" else c.kids[0] if c.kind == "compif" else c
+            r = reads_before(part, x)
+            if r != 0:
+                return 1 if r == 1 else 0
+            if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
+                return 0
+        return 1 if reads_before(e.kids[0], x) == 1 else 0
     for c in always:
         r = reads_before(c, x)
         if r != 0:
