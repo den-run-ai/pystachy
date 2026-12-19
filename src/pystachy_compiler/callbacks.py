@@ -174,7 +174,8 @@ def specialize_callbacks(fns: list[IFn], adapters: dict[str, str], objects: dict
     for key in adapters:
         ft, ct = key.split(" ")
         target = "@cvo." + adapters[key][4:]
-        if ft.startswith("fn[f:") and target in objects:
+        # (not a class's raising unbound adapter of ft, keyed "FT? T": a call of it must raise)
+        if ft.startswith("fn[f:") and ft.endswith("]") and target in objects:
             if ct not in candidates:
                 candidates[ct] = []
             if len(candidates[ct]) < 2:
