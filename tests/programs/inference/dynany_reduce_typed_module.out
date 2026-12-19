@@ -1,0 +1,25 @@
+6.25 2.5
+nan nan inf
+ValueError -inf + inf in fsum
+1099511627780.5 2748779069440.0
+1099511627780.5
+3.5
+0.0 1
+30 1.5
+abab
+TypeError must be real number, not str
+TypeError 'int' object is not iterable
+3.0
+yield 2
+yield x
+TypeError must be real number, not str
+yield 2
+yield x
+yield 3
+48 xxxxxx
+TypeError must be real number, not str
+TypeError must be real number, not str
+after
+after
+xxxxxx xxxxxxxxxxxx
+[exit 0]

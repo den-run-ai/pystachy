@@ -1016,6 +1016,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 one = mk("listcomp", "gen", a.line, [mk("tuple", "", a.line, [g.kids[0]])] + g.kids[1:])
                 return self.dict_pairs(Val("", self.ctype("list", [et])), want, self.listcomp(one, "", "any").v)
         return self.dict_pairs(self.consume(a, pw, None, resultsoft), want)
+    copied = False  # (the argument's items were copied into a new list: math.fsum() and prod() below)
     if npos == 1 and (name == "sorted" or name == "min" or name == "max" or name == "sum" or name == "any" or name == "all" or name == "list" or name == "math.fsum" or name == "math.prod"):
         # these iterate their argument at once, so range(), reversed(), enumerate() and zip() may be it
         fresh = self.iterator_call(args[0]) or args[0].kind == "listcomp"
@@ -1023,6 +1024,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         ka = IterArg(mk("tuple", "", self.line, [a.kids[0] for a in kws])) if len(kws) > 0 and lazy else None
         self.gencall = ""
         v0 = self.consume(args[0], w, ka, resultsoft)
+        if (v0.t == "dyn" or (is_gen(v0.t) and gelem(v0.t) == "dyn")) and (name == "math.fsum" or name == "math.prod") and ka is None:
+            # an Any iterable or a generator of Any items in a module that compiles Any statically:
+            # its items as they come, as CPython's fsum() and prod() take them (dyn_stream), not a
+            # list of them made first, which would not see items added while it runs or stop a
+            # generator at a failing item
+            return self.dyn_stream(name, self.vnode(v0), None)
         if is_gen(v0.t) and ka is None and (name == "sum" or name == "min" or name == "max" or name == "any" or name == "all" or name == "math.fsum" or name == "math.prod"):
             # (a generator's items as they come, as of a generator expression: any() and all()
             # stop at the deciding one, and nothing is kept)
@@ -1047,7 +1054,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             item = made_var("__item", self.line)
             g = mk("listcomp", "gen", self.line, [item, item, self.vnode(v0)])
             return self.listcomp(g, "", name) if name == "any" or name == "all" else self.reduce(name, [g], "")
+        if (name == "math.fsum" or name == "math.prod") and ka is None and (is_set(v0.t) or is_dict(v0.t)) and self.iter_elem(v0.t) == "dyn":
+            # a set's or a dict's Any items in a module that compiles Any statically: taken through
+            # its own iterator as they come (dyn_stream), as CPython's fsum() and prod() take them,
+            # so that an item's __float__() that changes its size raises CPython's RuntimeError
+            return self.dyn_stream(name, self.vnode(v0), None)
         vals = [self.as_list(v0, name)]
+        copied = not (is_list(v0.t) or is_tuple(v0.t) or is_vtuple(v0.t))
         fresh = fresh or is_set(v0.t) or self.iter_object(v0.t)  # (the list of a set's elements, or an iterator's items, is a new one)
         if v0.t == "tuple[]" and is_list(w):
             self.decide_value(vals[0], w)
@@ -1105,6 +1118,15 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and (vals[0].t == "dyn" or vals[0].t == "list[dyn]" or (len(vals) == 2 and vals[1].t == "dyn")):
         # A boxed accumulator accepts a wide start without narrowing it to int64.
         return self.dyn_sum(vals[0] if vals[0].t == "dyn" else self.as_list(vals[0], name), vals[1] if len(vals) == 2 else Val("0", "int"))
+    if (name == "math.fsum" or name == "math.prod") and len(kws) == 0 and 1 <= len(vals) <= (1 if name == "math.fsum" else 2) and dyn_items(vals[0].t) and not (args[0].kind == "listcomp" and args[0].s == "gen") and not self.iterator_call(args[0]) and not copied and not (len(vals) == 2 and vals[1].t == "bool"):
+        # Any items in a module that compiles Any statically, where dyn_iterable() does not ask
+        # (lib's statistics.fmean() given an opted-in caller's list): taken as an opted-in module
+        # takes them (dyn_stream), once every argument is evaluated, and before a promoting-int
+        # start is narrowed below (the product of Any values keeps it wide). Not a generator
+        # expression's or an iterator call's, nor an iterable object's items copied into a list
+        # above (copied): CPython takes each item as it comes, so they stay unsupported here; nor a
+        # bool start's, which stays unsupported below
+        return self.dyn_stream(name, self.vnode(vals[0]), self.vnode(vals[1]) if len(vals) == 2 else None)
     if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum" or name == "round") and self.int_policy(self.line)):
         if name == "sum" and len(vals) == 2 and (vals[1].t == "int" or vals[1].t == BIG) and (is_tuple(vals[0].t) or is_dict(vals[0].t) or (vals[0].t in self.classes and not self.iter_object(vals[0].t))):
             vals[0] = self.as_list(vals[0], name)  # (as below: sum(o, start) iterates o once start is evaluated)
@@ -2158,7 +2180,7 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
     if name == "math.prod":
         return Val(self.mload(r.stt, r.acc), r.stt)
     if name == "math.fsum":
-        return self.rres(self.rt("pys_m_fsum", "double", [f"ptr {self.mload('list[float]', r.acc)}"]), "float")
+        return self.rres(self.rt("pys_m_fsum_end", "double", [f"ptr {self.mload('list[float]', r.acc)}"]), "float")
     if name == "sum" and r.start != "":
         return self.sum_object_end(r)
     if name != "sum" and r.collect:
@@ -2320,7 +2342,9 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
             r.t = "float"
             r.acc = self.alloca("list[float]", "")
         x = self.dyn_real(v) if v.t == "dyn" else self.as_float(v)
-        self.list_store(Val(self.mload("list[float]", r.acc), "list[float]"), self.list_hold(x, "float"), "append")
+        # (added to the partials before the next item is taken, as math_fsum adds it, so that an
+        # intermediate overflow stops the iteration there: pys_m_fsum_add)
+        self.rt("pys_m_fsum_add", "void", [f"ptr {self.mload('list[float]', r.acc)}", f"double {x.v}"])
         return
     if r.t == "" and r.name == "sum" and self.sum_objects(v.t, r.stt):
         r.t = v.t
