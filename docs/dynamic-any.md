@@ -695,8 +695,10 @@ prepares none of them; such a class then raises `NotImplementedError` when it is
 selected, and the rest of the program compiles as it would without the trial
 ([test](../tests/programs/inference/dynany_class_construct_fallback.py)). The
 initializer still needs a fixed, concretely annotated signature, a `None`
-return and defaults that bind. Classes with inheritance still use the
-existing-adapter path above.
+return and defaults that bind: `weakref.ref`, whose class is the generic
+`ReferenceType`, has none and still raises `NotImplementedError` through `Any`
+([deviation](../tests/deviations/dynany_class_construct_generic.py)). Classes
+with inheritance still use the existing-adapter path above.
 
 Outside these paths, an uncompiled initializer, a new nominal argument layout,
 or a default that cannot bind raises `NotImplementedError` if selected. Builtin
