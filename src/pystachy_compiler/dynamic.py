@@ -5739,8 +5739,11 @@ def dyn_length_hint(self, x: Val) -> None:
             self.raise_("TypeError", self.sconst(self.dyn_arity(fm, own, 0)))
         else:
             value = self.call_fn(fm, [x] if own else [], [], direct=True)
-            if method == "__length_hint__":
+            if method == "__length_hint__" and not self.term:
+                # A block takes its handler when placed (gen_place): validate
+                # in a block of its own, outside the region that declines.
                 self.handler = outer
+                self.place(self.label())
             if not self.term:
                 r = dyn_hint_result(self, value, method == "__len__", method == "__length_hint__")
                 self.ret_(r)

@@ -13,6 +13,9 @@ bytearray(b'z')
 TypeError __length_hint__ must be an integer, not str
 bytearray(b'z')
 bytearray(b'zG')
+bytearray(b'zMN')
+class hint
+bytearray(b'zO')
 bytearray(b'zAB')
 bytearray(b'zHI')
 bytearray(b'zJK')

@@ -595,25 +595,11 @@ def _ordered(x, op: str) -> bytes:
 
 def _hint(o) -> None:
     # CPython's PyObject_LengthHint(o), by which bytearray.extend() sizes its buffer once it has
-    # o's iterator and before it takes an item, for its effects: len(o), a TypeError declined;
-    # else o's __length_hint__(), a TypeError (or its absence) declined, a result that is no int
-    # or is negative CPython's error. (A __length_hint__ cannot return NotImplemented here: the
-    # compiler takes it as a value only where a binary operator's method returns it. An
-    # AttributeError raised inside one is taken as its absence: hasattr() of a generator through
-    # Any is not supported)
-    try:
-        len(o)
-        return
-    except TypeError:
-        pass
-    try:
-        val = o.__length_hint__()
-    except (AttributeError, TypeError):
-        return
-    if not isinstance(val, int):
-        raise TypeError(f"__length_hint__ must be an integer, not {type(val).__name__}")
-    if val < 0:
-        raise ValueError("__length_hint__() should return >= 0")
+    # o's iterator and before it takes an item, for its effects: the __len__ of o's class, a
+    # TypeError declined, else its __length_hint__, a TypeError declined, a result that is no int
+    # or is negative CPython's error. Both are looked up on o's class, as CPython's special
+    # methods are: an attribute of o itself of either name is not called (__pys_ba_hint)
+    __pys_ba_hint(o)
 
 
 def _byte(x) -> int:

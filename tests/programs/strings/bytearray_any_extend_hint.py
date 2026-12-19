@@ -2,8 +2,9 @@
 # bytearray.extend() of an Any iterable takes its length hint once it has the iterator and
 # before it takes an item, as CPython's PyObject_LengthHint() does: the class's __len__(),
 # whose TypeError is declined and whose other errors propagate with nothing appended, else its
-# __length_hint__(), whose result must be a non-negative int. Builtin iterables keep their items.
-from typing import Any
+# __length_hint__(), whose result must be a non-negative int. Both are looked up on the class: an
+# object's own attribute of either name is not called. Builtin iterables keep their items.
+from typing import Any, Callable
 
 
 class LenFails:
@@ -66,6 +67,32 @@ class HintDeclines:
         raise TypeError("declined")
 
 
+def refuse() -> int:
+    print("instance attribute called")
+    raise ValueError("instance hint")
+
+
+class OwnAttributes:
+    def __init__(self) -> None:
+        self.__length_hint__: Callable[[], int] = refuse
+        self.__len__: Callable[[], int] = refuse
+
+    def __iter__(self):
+        return iter([77, 78])
+
+
+class OwnAttributeHint:
+    def __init__(self) -> None:
+        self.__length_hint__: Callable[[], int] = refuse
+
+    def __iter__(self):
+        return iter([79])
+
+    def __length_hint__(self) -> int:
+        print("class hint")
+        return 1
+
+
 def gen():
     yield 65
     yield 66
@@ -87,6 +114,8 @@ run(Hint())
 run(HintNegative())
 run(HintStr())
 run(HintDeclines())
+run(OwnAttributes())
+run(OwnAttributeHint())
 run(gen())
 run(iter([72, 73]))
 run(range(74, 76))

@@ -3099,15 +3099,22 @@ def gen_ba_prim(self, name: str, args: list[Node]) -> Val:
     # IndexError. __pys_ba_byte(x), an Any value x as CPython's _getbytevalue() takes it, as a
     # bytearray store through Any converts it (dyn_index: the __index__() of x's class, a bool
     # result as its int, another result's TypeError; then bytearray_byte's ValueError outside
-    # range(0, 256), checked before a promoting int past 64 bits is narrowed)
+    # range(0, 256), checked before a promoting int past 64 bits is narrowed). __pys_ba_hint(x),
+    # CPython's PyObject_LengthHint() of an Any value x for its effects, as list(x) takes it (the
+    # lengthhint dispatcher, dyn_length_hint): the __len__ of x's class, else its __length_hint__,
+    # each looked up on the class, not on the object, a TypeError declined and a result that is no
+    # int or is negative CPython's error; a builtin value's length runs no code, and gives -1
     ops = {"__pys_ba_new": "str_new", "__pys_ba_get": "byte", "__pys_ba_put": "str_put", "__pys_ba_copy": "copy",
-           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub", "__pys_ba_byte": ""}
+           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub", "__pys_ba_byte": "",
+           "__pys_ba_hint": ""}
     if self.curfn.mod != BYTEARRAYS or name not in ops or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
         self.err(f"name '{name}' is not defined")
-    if name == "__pys_ba_byte":
+    if name == "__pys_ba_byte" or name == "__pys_ba_hint":
         if len(args) != 1:
             self.err(f"name '{name}' is not defined")
         x = self.dyn_box(self.expr(args[0], ""))
+        if name == "__pys_ba_hint":
+            return self.dyn_call(self.dyn_dispatcher("lengthhint", ["dyn"], "int", "__len__"), [x])
         return bytearray_byte(self, self.dyn_index(x, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
     vals: list[Val] = []
     for a in args:
