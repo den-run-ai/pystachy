@@ -110,6 +110,28 @@ reference pointing to its original referent.
 
 ### Collection timing
 
+A local variable or parameter keeps its object alive until its function returns,
+though no later code reads it. CPython's frame keeps it until the name is bound
+again or the function returns. Pystachy keeps each local and parameter whose type
+can hold or reach an object of a weakly referenced class to every return of a
+function that may collect
+([#2148](https://github.com/den-run-ai/pystachy/issues/2148)). Such types are the
+class, its bases and subclasses, and anything that can hold one: a list, dict or
+tuple of one, a class with such a field, `Any`, `object`, a callable (its cells)
+and a Protocol value
+([lib_weakref_bound_holder.py](../tests/programs/library/lib_weakref_bound_holder.py)). Comprehension
+variables, names that `del` or the end of an `except ... as` clause unbinds, a
+name's binding that a value of another type ends
+([#2164](https://github.com/den-run-ai/pystachy/issues/2164),
+[lib_weakref_bound_rebind.py](../tests/programs/library/lib_weakref_bound_rebind.py)) and
+a generator function's locals
+([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept: once code no longer reads them,
+their objects may be collected before CPython would collect them. A binding of a
+generator or an iterator is kept like any other, and a finished generator or an exhausted
+iterator holds nothing, as CPython's
+([lib_weakref_iterator_done.py](../tests/programs/library/lib_weakref_iterator_done.py)). An
+exception's traceback does not keep the frames it left.
+
 The conservative collector may retain an unreachable object because an old
 stack word still looks like its address. Clearing is not tied to `del`, scope
 exit or CPython's last counted reference. Repeatedly calling `r()` while waiting

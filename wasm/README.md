@@ -121,7 +121,9 @@ next instruction, the producer's function-table index, its local slots and the t
 ordinary function would keep on its stack. At each suspension it saves the typed
 temporary values needed on that edge. Resuming restores them before the successor block
 selects its phi inputs. This allows different producers to share an `Iterator[T]`
-interface. Where a program has a yield whose closing runs code (in a `try`, a `with`
+interface. A generator that returns zeroes its slots, so its finished frame holds no
+local's object, as CPython's holds none while the generator object stays bound. Where a
+program has a yield whose closing runs code (in a `try`, a `with`
 block, a `yield from` or a loop of its own), a loop leaves its generator through
 `@wasm.gen.drop`, the native `pys.gen.drop`: a generator suspended at such a yield
 resumes with the close command, so `GeneratorExit` runs its `finally` blocks. Where the
@@ -410,7 +412,10 @@ covers a 2,000-container round trip and catching `RecursionError` on deeper inpu
   but WebAssembly keeps values in locals and on the operand stack, where no scan reaches.
   Around each call that may reach the collector, `spill_roots.py`'s rewrite reserves a frame
   on the linear-memory stack. The frame holds the `i32` and `i64` locals live after the call,
-  and such values beneath its arguments. A callee that collects only on its way to an
+  and such values beneath its arguments. Typed IR's
+  [`keep`](../docs/typed-ir.md#binding-lifetime) reaches the command as a `local.get` its
+  inline assembly drops (`wasm32_ir.py`), so its local stays live until there. A callee
+  that collects only on its way to an
   exception or exit, as `pys_fail` does, needs only what a catch reads. The pass rewrites
   each LLVM/WASI command and `runtime.wasm`. The direct emitter gives its programs the same
   frames from typed IR liveness, leaving out `int`, `bool` and `float` values, and a word's

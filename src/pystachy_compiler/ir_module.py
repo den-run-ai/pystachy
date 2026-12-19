@@ -89,6 +89,9 @@ class IRModule:
         self.xobj: dict[str, bool] = {}
         # generator types that never recur, closed recursion and tuples returned by value
         self.genplain: dict[str, bool] = {}
+        # whether the program can observe when an object dies (a weak reference, or an id() of an
+        # Any value: Gen.weakcls, idseen, keep_bindings), where a finished generator zeroes its slots
+        self.lifetimes = False
         self.rdpass: dict[str, bool] = {}
         self.vrets: dict[str, int] = {}
         self.vconst: dict[str, bool] = {}
@@ -191,6 +194,7 @@ def gen_ir_module(self) -> IRModule:
     m.one = self.one
     m.xobj = self.xobj
     m.genplain = self.genplain
+    m.lifetimes = len(self.weakcls) > 0 or len(self.idseen) > 0
     m.rdpass = self.rdpass
     m.vrets = self.vrets
     m.vconst = self.vconst

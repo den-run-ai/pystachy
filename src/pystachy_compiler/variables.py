@@ -2347,7 +2347,10 @@ def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
             # Compatible stores retain their slot, including optional boxing and
             # class upcasts. Only a concrete incompatible type starts a new one.
             if old != NONEVAR and "?" not in old and v.t != "" and v.t != "None" and "?" not in v.t and not self.widens(v.t, old) and not self.converts(v.t, old):
+                ended = self.lreg[name]
                 self.alloca(v.t, name)
+                if self.lreg[name] != ended:
+                    self.fn.retired[self.lreg[name]] = ended  # (its binding ends at this store: keep_bindings)
                 if name in self.narrowed:
                     del self.narrowed[name]
                 self.lkk.pop(name, "")

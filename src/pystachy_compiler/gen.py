@@ -1038,6 +1038,7 @@ from src.pystachy_compiler.exceptions import (
     gen_throw as exceptions_throw,
     gen_try_ as exceptions_try_,
     gen_unbind as exceptions_unbind,
+    gen_unkept as exceptions_unkept,
     gen_unbinds as exceptions_unbinds,
     gen_unnarrowed as exceptions_unnarrowed,
     gen_unshadow as exceptions_unshadow,
@@ -1347,6 +1348,7 @@ from src.pystachy_compiler.lowering import (
     gen_eh_ir as lowering_eh_ir,
     gen_key_kinds as lowering_key_kinds,
     gen_tuple_rets as lowering_tuple_rets,
+    gen_keep_bindings as lowering_keep_bindings,
 )
 from src.pystachy_compiler.lower_module import (
     ExternDecl,
@@ -1822,6 +1824,12 @@ class Gen:
         # object (dyn_box, #797)
         self.idbox: dict[str, str] = {}
         self.gidbox: dict[str, str] = {}
+        # the classes the program makes a weak reference to (weakref.ref's __pys_weakref_new), and
+        # "id" once it compiles id() of an Any value: what makes the lifetime of a local's object
+        # observable, which keep_bindings then holds to the binding (#2143, #2148). Compiling only
+        # adds to them, a speculative pass (dry, tried) too: an extra entry only keeps more bindings
+        self.weakcls: dict[str, bool] = {}
+        self.idseen: dict[str, bool] = {}
         # (class_values.py) the files of modules that opt in to dynamic Any whose classes are
         # read as class boxes (the driver's, kept across passes); those that read one as a typed
         # class object in this pass, but those that name type[C] of an ordinary class themselves;
@@ -4839,6 +4847,9 @@ class Gen:
     def eh_ir(self, fn: IFn) -> None:
         return lowering_eh_ir(self, fn)
 
+    def keep_bindings(self) -> list[IFn]:
+        return lowering_keep_bindings(self)
+
     def subclass_problem(self, st: Node) -> str:
         return program_subclass_problem(self, st)
 
@@ -5291,6 +5302,9 @@ class Gen:
 
     def unbind(self, x: Exit) -> None:
         return exceptions_unbind(self, x)
+
+    def unkept(self, name: str) -> None:
+        return exceptions_unkept(self, name)
 
     def exc_args(self, e: Node) -> list[Node]:
         return exceptions_exc_args(self, e)

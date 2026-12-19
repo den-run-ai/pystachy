@@ -46,6 +46,9 @@ SAMPLE = {
     "tests/ffi/c_ctypes_bytes.py": {"externs"},
     "tests/programs/classes/builtin_list_as_param.py": {"builtins"},
     "tests/programs/classes/protocol_append.py": {"interfaces"},
+    "tests/programs/library/lib_weakref_generator_done.py": {"generators", "lifetimes"},
+    "tests/programs/library/lib_weakref_bound_rebind.py": {"lifetimes"},
+    "tests/programs/library/lib_weakref_iterator_done.py": {"generators", "lifetimes"},
 }
 
 
@@ -75,6 +78,7 @@ def features(module):
         "objects": len(a["objects"]) > 0, "hashed": len(a["hashed"]) > 0,
         "externs": any(x["c"] for x in module["externs"]),
         "builtins": any(c["builtin"] != "" for c in module["classes"].values()),
+        "lifetimes": len(a["weakrefs"]) > 0 or len(a["ids"]) > 0,
     }
     return {name for name, present in found.items() if present}
 
@@ -116,7 +120,78 @@ class RoundTripTests(unittest.TestCase):
                 covered |= found
         self.assertEqual(covered, {"classes", "templates", "interfaces", "methods", "closures", "generators", "drops", "exceptions", "unions",
                                    "dynamic", "promoting", "protocol", "tupleret", "closed", "constants", "keykinds", "built",
-                                   "descriptors", "objects", "hashed", "externs", "builtins"})
+                                   "descriptors", "objects", "hashed", "externs", "builtins", "lifetimes"})
+
+    def test_a_local_bound_again_to_another_type_clears_its_old_slot(self):
+        # (keep_bindings: the store into the name's new slot first clears its old one, so that the
+        # keep of the old slot at each return holds its object only where the return comes first;
+        # the store into its tag where unionslots splits the new slot, and in kernel's version for
+        # its known callback too, whose entry in kernel returns its result)
+        module, _ = self.module("tests/programs/library/lib_weakref_bound_rebind.py")
+        expected = {"@f.rebound": ("a", "int", 2), "@f.to_class": ("a", "Other", 1), "@f.to_union": ("a.tag", "int", 1),
+                    "@f.kernel": ("a", "int", 2), "@f.kernel.callback1": ("a", "int", 1)}
+        for symbol in expected:
+            fresh_text, fresh_type, exits = expected[symbol]
+            with self.subTest(function=symbol):
+                record = next(r for r in module["functions"] if r["symbol"] == symbol)
+                old = next(f"%a.{x['results'][0]}" for x in record["slots"] if x["text"] == "a" and x["type"] == "Node")
+                fresh = next(f"%{fresh_text}.{x['results'][0]}" for x in record["slots"] if x["text"] == fresh_text and x["type"] == fresh_type)
+                rebinds, returns = 0, 0
+                for block in record["blocks"]:
+                    ops = block["operations"]
+                    for k, i in enumerate(ops):
+                        if i["op"] == "mem.store" and i["operands"][0]["value"] == fresh:
+                            rebinds += 1
+                            self.assertEqual([(x["value"], x["type"]) for x in ops[k - 1]["operands"]] if ops[k - 1]["op"] == "mem.store" else [],
+                                             [(old, "&Node"), ("null", "Node")])
+                        if i["op"] in ("ret", "ret.none"):
+                            returns += 1
+                            loads = {f"%t{x['results'][0]}" for x in ops[:k] if x["op"] == "mem.load" and x["operands"][0]["value"] == old}
+                            self.assertEqual(len([x for x in ops[:k] if x["op"] == "keep" and x["operands"][0]["value"] in loads]), 1)
+                self.assertEqual((rebinds, returns), (1, exits))
+                if symbol.startswith("@f.kernel"):  # (nor a slot of b, which del unbinds: IFn.unkept)
+                    self.assertEqual(self.kept(record, "b"), (1, []))
+        # (where charslots takes away the store into the new slot, nothing marks where the old
+        # binding ends: its slot is not kept, nor cleared, as before keep_bindings)
+        record = next(r for r in module["functions"] if r["symbol"] == "@f.to_char")
+        self.assertEqual(self.kept(record, "a"), (1, []))
+        self.assertEqual([x for b in record["blocks"] for x in b["operations"] if x["op"] == "mem.store" and x["operands"][1]["value"] == "null"], [])
+
+    def kept(self, record, name):
+        # (how many slots of name record has of an object type, and the keeps of what they hold)
+        held = {f"%{name}.{x['results'][0]}" for x in record["slots"] if x["text"] == name and x["type"] != "int"}
+        loads = {f"%t{x['results'][0]}" for b in record["blocks"] for x in b["operations"] if x["op"] == "mem.load" and x["operands"][0]["value"] in held}
+        return len(held), [x for b in record["blocks"] for x in b["operations"] if x["op"] == "keep" and x["operands"][0]["value"] in loads]
+
+    def test_a_finished_generator_clears_the_value_it_yielded_last(self):
+        # (gen.ret: the frame, which a caller keeps while it holds the generator, keeps neither its
+        # slots nor the value it yielded last, release_frame)
+        _, llvm = self.module("tests/programs/library/lib_weakref_generator_done.py")
+        lines = llvm.split("\n")
+        ends = [k for k in range(len(lines)) if lines[k] == "  br label %coro.final"]
+        self.assertGreaterEqual(len(ends), 2)
+        for k in ends:
+            start = max(j for j in range(k) if lines[j].endswith(":") and not lines[j].startswith(" "))
+            self.assertIn("  store i64 0, ptr %coro.promise", lines[start:k])
+
+    def test_a_generator_or_an_iterator_binding_is_kept(self):
+        # (as any other binding: a finished, closed or thrown-into generator's frame and an
+        # exhausted iterator hold nothing, as CPython's, which the programs check; and the Node)
+        cases = {"tests/programs/library/lib_weakref_generator_done.py": {"@f.run": "g", "@f.last": "g", "@f.failed": "g c t s"},
+                 "tests/programs/library/lib_weakref_iterator_done.py": {"@f.lists": "it", "@f.values": "vi", "@f.mixed": "m"}}
+        for program in cases:
+            module, _ = self.module(program)
+            for symbol in cases[program]:
+                record = next(r for r in module["functions"] if r["symbol"] == symbol)
+                for name in cases[program][symbol].split():
+                    with self.subTest(function=symbol, name=name):
+                        held, keeps = self.kept(record, name)
+                        self.assertEqual(held, 1)
+                        self.assertGreaterEqual(len(keeps), 1)
+                if symbol == "@f.failed" or program.endswith("iterator_done.py"):
+                    held, keeps = self.kept(record, "here")
+                    self.assertEqual(held, 1)
+                    self.assertGreaterEqual(len(keeps), 1)
 
     def test_a_generator_releases_its_frame_where_it_finishes(self):
         # (release_frame: at gen.ret, before a raise or throw that leaves its landing, finished, and
@@ -430,7 +505,7 @@ entry:
 class LoweringTextTests(unittest.TestCase):
     """The declarations and attributes that hold lowering's state print and read back."""
 
-    MODULE = """module version=4 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
+    MODULE = """module version=4 complete opts=[fieldtbaa tupleret] exceptions protocol dynamic promoting extension=fast debuglines directory=/work plain=[gen[int]] weakrefs=[Point] ids=[id] objects=[Point:0 "odd name":1] compared=[Point] hashed=[Point] unequal=[Point] crossed=["odd name"] unions=[int:1 str:2 Point:3] globaltypes=[p:Point n:int] recursive=[Tree:list[rec[Tree]]] excclasses=[Box] {
   class Point tag=1 fields=[" class":int x:int] module=m origin=Box
   class Box template exception=ValueError excsecond=OSError
   class "odd name" builtin=list[int] excluded bad="cannot be compiled"
@@ -483,6 +558,7 @@ entry:
         self.assertEqual((a["unions"], a["excclasses"]), ({"int": 1, "str": 2, "Point": 3}, ["Box"]))
         self.assertEqual(a["globaltypes"], [{"name": "p", "type": "Point"}, {"name": "n", "type": "int"}])
         self.assertEqual(a["recursive"], [{"name": "Tree", "type": "list[rec[Tree]]"}])
+        self.assertEqual((a["weakrefs"], a["ids"]), (["Point"], ["id"]))
         self.assertEqual([module["classes"][c][k] for c, k in (("Point", "origin"), ("Box", "excsecond"), ("odd name", "builtin"),
                                                                 ("odd name", "excluded"), ("odd name", "bad"))],
                          ["Box", "OSError", "list[int]", True, "cannot be compiled"])

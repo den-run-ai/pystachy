@@ -602,6 +602,18 @@ def gen_unbind(self, x: Exit) -> None:
             self.mstore('bool', 'false', s[3])
         elif s[0] == name and s[1] == "" and name in self.gflag:
             self.mstore('bool', 'false', f'@g.{name}.def')
+        if s[0] == name and s[2] != "":
+            self.fn.unkept[s[2]] = True  # (keep_bindings)
+    self.unkept(name)
+
+
+def gen_unkept(self, name: str) -> None:
+    # del name, or the end of except ... as name: its slot, and its identity box's, still hold what
+    # they held, so keep_bindings keeps neither (the flag that a read tests is all that unbinds it)
+    if name in self.lreg:
+        self.fn.unkept[self.lreg[name]] = True
+    if name in self.idbox:
+        self.fn.unkept[self.idbox[name]] = True
 
 def gen_exc_args(self, e: Node) -> list[Node]:
     # the arguments of raise E / raise E(args), checking that E is a builtin exception

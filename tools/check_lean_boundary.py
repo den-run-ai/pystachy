@@ -72,7 +72,7 @@ ORDINARY = {"rt", "call", "icall", "init", "phi", "select", "ovf", "list.load", 
             "mach.addr", "tuple.load", "tuple.store", "field.addr", "slot.pack", "slot.unpack",
             "scalar.bin", "scalar.cast", "scalar.cmp", "num.cast", "num.cmp", "int.ucmp",
             "empty.kind", "union.tag", "union.payload", "union.raw", "dyn.raw", "big.make",
-            "big.lo", "big.hi", "exc.match", "gen.promise", "gen.resume", "gen.drop"}
+            "big.lo", "big.hi", "exc.match", "gen.promise", "gen.resume", "gen.drop", "keep"}
 TAG_OPS = {"dyn.type", "ptr.cmp", "dyn.payload"}
 TERMINATORS = {"br", "cbr", "switch", "check", "ret", "ret.none", "raise", "throw",
                "unreachable", "landing"}

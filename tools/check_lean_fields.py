@@ -10,7 +10,7 @@ it, lets it escape. Obligations, each a Lean payload over one object's field sta
 
 - an unflagged read of a field of an object under construction follows a store of the field;
 - an object under construction escapes (any use but a field access, a private slot, a comparison,
-  a join or a call that a contract covers) only once complete, as far as its view can tell;
+  a keep, a join or a call that a contract covers) only once complete, as far as its view can tell;
 - a function given an object under construction (an __init__'s self, or an argument a call passes
   one in) returns normally with its contract's post-condition assigned; each call that passes one
   first assigns the pre-condition and, where the callee lets the argument escape, the fields of
@@ -158,8 +158,8 @@ def adapter_targets(functions):
         for block in fn["blocks"]:
             for op in block["operations"]:
                 for pos, arg in enumerate(op["operands"]):
-                    if arg["value"] not in carried:
-                        continue
+                    if arg["value"] not in carried or op["op"] == "keep":
+                        continue  # (a keep holds the environment until there: it calls nothing)
                     if op["op"] in {"mem.load", "mem.store"} and pos == 0 and arg["value"] in private:
                         continue
                     if op["op"] == "mem.store" and pos == 1 and op["operands"][0]["value"] in private:
@@ -201,7 +201,8 @@ def closure_shapes(fn, private, loops, adapters=None):
             for r in op["results"]:
                 defs[f"%t{r}"] = (block["label"], op)
             for pos, arg in enumerate(op["operands"]):
-                uses.setdefault(arg["value"], []).append((op, pos))
+                if op["op"] != "keep":  # (a keep holds its value until there: it publishes nothing)
+                    uses.setdefault(arg["value"], []).append((op, pos))
             where[id(op)] = (block["label"], offset)
     words = {}  # a mach.addr result -> (its base, word)
     for value, (_, op) in defs.items():
@@ -1025,7 +1026,9 @@ def emit(ctx, fn, contracts, known):
                     raise boundary.Unsupported("raw read of an object under construction")
                 require(args[0], lambda o: {0} & relevant(o), site, "reads")
                 uses = [u for u in uses if u[0] != 0]
-            elif kind == "ptr.cmp":
+            elif kind == "ptr.cmp" or kind == "keep":
+                # (a keep holds its object alive until there, typed-ir.md's binding lifetime: it
+                # reads no field and lets no other code reach the object)
                 uses = []
             elif kind == "select" and results[0] in may:
                 choice = g.emit({"op": "choice", "yes": len(g.nodes) + 1, "no": None})
