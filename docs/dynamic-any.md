@@ -259,7 +259,7 @@ types (`tests/programs/inference/dynany_widen.py`).
 | Storage | Widening rule |
 | --- | --- |
 | Locals and unannotated parameters | A later dynamic store widens the binding. For example, `total = 0; total += x` widens `total` when `x` is `Any`, while a separate `count += 1` stays an `int`. |
-| Inferred return type | Returns of an `int` and an `Any` value give `Any`. |
+| Inferred return type | Returns of an `int` and an `Any` value give `Any`, also in a module that does not opt in where an opted-in caller's `Any` arguments reach the function (lib's `random.vonmisesvariate()`, `tests/programs/inference/dynany_typed_return_widen.py`); its other storage keeps its type. |
 | Fields | A class method's visible assignment of `Any` determines the field's dynamic type before readers compile. Recognized sources include declared parameters, fields and returns, dynamic container items, and arithmetic on them. |
 | Module variables | Module-code assignments can widen them when the source is visibly dynamic: a known `Any` variable, loop item, container item, arithmetic, dynamic attribute or method result, or a call declared to return `Any`. |
 | Locals first assigned `None` | A later `Any` store widens them even if that store never executes (`tests/programs/inference/dynany_none_first.py`). |
@@ -805,6 +805,10 @@ and `isinstance()` follow CPython
 `standin_iterator_type_module.py`). A user generator function with the same name as one of
 these stays a `generator` (`tests/programs/generators/dynany_generator_standin_names.py`).
 In other programs, `type()` of one is `generator`.
+
+The class of a builtin container's iterator, such as `type(iter([]))` or `type(iter(range(0)))`,
+held as an `Any` value and called raises CPython's `TypeError` (`cannot create 'list_iterator'
+instances`), whatever its arguments (`tests/programs/inference/dynany_iterator_class_call.py`).
 
 ### Unsupported protocols and errors
 

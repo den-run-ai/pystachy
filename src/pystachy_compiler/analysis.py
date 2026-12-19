@@ -231,6 +231,152 @@ def walrus_changes(e: Node, out: dict[str, bool]) -> None:
             walrus_changes(k, out)
 
 
+def body_leaves(body: list[Node]) -> bool:
+    # does every pass of a loop body that holds no continue end in a break, a return or a raise,
+    # so that the loop's test runs once: the body's last statement is one, or an if with an else
+    # whose branches both end so
+    if len(body) == 0:
+        return False
+    st = body[-1]
+    if st.kind == "break" or st.kind == "return" or st.kind == "raise":
+        return True
+    return st.kind == "if" and len(st.kids) == 3 and body_leaves(st.kids[1].kids) and body_leaves(st.kids[2].kids)
+
+
+def literal_truth(e: Node) -> int:
+    # 1 or 0 where the syntax of expression e gives its truth, else -1: a literal (True, None, text,
+    # a number by its value, with its sign), a display with no items or with some, a lambda or a
+    # generator expression, and a not, an and, an or, a conditional or a := of such
+    k = e.kind
+    if k == "True" or k == "False" or k == "None":
+        return 1 if k == "True" else 0
+    if k == "str" or k == "bytes":
+        return 1 if e.s != "" else 0
+    if k == "fstr":
+        return 1 if any([c.kind == "str" and c.s != "" for c in e.kids]) else -1  # (a field may be "")
+    if k == "int":
+        return 1 if e.s.strip("0") != "" else 0  # (its digits: the literal may not fit an int)
+    if k == "float" or k == "complex":
+        return 1 if float(e.s if k == "float" else e.s[:-1]) != 0.0 else 0  # (1e-999 is 0.0)
+    if k == "ellipsis" or k == "lambda" or (k == "listcomp" and e.s == "gen"):
+        return 1
+    if k == "tuple" or k == "list" or k == "set" or k == "dict":
+        if len(e.kids) == 0:
+            return 0
+        return -1 if any([c.kind == "starred" or c.kind == "dstar" for c in e.kids]) else 1  # (a starred item may add none)
+    if k == "unary":
+        o = e.kids[0]
+        r = literal_truth(o)
+        if e.s == "not":
+            return r if r < 0 else 1 - r
+        signed = o.kind in ["int", "float", "complex", "True", "False"] or (o.kind == "unary" and o.s != "not")
+        return r if (e.s == "-" or e.s == "+") and signed else -1
+    if k == "walrus":
+        return literal_truth(e.kids[0])
+    if k == "boolop":
+        a = literal_truth(e.kids[0])
+        b = literal_truth(e.kids[1])
+        if e.s == "and":
+            return 0 if a == 0 or b == 0 else 1 if a == 1 and b == 1 else -1
+        return 1 if a == 1 or b == 1 else 0 if a == 0 and b == 0 else -1
+    if k == "ifexp":
+        c = literal_truth(e.kids[0])
+        if c >= 0:
+            return literal_truth(e.kids[1 if c == 1 else 2])
+        a = literal_truth(e.kids[1])
+        return a if a == literal_truth(e.kids[2]) else -1
+    return -1
+
+
+def no_items(e: Node) -> bool:
+    # is expression e, by its syntax, nothing to loop over: (), [], {}, "", or a choice among such
+    k = e.kind
+    if k == "walrus":
+        return no_items(e.kids[0])
+    if k == "boolop" or k == "ifexp":
+        t = literal_truth(e.kids[0])
+        if k == "ifexp":
+            return no_items(e.kids[1 if t == 1 else 2]) if t >= 0 else no_items(e.kids[1]) and no_items(e.kids[2])
+        if t >= 0:
+            return no_items(e.kids[0 if (t == 0) == (e.s == "and") else 1])  # (the operand that is the value)
+        return no_items(e.kids[0]) and no_items(e.kids[1])
+    return k in ["tuple", "list", "dict", "str", "bytes"] and literal_truth(e) == 0
+
+
+def reads_before(e: Node, x: str, unused: bool) -> int:
+    # as expression e runs: 1 where it may read variable x before a := of x has run, 2 where a
+    # := of x always runs before any read of it, else 0. A := in an operand that may not run
+    # (of and, or or a chained comparison, or inside a comprehension) binds nothing for the
+    # reads after that operand; a conditional expression binds x where both its arms do. An
+    # operand that a literal decides (False and y, y if True else z) runs or does not, as the
+    # literal says; a comparison, a call or arithmetic may go either way. A comprehension's
+    # clauses run before its element. A lambda's body runs later, and so does a generator
+    # expression's past its first iterable: never, where its value is unused, which is where
+    # e's is only tested for truth (a while test, a condition, an operand of not or one that
+    # decides an and or an or) or is such a value's operand or its display's or comprehension's
+    # item
+    k = e.kind
+    if k == "name":
+        return 1 if e.s == x else 0
+    if k == "walrus" and e.s == x:
+        return 1 if reads_before(e.kids[0], x, False) == 1 else 2
+    if k == "ifexp":
+        r = reads_before(e.kids[0], x, True)
+        t = literal_truth(e.kids[0])
+        if r != 0 or t >= 0:
+            return r if r != 0 else reads_before(e.kids[1 if t == 1 else 2], x, unused)
+        a = reads_before(e.kids[1], x, unused)
+        b = reads_before(e.kids[2], x, unused)
+        return 1 if a == 1 or b == 1 else 2 if a == 2 and b == 2 else 0
+    always = e.kids  # (the operands that always run, in the order they do; then the others)
+    maybe: list[Node] = []
+    if k == "lambda":
+        always = [p.kids[1] for p in e.kids[0].kids]
+    elif k == "call":
+        # (the function, then the positional arguments, starred ones too, then the keyword ones)
+        always = [c for c in e.kids if c.kind != "kw" and c.kind != "dstar"] + [c for c in e.kids if c.kind == "kw" or c.kind == "dstar"]
+    elif k == "boolop":
+        t = literal_truth(e.kids[0])
+        # (its first operand is the value only where it decides: a true one is never an and's)
+        r = reads_before(e.kids[0], x, unused or t == (1 if e.s == "and" else 0))
+        if r != 0 or (t >= 0 and (t == 0) == (e.s == "and")):
+            return r  # (False and y, True or y: y never runs)
+        r = reads_before(e.kids[1], x, unused)
+        return r if t >= 0 else 1 if r == 1 else 0
+    elif k == "cmp":
+        always = e.kids[:2]
+        maybe = e.kids[2:]
+    elif k == "listcomp" or k == "asynccomp":
+        names: list[str] = []
+        comp_names(e, names)
+        r = reads_before(e.kids[2], x, False)  # (its first iterable; the rest reads its own x, if it has one)
+        if r != 0 or x in names or no_items(e.kids[2]) or (e.s == "gen" and unused):
+            return r
+        # one pass of its loops, in the order it runs: the later clauses (a for clause's
+        # iterable, a condition), then the element, and none of it after a clause that a
+        # literal ends (if False, for i in ()). A := in it binds for the rest of that pass, not
+        # after the comprehension, whose loops may run no pass
+        for c in e.kids[3:]:
+            part = c.kids[1] if c.kind == "compfor" else c.kids[0] if c.kind == "compif" else c
+            r = reads_before(part, x, c.kind != "compfor")  # (a condition is only tested for truth)
+            if r != 0:
+                return 1 if r == 1 else 0
+            if (c.kind == "compfor" and no_items(part)) or (c.kind != "compfor" and literal_truth(part) == 0):
+                return 0
+        return 1 if reads_before(e.kids[0], x, unused) == 1 else 0  # (an unused list's items are unused)
+    # do the operands' values stay unused: those of not, and of an unused display or set or
+    # dict comprehension (a starred item is looped over: its own node passes that on)
+    sub = (k == "unary" and e.s == "not") or (unused and k in ["tuple", "list", "set", "dict", "dictstar", "setcomp", "dictcomp"])
+    for c in always:
+        r = reads_before(c, x, sub)
+        if r != 0:
+            return r
+    for c in maybe:
+        if reads_before(c, x, sub) == 1:
+            return 1
+    return 0
+
+
 def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
     # the names that := in the generator expressions of code n assigns (walrus_names): variables
     # of n's function, which a generator made a value (Gen.genexp_value) assigns when it runs. Not
@@ -397,13 +543,17 @@ def attr_values(n: Node, cls: Node, me: str, out: dict[str, list[Node]], owners:
         attr_values(kid, cls, me, out, owners, none)
 
 
-def attr_fills(body: list[Node], name: str, out: list[Node]) -> None:
+def attr_fills(body: list[Node], name: str, out: list[Node], ann: bool = False) -> None:
     # the assignments to attribute name in body (into blocks, in order, not into the functions
     # and classes it defines): the object and the value of each, in pairs; for an item of a,
-    # o.name = e, the item of a display e, else an index node of e (as Gen.none_values has it)
+    # o.name = e, the item of a display e, else an index node of e (as Gen.none_values has it).
+    # ann: o.name: T = e too (a late field's, Gen.field_early)
     for st in body:
         if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
             continue
+        if ann and st.kind == "annassign" and len(st.kids) == 3 and st.kids[0].kind == "attr" and st.kids[0].s == name:
+            out.append(st.kids[0].kids[0])
+            out.append(st.kids[2])
         e = st.kids[-1] if st.kind == "assign" else st
         for t in st.kids[:-1] if st.kind == "assign" else NOKIDS:
             if t.kind == "attr" and t.s == name:
@@ -417,9 +567,9 @@ def attr_fills(body: list[Node], name: str, out: list[Node]) -> None:
                         out.append(e.kids[i] if disp else mk("index", "", e.line, [e, mk("int", str(i), e.line, [])]))
         for kid in st.kids:
             if kid.kind == "block":
-                attr_fills(kid.kids, name, out)
+                attr_fills(kid.kids, name, out, ann)
             elif kid.kind == "except":
-                attr_fills(kid.kids[1].kids, name, out)
+                attr_fills(kid.kids[1].kids, name, out, ann)
 
 
 def ann_target(body: list[Node], name: str) -> bool:
@@ -1476,6 +1626,74 @@ def protocol_iterates(body: Node) -> bool:
     return False
 
 
+def iter_names(bodies: list[Node]) -> list[str]:
+    # the names that stand for Iterable in the modules bodies: the name itself, one a from-import
+    # binds to it (from typing import Iterable as It) and a type alias that names it (Ints =
+    # Iterable[int]), also another module's (Ints = aliases.Ints; from aliases import Ints as
+    # Far). A name counts in every module: a false one only gives iter_fields a false True
+    binds: list[tuple[str, str]] = []
+    for body in bodies:
+        from_imports(body, binds)
+    iters = ["Iterable"]
+    # the aliases, wherever a module binds them: a postponed annotation may name one that a
+    # later statement binds, which may itself name a later one, or one of a module read later
+    grew = True
+    while grew:
+        grew = False
+        for bind in binds:
+            if bind[1] in iters and bind[0] not in iters:
+                iters.append(bind[0])
+                grew = True
+        for body in bodies:
+            for st in body.kids:
+                v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
+                nm = st.kids[0].s if v is not None and st.kids[0].kind == "name" else ""
+                if st.kind == "typealias" and len(st.kids) > 0:
+                    # (type Ints = Iterable[int], and Ints: TypeAlias = "Iterable[int]" as the loader
+                    # holds it: the alias's name, and its value in the node of its type parameters)
+                    v = st.kids[0].kids[0]
+                    nm = st.s
+                if v is not None and nm != "" and nm not in iters and (mentions(v, iters) or iterable_named(v, iters)):
+                    iters.append(nm)
+                    grew = True
+    return iters
+
+
+def from_imports(n: Node, out: list[tuple[str, str]]) -> None:
+    # the names that code n's from-imports bind, each with its name in the module it is from
+    # (from aliases import Ints as Far: Far, Ints), also in its if and try statements and its
+    # functions
+    if n.kind == "import" and n.s == "from":
+        for a in n.kids:
+            out.append((a.s, a.kids[0].s[len(a.kids[1].s) + 1 :]))
+    for k in n.kids:
+        from_imports(k, out)
+
+
+def iter_fields(body: Node, iters: list[str]) -> bool:
+    # does a class of module body declare a field with an annotation that names Iterable (span:
+    # Iterable[int]) or another name that stands for it in the program (iters: iter_names of
+    # its modules): a compilation that holds these as stored interfaces (diagnostics.ITERFIELDS)
+    # calls iter() of builtin containers in their tables, as an iterating Protocol's does
+    # (protocol_iterates). A false True only loads the module, after compiling a rejected
+    # program a second time
+    for st in body.kids:
+        if st.kind == "class" or st.kind == "subclass":
+            for d in (st.kids[0] if st.kind == "subclass" else st).kids[0].kids:
+                if d.kind == "annassign" and d.kids[0].kind == "name" and (mentions(d.kids[1], iters) or iterable_named(d.kids[1], iters)):
+                    return True
+    return False
+
+
+def iterable_named(n: Node, iters: list[str]) -> bool:
+    # does code n name Iterable, or another name of iters, as a module's attribute
+    # (typing.Iterable[int], aliases.Ints) or in a string annotation (from typing import
+    # Iterable as It: "It[int]"; any string that holds the name counts)
+    if (n.kind == "attr" and (n.s == "Iterable" or n.s in iters)) or (n.kind == "str" and any([k in n.s for k in iters])):
+        return True
+    return any([iterable_named(k, iters) for k in n.kids])
+
+
 def typing_aliases(n: Node, out: dict[str, str]) -> None:
     # the names that code n's from-imports bind to Protocol, Iterator or Iterable of typing,
     # typing_extensions or collections.abc (also in its functions), to that name
@@ -2050,6 +2268,37 @@ def comp_vars(n: Node, out: dict[str, bool]) -> None:
             out[nm] = True
     for c in n.kids:
         comp_vars(c, out)
+
+
+def binds_count(e: Node, v: str) -> int:
+    # how many for clauses and := in code e bind v: a for statement's target, a comprehension's
+    # or a compfor loop's, each of which may give the name another type
+    n = 1 if e.kind == "walrus" and e.s == v else 0
+    t = e.kids[0] if e.kind == "for" or e.kind == "compfor" else e.kids[1] if e.kind == "listcomp" or e.kind == "asynccomp" else None
+    if t is not None:
+        names: list[str] = []
+        names_in(t, names)
+        n += len([nm for nm in names if nm == v])
+    for k in e.kids:
+        n += binds_count(k, v)
+    return n
+
+
+def walrus_sources(e: Node, x: str, out: dict[str, bool], inner: bool = False) -> bool:
+    # the variables v of each x := v in e (out), but x itself. False where one binds x to
+    # another kind of value, or is in a comprehension, a generator expression or a lambda in e
+    # (inner), whose own variables v may name
+    ok = True
+    if e.kind == "walrus" and e.s == x:
+        v = e.kids[0]
+        if v.kind != "name" or inner:
+            ok = False
+        elif v.s != x:
+            out[v.s] = True
+    deeper = inner or e.kind == "listcomp" or e.kind == "asynccomp" or e.kind == "lambda"
+    for k in e.kids:
+        ok = walrus_sources(k, x, out, deeper) and ok
+    return ok
 
 
 def chk_names(n: Node, out: dict[str, bool]) -> None:

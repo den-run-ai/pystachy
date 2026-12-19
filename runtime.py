@@ -2472,6 +2472,39 @@ def pys_path_commonprefix(m: list[str]) -> str:
     return lo[:i]
 
 
+def pys_path_splitdrive(p: str) -> tuple[str, str]:
+    # posixpath.splitdrive: a POSIX path has no drive
+    return ("", p)
+
+
+def pys_path_commonpath(m: list[str]) -> str:
+    # posixpath.commonpath: the components that every path starts with, joined, without the empty
+    # and the "." ones, after a slash where the paths are absolute
+    if len(m) == 0:
+        raise ValueError("commonpath() arg is an empty sequence")
+    isabs = pys_path_isabs(m[0])
+    for p in m:
+        if pys_path_isabs(p) != isabs:
+            raise ValueError("Can't mix absolute and relative paths")
+    common: list[str] = []
+    for c in path_parts(m[0]):
+        if len(c) > 0 and c != ".":
+            common.append(c)
+    n = len(common)
+    for k in range(1, len(m)):
+        i = 0
+        for c in path_parts(m[k]):
+            if len(c) > 0 and c != ".":
+                if i == n or common[i] != c:
+                    break
+                i += 1
+        n = i
+    out: list[str] = []
+    for i in range(n):
+        out.append(common[i])
+    return "/" + "/".join(out) if isabs == 1 else "/".join(out)
+
+
 # ---------- dict hashing ----------
 # The hash of a str and the mix of an int's bits that the dicts and sets below use. The
 # arithmetic wraps, as C's unsigned arithmetic does, and the shifts are logical.

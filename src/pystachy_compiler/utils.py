@@ -909,6 +909,26 @@ def meet(states: list[dict[str, str]]) -> dict[str, str]:
     return r
 
 
+def meet_copies(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
+    # narrowed where code follows either of two compiled copies of one test, a after the one
+    # and b after the other: what both hold alike (meet), and each attribute path that both
+    # narrowed to one type. Each copy read a value of its own, so the fact's value is at hand
+    # in no block: unions.py's path_value then reads the field again
+    r: dict[str, str] = {}
+    for k in a:
+        if k not in b:
+            continue
+        if a[k] == b[k]:
+            r[k] = a[k]
+        elif "\t" in a[k] and "\t" in b[k] and not k.startswith("^"):
+            pa = a[k].split("\t")
+            pb = b[k].split("\t")
+            if pa[0] == pb[0] and pa[2] == pb[2] and pa[4] == pb[4] and pa[6] == pb[6]:
+                pb[5] = ""
+                r[k] = "\t".join(pb)
+    return r
+
+
 def nones(e: Node) -> bool:
     # is e a list display of None items, or a dict display of constant keys and None values
     for i in range(len(e.kids)):

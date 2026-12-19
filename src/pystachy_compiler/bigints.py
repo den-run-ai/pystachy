@@ -551,6 +551,43 @@ def gen_big_narrow(self, v: Val) -> Val:
     return self.big_lo(v).identity(v)
 
 
+def gen_big_index(self, v: Val, of: Val) -> Val:
+    # promoting int v as the 64-bit index of a builtin sequence's subscript, as CPython's
+    # PyNumber_AsSsize_t(of, IndexError) takes it: past 64 bits its IndexError, which names the
+    # type of the operand of that gave v (an int, an Any value or an object whose __index__() gave
+    # it), rather than a 64-bit boundary's OverflowError (NARROW)
+    if v.t != BIG:
+        return v
+    if of.t == BIG:
+        self.guard(self.scalar("xor", [Val(self.big_fits([v]), "bool"), Val("true", "bool")]), "IndexError: cannot fit 'int' into an index-sized integer")
+        return self.big_lo(v).identity(v)
+    fits = self.label()
+    wide = self.label()
+    self.cbr(self.big_fits([v]), fits, wide)
+    self.place(wide)
+    if of.t == "dyn":
+        name = self.dyn_type_name(of)
+    else:
+        cs = self.refl_type_of(of, "__name__", True)
+        names = [self.refl_type_name(c.c, "__name__") for c in cs]
+        if len([x for x in names if x != names[0]]) == 0:
+            name = Val(self.sconst(names[0]), "str")
+        else:
+            name = Val(self.mload("str", self.refl_class_of(of, True).v), "str")  # (the name in its exact class's record)
+    self.raise_("IndexError", self.concat([Val(self.sconst("cannot fit '"), "str"), name, Val(self.sconst("' into an index-sized integer"), "str")]).v)
+    self.place(fits)
+    return self.big_lo(v)
+
+
+def gen_big_byte(self, v: Val) -> Val:
+    # promoting int v as a byte a bytearray stores: past 64 bits CPython's ValueError, as its
+    # _getbytevalue raises it, rather than NARROW (the class's method checks the 64-bit range)
+    if v.t != BIG:
+        return v
+    self.guard(self.scalar("xor", [Val(self.big_fits([v]), "bool"), Val("true", "bool")]), "ValueError: byte must be in range(0, 256)")
+    return self.big_lo(v).identity(v)
+
+
 def gen_big_box(self, v: Val) -> Val:
     # promoting int v as an int | None (BIGOPT): its box
     return Val(self.rt("pys_big_box", "ptr", [f"i64 {self.big_lo(v).v}", f"ptr {self.big_hi(v).v}"]), BIGOPT).identity(v)

@@ -3249,9 +3249,12 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
     # function is compiled again with that storage dynamic from the start (gen_function), as
     # CPython's variable holds whatever was assigned last. Not where something besides the code of
     # this compilation holds t: an annotation, a closure's cell, a generator's frame, a value of t
-    # that cannot be boxed as it is. True where it will be (this compilation's store unboxes)
+    # that cannot be boxed as it is. True where it will be (this compilation's store unboxes). A
+    # return also where the module compiles Any statically but this compilation is for Any
+    # arguments, which only an opted-in caller gives (lib's random.vonmisesvariate(mu, kappa)
+    # returns a float for a small kappa, else its Any mu's sum)
     f = self.curfn
-    if self.drying > 0 or self.modlevel or f.gen or not self.dyn_policy(f.node.line) or self.dyn_boxable(t) != "":
+    if self.drying > 0 or self.modlevel or f.gen or not (self.dyn_policy(f.node.line) or (name == "" and DYN in f.ptypes)) or self.dyn_boxable(t) != "":
         return False
     if name == "":
         if not f.infer:
@@ -6364,6 +6367,17 @@ def dyn_class_calls(self, f: FnInfo, key: str, o: Val, args: list[Val]) -> None:
             self.place(hit)
             dyn_builtin_fn_call(self, f, key, f"fn[b:{b}]", args, DYN)  # (list() is a list of Any values, as a: Any = list() is)
             self.place(rest)
+    for c in [k for k in self.classes if k.startswith(ITERS + "$") and self.classes[k].origin == ""]:
+        # (an iterator's class, type(iter(x)) of a list, a range, a dict's view...: CPython's has
+        # no constructor, so calling it raises TypeError, whatever the arguments)
+        r = "@pys.refl." + refl_record_key(self, c)
+        if r in self.reflrecs:
+            hit = self.label()
+            rest = self.label()
+            self.cbr(self.scalar_cmp("eq", rec, Val(r, "%ptr")), hit, rest)
+            self.place(hit)
+            self.raise_("TypeError", self.sconst(f"cannot create '{self.refl_type_name(c, '__name__')}' instances"))
+            self.place(rest)
     self.raise_("NotImplementedError", self.sconst("calling a class held as an Any value is not supported"))
 
 
@@ -8422,7 +8436,7 @@ def gen_tried(self) -> Tried:
                len(self.bsub), len(self.adapters), len(self.wide), len(self.dynrets), len(self.dynrline), len(self.dynseen), len(self.dynwlog),
                len(self.reclog_f), len(self.clslog_ci), len(self.pendlog_key), len(self.scalog_f), len(self.ftlog_ci),
                len(self.lklog_f), len(self.rflog_d), len(self.hintread), len(self.hintscan), len(self.joinspans),
-               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key)]
+               len(self.nonereads), len(self.attrvals), len(self.itabs), len(self.fklog_key), len(self.latelog_ci)]
     t.counts = [self.template_instances, self.template_retained, self.pdry, self.ncasts, self.template_bytes, self.ngenexp, 1 if self.fieldnames else 0,
                 self.pseq, self.pcall, self.ncv]
     t.soft = self.soft
@@ -8651,6 +8665,8 @@ def gen_tried_back(self, t: Tried) -> None:
         ci.ftypes[self.ftlog_key.pop()] = self.ftlog_old.pop()
     while len(self.lklog_f) > z[80]:
         self.lklog_f.pop().lastikey = self.lklog_old.pop()
+    while len(self.latelog_ci) > z[89]:
+        self.latelog_ci.pop().flate[self.latelog_key.pop()] = self.latelog_old.pop()
     while len(self.fklog_key) > z[88]:
         key = self.fklog_key.pop()
         was = self.fklog_old.pop()

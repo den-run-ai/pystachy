@@ -32,7 +32,7 @@ from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
@@ -151,7 +151,9 @@ def gen_load_name(self, name: str) -> Val:
                 # Read the checked member from that snapshot: storage proofs need
                 # not survive the cache write or another closure reading the cell.
                 return self.dyn_unbox(Val(val.idfrom, "dyn"), self.narrowed[name]).identity(val)
-            return self.narrow_val(val, self.narrowed[name])  # known not to be None here, or a member
+            val = self.narrow_val(val, self.narrowed[name])  # known not to be None here, or a member
+        if HELD + name in self.narrowed and val.t in self.classes and self.derives(self.narrowed[HELD + name], val.t):
+            val.held = self.narrowed[HELD + name]  # (the class of the object an assignment gave it: specs.py's HELD)
         return val
     self.read_ahead(name)
     if name in self.gtypes:
@@ -2395,6 +2397,10 @@ def gen_store_name(self, name: str, v: Val, retype: bool = False) -> None:
             self.narrowed.pop(name, "")
         else:
             self.narrowed[name] = held  # (it holds a value, of type held)
+        if name not in self.nlw and name not in self.compvars and t in self.classes and v.t in self.classes and v.t != t and self.derives(v.t, t) and not self.is_iface(t) and not self.is_iface(v.t):
+            self.narrowed[HELD + name] = v.t  # (see held_class)
+        else:
+            self.narrowed.pop(HELD + name, "")
 
 def gen_assigned_to(self, v: Val, t: str, name: str) -> str:
     # what names value v assigned to variable name of type t, for coerce's error
@@ -2662,7 +2668,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             kc = self.key_coerce(kval, kv[0])
             self.dict_put(Val(o.v, dt), kc, self.key_slot(kc), self.list_hold(v, kv[1]), kv)
         else:
-            ix = self.ival(t.kids[1])
+            ix = self.ival(t.kids[1], "", True, None, "", True)
             self.refine(t.kids[0].s, self.ctype("list", [v.t], NONE_ITEM not in o.t))
             if NONE_ITEM in o.t:
                 v = self.coerce(v, elem(self.qtype(t.kids[0].s)))  # (into a list of None: T | None)
@@ -2682,7 +2688,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             self.dyn_setitem(o, self.expr(t.kids[1], "dyn"), v)  # (by its box's type: dynamic.py)
             return
         if is_list(unopt(o.t)):
-            ix = self.ival(t.kids[1], "", True, o, nosub)
+            ix = self.ival(t.kids[1], "", True, o, nosub, True)
             o = self.unwrap(o, nosub)
             if inferred_container_item(self, t.kids[0], o.t, v.t):
                 return
@@ -2704,6 +2710,10 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             ik = self.expr(t.kids[1], keyt)
             self.stkkey = self.nokey
             self.notnone(o, nosub)
+            if unopt(o.t) == BYTEARRAYC:
+                # (a bytearray's index past 64 bits, then its byte, as CPython checks them: bigints.py)
+                ik = self.big_index(ik, ik)
+                v = self.big_byte(v)
             self.protocol(o, "__setitem__", [ik, v])
         elif is_kw(o.t):
             self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")

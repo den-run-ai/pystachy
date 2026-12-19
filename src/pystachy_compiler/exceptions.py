@@ -23,6 +23,7 @@ from src.pystachy_compiler.specs import (
     FROZENERR,
     EXCEPTIONS,
     EXCKW,
+    HELD,
     PYBUILTINS,
     exc_base_of,
     exc_derives,
@@ -292,7 +293,7 @@ def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
             collect(b, names)
             deleted(b, names, True)
         for nm in self.narrowed:
-            if nm not in names and "." not in nm:
+            if nm not in names and "." not in nm and not (nm.startswith(HELD) and nm[len(HELD) :] in names):
                 out[nm] = self.narrowed[nm]
     return out
 

@@ -106,13 +106,14 @@ def builtin_standin(fname: str) -> bool:
 # passes the object as well, one argument more than it takes, which CPython's TypeError names
 # (bound_callback_code). tools/test_nobind.py checks it against CPython's standard library
 PYFUNCS: dict[str, int] = {"os.fsdecode": 1, "os.fsencode": 1, "os.getenv": -1, "os.makedirs": -1,
-                           "os.path.abspath": 1, "os.path.basename": 1,
+                           "os.path.abspath": 1, "os.path.basename": 1, "os.path.commonpath": 1,
                            "os.path.commonprefix": 1, "os.path.dirname": 1, "os.path.exists": 1,
                            "os.path.expanduser": 1, "os.path.getctime": 1, "os.path.getmtime": 1,
                            "os.path.getsize": 1, "os.path.isabs": 1, "os.path.isdir": 1, "os.path.isfile": 1,
                            "os.path.islink": 1, "os.path.join": -1, "os.path.lexists": 1,
                            "os.path.normcase": 1, "os.path.realpath": -1, "os.path.relpath": -1,
-                           "os.path.samefile": 2, "os.path.split": 1, "os.path.splitext": 1,
+                           "os.path.samefile": 2, "os.path.split": 1, "os.path.splitdrive": 1,
+                           "os.path.splitext": 1,
                            "tempfile.mkdtemp": -1}
 # the qualified names of the PYFUNCS that CPython defines inside another function, which its
 # TypeError names in place of the function's name (also checked by tools/test_nobind.py)
@@ -152,6 +153,14 @@ EMPTYFS = "emptyfs"  # frozenset() where nothing types its elements: it is empty
 # why a runtime-length tuple cannot hold items of a type (Gen.vtuple_holds)
 VTUPLE_ITEMS = "runtime-length tuple elements must be int, float, bool, str or their optional types, or objects of the program's classes (not exceptions or NamedTuples)"
 NONE_ITEM = "opt[?]"  # the item type of a container that holds only None so far (Gen.none_container)
+# Before a local's name, the key of Gen.narrowed's entry for the class of the object the local
+# holds, where an assignment gave it one of a class derived from its own (item: Type, then
+# item = get_proper_type(item)). The local keeps its type, and so do its reads: a read's value
+# only carries the class (Val.held), which coerce() takes it as where it would otherwise report
+# the local's own type as a mismatch. The entry follows branches and joins as a test's does, and
+# goes where the name's own would: at its next store (store_name), in a loop or a try statement
+# that binds it (forget, unnarrowed), after a := that may not run (forget_walrus) and at del
+HELD = "~"
 FIELDVAR = "?field"  # the type of a field whose value's syntax shows none: its first compiled store decides it (Gen.deferred_field_store)
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)
 JOINS = 8  # the passes after the first that a program's joins may take (driver.compile_program; Gen.join_spent names it)
@@ -224,6 +233,7 @@ CALLS: dict[str, str] = {
     "os.path.isabs(str)": "pys_path_isabs:bool", "os.path.normpath(str)": "pys_path_normpath:str",
     "os.path.abspath(str)": "pys_path_abspath:str", "os.path.relpath(str,str)": "pys_path_relpath:str",
     "os.path.expanduser(str)": "pys_path_expanduser:str", "os.path.commonprefix(list[str])": "pys_path_commonprefix:str",
+    "os.path.splitdrive(str)": "pys_path_splitdrive:tuple[str,str]", "os.path.commonpath(list[str])": "pys_path_commonpath:str",
     "math.floor(float)": "pys_floor:int", "math.ceil(float)": "pys_ceil:int", "math.trunc(float)": "pys_m_trunc:int",
     "math.gcd(int,int)": "pys_m_gcd:int", "math.lcm(int,int)": "pys_m_lcm:int", "math.isqrt(int)": "pys_m_isqrt:int",
     "math.factorial(int)": "pys_m_factorial:int", "math.comb(int,int)": "pys_m_comb:int", "math.perm(int,int)": "pys_m_perm:int",
@@ -765,7 +775,7 @@ NONEARG: dict[str, str] = {"len": "object of type 'NoneType' has no len()", "dic
                            "os.path.exists": "stat: path should be string, bytes, os.PathLike or integer, not NoneType"}
 for _k in "hex oct bin".split():
     NONEARG[_k] = NONEARG["chr"]
-for _k in "basename dirname split splitext isabs abspath expanduser".split():
+for _k in "basename dirname split splitext splitdrive isabs abspath expanduser".split():
     NONEARG["os.path." + _k] = NONEARG["os.fspath"]  # (posixpath's take os.fspath() of the path first)
 NONEARG["os.path.normpath"] = "_path_normpath: path should be string, bytes or os.PathLike, not NoneType"  # (posix's, in C)
 OPTARG: list[str] = "str repr ascii bool input min max sys.exit exit quit".split()
@@ -1581,7 +1591,7 @@ RUNTIME: dict[str, str] = {
     "path_join": "str:str,str|A|", "path_basename": "str:str|A|", "path_dirname": "str:str|A|", "path_split": "tuple[str,str]:str|A|",
     "path_splitext": "tuple[str,str]:str|A|", "path_isabs": "bool:str||", "path_normpath": "str:str|R A|",
     "path_abspath": "str:str|R A I|", "path_relpath": "str:str,str|R A I|", "path_expanduser": "str:str|R A I|",
-    "path_commonprefix": "str:list[str]|R A rL|",
+    "path_commonprefix": "str:list[str]|R A rL|", "path_splitdrive": "tuple[str,str]:str|A|", "path_commonpath": "str:list[str]|R A rL|",
     "realpath": "str:str|R A I|", "getenv": "R:str,opt[str]|R A I|", "remove": "None:str|R A I|", "rmdir": "None:str|R A I|",
     "environ_set": "None:str,str|R A I|", "environ_pop": "str:str,str|R A I|",
     "environ_get": "str:str|R A I|", "environ_del": "None:str|R A I|", "makedirs": "None:str,int,bool|R A I|",
