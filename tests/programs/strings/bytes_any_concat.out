@@ -1,0 +1,30 @@
+bytearray bytearray(b'abcd')
+bytearray bytearray(b'abcd')
+str TypeError can only concatenate str (not "bytes") to str
+str TypeError can only concatenate str (not "bytes") to str
+tuple TypeError can only concatenate tuple (not "bytes") to tuple
+tuple TypeError can only concatenate tuple (not "bytes") to tuple
+list TypeError can only concatenate list (not "bytes") to list
+list [1, 99, 100]
+int TypeError unsupported operand type(s) for +: 'int' and 'bytes'
+int TypeError unsupported operand type(s) for +=: 'int' and 'bytes'
+bool TypeError unsupported operand type(s) for +: 'bool' and 'bytes'
+bool TypeError unsupported operand type(s) for +=: 'bool' and 'bytes'
+NoneType TypeError unsupported operand type(s) for +: 'NoneType' and 'bytes'
+NoneType TypeError unsupported operand type(s) for +=: 'NoneType' and 'bytes'
+float TypeError unsupported operand type(s) for +: 'float' and 'bytes'
+float TypeError unsupported operand type(s) for +=: 'float' and 'bytes'
+dict TypeError unsupported operand type(s) for +: 'dict' and 'bytes'
+dict TypeError unsupported operand type(s) for +=: 'dict' and 'bytes'
+set TypeError unsupported operand type(s) for +: 'set' and 'bytes'
+set TypeError unsupported operand type(s) for +=: 'set' and 'bytes'
+frozenset TypeError unsupported operand type(s) for +: 'frozenset' and 'bytes'
+frozenset TypeError unsupported operand type(s) for +=: 'frozenset' and 'bytes'
+builtin_function_or_method TypeError unsupported operand type(s) for +: 'builtin_function_or_method' and 'bytes'
+builtin_function_or_method TypeError unsupported operand type(s) for +=: 'builtin_function_or_method' and 'bytes'
+type TypeError unsupported operand type(s) for +: 'type' and 'bytes'
+type TypeError unsupported operand type(s) for +=: 'type' and 'bytes'
+True [1, 97, 98]
+True 21 69
+bytearray(b'ABABBCBCBCBCCDCDCDCDCDCDDEDEDEDEDEDEDEDE')
+[exit 0]

@@ -1,0 +1,22 @@
+extend bytearray(b'z\x01\x02')
+extend bytearray(b'z\x03')
+extend bytearray(b'z\x04')
+extend bytearray(b'z')
+extend TypeError expected iterable of integers; got: 'str' bytearray(b'z')
+extend TypeError can't extend bytearray with int bytearray(b'z')
+extend TypeError can't extend bytearray with NoneType bytearray(b'z')
+extend TypeError can't extend bytearray with float bytearray(b'z')
+extend ValueError byte must be in range(0, 256) bytearray(b'z')
+extend bytearray(b'zcd')
+extend bytearray(b'z\x00\x01')
+bytearray(b'xab') bytearray(b'ab')
+join bytearray(b'a,b')
+join TypeError sequence item 1: expected a bytes-like object, int found
+join TypeError sequence item 0: expected a bytes-like object, NoneType found
+join TypeError sequence item 0: expected a bytes-like object, str found
+join bytearray(b'')
+join bytearray(b'q')
+typed sequence item 0: expected a bytes-like object, int found
+typed sequence item 0: expected a bytes-like object, str found
+bytearray(b'a-b') bytearray(b'c-d')
+[exit 0]
