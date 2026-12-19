@@ -421,52 +421,66 @@ def pys_sum_float_int(xs: list[float], start: int) -> float:
 
 
 def pys_m_fsum(xs: list[float]) -> float:
-    p: list[float] = []  # the partials: p[:n]
-    n = 0
-    special = 0.0  # the sum of the infs and nans
-    infs = 0.0  # of the infs: a nan if both signs occur
+    p: list[float] = []
     for v in xs:
-        x = v
-        i = 0
-        for j in range(n):
-            y = p[j]
-            if abs(x) < abs(y):
-                t = x
-                x = y
-                y = t
-            hi = x + y
-            lo = y - (hi - x)
-            if lo != 0.0:
-                p[i] = lo
-                i += 1
-            x = hi
-        n = i
-        if x != 0.0:
-            if not math.isfinite(x):
-                # an inf or a nan, or a sum past the largest float
-                if math.isfinite(v):
-                    raise OverflowError("intermediate overflow in fsum")
-                if math.isinf(v):
-                    infs += v
-                special += v
-                n = 0
-            else:
-                if n == len(p):
-                    p.append(x)
-                else:
-                    p[n] = x
-                n += 1
-    if special != 0.0:
-        if math.isnan(infs):
+        pys_m_fsum_add(p, v)
+    return pys_m_fsum_end(p)
+
+
+def pys_m_fsum_add(p: list[float], v: float) -> None:
+    # one item of math_fsum's loop, added as it comes: an intermediate overflow is raised at the
+    # item that causes it, before the next is taken. p is empty before the first; then p[0] is the
+    # sum of the infs and nans, p[1] that of the infs (a nan if both signs occur) and p[2:] the
+    # partials
+    if len(p) == 0:
+        p.append(0.0)
+        p.append(0.0)
+    x = v
+    i = 2
+    for j in range(2, len(p)):
+        y = p[j]
+        if abs(x) < abs(y):
+            t = x
+            x = y
+            y = t
+        hi = x + y
+        lo = y - (hi - x)
+        if lo != 0.0:
+            p[i] = lo
+            i += 1
+        x = hi
+    while len(p) > i:
+        p.pop()
+    if x != 0.0:
+        if not math.isfinite(x):
+            # an inf or a nan, or a sum past the largest float
+            if math.isfinite(v):
+                raise OverflowError("intermediate overflow in fsum")
+            if math.isinf(v):
+                p[1] += v
+            p[0] += v
+            while len(p) > 2:
+                p.pop()
+        else:
+            p.append(x)
+
+
+def pys_m_fsum_end(p: list[float]) -> float:
+    # the sum of the items pys_m_fsum_add took into p, rounded once
+    if len(p) == 0:
+        return 0.0
+    if p[0] != 0.0:
+        if math.isnan(p[1]):
             raise ValueError("-inf + inf in fsum")
-        return special
+        return p[0]
+    n = len(p)
     hi = 0.0
     lo = 0.0
-    if n > 0:
+    if n > 2:
         # the partials from the largest down, while their sum is exact
         n -= 1
         hi = p[n]
-        while n > 0:
+        while n > 2:
             x = hi
             n -= 1
             y = p[n]
@@ -475,7 +489,7 @@ def pys_m_fsum(xs: list[float]) -> float:
             if lo != 0.0:
                 break
         # half-even rounding across the partials: the rest of them may break a tie
-        if n > 0 and ((lo < 0.0 and p[n - 1] < 0.0) or (lo > 0.0 and p[n - 1] > 0.0)):
+        if n > 2 and ((lo < 0.0 and p[n - 1] < 0.0) or (lo > 0.0 and p[n - 1] > 0.0)):
             y = lo * 2.0
             x = hi + y
             if y == x - hi:
