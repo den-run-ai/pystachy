@@ -60,7 +60,7 @@ stages in order, for both ordinary programs and `runtime.py`:
 | `discover_program(prepared)` | Reachable functions, module initializers, specializations and helpers produce typed `IFn` bodies. C declarations become validated ABI plans with their dependencies registered. Empty-container holes resolve as types become known; a pending inference retry prevents completion. |
 | `analyze_program()` | Callback versions and the function index are complete. Effect summaries and the recursion policy precede requested typed-IR verification. |
 | `optimize_program()` | Enabled typed-IR passes run under their existing prerequisites, preserved facts and invalidation contracts. Exception regions remain in pre-lowering form. |
-| `finalize_program()` | Required exception edges, tuple-return ABI decisions and the key kinds of holes (`Gen.key_kinds`) are ready for the backend, which asks the frontend nothing. Runtime-module and CPython-export admission checks have passed. Function bodies, ABI plans and representation tables remain available for inspection, and print as a module that [compiles](#text-form). |
+| `finalize_program()` | The [keeps of bound locals](#binding-lifetime), required exception edges, tuple-return ABI decisions and the key kinds of holes (`Gen.key_kinds`) are ready for the backend, which asks the frontend nothing. Runtime-module and CPython-export admission checks have passed. Function bodies, ABI plans and representation tables remain available for inspection, and print as a module that [compiles](#text-form). |
 | `lower_program()` | The finalized program becomes an `IRModule` ([`ir_module.py`](../src/pystachy_compiler/ir_module.py)): its functions and the tables [lowering reads](#lowering-state), with LLVM state of its own. Lowering takes the module, not `Gen`. Each function's layout reads first become machine operations (`IRModule.machine_ir`, see [machine lowering](#machine-lowering)). Function, adapter and module lowering serialize LLVM. Function bodies are consumed; summaries remain available. |
 
 `Gen.typed_program(modules)` runs through finalization without calling
@@ -297,6 +297,7 @@ specialized classes are supplied by the frontend; the IR does not turn them into
 | Optimized list reads and stores | `list.len`, `list.load`, `list.store` |
 | Exception handling | `landing`, `throw`, `exc.match` |
 | Generators (LLVM coroutines) | `gen.start`, `gen.yield`, `gen.ret`, `gen.promise`, `gen.resume`, `gen.drop` |
+| A binding's lifetime | `keep` |
 
 ### Operation reference
 
@@ -420,6 +421,7 @@ one, whatever block defines it.
 | `field.addr` | none | 1 | 1 | 0 | `t`, `k:index` | first | `class -> &$F` |
 | `slot.pack` | none | 1 | 1 | 0 | `t` | first | `native -> packed` |
 | `slot.unpack` | none | 1 | 1 | 0 | `t` | first | `packed -> native` |
+| `keep` | none | 1 | 0 | 0 | none | none | `ref` |
 | `cast` | none | 1 | 1 | 0 | `t`, `s:operator` | none | `any -> any` |
 | `scalar.bin` | none | 1 to 2 | 1 | 0 | `t`, `s:operator`, `x:flags` | first | `$T:arith, $T -> $T` |
 | `scalar.cast` | none | 1 | 1 | 0 | `t`, `s:operator` | first | `bits -> bits` |
@@ -1216,6 +1218,45 @@ The runtime uses table-driven native unwinding, rather than the error-flag schem
 in the original design. `finally` and `with` cleanup are part of the shipped implementation;
 see [architecture](internals.md#errors-and-cleanup) for the runtime overview.
 
+## Binding lifetime
+
+The collector finds an object through the stack and registers, so an object that
+optimized code no longer reads may be collected while a local still names it.
+CPython keeps it until the name is bound again or the function returns, which weak
+references and `id()` of an `Any` value observe. `Gen.keep_bindings` therefore adds,
+before each `ret` and `ret.none` of a function that may collect (`A` or `U`, or `R`
+with a handler of its own), a `mem.load` and a `keep` of each local slot and of each
+parameter that no slot holds whose type may hold or reach such an object, as Go's
+`runtime.KeepAlive` does ([#2148](https://github.com/den-run-ai/pystachy/issues/2148)).
+Reaching is a closure over the type graph (`keep_related`, `keep_reaches`): the weakly
+referenced classes, their bases and subclasses, roles and Protocol classes, then every
+class with a field that reaches one; a container, tuple, `Any`, callable or other type
+that does not say what it holds reaches any. With an `id()` of an `Any` value in the
+program's own modules (`Gen.idseen`; not `lib/`'s), every pointer slot and box slot is
+kept. A program that makes no weak reference (`Gen.weakcls`) and has no such `id()` gets
+no keep, nor do runtime mode, generator functions (a value kept to `gen.ret` would stay
+in the finished frame) and slots that `IFn.unkept` names (comprehension variables, and
+names that `del` or an `except ... as` clause's end unbinds). A binding of a generator or
+an iterator is kept like any other: a finished generator's frame and an exhausted iterator
+hold nothing, as CPython's
+([internals](internals.md#generators)). A name bound again to a
+value of another type takes a new slot there (`IFn.retired`), whose first store on each
+path ends the old slot's binding: `clear_retired` stores null into the old slot before
+it, so a return after it keeps no object. Nothing keeps the old object from its last read
+to that store ([#2164](https://github.com/den-run-ai/pystachy/issues/2164)). A
+`callbacks` version copies both maps from its function, and `unionslots` moves a split
+new slot's entry to its tag; where a pass leaves no store into the new slot
+(`charslots`), the old slot is not kept, as before. It runs in
+`finalize_program()` after the passes and `eh_ir`, so no pass moves or drops a keep and
+no label is renumbered; `PYSTACHY_IRCHECK` verifies each function it changes. LLVM
+lowers `keep` to an empty `asm sideeffect` that reads the value, which keeps it in a
+register or stack slot the collector scans, and on the LLVM Wasm route in a local that
+`spill_roots.py` stores at each collecting call (`wasm32_ir.py` gives the asm a `local.get`
+of it, which an empty asm would not emit). The direct Wasm backend emits nothing
+for it and counts it as a use, so its typed-IR liveness keeps the value in the frame of
+each collecting call before the return; an op is needed for that, which a keep added
+only at LLVM lowering would not give.
+
 ## Machine lowering
 
 `IRModule.lower` begins with `IRModule.erase_casts` (see [casts](#casts)) and `IRModule.machine_ir`, the last
@@ -1380,6 +1421,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | Extern and C ABI plans (`Gen.externs`: `ExternDecl`) | `extern KEY symbol=... params=[...] result=...` and the plan's fields |
 | The object dispatchers' classes (`Gen.ocls`, `ocmp`, `hcls`, `one`, `xobj`: `gen_dispatch`) | module attributes `objects`, `compared`, `hashed`, `unequal`, `crossed` |
 | Generator types that never recur (`Gen.genplain`) | module attribute `plain` |
+| Whether the program can observe when an object dies (`IRModule.lifetimes`, where a finished generator zeroes its slots): the classes it makes weak references to and its `id()` of an `Any` value (`Gen.weakcls`, `idseen`) | module attributes `weakrefs`, `ids` |
 | Closed recursion (`Gen.rdpass`, `IFn.rdepth`) and tuples returned by value (`vrets`, `vconst`, `vcalls`) | function attributes `closed`, `rdepth`, `tupleret`, `tupleconst`, `tuplecalls` |
 | A function's `FnInfo` (`name`, `cls`, `deco`, `nullable_self`, `mod`, `node.kind`, `export`, `pyexport`, `extern`, `gret`) and its casts' numbers (`IFn.casts`, which `erase_casts` renumbers by) | function attributes `name`, `class`, `decorator`, `nullable`, `module`, `kind`, `export`, `pyexport`, `extern`, `gret`, `casts` |
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |

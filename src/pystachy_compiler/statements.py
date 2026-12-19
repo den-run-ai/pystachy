@@ -1598,6 +1598,7 @@ def gen_del_name(self, n: Node) -> None:
         self.mstore('bool', 'false', self.lflag[name])
     elif name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')
+    self.unkept(name)
 
 def gen_augassign(self, n: Node) -> None:
     t = n.kids[0]

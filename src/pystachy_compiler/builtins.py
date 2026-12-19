@@ -515,6 +515,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 self.err("_weakref.ref() prototype does not support exception or slotted instances")
             if self.classes[o.t].mod == "_weakref":
                 self.err("cannot create weak reference to a weakref.ReferenceType object")
+            self.weakcls[o.t] = True  # (its objects' lifetimes are observable: keep_bindings)
             fire = self.coerce(self.expr(args[1], "callable[None]"), "callable[None]").v if n == 2 else "null"
             return Val(self.rt("pys_weakref_new", "ptr", [f"ptr {o.v}", f"ptr {fire}"]), "weakhandle[" + o.t + "]")
         if not o.t.startswith("weakhandle["):

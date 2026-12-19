@@ -970,6 +970,9 @@ OPS: dict[str, str] = {
     "tuple.load": "rL rD rO|1|.v|0|t s:item k:index|3|ftuple -> packed", "tuple.store": "wL wD wO|2|.|0|s:item k:index|3|ftuple, packed",
     "field.addr": "|1|1|0|t k:index|1|class -> &$F",
     "slot.pack": "|1|1|0|t|1|native -> packed", "slot.unpack": "|1|1|0|t|1|packed -> native",
+    # keep: its operand is live here, as Go's runtime.KeepAlive makes one (Gen.keep_bindings): no
+    # code, but the collector finds the object while its local is bound (#2148)
+    "keep": "|1|0|0||0|ref",
     "cast": "|1|1|0|t s:operator|0|any -> any",
     "scalar.bin": "|1-2|1|0|t s:operator x:flags|1|$T:arith, $T -> $T", "scalar.cast": "|1|1|0|t s:operator|1|bits -> bits", "scalar.cmp": "|2|1|0|t s:operator|1|$T:bits, $T -> bool",
     "num.cast": "|1|1|0|t|1|numeric -> number", "num.cmp": "|2|1|0|t s:operator|1|$N:number, $N -> bool", "int.ucmp": "|2|1|0|t s:operator|1|int, int -> bool", "ptr.cmp": "|2|1|0|t s:operator|1|ref, ref -> bool",

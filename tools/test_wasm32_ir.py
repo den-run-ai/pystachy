@@ -33,6 +33,13 @@ class Wasm32Ir(unittest.TestCase):
                      "  %p = call ptr @pys_new(i64 ptrtoint (ptr getelementptr (%C.Point, ptr null, i32 1) to i64))"]:
             self.assertEqual(W.line_of(line), line)
 
+    def test_keep_reads_its_local(self):
+        # (typed IR's keep: a local.get the asm drops, which spill_roots.py sees as a read)
+        self.assertEqual(W.line_of('  call void asm sideeffect "", "r"(ptr %t5)'),
+                         '  call void asm sideeffect "local.get $0\\0Adrop", "r"(ptr %t5)')
+        self.assertEqual(W.line_of('  call void asm sideeffect "", "r"(ptr %a0), !dbg !7'),
+                         '  call void asm sideeffect "local.get $0\\0Adrop", "r"(ptr %a0), !dbg !7')
+
     def test_main_and_sized_calls(self):
         self.assertEqual(W.line_of("define i32 @main(i32 %argc, ptr %argv) {"), "define i32 @__main_argc_argv(i32 %argc, ptr %argv) {")
         self.assertEqual(W.line_of("declare i32 @memcmp(ptr, ptr, i64)"), "declare i32 @pys_wasi_memcmp(ptr, ptr, i64)")

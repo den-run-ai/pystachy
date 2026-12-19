@@ -3328,6 +3328,10 @@ class Emitter:
                 raise Refused(f"module init {callee}")
             self.call_op(0x10)
             uleb(self.code, self.fnindex[callee])
+        elif op == "keep":
+            # (no instruction: its operand's use keeps it in the frame of each collecting call
+            # before it, spill_sets, as LLVM's empty asm keeps it in a register or stack slot)
+            pass
         elif op == "cast":
             # (a cast reads its operand at another type of the same LLVM type: no instruction)
             self.push(i.args[0], value_ll(i.t))

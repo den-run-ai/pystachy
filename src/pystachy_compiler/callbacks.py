@@ -102,6 +102,7 @@ def callback_clone(fn: IFn, param: int, target: str, code: str, ft: str, codes: 
     out.ps, out.n, out.located, out.casts = [p for p in fn.ps], fn.n, fn.located, [n for n in fn.casts]
     out.fa, out.cold, out.coldh = dict(fn.fa), dict(fn.cold), dict(fn.coldh)
     out.rdepth, out.resumes, out.setslimit = fn.rdepth, fn.resumes, fn.setslimit
+    out.unkept, out.retired = dict(fn.unkept), dict(fn.retired)  # (the same slots: keep_bindings)
     # The original entry owns the source frame; a version is an uncounted helper.
     arg = f"%a{param}"
     out.slots = [callback_ins(i, arg, target, code, ft, codes) for i in fn.slots]
