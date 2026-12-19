@@ -4,8 +4,8 @@ from src.pystachy_compiler.reflection import refl_needs_eh, refl_props
 from src.pystachy_compiler.builtin_bases import builtin_base
 from src.pystachy_compiler.analysis import all_imports, chk_names, collect, defines, iter_fields, iter_names, module_anns, module_ints, module_reads, module_strs, module_values, program_writes, name_nodes, needs_eh, protocol_iterates, none_assigns, reads_builtin
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
-from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
+from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedFactories, NeedHierarchy, Rejoin, dynamic_program, fail, shown
+from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage, dyn_wide_pending
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
@@ -3537,6 +3537,13 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
+    if not self.last_pass() and dyn_wide_pending(self):
+        # Classes whose construction through Any no attempt prepares, which a factory trial
+        # would (dynamic.py's dyn_wide_wanted): the program is compiled again preparing them, as
+        # a trial that keeps every decline and narrowing this complete attempt made (the driver's
+        # factory_trial). Not after the last pass of joins, whose wider types no attempt compiles:
+        # the trial would (Facts.learn), so such a program prepares none, as main's attempts do
+        raise NeedFactories()
 
 # ---- definite assignment, before code generation: CPython raises UnboundLocalError or
 # NameError when a read finds its variable unassigned. Reads that cannot are plain loads;

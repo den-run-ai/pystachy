@@ -1,5 +1,6 @@
 # pystachy: dynamic-any
-# Runtime expansion does not imply variadic targets, arbitrary mappings, or new layouts.
+# Runtime expansion does not imply variadic targets or arbitrary mappings. (A class with methods
+# constructed through * arguments gets its initializer and boxed layout: #2252)
 from typing import Any, Callable
 
 

@@ -1,0 +1,4 @@
+direct True
+argument
+NotImplementedError: ReferenceType() through Any requires an ordinary class with a fixed initializer
+[exit 0]

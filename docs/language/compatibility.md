@@ -445,6 +445,8 @@ unprepared classes and adapters whose bodies cannot compile raise
 `NotImplementedError` when selected. See the
 [runtime-call boundaries](../../tests/deviations/dyn_star_reducer_boundaries.py)
 and [unavailable-body case](../../tests/deviations/dyn_star_reducer_unsupported_body.py).
+`weakref.ref` called through `Any` is such an unprepared class: its generic `ReferenceType` has
+no fixed annotated initializer ([case](../../tests/deviations/dynany_class_construct_generic.py)).
 
 The prototype's [operation matrix](../dynamic-any.md#operations),
 [typed/dynamic boundary](../dynamic-any.md#the-typeddynamic-contract) and

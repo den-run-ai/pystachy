@@ -1,5 +1,6 @@
 # pystachy: dynamic-any
-# Factory-only preparation does not introduce user method/protocol dispatch.
+# A class with methods, used only as a factory through Any, is constructed as CPython does: its
+# initializer is prepared in a whole-program trial (#2252).
 from typing import Any
 
 

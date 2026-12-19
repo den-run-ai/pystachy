@@ -1,6 +1,6 @@
 # pystachy: dynamic-any
-# An imported ordinary initializer must be compiled by a static call first.
-# Argument effects still occur before the explicit deferred-constructor error.
+# An imported library class whose initializer no static call compiles is constructed through
+# Any as CPython does (#2252); the argument's effect comes first.
 from typing import Any
 from string import Template
 

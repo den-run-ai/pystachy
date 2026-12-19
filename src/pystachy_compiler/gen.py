@@ -2038,6 +2038,14 @@ class Gen:
         # (admission admitted admit_named_hierarchies' hierarchies in place: the rest of this attempt
         # is the trial that the driver's next pass would have been)
         self.admitted_here = False
+        # the classes whose construction through Any a factory trial prepares though main prepares
+        # none (dynamic.py's dyn_wide_candidate): the driver's, retained by retries as hierarchies
+        # are; newctors, those this attempt found (gen_dyn_dispatchers, NeedFactories), which the
+        # driver adds where it begins or extends the trial (Facts.learn); noanyctors: a trial
+        # failed, so none is prepared
+        self.anyctors: dict[str, bool] = {}
+        self.newctors: dict[str, bool] = {}
+        self.noanyctors = False
         # the specializations of subclasses whose own __init__ is a template that compiled code
         # made (program.py's late_sub), by specialize's key: the class and the argument types, made
         # where the classes are declared in each pass after (template_bases); retained by retries

@@ -58,6 +58,7 @@ CAUSES = [
     (diagnostics.NeedHierarchy, "hierarchy"),
     (diagnostics.ClassBoxes, "class-boxes"),
     (diagnostics.NeedSelectors, "selectors"),
+    (diagnostics.NeedFactories, "factories"),
 ]
 
 
@@ -117,6 +118,7 @@ def final_state(gen, loader):
         "templates": sorted(gen.tlate),
         "class_boxes": sorted(gen.clsany),
         "selectors": sorted(gen.selectors),
+        "factories": sorted(gen.anyctors),
         "eh": gen.eh,
         "handlers": sorted(loader.keeps) if loader is not None else [],
     }
