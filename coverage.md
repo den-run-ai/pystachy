@@ -5,11 +5,11 @@ The statements and branches of `src/pystachy_compiler/`, run by CPython; not `ru
 
 | Suite | Runs | Checks | Processes | Time | Statements | Branches |
 |---|---|---|---:|---:|---:|---:|
-| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 11437 passed, 0 failed | 11453 | 8007 s | 93.3% | 89.1% |
-| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 285 s | 44.2% | 36.9% |
-| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 606 s | 30.4% | 21.3% |
-| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 758 tests, OK | 9 | 143 s | 49.2% | 42.6% |
-| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 123 programs | 123 | 308 s | 57.0% | 51.0% |
+| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 11437 passed, 0 failed | 11453 | 9115 s | 93.3% | 89.1% |
+| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 235 s | 44.2% | 36.9% |
+| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 704 s | 30.4% | 21.3% |
+| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 758 tests, OK | 9 | 156 s | 49.2% | 42.6% |
+| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 123 programs | 123 | 287 s | 57.0% | 51.0% |
 | **all** | | | **11817** | | **95.6%** | **91.9%** |
 
 The other suites run 1729 statements and 1114 branches that the corpus does not.
