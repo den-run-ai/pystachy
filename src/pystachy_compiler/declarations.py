@@ -5,7 +5,7 @@ from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_valu
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import BAREANN, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -299,7 +299,8 @@ def gen_ann(self, n: Node) -> str:
         return self.iface_spec(n.kids[0].s, n.kids[1])  # (P[X] of a generic Protocol: interfaces.py)
     elif k == "index" and n.kids[0].kind == "name" and n.kids[0].s in self.tparams:
         return self.generic_ann(n.kids[0].s, n.kids[1])
-    elif k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and self.ann(n.kids[0]) in self.galias:
+    elif k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and bare_base(self, n.kids[0]) == "" and self.ann(n.kids[0]) in self.galias:
+        # (not the list of list[int], which is no such class and no annotation: BAREANN)
         # C[...] of a class whose body binds __class_getitem__ = classmethod(GenericAlias), CPython's
         # idiom for a generic class (generic_aliases), which re.Pattern and re.Match follow too: the
         # class, whose fields have one type each whatever the subscript names. CPython does not
@@ -391,12 +392,16 @@ def gen_ann(self, n: Node) -> str:
         return "!a bare Final needs a value to give its type (x: Final = v, a constant in a class body); write Final[T]"
     if self.pathlike(n):
         return "!" + PATHLIKE
-    if BAREANN[0] == 3:
+    if BAREOFF[0] == 0 and BAREANN[0] == 3:
         bare = bare_container(self, n)
         if bare != "":
             return bare
-    elif BAREANN[0] == 1 and bare_base(self, n) != "":
-        BAREANN[0] = 2  # (unsupported, as before: an error compiles the program again with it, Bare)
+    elif BAREOFF[0] == 0 and (BAREANN[0] == 1 or BAREANN[0] == 2) and bare_base(self, n) != "":
+        # (unsupported, as before; where the error reported is this annotation's, at its line
+        # or its statement's, the program is compiled again with the meaning: Bare)
+        BAREANN[0] = 2
+        BARELINES[n.line] = True
+        BARELINES[self.line] = True
     return "!unsupported type annotation"
 
 def bare_base(self, n: Node) -> str:

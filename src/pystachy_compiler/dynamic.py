@@ -8436,7 +8436,7 @@ def gen_json_any(self, name: str, args: list[Node], want: str, resultsoft: bool,
             # (a result that nothing types: a JSONValue, or, where a fallback made this module's
             # such results Any values, as if it were annotated Any: diagnostics.FORCEJSON)
             if want != "" or not json_forced(self.line):
-                if want == "":
+                if want == "" and self.drying == 0:
                     json_typed(self.line)
                 return None
             want = DYN

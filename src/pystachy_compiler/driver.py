@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import BAREANN, CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -157,8 +157,8 @@ class Facts:
         # (the second compilation of a program that declares an Iterable field in a class body:
         # each attempt of it takes the field as a stored interface, diagnostics.ITERFIELDS, #1404)
         self.iterfields = False
-        # (the compilation of a program that read a bare container as an annotation and did not
-        # compile: each attempt of it takes one as the container of Any items, diagnostics.BAREANN)
+        # (the compilation of a program that an unsupported bare container's error ended: each
+        # attempt of it takes one as the container of Any items, diagnostics.BAREANN)
         self.bareann = False
 
     def inferred(self) -> None:
@@ -335,7 +335,6 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     JSONTYPED.clear()
     ITERFIELDS[0] = 0
     BAREANN[0] = 0
-    bare = False  # (an attempt read a bare container as an annotation: diagnostics.BAREANN)
     declares = False  # (the program as loaded declares such a field)
     STUBS.clear()
     PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
@@ -370,6 +369,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         attempt = timing_start()
         CHECKFAILS.clear()  # (what the verifier found in the attempt before is that attempt's)
         CHECKING[0] = False
+        JSONTYPED.clear()  # (and the json.loads() results that it compiled as JSONValues)
+        BARELINES.clear()  # (and the bare containers that it read: a load numbers the lines again)
+        BAREOFF[0] = 0
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
@@ -391,7 +393,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             if declares and not facts.iterfields:
                 ITERFIELDS[0] = 1
             if not facts.bareann:
-                BAREANN[0] = 2 if bare else 1  # (2: an attempt before this one read one)
+                BAREANN[0] = 1  # (gen_ann makes it 2 where the attempt reads a bare container)
             WRITING[0] = True
             diagnostics.FALLBACK = fallback  # (the program's code; not its load, nor a backend's)
             # Alternate backends take the finalized IR before LLVM consumes its
@@ -407,6 +409,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             else:
                 g.typed_program(mods)
                 diagnostics.FALLBACK = False
+                # (nor is a backend's error one that the bare containers' meaning answers)
+                BAREANN[0] = 0
                 try:
                     result = backend(g)
                 finally:
@@ -451,7 +455,6 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 print("pystachy: warning: retrying from the start, without those modules compiled with dynamic Any, with the Iterable fields that classes declare as stored interfaces", file=sys.stderr)
             FORCEDYN.clear()
             FORCEJSON.clear()
-            JSONTYPED.clear()
             facts = Facts()
             facts.iterfields = True
             reload = True
@@ -461,7 +464,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         except Bare:
             # (compiled again from the start, as after a Fallback, whose modules stay opted in:
             # the bare containers that annotations name are those of Any items now. No warning:
-            # it is what the annotation says)
+            # it is what the annotation says, and the error that this attempt ended with was
+            # that such an annotation is unsupported)
             around = None
             WRITES.clear()
             second = facts.iterfields
@@ -510,7 +514,6 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             diagnostics.FALLBACK = False
             ITERFIELDS[0] = 0
-            bare = bare or BAREANN[0] == 2
             BAREANN[0] = 0
             timing_end("program.attempt", attempt)
         # (as parsing and lowering found them: the next pass numbers lambdas and

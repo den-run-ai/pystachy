@@ -14,7 +14,9 @@ whose calls made it compile take either level after its own module.
 Apart from the setting, a bare list, dict, set, frozenset or tuple as an annotation of a module
 that compiles Any as dynamic values is the container of Any items, in a program that would not
 compile otherwise: the compiler starts again once, with no warning. A program that compiles
-without that compiles to the same IR (typing.cast(list, v) keeps v's own type).
+without that compiles to the same IR (typing.cast(list, v) keeps v's own type). An annotation is
+bare as the program writes it (the list of list[int] is none), and only the error that such an
+annotation is unsupported starts the compiler again: any other error is reported as it is.
 """
 import contextlib
 import io
@@ -28,7 +30,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.pystachy_compiler import diagnostics, driver, gen  # noqa: E402
+from src.pystachy_compiler import diagnostics, driver, dynamic, gen  # noqa: E402
 
 PRAGMA = "# pystachy: dynamic-any"
 
@@ -196,6 +198,67 @@ if isinstance(doc, dict):
     print(size([1, "a"]), doc["n"])
 """
 
+# bare containers inside other annotations, in a program that compiles with each unsupported as
+# before: a compilation with the meaning would reject it (a list[int] is no list[Any])
+BAREINSIDE = """# pystachy: dynamic-any
+from typing import Any, Callable, Union
+def size(d: Union[dict[str, Any], list]) -> int:
+    return len(d)
+def apply(f: Callable[[list], Any], xs: list[int]) -> Any:
+    return f(xs)
+nums = [1, 2, 3]
+print(size(nums), size({"a": 1}), apply(len, nums))
+"""
+
+# containers that are subscripted as written, in an opted-in module: no annotation of it is bare
+SUBSCRIPTED = """# pystachy: dynamic-any
+from typing import Dict, List, Optional
+def f(xs: list[int], names: Optional[Dict[str, List[int]]] = None) -> tuple[int, ...]:
+    return (len(xs),)
+print(f([1]))
+"""
+
+# a class whose field is an Iterable, in a static module: compiled again from the start with the
+# field a stored interface, once a program that uses it fails (tools/test_iter_field_retry.py)
+SPANS = """# pystachy: static
+from typing import Iterable
+
+
+class Info:
+    span: Iterable[int]
+
+    def __init__(self, line: int, span: Iterable[int] | None = None) -> None:
+        self.line = line
+        self.span = span or [line]
+"""
+
+USES_SPANS = """# pystachy: dynamic-any
+import json
+from helper import Info
+doc = json.loads('{"n": 1}')
+print(doc)
+i = Info(1, (4, 5))
+print(i.line, list(i.span))
+"""
+
+# JSON results that nothing types, in displays: each is typed in a dry run before it is compiled
+JSONDISPLAYS = """# pystachy: dynamic-any
+import json
+b = [json.loads("1")]
+c = [json.loads("2"), json.loads("[3]")]
+print(b, c)
+"""
+
+# a template of another module that fails for the JSONValue its caller gives it, where the
+# caller's file name holds another module's after " at " (q at y/a/util.py and y/a/util.py)
+AT_FILES = {
+    "main.py": "from util import run\nfrom a.util import other\n\nprint(other())\nrun()\n",
+    "q at y/a/util.py": "import json\nfrom tpl import numbers\n\n\ndef run() -> None:\n    issues = json.loads('[{\"n\": 2}, {\"n\": 1}, {\"n\": 2}]')\n    print(sorted(numbers(issues)))\n",
+    "tp/tpl.py": "def numbers(issues):\n    return {issue[\"n\"] for issue in issues}\n",
+    "y/a/__init__.py": "",
+    "y/a/util.py": "def other() -> int:\n    return 1\n",
+}
+
 
 def opted(source):
     # source with its first line, a comment, made the opt-in (the same lines, so the same IR)
@@ -236,6 +299,14 @@ class FallbackTests(unittest.TestCase):
                 except SystemExit as e:
                     return (e.code, "", err.getvalue())
         return (0, ir, err.getvalue())
+
+    def counted(self, source, fallback, helper=None):
+        # compile()'s result without its timing records, and how many attempts the compilation
+        # made: the program.attempt records of PYSTACHY_TIMING=1, one for each
+        with patch.dict(os.environ, {"PYSTACHY_TIMING": "1"}):
+            status, ir, err = self.compile(source, fallback, helper)
+        lines = err.splitlines(keepends=True)
+        return (status, ir, "".join(x for x in lines if not x.startswith("pystachy-timing\t"))), len([x for x in lines if x.startswith("pystachy-timing\tprogram.attempt\t")])
 
     def test_compiling_program_is_unchanged(self):
         for source in [TYPED, opted(MIXED)]:
@@ -456,6 +527,169 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(plain[2], "")
         self.assertEqual(self.compile(BAREJSON, True), plain)
         self.assertEqual(diagnostics.FORCEJSON, {})
+
+    def test_failing_program_makes_no_attempt_for_a_container_that_is_not_bare(self):
+        # (a subscripted container is no bare annotation, in the program or in the library's
+        # modules, and neither is typing.cast()'s type: the error is reported by the one attempt)
+        wrong = "print(undefined_name)\n"
+        for source in [SUBSCRIPTED, BARECAST, "# pystachy: dynamic-any\nimport json\nprint(json.dumps([1]))\n"]:
+            plain, attempts = self.counted(source, False)
+            self.assertEqual((plain[0], plain[2], attempts), (0, "", 1), source)
+            (status, _, err), attempts = self.counted(source + wrong, False)
+            self.assertEqual(status, 1)
+            self.assertEqual(err, f"fallback_probe.py:{source.count(chr(10)) + 1}: error: name 'undefined_name' is not defined\n")
+            self.assertEqual(attempts, 1, source)
+        # (the fallback's levels are one attempt each: the module's opt-in, then its JSON results)
+        (status, _, err), attempts = self.counted(JSONDOC + wrong, True)
+        self.assertEqual(status, 1)
+        self.assertEqual(err.count("warning: retrying with"), 2)
+        self.assertEqual(err.count("error:"), 1)
+        self.assertTrue(err.endswith(f"fallback_probe.py:{JSONDOC.count(chr(10)) + 1}: error: name 'undefined_name' is not defined\n"), err)
+        self.assertEqual(attempts, 3)
+        # (and a bare annotation, as written, is one more: the compilation with its meaning)
+        (status, _, err), attempts = self.counted(BARE, False)
+        self.assertEqual((status, err, attempts), (0, "", 2))
+
+    def test_cast_keeps_its_type_in_the_compilation_with_bare_containers(self):
+        # (cast(list, v) types nothing there either: v's own list[int] is what nums declares)
+        source = BARECAST + "def count(rows: list) -> int:\n    return len(rows)\nprint(count([1, 'a']))\n"
+        (status, ir, err), modes = self.attempts(source, False)
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(modes[-1], 3)
+        twin = source.replace("cast(list, ", "cast(list[int], ").replace("rows: list)", "rows: list[Any])")
+        (status, same, err), modes = self.attempts(twin, False)
+        self.assertEqual((status, err), (0, ""))
+        self.assertNotIn(3, modes)
+        self.assertEqual(ir, same)
+
+    def test_error_that_is_no_bare_container_s_is_reported_as_it_is(self):
+        # (the program compiles with its bare containers unsupported, as before. With an error
+        # of its own it is not compiled with their meaning, which would reject a call before
+        # that error: the error is the program's own, from the attempt that found it)
+        (status, _, err), modes = self.attempts(BAREINSIDE, False)
+        self.assertEqual((status, err), (0, ""))
+        self.assertNotIn(3, modes)
+        source = BAREINSIDE + "print(undefined_name)\n"
+        with patch.object(diagnostics, "CAPTURE", True), patch.object(diagnostics, "CAPTURED", []):
+            (status, _, err), modes = self.attempts(source, False)
+            seen = [(d.message, d.file, d.line) for d in diagnostics.CAPTURED]
+        self.assertEqual(status, 1)
+        self.assertEqual(modes, [1])
+        self.assertEqual(err, "fallback_probe.py:9: error: name 'undefined_name' is not defined\n")
+        self.assertEqual(seen, [("name 'undefined_name' is not defined", "fallback_probe.py", 9)])
+        self.assertEqual(self.counted(source, False)[1], 1)
+        self.assertEqual(diagnostics.BAREANN, [0])
+        # (with the fallback too: the levels after a module's opt-in find nothing to fall back to)
+        self.assertEqual(self.counted(source, True), ((1, "", err), 1))
+        # (the error of an unsupported bare container starts the compilation with the meaning,
+        # which reports what it finds: here an error that only the meaning makes)
+        source = BARE.replace("kept: tuple = (1, \"a\")", "kept: tuple = (1, \"a\"); pair: tuple[int, int] = kept")
+        self.assertNotEqual(source, BARE)
+        (status, _, err), modes = self.attempts(source, False)
+        self.assertEqual(status, 1)
+        self.assertEqual(modes[-1], 3)
+        self.assertEqual(err.count("error:"), 1)
+        self.assertIn("fallback_probe.py:8: error: expected tuple[int,int], got ", err)
+        self.assertNotIn("unsupported type annotation", err)
+        self.assertEqual(self.compile(BARE, False)[0], 0)
+
+    def test_backend_error_is_reported_with_no_bare_container_retry(self):
+        # (a backend's error is not the program's: it is reported as it is, by the attempt
+        # whose IR the backend took, whatever bare containers that attempt read)
+        calls = []
+
+        def refusing(g):
+            calls.append(diagnostics.BAREANN[0])
+            diagnostics.fail("the backend refuses", 0)
+
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(diagnostics, "SRC", "fallback_probe.py"), contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit):
+                driver.compile_program("fallback_probe.py", BAREINSIDE, [tmp, str(ROOT / "lib")], "", refusing)
+        self.assertEqual(calls, [0])
+        self.assertEqual(err.getvalue().count("error: the backend refuses"), 1)
+        self.assertEqual(diagnostics.BAREANN, [0])
+
+    def test_iterable_field_retry_comes_before_the_levels_after_a_module_s_opt_in(self):
+        # (as before those levels existed: a program that an Again compiles is compiled so with
+        # the fallback too, with no warning, whatever JSON results its modules hold)
+        plain, attempts = self.counted(USES_SPANS, False, SPANS)
+        self.assertEqual((plain[0], plain[2]), (0, ""))
+        self.assertEqual(self.counted(USES_SPANS, True, SPANS), (plain, attempts))
+
+    def test_levels_after_a_module_s_opt_in_are_asked_only_where_the_error_would_be_reported(self):
+        # (a program that compiles by its modules' opt-ins alone takes the attempts it took
+        # before the other levels existed: none of them is asked about)
+        def unasked(line, context, cause):
+            raise AssertionError("fallback_choice() asked for a program that a module's opt-in compiles")
+
+        with patch.object(diagnostics, "fallback_choice", unasked):
+            for source, helper in [(MIXED, None), (USES_HELPER, DOCUMENT), (USES_HOLDER, HOLDER), (ROUNDED, None), (TYPED, None)]:
+                status, _, err = self.compile(source, True, helper)
+                self.assertEqual(status, 0, err)
+                self.assertNotIn("json.loads()", err)
+
+    def test_json_results_are_those_that_the_attempt_compiled(self):
+        # (diagnostics.JSONTYPED is each attempt's own, and no dry run's: what an attempt that
+        # was discarded compiled, or code that was typed and dropped, makes no level of the fallback)
+        began = []
+        dried = []
+        program = gen.Gen.program
+        typed = dynamic.json_typed
+
+        def observed(g, mods):
+            began.append((g, dict(diagnostics.JSONTYPED)))
+            return program(g, mods)
+
+        def recorded(line):
+            dried.append(began[-1][0].drying)
+            return typed(line)
+
+        with patch.object(gen.Gen, "program", observed), patch.object(dynamic, "json_typed", recorded):
+            status, _, err = self.compile(opted(JSONDOC), True)
+            self.assertEqual(status, 0, err)
+            self.assertGreater(len(began), 1)
+            self.assertEqual([seen for _, seen in began], [{}] * len(began))
+            self.assertGreater(len(dried), 0)
+            del dried[:]
+            status, _, err = self.compile(JSONDISPLAYS, True)
+        self.assertEqual((status, err), (0, ""))
+        self.assertGreater(len(dried), 0)
+        self.assertEqual(set(dried), {0})
+
+    def test_note_file_is_the_file_of_the_note_s_own_line(self):
+        files = ["main.py", "q at y/a/util.py", "y/a/util.py", "tp/tpl.py", "x.py:3 at tp/tpl.py"]
+        with patch.object(diagnostics, "FILES", files), patch.object(diagnostics, "SRC", "main.py"):
+            for note, k in [("compiling tpl.numbers(list[JSONValue]) for the call at q at y/a/util.py:7", 1),
+                            ("compiling tpl.numbers(list[JSONValue]) for the call at y/a/util.py:7", 2),
+                            ("compiling util.run() for the call at main.py:5", 0),
+                            ("making a tpl.Box at tp/tpl.py:12 (for the call at q at y/a/util.py:7)", 1),
+                            ("making a tpl.Box at q at y/a/util.py:7 (for the call at y/a/util.py:12)", 2),
+                            ("specializing f for the call at x.py:3 at tp/tpl.py:4: a note", 4),
+                            ("compiling f() for the call at y/a/util.py: no line", -1),
+                            ("compiling f() with nothing after at", -1)]:
+                self.assertEqual(diagnostics.note_file(note), k, note)
+
+    def test_caller_whose_file_name_holds_another_s_falls_back_itself(self):
+        # (the template's module opts in, then the module of the call that made it compile,
+        # then that module's JSON results: not the module whose name the caller's ends with)
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            for name, text in AT_FILES.items():
+                Path(name).parent.mkdir(parents=True, exist_ok=True)
+                Path(name).write_text(text)
+            with patch.dict(os.environ, {"PYSTACHY_DYNAMIC_ANY_FALLBACK": "1"}), patch.object(diagnostics, "SRC", "main.py"), contextlib.redirect_stderr(err):
+                try:
+                    driver.compile_program("main.py", AT_FILES["main.py"], ["q at y/a", "y", "tp", str(ROOT / "lib")], "")
+                    status = 0
+                except SystemExit as e:
+                    status = e.code
+        warned = [x for x in err.getvalue().splitlines() if "warning: retrying with" in x]
+        self.assertEqual(status, 0, err.getvalue())
+        self.assertEqual(len(warned), 3, err.getvalue())
+        self.assertIn("retrying with tp/tpl.py compiled with dynamic Any", warned[0])
+        self.assertIn("retrying with q at y/a/util.py compiled with dynamic Any", warned[1])
+        self.assertIn("retrying with the json.loads() results of q at y/a/util.py held as Any values", warned[2])
 
 
 if __name__ == "__main__":

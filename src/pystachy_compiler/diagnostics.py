@@ -91,13 +91,19 @@ ITERFIELDS: list[int] = [0]
 # A bare list, dict, set, frozenset or tuple as an annotation (typing's List, Dict, Set, FrozenSet
 # and Tuple too) in a module that compiles Any as dynamic values (declarations.py's
 # bare_container). 0: unsupported, as before, and nothing asks (outside compile_program's attempts).
-# 1: unsupported, as before; gen_ann makes it 2 at the first one it reads. 2: the attempt read
-# one, and an error that it would report, which no fallback's module opt-in takes, compiles the
-# program from the start instead (Bare). 3: that compilation, which reports what it finds: such an
-# annotation is the container of Any items, wherever one is read. A program that compiles without
-# it compiles as before (#409): typing.cast(list, v), which reads its type for what v leaves open,
-# keeps v's own type there
+# 1: unsupported, as before; gen_ann makes it 2 at the first one it reads, and records where
+# (BARELINES: the annotation's line and its statement's). 2: the attempt read one, and where the
+# error that it would report is that annotation's own (unsupported, at one of those lines), which
+# neither a module's opt-in nor Again takes, the program is compiled from the start instead
+# (Bare). 3: that compilation, which reports what it finds: such an annotation is the container of
+# Any items, wherever one is read. Any other error is reported by the attempt that finds it, as
+# before, so a program that compiles without the meaning compiles as before, and one that fails
+# for another reason fails with the same error (#409). An annotation is bare as the program
+# writes it: the list of list[int] is none, and the type that typing.cast() reads is none in any
+# of these (BAREOFF), so cast(list, v) keeps v's own type
 BAREANN: list[int] = [0]
+BAREOFF: list[int] = [0]  # (how many reads of a type that is no annotation are under way: typing_cast)
+BARELINES: dict[int, bool] = {}
 
 # PYSTACHY_OPT_IN (docs/dynamic-any.md#opting-in-a-whole-program, #1208): the opt-ins that a
 # compilation gives every module of its program as if its source began with their comments
@@ -334,7 +340,8 @@ class Again(Exception):
 
 
 class Bare(Exception):
-    # fail() while BAREANN is 2, where neither a fallback's opt-in nor Again takes the error
+    # fail() while BAREANN is 2, of the error that is an unsupported bare container's own, where
+    # neither a module's opt-in nor Again takes it
     pass
 
 
@@ -366,7 +373,8 @@ def json_forced(line: int) -> bool:
 
 def json_typed(line: int) -> None:
     # line's module, compiled with dynamic Any, holds a json.loads() result that nothing types,
-    # compiled as a JSONValue: a fallback may make such results Any values (JSONTYPED)
+    # which the attempt compiled as a JSONValue (not a dry run's, whose code is dropped): a
+    # fallback may make such results Any values (JSONTYPED)
     k = line // LINES
     if FALLBACK and k < len(FILES):
         JSONTYPED[FILES[k]] = True
@@ -374,32 +382,45 @@ def json_typed(line: int) -> None:
 
 def note_file(note: str) -> int:
     # the index in FILES of the module whose line a specialization note names last, as where()
-    # spells it (" at FILE:LINE"), which is the main program's for file 0; -1 where it names none
+    # spells it (" at FILE:LINE"), which is the main program's for file 0; -1 where it names none.
+    # A file's name may hold another's after " at " (q at y/a.py and y/a.py): a match that
+    # starts inside another's text is that one's, and names no file
+    starts: list[int] = []
+    ends: list[int] = []
+    files: list[int] = []
+    for k in range(len(FILES)):
+        text = " at " + (SRC if k == 0 else FILES[k]) + ":"
+        i = note.find(text)
+        while i >= 0:
+            j = i + len(text)
+            while j < len(note) and note[j] >= "0" and note[j] <= "9":
+                j += 1
+            if j > i + len(text):  # (FILE:LINE, as where() writes it)
+                starts.append(i)
+                ends.append(j)
+                files.append(k)
+            i = note.find(text, i + 1)
     found = -1
     at = -1
-    for k in range(len(FILES)):
-        i = note.rfind(" at " + (SRC if k == 0 else FILES[k]) + ":")
-        if i > at:
-            at = i
-            found = k
+    for m in range(len(starts)):
+        inside = len([n for n in range(len(starts)) if starts[n] < starts[m] and starts[m] < ends[n]]) > 0
+        if not inside and starts[m] > at:
+            at = starts[m]
+            found = files[m]
     return found
 
 
 def fallback_choice(line: int, context: list[str] | None, cause: int) -> str:
-    # what an error at line makes the compilation fall back to, where it would otherwise end it
-    # (context: its specialization notes, outermost first; cause: fail()'s): "" (nothing, so the
-    # error is reported), "d" and the file of a module to opt in to dynamic Any, or "j" and the
-    # file of a module whose json.loads() results become Any values.
-    # First, as before the other levels existed: the module of cause, else of line, where it can
-    # opt in. Then the modules of cause and of line, and those whose calls made the failing code
-    # compile, from the nearest call: the first that can opt in, or that is compiled with dynamic
-    # Any and has such results (JSONTYPED) not yet made Any's
+    # what an error at line makes the compilation fall back to, where it would otherwise end it:
+    # after fail() found that neither the module of cause nor that of line can opt in, and that
+    # neither an Again nor a Bare takes it (context: its specialization notes,
+    # outermost first; cause: fail()'s). "" (nothing, so the error is reported), "d" and the
+    # file of a module to opt in to dynamic Any, or "j" and the file of a module whose
+    # json.loads() results become Any values: of the modules of cause and of line, and those
+    # whose calls made the failing code compile, from the nearest call, the first that can opt
+    # in, or that is compiled with dynamic Any and has such results (JSONTYPED) not yet made Any's
     if not FALLBACK:
         return ""
-    fell = fallback_file(cause) if cause > 0 else ""
-    fell = fell if fell != "" else fallback_file(line)
-    if fell != "":
-        return "d" + fell
     sites: list[int] = []
     if cause > 0 and cause % LINES != 0:
         sites.append(cause // LINES)
@@ -503,15 +524,23 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
         raise CheckFailed(msg)
     if TRIAL:
         raise Untried()
-    fell = fallback_choice(line, context, cause)
-    if fell != "" and (fell[0] == "d" or BAREANN[0] != 2):
-        # (a module's opt-in first, as before the other levels existed; its json.loads() results
-        # become Any values only once its bare containers have their meaning, below)
-        raise Fallback(fell[1:], f"{where(line)}: {shown(msg)}", fell[0] == "j")
+    # (as before the other levels existed: the opt-in of the declaration's module, else of line's,
+    # then Again. A program that compiles with the fallback so takes the same attempts)
+    fell = fallback_file(cause) if cause > 0 else ""
+    fell = fell if fell != "" else fallback_file(line)
+    if fell != "":
+        raise Fallback(fell, f"{where(line)}: {shown(msg)}")
     if ITERFIELDS[0] == 1:
         raise Again()
-    if BAREANN[0] == 2:
+    if BAREANN[0] == 2 and line in BARELINES and msg.startswith("unsupported type annotation"):
+        # (the error of a bare container that the attempt read as unsupported: with or without
+        # the fallback, the program is compiled with the container's meaning before anything
+        # else is tried, so one that compiles so compiles alike with the setting. No other
+        # error begins that compilation: it is reported, or falls back, as it is)
         raise Bare()
+    more = fallback_choice(line, context, cause)
+    if more != "":
+        raise Fallback(more[1:], f"{where(line)}: {shown(msg)}", more[0] == "j")
     if CAPTURE:
         CAPTURED.append(Diagnostic(msg, line, [] if context is None else context))
     print(f"{where(line)}: error: {shown(msg)}", file=sys.stderr)

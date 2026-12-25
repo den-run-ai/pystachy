@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
-from src.pystachy_compiler.diagnostics import int_lists
+from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
@@ -3116,17 +3116,23 @@ def typing_cast(self, args: list[Node], want: str, resultsoft: bool) -> Val:
     # union, any value as Any. Otherwise the result has v's own type, as the value has
     if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
         self.err("typing.cast() takes a type and a value by position: cast(T, v)")
-    why = cast_form(self, args[0], False, [])
-    if why != "":
-        self.err(why)
-    cast_reads(self, args[0])
     form = args[0]
     t = ""
-    if form.kind == "str":
-        t = "!" if len(form.kids) != 1 else ""
-        form = form.kids[0] if len(form.kids) == 1 else form
-    if t == "" and not cast_object(form):
-        t = self.ann(form)
+    # (T is no annotation: a bare container in it is unsupported in every compilation, and so
+    # types nothing: v keeps its own type, diagnostics.BAREANN)
+    BAREOFF[0] += 1
+    try:
+        why = cast_form(self, args[0], False, [])
+        if why != "":
+            self.err(why)
+        cast_reads(self, args[0])
+        if form.kind == "str":
+            t = "!" if len(form.kids) != 1 else ""
+            form = form.kids[0] if len(form.kids) == 1 else form
+        if t == "" and not cast_object(form):
+            t = self.ann(form)
+    finally:
+        BAREOFF[0] -= 1
     if t.startswith("!") or t == "None":
         t = ""
     open_ = args[1].kind in ["list", "dict", "set", "tuple", "listcomp", "dictcomp", "setcomp", "call"]

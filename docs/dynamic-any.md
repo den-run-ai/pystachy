@@ -218,11 +218,14 @@ annotation, as before (`tests/programs/inference/dynany_bare_containers.py`,
 `tests/errors/language/annotation_bare_container.py`,
 `tests/errors/inference/dynany_bare_typed_argument.py`).
 
-The compiler gives a bare container this meaning only in a program that does not compile
-without it: it compiles the program once more from the start, with no warning, and reports
-what that compilation finds. A program that compiles without it is unchanged. In one,
-`typing.cast(list, v)` still keeps `v`'s own type, as `cast()` of any type the compiler
-cannot read does (`tools/test_dynany_fallback.py`).
+The compiler gives a bare container this meaning only in a program that it would otherwise
+reject for that annotation: at its `unsupported type annotation` error, it compiles the
+program once more from the start, with no warning, and reports what that compilation finds.
+A program that compiles without the meaning is unchanged, and any other error is reported
+as before, with no second compilation. An annotation is bare as the program writes it: the
+`list` of `list[int]` is not one, and neither is the type that `typing.cast()` reads, so
+`typing.cast(list, v)` keeps `v`'s own type in both compilations, as `cast()` of any type
+the compiler cannot read does (`tools/test_dynany_fallback.py`).
 
 Concrete annotations and unannotated code retain their static types, layouts and
 templates. Boxing happens when a concrete value flows into dynamic storage, or
