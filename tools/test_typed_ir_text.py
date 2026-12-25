@@ -961,6 +961,51 @@ L4:
         flow = Structure(skipped)
         self.assertTrue(flow.dominates(0, 3) and not flow.dominates(1, 3))
 
+    def test_dominance_answers_as_reachability_does(self):
+        # Structure.dominates reads a preorder numbering of the dominator tree, and the dominators
+        # come from intersecting each block's predecessors from the last one (structure.py): both
+        # must answer as the definition does, that every path from entry to b passes a
+        from random import Random
+        from src.pystachy_compiler.structure import Structure
+        rng = Random(2178)
+        shapes = []
+        for _ in range(150):
+            n = rng.randint(2, 12)
+            shapes.append([[rng.randrange(n) for _ in range(rng.choice([0, 1, 1, 2, 2]))] for _ in range(n)])
+        # (a loop of breaks: its exit, the last block, has a predecessor at each depth)
+        shapes.append([[j + 1, 40] if j % 2 == 0 else [j + 1] for j in range(40)] + [[]])
+        for succ in shapes:
+            n = len(succ)
+            lines = ["function @f(c: bool) -> None {"]
+            for j in range(n):
+                lines.append("entry:" if j == 0 else f"L{j}:")
+                names = ["entry" if k == 0 else f"L{k}" for k in succ[j]]
+                if len(names) == 2 and names[0] != names[1]:
+                    lines.append(f"  cbr(bool %a0) -> {names[0]}, {names[1]}")
+                elif len(names) > 0:
+                    lines.append(f"  br -> {names[0]}")
+                else:
+                    lines.append("  ret.none")
+            flow = Structure(text.to_ifn(text.parse_functions("\n".join(lines + ["}"]) + "\n")[0]))
+
+            def reach(flow_of, without):
+                seen = set()
+                work = [] if without == 0 else [0]
+                while work:
+                    j = work.pop()
+                    if j not in seen:
+                        seen.add(j)
+                        work.extend(k for k in flow_of[j] if k != without)
+                return seen
+
+            everything = reach(succ, -1)
+            for a in range(n):
+                cut = reach(succ, a)
+                for b in range(n):
+                    want = b in everything and (a == b or b not in cut)
+                    with self.subTest(flow=succ, a=a, b=b):
+                        self.assertEqual(flow.dominates(a, b), want)
+
     def test_an_optional_read_at_its_type_needs_a_test_that_it_is_not_none(self):
         source = self.OPTIONAL.read_text()
         self.assertEqual(text.verify_errors(source), [])

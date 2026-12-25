@@ -283,7 +283,7 @@ jobs:
           tarball=(dist/*.tgz)
           want="sha512-$(openssl dgst -sha512 -binary "${tarball[0]}" | base64 -w0)"
           # npm accepts a version, then processes it before serving it (0.8.0-rc.1 took 150 s).
-          for attempt in $(seq 1 40); do
+          for _ in $(seq 1 40); do
             served=$(npm view "pystachy@$PACKAGE_VERSION" dist.integrity 2>/dev/null || true)
             [ "$served" = "$want" ] && exit 0
             [ -n "$served" ] && break
