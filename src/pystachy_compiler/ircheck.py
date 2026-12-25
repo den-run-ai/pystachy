@@ -1,7 +1,7 @@
 """Ircheck component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.class_proof import ClassProof
-from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
+from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, CheckFailed, check_begin, check_end, check_found, dynamic_program, fail, int_lists, int_program
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
 from src.pystachy_compiler.ir import OPERAND_PARAM, OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, param_name, slot_register, tmpname, value_definitions
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
@@ -1024,8 +1024,28 @@ def verify_dynamic_raw(self, fn: IFn) -> None:
                     self.bad_ir(fn, b, "dyn.raw bits require a bits cast to an int that a direct integer equality comparison reads")
 
 
+def gen_checked(self, fn: IFn, eh: bool, mode: int) -> None:
+    # Gen.verify of fn as PYSTACHY_IRCHECK asks for it (mode: diagnostics.ircheck_mode's, which is
+    # not IRCHECK_OFF). Where a finding is an error (IRCHECK_ERROR), it is verify's own report. By
+    # default (IRCHECK_WARN) a finding, or an exception the verifier raises, is kept for the
+    # driver's warning (diagnostics.check_found) and the compilation goes on as it does unverified:
+    # the verifier changes nothing of fn or of the program, so stopping it where it found
+    # something leaves both as they were. A function with a finding is not verified again
+    if mode == IRCHECK_ERROR:
+        self.verify(fn, eh)
+    elif check_begin(fn.f.ll):
+        try:
+            self.verify(fn, eh)
+        except CheckFailed as found:
+            check_found(fn.f.ll, found.error)
+        except Exception as raised:
+            check_found(fn.f.ll, "the verifier raised " + type(raised).__name__ + ": " + str(raised))
+        finally:
+            check_end()
+
+
 def gen_verify(self, fn: IFn, eh: bool) -> None:
-    # PYSTACHY_IRCHECK=1: fn is well formed. Every op is in IROPS, an rt op's key in RUNTIME;
+    # The verifier (PYSTACHY_IRCHECK, gen_checked): fn is well formed. Every op is in IROPS, an rt op's key in RUNTIME;
     # call and init ops call compiled
     # functions (or, in runtime mode, runtime.c's functions that runtime.py declares), a call of
     # a compiled function at its type (call_error); every block

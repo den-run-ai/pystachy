@@ -99,7 +99,8 @@ declarations are serialized only during lowering. Their attempt-owned plans copy
 the admitted signatures and conversion policy, so serialization does not revisit
 ASTs, register dependencies or read changing dynamic/integer policy.
 
-`PYSTACHY_IRCHECK=1` verifies IR before the passes and after transformations. Function effect
+The compiler verifies IR before the passes and after transformations (`PYSTACHY_IRCHECK`, see
+[validation](#validation)). Function effect
 summaries remain available after the rest of the function's IR is released.
 
 The hosted [inspection prototype](compiler-inspection.md) captures those live
@@ -1038,9 +1039,9 @@ rerun `Gen.effects`; exact effect reporting already does so after a rewrite.
 | `unionslots` | Values, uses, aliases and reaching stores | Read-effect bounds, slot layout and instruction-derived proofs |
 | `nullcheck` | Predecessors, dominators, values and reaching stores | CFG, dominance and instruction-derived proofs |
 
-With `PYSTACHY_IRCHECK=1`, scheduling checks reject lowered exception edges or
+Where the IR is verified ([`PYSTACHY_IRCHECK`](#validation)), scheduling checks reject lowered exception edges or
 insufficient bounds on those preserved effects, and every changed pass reruns typed-IR verification
-before the next pass. Normal compilation does not add these verification scans.
+before the next pass. A compilation with `PYSTACHY_IRCHECK=0` adds none of these verification scans.
 
 | Option | Implemented behavior |
 |---|---|
@@ -1272,7 +1273,7 @@ word offsets (`WORD_READS` in `machine_ir.py`). The LLVM printer has no case for
 and rejects one that reaches it.
 
 The rewrite keeps every value number, label and source line, so the emitted LLVM is unchanged.
-With `PYSTACHY_IRCHECK=1`, `IRModule.verify_machine` then checks that no layout read is left and
+Where the IR is verified, `IRModule.verify_machine` then checks that no layout read is left and
 that machine memory operations keep their shape; only there may a `mach.load` give a payload's
 opaque `%slot`. Other layout-dependent operations are still printed directly. Inline list
 items need a struct address and TBAA tags that `mach.addr` cannot express, and `tupleret`
@@ -1287,6 +1288,17 @@ decides a fixed tuple's slots while its function is printed.
 <a id="65-cost-and-budget"></a>
 
 ## Validation
+
+The compiler verifies the IR of every program it compiles (`Gen.verify`, the passes' contracts and
+`IRModule.verify_machine`), and `PYSTACHY_IRCHECK` says what a finding is. Unset, it is a warning
+on stderr, one line for each of the first five functions and a count of the rest, once the IR it
+is about is the compilation's result: the program compiles exactly as it does without the check
+(a finding in an attempt that the driver discards is not reported), and a compilation that
+warned is not [cached](program-cache.md). With `PYSTACHY_IRCHECK=1` a finding is an internal
+error, as the rules of this page state it ("with `PYSTACHY_IRCHECK=1` the verifier rejects"), and
+`runtime.py`'s IR is verified too; the tests and `make check-ir` run so. `PYSTACHY_IRCHECK=0`
+verifies nothing: the check takes 1.8 times the compiler's own compilation, which the bootstrap
+therefore runs without it. `tools/test_typed_ir_check_modes.py` holds the three modes to this.
 
 - `make check-ir` verifies generated IR, among its checks each operand's type against its
   value's [definition](#operation-reference) and each op's [source line](#locations), and checks

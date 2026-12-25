@@ -13,7 +13,7 @@ same LLVM type, and lowers to no instruction), with their numbers, so that the L
 it would be had the frontend and the passes made no cast.
 """
 from __future__ import annotations
-import os
+from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, CheckFailed, check_begin, check_end, check_found, ircheck_mode
 from src.pystachy_compiler.ir import OPERAND_SLOT, OPERAND_VALUE, IFn, Ins, Val, digits, merged_blocks, one_num, operand_kind, tmpname
 
 # A layout read and the 8-byte word of its operand's object that it reads, as runtime.c lays
@@ -64,12 +64,24 @@ def gen_machine_ir(self, fn: IFn) -> None:
                         out.append(i)
                 b.code = out
                 break
-    if os.getenv("PYSTACHY_IRCHECK", "") == "1":
+    mode = ircheck_mode(self.rtmode)
+    if mode == IRCHECK_ERROR:
         self.verify_machine(fn)
+    elif mode != IRCHECK_OFF and check_begin(fn.f.ll):
+        # (by default a finding is kept for the driver's warning, and lowering goes on as it does
+        # unverified: ircheck.gen_checked)
+        try:
+            self.verify_machine(fn)
+        except CheckFailed as found:
+            check_found(fn.f.ll, found.error)
+        except Exception as raised:
+            check_found(fn.f.ll, "the verifier raised " + type(raised).__name__ + ": " + str(raised))
+        finally:
+            check_end()
 
 
 def gen_verify_machine(self, fn: IFn) -> None:
-    # PYSTACHY_IRCHECK=1, once machine_ir has run: no op that has a machine lowering is left
+    # The verifier (PYSTACHY_IRCHECK), once machine_ir has run: no op that has a machine lowering is left
     # for the backend, and every machine memory op, the frontend's and this stage's, has the
     # shape Gen.verify asks of one. A machine load may now give a payload's opaque %slot. Every
     # op still has its source line, as Gen.verify asks of a function the compiler built

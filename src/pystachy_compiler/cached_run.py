@@ -30,10 +30,13 @@ BUILD_ENV: list[str] = [
 # from an unset one (PYSTACHY_JIT_INLINE= is rejected), so the key spells each
 # as its environment entry, NAME=VALUE, or as NAME alone when it is unset.
 # docs/program-cache.md classifies every setting a compilation reads.
+# PYSTACHY_IRCHECK changes no executable, but whether a miss verified its IR: by default it did, and
+# stored the program only where the verifier found nothing (a compilation that warned is not cached),
+# so a default launch must not hit what PYSTACHY_IRCHECK=0 built unverified. (1 bypasses: prepare.)
 KEYED_ENV: list[str] = [
     "PYSTACHY_OPT", "PYSTACHY_JIT_INLINE", "PYSTACHY_JIT_OPT", "PYSTACHY_DEBUG_LINES",
     "PYSTACHY_RUNTIME_C_CACHE", "PYSTACHY_PATH", "PYSTACHY_PROGRAM_CACHE_INPUTS",
-    "PATH", "HOME", "XDG_CONFIG_HOME",
+    "PYSTACHY_IRCHECK", "PATH", "HOME", "XDG_CONFIG_HOME",
 ]
 CPU_FIELDS: list[str] = [
     "vendor_id", "cpu family", "model", "model name", "stepping", "flags",
@@ -199,7 +202,9 @@ def prepare(cmd: str, source: str, me: str, home: str, dirs: list[str], llvm: st
         reason = "default ORC tier required"
     elif os.getenv("PYSTACHY_CFLAGS", "") != "":
         reason = "custom CFLAGS"
-    elif any(os.getenv(k, "") != "" for k in ["PYSTACHY_IRCHECK", "PYSTACHY_IRFX"]):
+    elif os.getenv("PYSTACHY_IRCHECK", "") == "1" or os.getenv("PYSTACHY_IRFX", "") != "":
+        # (the verifier's findings as errors, which a hit would not report: by default the
+        # verifier runs on a miss, and its warning keeps the program out of the cache)
         reason = "compiler diagnostics requested"
     elif os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1":
         reason = "dynamic Any fallback requested"  # (its warnings come from the frontend: diagnostics.Fallback)

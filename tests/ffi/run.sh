@@ -21,7 +21,7 @@
 #                          'gil' lines aside: they name the file, and the GIL an extension turns on),
 #                          and exits with status 0 (so that a check of its own that fails both runs
 #                          alike fails the case too)
-# The compiler checks the IR it builds (PYSTACHY_IRCHECK=1, unless set otherwise).
+# What the compiler's check of the IR it builds finds is an error (PYSTACHY_IRCHECK=1, unless set otherwise).
 # The c_ and error cases need no python: without $PY (default python3, 3.12 or later, with a shared
 # libpython) the py_ and ext cases are skipped, and the report says so.
 # usage: tests/ffi/run.sh [COMPILER [MODES]]   (default: ./pystachy "jit aot"), or tests/ffi/run.sh --record
@@ -58,7 +58,7 @@ if [ "$1" = --record ]; then
 fi
 PYS=${1:-./pystachy}
 MODES=${2:-jit aot}
-export PYSTACHY_IRCHECK="${PYSTACHY_IRCHECK:-1}"  # (the compiler checks the IR it builds, as in tests/run.sh)
+export PYSTACHY_IRCHECK="${PYSTACHY_IRCHECK:-1}"  # (what the IR check finds is an error, as in tests/run.sh)
 pass=0; fail=0; skipped=
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL $*"; }

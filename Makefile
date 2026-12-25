@@ -3,13 +3,17 @@
 # program line tables unless PYSTACHY_DEBUG_LINES=0, and ir only where PYSTACHY_DEBUG_LINES=1: stage 3
 # asks for them as the builds have them, and must infer the compiler's types in one attempt
 # (tools/self_compile_once.sh).
+# The stages compile the compiler without the IR check that a compilation runs by default
+# (PYSTACHY_IRCHECK, unless the caller sets it): the check takes 2.5 times as long under CPython
+# and 1.8 times natively, and changes no IR. make check-ir checks the compiler's own IR.
+SELF_IRCHECK = PYSTACHY_IRCHECK=$${PYSTACHY_IRCHECK:-0}
 PY ?= $(shell command -v python3.13 || command -v python3)
 export PYSTACHY_LLVM ?= $(shell $(PY) -c 'import pystachy; print(pystachy.llvm_dir())')
 COMPILER_SOURCES := pystachy.py lib/_pystachy_cache.py $(wildcard src/*.py src/pystachy_compiler/*.py)
 # Experimental: lower only the temporary first-stage compiler's AOT tier.
 BOOTSTRAP_AOT_OPT ?= 2
-STAGE1_BUILD = PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
-STAGE2_BUILD = PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
+STAGE1_BUILD = $(SELF_IRCHECK) PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
+STAGE2_BUILD = $(SELF_IRCHECK) PYSTACHY_AOT_OPT=2 build/pystachy1 build pystachy.py -o build/pystachy2 --emit-ir build/stage2.ll
 # `make stage1` builds only stage 1, and `make stage2` stages 1 and 2. BOOTSTRAP_STAGE1=reuse lets
 # a later `make` or `make stage2` start from build/pystachy1 and build/stage1.ll, and
 # BOOTSTRAP_STAGE2=reuse also from build/pystachy2 and build/stage2.ll, copied from a job on the
@@ -29,7 +33,7 @@ pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mp
 	mkdir -p build
 	$(STAGE1_STEP)
 	$(STAGE2_STEP)
-	PYSTACHY_DEBUG_LINES=$${PYSTACHY_DEBUG_LINES:-1} tools/self_compile_once.sh build/pystachy2 build/stage3.ll
+	$(SELF_IRCHECK) PYSTACHY_DEBUG_LINES=$${PYSTACHY_DEBUG_LINES:-1} tools/self_compile_once.sh build/pystachy2 build/stage3.ll
 	cmp build/stage1.ll build/stage2.ll && cmp build/stage2.ll build/stage3.ll
 	@echo "fixed point: stage1 == stage2 == stage3 ($$(wc -l < build/stage1.ll) lines of IR)"
 	$(PY) pystachy.py rt runtime.py -o build/rt1.ll
@@ -396,13 +400,13 @@ ref:
 	  { ! git cat-file -e $$c:lib 2> /dev/null || git archive $$c lib | tar -xf - -C build/ref; } && \
 	  { ! git cat-file -e $$c:ryu 2> /dev/null || git archive $$c ryu | tar -xf - -C build/ref; } && \
 	  { ! git cat-file -e $$c:mpz 2> /dev/null || git archive $$c mpz | tar -xf - -C build/ref; } && \
-	  PYSTACHY_HOME= $(PY) build/ref/pystachy.py build build/ref/pystachy.py -o build/ref/pystachy1 && \
-	  PYSTACHY_HOME= build/ref/pystachy1 build build/ref/pystachy.py -o build/ref/pystachy && \
+	  PYSTACHY_HOME= $(SELF_IRCHECK) $(PY) build/ref/pystachy.py build build/ref/pystachy.py -o build/ref/pystachy1 && \
+	  PYSTACHY_HOME= $(SELF_IRCHECK) build/ref/pystachy1 build build/ref/pystachy.py -o build/ref/pystachy && \
 	  echo $$c > build/ref/commit; \
 	fi
 
-# the IR check (PYSTACHY_IRCHECK=1) and llvm-as must accept the IR of every corpus program that compiles,
-# and of runtime.py, or of FILES (tools/check_ir.sh)
+# the IR check, as an error (PYSTACHY_IRCHECK=1), and llvm-as must accept the IR of every corpus program
+# that compiles, of the compiler and of runtime.py, or of FILES (tools/check_ir.sh)
 check-ir: pystachy
 	tools/check_ir.sh ./pystachy $(FILES)
 

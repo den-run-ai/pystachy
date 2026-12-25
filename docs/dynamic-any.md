@@ -1986,8 +1986,8 @@ Coverage: [dynany_identity_quiet_results.py](../tests/programs/inference/dynany_
 ### IR reads and effects
 
 `dyn.type` reads a box's DynType pointer. `dyn.payload` reads the payload with the
-type established by frontend narrowing. With `PYSTACHY_IRCHECK=1`, the stock IR
-verifier checks both instruction shape and matching tags for every reachable
+type established by frontend narrowing. The stock IR
+verifier ([`PYSTACHY_IRCHECK`](typed-ir.md#validation)) checks both instruction shape and matching tags for every reachable
 payload read, against the program's `DynType` constants: an `int` read accepts a
 bool's box, whose payload is its int value, and a class read the box of a subclass
 or of a class that takes it as its role. Its control-flow proof covers copies, private slots,

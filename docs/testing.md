@@ -68,7 +68,7 @@ all coverage even when CI distributes the work across jobs. `PYSTACHY_CASE_TIMES
 (`MILLISECONDS CASE`, with GNU `date`), so a run that is killed keeps the times of the cases it
 finished; [the shards' weights](#continuous-integration) are made from them.
 
-The ordinary corpus enables the IR checker and therefore exercises uncached JIT.
+The ordinary corpus makes the IR checker's findings errors (`PYSTACHY_IRCHECK=1`) and therefore exercises uncached JIT.
 `make test-program-cache` separately verifies default misses and hits, requiring
 zero frontend and LLVM calls on hits. To run selected ordinary corpus cases
 through the default cache, use a private `PYSTACHY_CACHE` and the compiler command
@@ -99,7 +99,7 @@ fails `make check-recordings` and a whole-corpus `tests/run.sh` instead of being
 | `NAME` ending in `_closed_stdin`, `_closed_stdout` or `_closed_stderr` | Start the program with that descriptor closed; CPython's `sys.stdin`, `sys.stdout` or `sys.stderr` is then `None`. |
 
 An AOT build's diagnostics are kept separate from the program's stderr and must be empty.
-The runner enables `PYSTACHY_IRCHECK=1` unless explicitly overridden.
+The runner sets `PYSTACHY_IRCHECK=1` unless explicitly overridden, so that what the IR check finds fails the case instead of warning.
 
 Rejections `tests/errors/AREA/*.py` must fail with status 1 and one source diagnostic on stderr:
 `FILE:LINE: error: MESSAGE`, containing the expected message from the source's first line. A

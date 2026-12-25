@@ -94,6 +94,8 @@ RETAINED = {
     "diagnostics.PRAGMAWARNED": "the places of the pragma warnings printed: compile_program clears them as it starts, kept across the attempts and loads that follow so each warns once",
     "diagnostics.WARNED": "whether the compilation warned, so the driver does not cache its run: compile_program clears it as it starts",
     "diagnostics.OPTIN": "PYSTACHY_OPT_IN's opt-ins (#1208): compile_program sets them from the setting as it starts, kept across its attempts",
+    "diagnostics.CHECKING": "whether a verification whose findings warn is under way (PYSTACHY_IRCHECK's default): check_begin sets it and check_end clears it around each one, and compile_program clears it as each attempt starts",
+    "diagnostics.CHECKFAILS": "what the default verification found in the attempt under way, by function: compile_program clears it as each attempt starts, so a discarded attempt's findings go with it, and check_warnings reports and clears those of the attempt it keeps",
     # CLI cache-attempt state survives inference retries. Only start begins a new
     # attempt; loader resets must not discard dependencies or an invalid snapshot.
     "program_cache.ACTIVE": "start enables tracking; stop disables it without discarding the attempt's snapshots",
@@ -145,8 +147,10 @@ WRITERS = {
     "diagnostics.LISTSTUBS": {"driver.main"},
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
     "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
-    "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
+    "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings", "diagnostics.check_warnings"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},
+    "diagnostics.CHECKING": {"diagnostics.check_begin", "diagnostics.check_end", "driver.compile_program"},
+    "diagnostics.CHECKFAILS": {"diagnostics.check_found", "diagnostics.check_warnings", "driver.compile_program"},
     "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},

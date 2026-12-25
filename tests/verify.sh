@@ -418,6 +418,10 @@ if [ -n "${VERIFY_BOOTSTRAP_DIR:-}" ]; then
   x=$($PY -c 'import json,sys; d=json.load(open(sys.argv[1])); print(", " + json.dumps(d)[1:-1])' "$V/bootstrap-reuse.json") || exit 1
   step bootstrap pass "$s" "$V/bootstrap-restore.log" "$x"
 else
+# The compiler compiles itself without the IR check that a compilation runs by default: the check
+# takes 2.5 times as long under CPython and 1.8 times natively, and changes no IR. check-ir checks
+# the compiler's own IR, as do the other steps that compile it, each with PYSTACHY_IRCHECK=0.
+export PYSTACHY_IRCHECK=0
 {
   $PY pystachy.py build pystachy.py -o "$V/pystachy1" &&
     "$V/pystachy1" build pystachy.py -o "$V/pystachy2" &&
@@ -430,6 +434,7 @@ else
     "$V/pystachy2" rt runtime.py -o "$V/rt3.ll" && cmp "$V/rt1.ll" "$V/rt2.ll" && cmp "$V/rt2.ll" "$V/rt3.ll" &&
     echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($(lines "$V/rt1.ll") lines)" && r=pass
 } > "$L" 2>&1
+unset PYSTACHY_IRCHECK
 x=""
 [ $r = pass ] && x=$(printf ', "ir_identical": true, "ir_lines": %s, "ir_sha256": "%s", "native_compiler_bytes": %s, "cpython_self_compile_seconds": %s, "native_self_compile_seconds": %s' \
   "$(lines "$V/stage1.ll")" "$(sha "$V/stage1.ll")" "$(wc -c < "$V/pystachy2" | tr -d ' ')" "$(secs "$t0" "$t1")" "$(secs "$t2" "$t3")")
@@ -510,7 +515,7 @@ if want gc-self && [ -x "$V/pystachy2" ]; then
     while [ "$status" -gt 128 ] && kill -0 "$child" 2>/dev/null; do wait "$child"; status=$?; done
     echo "gc-self: finished after $(($(date +%s) - started))s, exit $status"
     exit "$status"
-  ' gc-self env PYSTACHY_GC=stats PYSTACHY_GC_STRESS=7000 \
+  ' gc-self env PYSTACHY_GC=stats PYSTACHY_GC_STRESS=7000 PYSTACHY_IRCHECK=0 \
     "$V/pystachy2" ir pystachy.py -o "$V/stage-gc.ll" > "$V/gc-self.log" 2>&1 &
   gcpid=$!
 fi
@@ -727,8 +732,8 @@ nopy() { env -i PATH="$NP" TMPDIR="${TMPDIR:-/tmp}" PYSTACHY_HOME="$V/home" ${PY
   if nopy sh -c 'command -v python3 || command -v python'; then ok=0; echo "python is reachable"
   else py=false; echo "python3, python: not found on PATH"; fi
   [ $ok = 1 ] &&
-    nopy "$V/pystachy2" build pystachy.py -o "$V/pystachy-nopy" && ls "$V/home/build" &&
-    nopy "$V/pystachy-nopy" ir pystachy.py -o "$V/stage-nopy.ll" &&
+    nopy PYSTACHY_IRCHECK=0 "$V/pystachy2" build pystachy.py -o "$V/pystachy-nopy" && ls "$V/home/build" &&
+    nopy PYSTACHY_IRCHECK=0 "$V/pystachy-nopy" ir pystachy.py -o "$V/stage-nopy.ll" &&
     cmp "$V/stage1.ll" "$V/stage-nopy.ll" && echo "rebuilt compiler emits the stage1 IR" &&
     nopy "$V/pystachy-nopy" rt runtime.py -o "$V/rt-nopy.ll" && cmp "$V/rt1.ll" "$V/rt-nopy.ll" &&
     echo "rebuilt compiler emits the rt1 IR of runtime.py" && built=1
@@ -765,8 +770,8 @@ UBSO=$("${LLVM}clang" -print-file-name="libclang_rt.ubsan_standalone-$(uname -m)
 {
   echo 'int main(void) { return 0; }' | "${LLVM}clang" -x c $UBSAN - -o "$V/ubsan-probe" ||
     { echo "clang cannot link $UBSAN: install the UBSan runtime (Ubuntu: libclang-rt-18-dev)"; false; } &&
-    PYSTACHY_HOME="$V/ubsan-home" PYSTACHY_CFLAGS="$UBSAN" "$V/pystachy2" build pystachy.py -o "$V/pystachy-ubsan" &&
-    "$V/pystachy-ubsan" ir pystachy.py -o "$V/stage-ubsan.ll" &&
+    PYSTACHY_IRCHECK=0 PYSTACHY_HOME="$V/ubsan-home" PYSTACHY_CFLAGS="$UBSAN" "$V/pystachy2" build pystachy.py -o "$V/pystachy-ubsan" &&
+    PYSTACHY_IRCHECK=0 "$V/pystachy-ubsan" ir pystachy.py -o "$V/stage-ubsan.ll" &&
     cmp "$V/stage1.ll" "$V/stage-ubsan.ll" && echo "sanitized compiler emits the stage1 IR" &&
     ls "$V/ubsan-home/build" && test -z "$(grep -L __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc)" &&
     grep -q __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc && echo "cached runtime bitcode is instrumented" && built=1
