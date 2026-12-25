@@ -280,6 +280,25 @@ def outer() -> int:
 print(outer())
 """
 
+# collections.abc.Set[str] is a set[str] until a statement gives one a frozenset: a pass that
+# finds one compiles the program again with each a set or a frozenset, and k == frozenset() so
+ABSTRACT = """\
+from collections.abc import Set
+
+
+def size(s: Set[str]) -> int:
+    return len(s)
+
+
+def empty() -> Set[str]:
+    return set()
+
+
+print(str(size(frozenset({"c"}))) + 1)
+k = empty()
+print(k == frozenset())
+"""
+
 # One store of a Reg makes every list[dict[str, int]] hold both, and the code that reads them is
 # compiled so: without ms.append(Reg(...)), line 59 of
 # tests/programs/classes/builtin_subclass_family_inplace_operand.py (d |= src[i]) is an error
@@ -476,7 +495,8 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, HELD, WRAPPED, UNCALLED, FAMILY, ASSIGN,
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, HELD, WRAPPED, UNCALLED, ABSTRACT, FAMILY,
+                       ASSIGN,
                        MIXED):
             with self.subTest(source=source.splitlines()[:3]):
                 check = self.check(source, "--semantic")
@@ -624,6 +644,26 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(([d["line"] for d in report["diagnostics"]], report["complete"]), ([3, 4], True))
         report = json.loads(self.check(UNCALLED.replace("    unused = lambda: 1\n", ""), "--semantic", "--json").stdout)
         self.assertEqual(([d["line"] for d in report["diagnostics"]], report["complete"]), ([2, 3], True))
+
+    def test_what_a_pass_decided_for_a_statement_left_out_keeps_later_errors_back(self):
+        run = self.check(ABSTRACT, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ['12: can only concatenate str (not "int") to str'])
+        self.assertEqual(other, ["pystachy check: note: stopped at an error at p.py:14, which is not reported: without the statements left out, "
+                                 "the compiler's passes decide 'join abstract-sets' another way, or not yet; other errors may remain"])
+        # (the error kept back is not the program's: line 14 compiles once line 12 does, and fails without it)
+        fixed = ABSTRACT.replace("str(size(frozenset({\"c\"}))) + 1", "size(frozenset({\"c\"}))")
+        self.assertNotEqual(fixed, ABSTRACT)
+        (self.dir / "p.py").write_text(fixed)
+        self.assertEqual(self.pystachy("ir", "p.py").stderr, "")
+        (self.dir / "p.py").write_text(ABSTRACT.replace("print(str(size(frozenset({\"c\"}))) + 1)", "pass"))
+        self.assertIn("p.py:14: error: cannot infer the type of an empty frozenset", self.pystachy("ir", "p.py").stderr)
+        # (a statement in error before it gives a Set its frozenset: no pass has decided yet)
+        run = self.check(ABSTRACT.replace("str(size(frozenset({\"c\"}))) + 1", "len(5), size(frozenset({\"c\"}))"), "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["12: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: the program annotates collections.abc.Set, which is a set until "
+                                 "a statement gives one a frozenset, and this one may; other errors may remain"])
 
     def test_a_class_that_derives_from_a_container_type_ends_the_check(self):
         run = self.check(FAMILY, "--semantic")

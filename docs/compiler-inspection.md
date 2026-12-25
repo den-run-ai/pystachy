@@ -445,6 +445,9 @@ The check stops at the error, after reporting it, in every other case:
 - A class of the program derives from `list` or `dict`. One store of such an object
   makes every container of that type hold both, so any statement may decide how other
   code compiles.
+- The program annotates `collections.abc.Set` and no statement has given one a
+  `frozenset` yet. Such an annotation is a `set` until one does, and the statement in
+  error may be that one.
 - Its statement holds a `yield`, `await`, `:=` or `lambda`, or names a function nested
   in the same function.
 - Its statement names a variable or field that holds a function: a lambda, a nested or
@@ -471,6 +474,9 @@ and the reason names its line:
   is no longer compiled, or a special method such as `__eq__` that stores to a field is
   no longer used.
 - A global or field that a left-out statement names no longer has the type it had.
+- The compiler no longer makes a choice that an earlier pass made with a left-out
+  statement, such as the types that a variable's values are joined to: the statement
+  may have been alone to ask for it. The reason names the compiler's own key of it.
 - The code now in error had compiled before a statement was left out, or is the
   statement left out.
 

@@ -643,6 +643,25 @@ def function_classes(g: Gen) -> dict[str, bool]:
     return out
 
 
+def learned(g: Gen) -> dict[str, str]:
+    # what the passes before g's attempt at a program decided, which g compiles with (Facts): the
+    # types that the values of a variable, a field or an annotation's places are joined to, by
+    # the compiler's names of them; the specializations declined; the narrowings needed; the
+    # class hierarchies admitted; and the templates compiled for their literal arguments
+    out: dict[str, str] = {}
+    for k in g.hints:
+        out["join " + k] = g.hints[k]
+    for k in g.xnot:
+        out["declined " + k] = ""
+    for k in g.xwant:
+        out["narrowing " + k] = ""
+    for k in g.hierarchies:
+        out["hierarchy " + k] = ""
+    for k in g.selectors:
+        out["selectors " + k] = g.selectors[k]
+    return out
+
+
 def uncalled(g: Gen) -> str:
     # a function of the program's that a def in a function, a lambda or a decorated def made
     # (Gen.closure) and that nothing has called once g's program has compiled, so that nothing
@@ -784,6 +803,9 @@ class CheckRun:
     #   templates' functions by their argument types (lost): code compiled only for that
     #   statement might alone have given a field or a global its type; and no variable or field
     #   that it names holds a function, which is compiled where it is called (leave_out);
+    # - what the compiler's passes had decided when a statement was left out, they decide again
+    #   without it (learned): a join of the types that a variable's values have, or that an
+    #   annotation's places hold, which a statement in error may be alone to ask for;
     # - a later error is in code that no compilation before it got through: one in a function
     #   that was compiled already, in the lines before a statement left out, or outside the code
     #   of functions and modules can only come of the statements left out (earlier).
@@ -818,6 +840,9 @@ class CheckRun:
         self.grefs: dict[str, str] = {}
         self.frefs: dict[str, str] = {}
         self.insts: dict[str, bool] = {}  # and the templates' functions and classes made (instance_keys)
+        # what the compiler's passes had decided when each statement was left out (learned): a
+        # statement in error may be alone to make a pass decide it, and other code compiles so
+        self.learned: dict[str, str] = {}
         self.joins: dict[str, bool] = {}  # the types whose places hold more than they name, as the program was then (joining)
         self.operated = False  # does a statement left out hold more than names: an operator or a call, which may call a special method
         self.done: dict[str, bool] = {}  # the functions that a compilation has completed
@@ -863,6 +888,10 @@ class CheckRun:
             cut = key.rfind(".")
             if key[:cut] not in g.classes or g.classes[key[:cut]].ftypes.get(key[cut + 1 :], "") != self.frefs[key]:
                 return f"field '{key[cut + 1 :]}' of {short(key[:cut])} has another type, or none yet"
+        now = learned(g)
+        for k in self.learned:
+            if k not in now or now[k] != self.learned[k]:
+                return f"the compiler's passes decide '{k}' another way, or not yet"
         gone = self.uncompiled(g)
         return f"nothing has compiled {gone}, which may decide types that other code reads" if gone != "" else ""
 
@@ -944,6 +973,10 @@ class CheckRun:
             # (builtin_bases.py: one store of such an object gives every container of the
             # builtin type the union of both to hold, and the code that reads them compiles so)
             return self.stop_here("a class of the program derives from list or dict, and what the containers of that type hold may depend on any statement")
+        if g.abcsets and "abstract-sets" not in g.hints:
+            # (declarations.py's ann_base: collections.abc.Set[T] is a set[T] until a statement
+            # gives one a frozenset, and every one is compiled as either from then on)
+            return self.stop_here("the program annotates collections.abc.Set, which is a set until a statement gives one a frozenset, and this one may")
         if g.pipeline.active != "discover":
             return self.stop_here(f"it was found after the program's code was compiled (stage {g.pipeline.active}), not in one statement")
         if g.curfn.inst or g.curfn.infer or g.curfn.generic:
@@ -957,6 +990,9 @@ class CheckRun:
             if ll not in g.compiled:
                 self.waiting[ll] = True
         self.insts = instance_keys(g)
+        then = learned(g)
+        for k in then:
+            self.learned[k] = then[k]
         self.joins = joining(g)
         self.empties = open_locals(g)
         self.holders = function_classes(g)
