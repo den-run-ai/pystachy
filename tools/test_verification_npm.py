@@ -68,3 +68,33 @@ class NpmReleaseTests(unittest.TestCase):
                     self.assertIn("approve", summary.read_text())
                 else:
                     self.assertFalse(summary.exists())
+
+    def test_wait_for_the_registry_to_serve_the_published_tarball(self):
+        script = SUBMIT["steps"][-1]["run"]
+        want = "sha512-" + base64.b64encode(hashlib.sha512(b"tested").digest()).decode()
+        # (answers: the hash that npm view prints at each call, "-" for a version not served yet)
+        for answers, status, sleeps in (([want], 0, 0), (["-", "-", "-", want], 0, 3),
+                                        (["-", "sha512-other", want], 1, 1), (["-"] * 50, 1, 40)):
+            with self.subTest(answers=answers[:4]), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "dist").mkdir()
+                (root / "dist/package.tgz").write_bytes(b"tested")
+                (root / "answers").write_text("".join(a + "\n" for a in answers))
+                npm = root / "npm"
+                npm.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> calls\nn=$(wc -l < calls)\n'
+                               'a=$(sed -n "${n}p" answers)\n[ "$a" = - ] && exit 1\nprintf "%s\\n" "$a"\n')
+                npm.chmod(0o755)
+                sleep = root / "sleep"
+                sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> slept\n')
+                sleep.chmod(0o755)
+                env = dict(PATH=tmp + os.pathsep + os.defpath, PACKAGE_VERSION="1.2.3")
+                run = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                                     env=env, cwd=root, capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, status, run.stderr)
+                slept = (root / "slept").read_text().splitlines() if (root / "slept").exists() else []
+                self.assertEqual(slept, ["15"] * sleeps)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(set(calls), {"view pystachy@1.2.3 dist.integrity"})
+                if status:
+                    served = "nothing" if answers[-1] == "-" else "sha512-other"
+                    self.assertIn(f"the registry serves {served}, not {want}", run.stderr)
