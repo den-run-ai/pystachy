@@ -84,7 +84,8 @@ tarball's hash and submit it with provenance.
 - Use `npm=publish` for immediate publication only if the token permits it. A token without
   **Bypass two-factor authentication** fails here with `E403` and can still
   [stage with write access](https://docs.npmjs.com/cli/v11/commands/npm-stage/#token-behavior).
-  The job checks the registry's tarball hash after direct publication.
+  The job checks the registry's tarball hash after direct publication, and waits up to ten
+  minutes for npm to serve the new version.
 
 A prerelease uses its stage's dist-tag (`alpha`, `beta`, `rc`) without advancing `latest`.
 Check `npm dist-tag ls pystachy` before installation. Before the first stable npm release,
