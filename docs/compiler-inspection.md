@@ -438,10 +438,15 @@ The check stops at the error, after reporting it, in every other case:
   such an annotation, or with `Final`, `ClassVar` or `TypeAlias`, stops the check too.
 - Its statement holds a `yield`, `await`, `:=` or `lambda`, or names a function nested
   in the same function.
+- Its statement names a variable or field that was given an empty container with no
+  annotation (`items = []`), unless other code had already given a global or field its
+  type. Such a container takes its [type from its first
+  use](language/typing.md#variables-and-empty-containers), which may be this statement.
 - Its statement calls `append`, `add`, `extend`, `update`, `insert`, `setdefault` or a
   similar method on a container that no subscripted annotation declares, or calls
   `setattr`, `exec`, `eval`, `globals`, `locals` or `vars`. Such a call can give a
   container or an object its type.
+- Its statement is in a nested function and names a variable of the function around it.
 - `--max-errors` errors are reported, four times as many are found, or 60 seconds pass.
 - `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` is set: the fallback compiles the program again in
   its own way.
@@ -452,6 +457,7 @@ and the reason names its line:
 - A function, a template's instance or a class that a left-out statement had compiled
   is no longer compiled, or a special method such as `__eq__` that stores to a field is
   no longer used.
+- A global or field that a left-out statement names no longer has the type it had.
 - The code now in error had compiled before a statement was left out.
 - The error follows a declaration left without its value in the same function, where
   the value could have narrowed the name: `x: str | None = f()` narrows `x` to `str`.

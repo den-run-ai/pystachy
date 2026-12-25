@@ -543,6 +543,18 @@ def on_demand(g: Gen, f: FnInfo, lazy: bool) -> bool:
     return f.generic or (lazy and f.ll not in g.compiled and f.ll not in g.called)
 
 
+def open_locals(g: Gen) -> dict[str, bool]:
+    # the locals of the function g is compiling that were given an empty container, or one of
+    # None items, with no annotation (docs/language/typing.md#variables-and-empty-containers):
+    # those whose type nothing has decided yet, and those that a use has given their type
+    # (Gen.refine), which may be the statement in error
+    out: dict[str, bool] = {}
+    for name in g.ltype:
+        if "?" in g.ltype[name] or g.lreg.get(name, "") in g.fn.build.decided:
+            out[name] = True
+    return out
+
+
 def in_turn(g: Gen) -> dict[str, bool]:
     # the functions and methods that g compiles in their turn whether or not anything calls
     # them (Gen.discover_code): the program's own that are no templates, but the methods of the
@@ -658,6 +670,16 @@ class CheckRun:
         self.attrs: dict[str, bool] = {}
         self.before: dict[str, bool] = {}  # the functions compiled or called when the last error was found
         self.waiting: dict[str, bool] = {}  # those of them called then, and not compiled yet
+        # the types when the last error was found, which the statement to leave out may have
+        # decided, or would have: its function's locals that an empty container gave no type
+        # (open_locals), every global's type and every field's (as Class.field)
+        self.empties: dict[str, bool] = {}
+        self.gthen: dict[str, str] = {}
+        self.fthen: dict[str, str] = {}
+        # the types then of the globals and fields that the statements left out name: each must
+        # be the same where a later error is found (lost)
+        self.grefs: dict[str, str] = {}
+        self.frefs: dict[str, str] = {}
         self.insts: dict[str, bool] = {}  # and the templates' functions and classes made (instance_keys)
         self.done: dict[str, bool] = {}  # the functions that a compilation has completed
         self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
@@ -666,7 +688,7 @@ class CheckRun:
         self.complete = False
         self.stopped = ""  # why it is not
         self.unreported = ""  # the first error found in a function whose later errors are not reported
-        self.unwarned = ""  # what the finished program has not compiled that it might (lost): no warnings then
+        self.unwarned = ""  # how the finished program differs from what it might be (lost): no warnings then
         self.last = ""  # FILE:LINE of the last error found, and whether it is reported
         self.shown = True
         self.warnings: list[Diag] = []  # --strict's, of the finished program
@@ -698,10 +720,24 @@ class CheckRun:
         return False
 
     def lost(self, g: Gen) -> str:
-        # what g's program, compiled without the statements left out, has not compiled so far
-        # that it might with them; "" if nothing
+        # how g's program, compiled without the statements left out, differs so far from what it
+        # might be with them: what it has not compiled, or a global or field that they name and
+        # that has another type than it had with the last of them, or none; "" if nothing
         if len(self.left) == 0:
             return ""
+        for name in self.grefs:
+            if g.gtypes.get(name, "") != self.grefs[name]:
+                return f"'{short(name)}' has another type, or none yet"
+        for key in self.frefs:
+            cut = key.rfind(".")
+            if key[:cut] not in g.classes or g.classes[key[:cut]].ftypes.get(key[cut + 1 :], "") != self.frefs[key]:
+                return f"field '{key[cut + 1 :]}' of {short(key[:cut])} has another type, or none yet"
+        gone = self.uncompiled(g)
+        return f"nothing has compiled {gone}, which may decide types that other code reads" if gone != "" else ""
+
+    def uncompiled(self, g: Gen) -> str:
+        # what g's program, compiled without the statements left out, has not compiled so far
+        # that it might with them; "" if nothing
         turns: dict[str, bool] = {}
         told = False
         for ll in self.before:
@@ -753,7 +789,7 @@ class CheckRun:
         self.found += 1
         gone = self.lost(g)
         if gone != "":
-            return self.stop_here(f"without the statements left out, nothing has compiled {gone}, which may decide types that other code reads")
+            return self.stop_here(f"without the statements left out, {gone}")
         if self.earlier(g, e.at):
             return self.stop_here("its code compiled before a statement was left out, so it may come of that")
         if not self.hidden(e.at):
@@ -784,6 +820,14 @@ class CheckRun:
             if ll not in g.compiled:
                 self.waiting[ll] = True
         self.insts = instance_keys(g)
+        self.empties = open_locals(g)
+        self.gthen = {}
+        for name in g.gtypes:
+            self.gthen[name] = g.gtypes[name]
+        self.fthen = {}
+        for ci in g.classes.values():
+            for field in ci.ftypes:
+                self.fthen[f"{ci.name}.{field}"] = ci.ftypes[field]
         self.curfn = g.curfn.node.line
         self.curmod = g.curfn.name == "<module>"
         for fn in g.fns:
@@ -825,7 +869,7 @@ class CheckRun:
         if self.stopped == "" and self.unreported != "":
             self.stopped = f"an error at {self.unreported} is not reported: it may come of the reported one in the same function, whose declaration is left without its value"
         if self.stopped == "" and self.unwarned != "":
-            self.stopped = f"the warnings are not reported: without the statements left out, nothing has compiled {self.unwarned}, which may decide types that other code reads"
+            self.stopped = f"the warnings are not reported: without the statements left out, {self.unwarned}"
         self.complete = self.stopped == ""
 
     def ordered(self) -> list[Diag]:
@@ -989,6 +1033,39 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                 # class to its subclass)
                 check.los.append(span[0])
                 check.his.append(span[1])
+        # (a container made empty with no annotation takes its type from its first use: the
+        # statement is not left out where it may be that use, and what it names keeps its type)
+        grefs: dict[str, str] = {}
+        frefs: dict[str, str] = {}
+        outer: dict[str, bool] = {}  # (the names that the functions around fn bind)
+        for i in range(len(defs) - 1):
+            binds(defs[i].kids[2].kids, outer, False)
+            for p in defs[i].kids[0].kids:
+                outer[p.s] = True
+        for name in names:
+            if name in check.empties:
+                return f"its statement names '{name}', a container made empty with no annotation: the statement may decide its type"
+            if name in outer and name not in local:
+                return f"its statement names '{name}', a variable of the function around its own"
+            if name in check.gthen and name not in local:
+                if "?" in check.gthen[name]:
+                    return f"its statement names '{short(name)}', a container made empty with no annotation: the statement may decide its type"
+                grefs[name] = check.gthen[name]
+        for a in attrs:
+            for name in check.gthen:
+                if check_base(name) == a:
+                    if "?" in check.gthen[name]:
+                        return f"its statement names '{a}', a container made empty with no annotation: the statement may decide its type"
+                    grefs[name] = check.gthen[name]
+            for key in check.fthen:
+                if key.endswith("." + a):
+                    if "?" in check.fthen[key]:
+                        return f"its statement names field '{a}', a container made empty with no annotation: the statement may decide its type"
+                    frefs[key] = check.fthen[key]
+        for name in grefs:
+            check.grefs[name] = grefs[name]
+        for key in frefs:
+            check.frefs[key] = frefs[key]
         for name in names:
             check.names[name] = True
         for a in attrs:

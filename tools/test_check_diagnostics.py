@@ -99,6 +99,44 @@ b.add(1)
 print(b.first())
 """
 
+# The call in the statement that fails is what gives the empty list its type, through fill()'s
+# parameter: without it, the read after it is an error that the program does not have
+USE = """\
+def fill(xs: list[int]) -> int:
+    xs.append(1)
+    return 1
+
+
+def total() -> int:
+    items = []
+    print(fill(items) + "a")
+    return items[0]
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(total(), b("x"))
+"""
+
+# SEEN takes its type from the get() of the statement that fails: first() has no error of its own
+GLOBAL_USE = """\
+SEEN = {}
+
+
+def note(k: str) -> int:
+    print(SEEN.get(k, 1) + "a")
+    return 1
+
+
+def first() -> int:
+    return SEEN["a"]
+
+
+print(note("a"), first())
+"""
+
 # The value of x's declaration might have narrowed it to str for size(x): that error is kept back
 NARROWED = """\
 def size(s: str) -> int:
@@ -296,7 +334,7 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, NARROWED, ASSIGN):
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, ASSIGN, MIXED):
             with self.subTest(source=source.splitlines()[:3]):
                 check = self.check(source, "--semantic")
                 ir = self.pystachy("ir", "p.py")
@@ -347,6 +385,21 @@ class CheckDiagnostics(unittest.TestCase):
         listed, other = self.errors(run)
         self.assertEqual(listed, ["2: unsupported operand type(s) for +: 'int' and 'str'"])
         self.assertTrue(len(other) == 1 and other[0].startswith("pystachy check: note: stopped at the last error: its statement binds names"), other)
+
+    def test_a_statement_that_may_type_an_empty_container_ends_the_check(self):
+        run = self.check(USE, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["8: unsupported operand type(s) for +: 'int' and 'str'"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement names 'items', a container made empty "
+                                 "with no annotation: the statement may decide its type; other errors may remain"])
+        # (the error that only the program without the statement has)
+        (self.dir / "p.py").write_text(USE.replace('    print(fill(items) + "a")\n', "    pass\n"))
+        self.assertIn("p.py:9: error: cannot infer the type of 'items'", self.pystachy("ir", "p.py").stderr)
+        run = self.check(GLOBAL_USE, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["5: unsupported operand type(s) for +: 'int' and 'str'"])
+        self.assertEqual(other, ["pystachy check: note: stopped at an error at p.py:10, which is not reported: without the statements left out, "
+                                 "'SEEN' has another type, or none yet; other errors may remain"])
 
     def test_an_error_that_a_lost_value_may_cause_is_kept_back(self):
         run = self.check(NARROWED, "--semantic")
