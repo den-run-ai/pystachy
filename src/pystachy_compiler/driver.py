@@ -1957,7 +1957,9 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 loaded = timing_start()
                 kept = len(facts.keeps)
                 mods = load_program(facts, dirs, ext, target, path, src)
-                if check is not None and not check.leave_out(mods):
+                # (backend is None wherever check is not: a backend's compilation, which the compiler
+                # compiles apart for the backend's result type, returns no str)
+                if backend is None and check is not None and not check.leave_out(mods):
                     return ""  # (the statement of the last error stays: the check ends)
                 if len(facts.keeps) > kept:
                     handlers_trial = True  # (load_program loaded it again keeping handlers)
@@ -2119,7 +2121,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             ITERFIELDS[0] = 0
             BAREANN[0] = 0
             timing_end("program.attempt", attempt)
-        if ended:
+        if backend is None and ended:
             rewind_globals(lambdas, libs, linkdl)
             return ""
         # (as parsing and lowering found them: the next pass numbers lambdas and
