@@ -19,5 +19,5 @@ Anything.__contains__ 0.5
 True
 Anything.__contains__ -1.0
 True
-TypeError
+False True True True True True
 [exit 0]

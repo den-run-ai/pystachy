@@ -1372,10 +1372,10 @@ def member_answer(self, iface: str, o: Val, a: Val, ph: Ins, end: str) -> None:
     #   an x that is a list, a dict or (in a dict) a set, which the lookup cannot hash
     # - a class of the program with __contains__: its call, where its parameter takes a value
     #   of x's type: the type it declares, or the items' type for a parameter of no declared
-    #   type. A method that takes none raises NotImplementedError, where CPython calls it; one
-    #   that takes x's type but for None, only where x is None; an Any value is converted to the
-    #   parameter's declared type as a call converts it, and raises NotImplementedError where
-    #   it holds none of the items' type for a parameter of no declared type
+    #   type. An x that may be None is passed where it is not, and an Any value where it holds
+    #   one of the parameter's type. Any other x is compared with the items, as it was before
+    #   the object was asked, where CPython calls the method: what a __contains__ that agrees
+    #   with its __iter__ answers (docs/language/compatibility.md has the other)
     # - one of lib's classes with __contains__: its call where x has that type; x of another
     #   type is compared with the items, which is what lib's containers answer
     t = o.t
@@ -1429,26 +1429,47 @@ def member_answer(self, iface: str, o: Val, a: Val, ph: Ins, end: str) -> None:
     # template's, which a call would compile the method again for, for whatever x's type is;
     # its body may not compile for that, where it does for the items' type)
     pt = "" if m.bad != "" or len(m.params) != 2 else m.ptypes[1] if m.ptypes[1] != "" else self.next_type(iface)
-    if lib_file(m.node.line, self.libdir):
-        if a.v == "" or pt == "" or a.t != pt:
+    lib = lib_file(m.node.line, self.libdir)
+    if a.v == "" or pt == "" or (lib and a.t != pt):
+        self.incoming(ph, "2", self.cur)
+        return
+    if lib:
+        pass  # (x has its parameter's type)
+    elif a.t == "dyn":
+        # (an Any value: one of the parameter's type, which only the run time knows it to hold,
+        # converted as a call converts it; any other is compared with the items)
+        isa = "false" if self.is_iface(pt) or not self.dyn_unboxable(pt) else self.dyn_isa(a, pt)
+        if isa == "false":
             self.incoming(ph, "2", self.cur)
             return
+        if isa != "":
+            takes = self.label()
+            other = self.label()
+            self.cbr(isa, takes, other)
+            self.place(other)
+            self.incoming(ph, "2", self.cur)
+            self.br(end)
+            self.place(takes)
+        a = self.coerce(a, pt)
+    elif member_takes(self, t, a.t, pt):
+        if m.ptypes[1] == "":
+            a = self.coerce(a, pt)
+    elif is_opt(a.t) and not is_union(unopt(pt)) and member_takes(self, t, unopt(a.t), pt):
+        # (it takes the value that is not None, as it is: a union's box would be a new one of
+        # it; None is compared with the items)
+        some = self.label()
+        none = self.label()
+        self.cbr(self.ptr_cmp("!=", a, Val("null", "None")).v, some, none)
+        self.place(none)
+        self.incoming(ph, "2", self.cur)
+        self.br(end)
+        self.place(some)
+        a = self.deref(a)
+        if m.ptypes[1] == "":
+            a = self.coerce(a, pt)
     else:
-        why = m.bad if m.bad != "" else f"there {own_name(t)}.__contains__() takes a value of type {typestr(pt)} (annotate its parameter with a type that takes the operand's)" if pt != "" else f"{own_name(t)}.__contains__() must take one argument besides self"
-        unsupported = f"'in' of a value of {typestr(iface)} that holds an object of {own_name(t)} is not supported with a left operand of type {typestr(a.t)}: {why}"
-        if a.v != "" and pt != "" and a.t != "dyn" and not member_takes(self, t, a.t, pt) and is_opt(a.t) and not is_union(unopt(pt)) and member_takes(self, t, unopt(a.t), pt):
-            a = self.unwrap(a, "NotImplementedError: " + unsupported)  # (it takes the value that is not None, as it is: a union's box would be a new one of it)
-        elif a.v == "" or pt == "" or (self.is_iface(pt) or not self.dyn_unboxable(pt) if a.t == "dyn" else not member_takes(self, t, a.t, pt)):
-            self.raise_("NotImplementedError", self.sconst(unsupported))
-            return
-        if a.t == "dyn" and m.ptypes[1] == "":
-            # (an Any value for a parameter of no declared type: one of the items' type, which
-            # only the run time knows it to hold)
-            isa = self.dyn_isa(a, pt)
-            if isa != "":
-                self.guard(self.scalar("xor", [Val(isa, "bool"), Val("true", "bool")]), "NotImplementedError: " + unsupported)
-        if m.ptypes[1] == "" or a.t == "dyn":
-            a = self.coerce(a, pt)  # (an Any value as a call converts it: TypeError where it holds none of a declared type, dynamic.py)
+        self.incoming(ph, "2", self.cur)
+        return
     self.incoming(ph, self.as_int(Val(self.truth(self.call_fn(m, [o, a], [], direct=True)), "bool")).v, self.cur)
 
 

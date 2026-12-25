@@ -1391,8 +1391,11 @@ operation for its implementation.
   [builtin containers](../../tests/programs/classes/class_iterable_field_in_builtins.py),
   [results](../../tests/programs/classes/protocol_iterable_in.py),
   [iterators](../../tests/programs/classes/protocol_iterator_in.py)). A `__contains__`
-  is called with a value of its parameter's type; an `x` of another type is a
-  [deviation](compatibility.md#functions-and-object-identity);
+  is called with an `x` that its parameter takes. Any other `x` is compared with the
+  object's items instead
+  ([test](../../tests/programs/classes/class_iterable_field_in_other.py)), a
+  [deviation](compatibility.md#functions-and-object-identity) where the method disagrees
+  with them;
 - `hash()` is the object's, also inside a tuple, with CPython's `TypeError` for an
   unhashable class. For a list, dict or mutable set, [calling `p.__hash__()`](../../tests/programs/classes/protocol_explicit_hash.py)
   raises `TypeError` because the attribute is `None`.

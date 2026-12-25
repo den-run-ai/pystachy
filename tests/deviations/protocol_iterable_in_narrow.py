@@ -1,9 +1,9 @@
-# Documented deviation: x in a stored Iterable whose object's class defines __contains__ raises
-# NotImplementedError where the method's parameter does not take a value of x's type
-# (docs/language/compatibility.md#functions-and-object-identity). CPython calls the method with
-# x as it is. Pystachy calls it with a value of the parameter's declared type, or of the items'
-# type for a parameter annotated object or left without one, also for an x that may be None and
-# is not; an object without __contains__ compares x with its items, as CPython does.
+# Documented deviation: x in a stored Iterable whose object's class defines __contains__ calls
+# the method only with an x that its parameter takes: one of its declared type, or of the items'
+# type for a parameter annotated object or left without an annotation, also an x that may be
+# None and is not. Any other x is compared with the object's items and the method is not
+# called, where CPython calls it with x as it is: the answers differ where __contains__ does
+# not agree with __iter__ (docs/language/compatibility.md#functions-and-object-identity).
 from typing import Iterable, Iterator, Optional
 
 
@@ -41,21 +41,6 @@ def maybe(n: int) -> Optional[int]:
 
 box = Box(Evens())
 listed = Box(Listed())
-print(4 in box.xs, maybe(3) in box.xs, 3 in listed.xs, maybe(2) in listed.xs)
-for probe in range(6):
-    try:
-        if probe == 0:
-            print(True in box.xs)
-        elif probe == 1:
-            print(4.0 not in box.xs)
-        elif probe == 2:
-            print(maybe(-1) in box.xs)
-        elif probe == 3:
-            print(None in listed.xs)
-        elif probe == 4:
-            print("a" not in listed.xs)
-        else:
-            print(maybe(-1) in listed.xs)
-    except NotImplementedError as e:
-        print("NotImplementedError:", e)
-print(True in Box([1]).xs, 4.0 in Box([4]).xs, maybe(-1) in Box([4]).xs, "a" in Box({4}).xs)
+print(8 in box.xs, maybe(3) in box.xs, 3 in listed.xs, maybe(2) in listed.xs)
+print(True in box.xs, 8.0 in box.xs, 4.0 in box.xs)
+print(None in listed.xs, "a" in listed.xs, maybe(-1) in listed.xs, 3.0 in listed.xs)
