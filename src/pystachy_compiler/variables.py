@@ -29,7 +29,7 @@ from src.pystachy_compiler.analysis import (
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
 from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
-from src.pystachy_compiler.ir import Blk, Ins, Val, tmpname, one_num
+from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
@@ -2068,6 +2068,7 @@ def gen_dry(self, e: Node, want: str = "") -> str:
     cur = self.cur
     term = self.term
     line = self.line
+    first = self.n  # (a label that the run makes has a number past it)
     self.blk = Blk("")
     self.fn.blocks = []
     self.fn.loops = []
@@ -2095,6 +2096,14 @@ def gen_dry(self, e: Node, want: str = "") -> str:
     self.cur = cur
     self.term = term
     self.line = line
+    # A check that the run built in a try region of its own (a loop that owns its generator has
+    # one) keys its raise block by that region's landing block (guard), which went with the run's
+    # blocks. Placed at the function's end, the raise block would raise to a block that is not
+    # there, which eh_ir cannot lower in a program with a try statement. It goes too: no later
+    # check has its key, as no later label has the landing block's number
+    for key in [k for k in self.fn.coldh if label_number(self.fn.coldh[k]) > first]:
+        del self.fn.cold[key]
+        del self.fn.coldh[key]
     return t
 
 def gen_fill(self, n: Node, m: str, args: list[Node], want: str = "") -> Val:

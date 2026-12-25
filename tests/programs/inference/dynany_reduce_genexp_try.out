@@ -1,0 +1,12 @@
+7
+18.0
+280
+ValueError invalid literal for int() with base 10: 'x'
+9.0
+ValueError invalid literal for int() with base 10: 'y'
+10
+finally
+ZeroDivisionError division by zero
+30.0
+ValueError invalid literal for int() with base 10: 'z'
+[exit 0]
