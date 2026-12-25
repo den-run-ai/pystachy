@@ -8,4 +8,14 @@ ordered getitem z
 {'q': 1}
 TypeError 'NoneType' object is not iterable
 2 50 dict
+hash 1
+hash 1
+hash 2
+hash 2
+hash 3
+eq 1
+hash 3
+eq 1
+copying
+3 [1, 2, 3]
 [exit 0]

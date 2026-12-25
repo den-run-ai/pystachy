@@ -3,8 +3,8 @@
 # define (dict_merge takes a dict that iterates as a dict does by its items). An object whose
 # __init__ never ran holds none. An OrderedDict has its own iterator, so CPython copies it by
 # its keys() and __getitem__, and a class derived from it has those called. None raises
-# TypeError. A class derived from Counter that defines __iter__ stays rejected
-# (tests/errors/library/lib_collections_dict_of_iter.py).
+# TypeError. The copy hashes and compares no key: it has each key's hash. A class derived from
+# Counter that defines __iter__ stays rejected (tests/errors/library/lib_collections_dict_of_iter.py).
 from collections import Counter, OrderedDict, defaultdict
 
 
@@ -75,3 +75,25 @@ for flag in [True, False]:
 d = dict(plain)
 d["a"] = 50
 print(plain["a"], d["a"], type(d).__name__)
+
+
+class Key:
+    # a key whose hash and comparison show when they run: two of the three share a hash
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __hash__(self) -> int:
+        print("hash", self.n)
+        return self.n % 2
+
+    def __eq__(self, other: object) -> bool:
+        print("eq", self.n)
+        return isinstance(other, Key) and other.n == self.n
+
+
+keyed: Counter[Key] = Counter()
+for key in [Key(1), Key(2), Key(3)]:
+    keyed[key] += 1
+print("copying")
+copied = dict(keyed)
+print(len(copied), sorted(k.n for k in copied))
