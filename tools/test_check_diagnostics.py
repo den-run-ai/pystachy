@@ -243,6 +243,23 @@ def same(n: int) -> bool:
 print(same(1))
 """
 
+# One store of a Reg makes every list[dict[str, int]] hold both, and the code that reads them is
+# compiled so: without ms.append(Reg(...)), line 59 of
+# tests/programs/classes/builtin_subclass_family_inplace_operand.py (d |= src[i]) is an error
+FAMILY = """\
+class Reg(dict[str, int]):
+    pass
+
+
+ms: list[dict[str, int]] = []
+print(len(5), ms.append(Reg({"b": 2})))
+src: list[dict[str, int]] = []
+src.append(Reg({"c": 3}))
+d = ms[0]
+d |= src[0]
+print(d)
+"""
+
 # An assignment that no annotation declares gives x its type: the check ends there
 ASSIGN = """\
 def a(n: int) -> int:
@@ -422,7 +439,7 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, ASSIGN, MIXED):
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, FAMILY, ASSIGN, MIXED):
             with self.subTest(source=source.splitlines()[:3]):
                 check = self.check(source, "--semantic")
                 ir = self.pystachy("ir", "p.py")
@@ -540,6 +557,15 @@ class CheckDiagnostics(unittest.TestCase):
                                  "which an operator there may call; other errors may remain"])
         (self.dir / "p.py").write_text(UNCOMPARED.replace("len(n), ", ""))
         self.assertIn("p.py:3: error: unsupported call len(int)", self.pystachy("ir", "p.py").stderr)
+
+    def test_a_class_that_derives_from_a_container_type_ends_the_check(self):
+        run = self.check(FAMILY, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["6: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: a class of the program derives from list or dict, "
+                                 "and what the containers of that type hold may depend on any statement; other errors may remain"])
+        (self.dir / "p.py").write_text(FAMILY.replace("len(5), ", ""))
+        self.assertEqual(self.pystachy("ir", "p.py").stderr, "")
 
     def test_a_declaration_of_builtin_types_is_left_without_its_value(self):
         run = self.check(JOINED.replace("x: float", "x: int").replace("len(range(x))", "x"), "--semantic")

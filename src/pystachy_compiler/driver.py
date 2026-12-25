@@ -453,18 +453,14 @@ def joining(g: Gen) -> dict[str, bool]:
     # the names of the types whose annotated places may hold more than the annotation names, in
     # g's program, by what they are given (docs/language/typing.md): float, which holds an int
     # as it is; int and str, where an enum class's members are ints or strs too (a class with
-    # members: lib/enum.py's own IntEnum, IntFlag and StrEnum have none); a builtin type that a
-    # class derives from, whose containers may come to hold that class's objects; and the type
-    # aliases, which may name any of them
+    # members: lib/enum.py's own IntEnum, IntFlag and StrEnum have none); and the type aliases,
+    # which may name any of them. (The check leaves no statement out of a program with a class
+    # that derives from list or dict, whose containers hold such a class's objects too: error)
     out: dict[str, bool] = {"float": True}
     for name in g.classes:
         base = g.enum_builtin(name)
         if base != "" and not name.startswith("enum$"):
             out[base] = True
-    for name in g.bsubn:
-        kind = g.bkind(name)
-        if kind != "":
-            out[kind] = True
     for name in g.taliases:
         out[check_base(name)] = True
     return out
@@ -712,7 +708,8 @@ class CheckRun:
     #   annotation does: T is made of builtin types only, so that no value narrows the name
     #   (T | None to T), and neither it nor the function's annotation names a type whose places
     #   hold what they are given as it is (joining): an int for a float, an enum's member for an
-    #   int or str, an object of a class that derives from list or dict among their items;
+    #   int or str; and no class of the program derives from list or dict, whose objects one
+    #   store gives every container of that type to hold (error);
     # - every function, method and class that a statement left out names is still compiled for
     #   other code, and so is all that the compilation it failed in had compiled or called,
     #   templates' functions by their argument types (lost): code compiled only for that
@@ -809,9 +806,7 @@ class CheckRun:
                 if not told:
                     turns = in_turn(g)
                     told = True
-                # (but for a program with a class that derives from a builtin type, where a
-                # call may ask for its parameter's container to hold that class's objects)
-                if ll not in self.waiting or ll not in turns or len(g.bsubn) > 0:
+                if ll not in self.waiting or ll not in turns:
                     return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
         made = instance_keys(g)
         for key in self.insts:
@@ -873,6 +868,10 @@ class CheckRun:
             return self.stop_here("PYSTACHY_DYNAMIC_ANY_FALLBACK=1 compiles the program again in its own way")
         if g.pipeline.active == "" or g.pipeline.active == "prepare":
             return self.stop_here("it is in the program's syntax, imports or declarations, not in a statement that the check can leave out")
+        if len(g.bsubn) > 0:
+            # (builtin_bases.py: one store of such an object gives every container of the
+            # builtin type the union of both to hold, and the code that reads them compiles so)
+            return self.stop_here("a class of the program derives from list or dict, and what the containers of that type hold may depend on any statement")
         if g.pipeline.active != "discover":
             return self.stop_here(f"it was found after the program's code was compiled (stage {g.pipeline.active}), not in one statement")
         if g.curfn.inst or g.curfn.infer or g.curfn.generic:

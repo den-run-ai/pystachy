@@ -440,9 +440,11 @@ The check stops at the error, after reporting it, in every other case:
   `T` names a class, `None` or a union, which the value narrows (`x: str | None = f()`
   makes `x` a `str`), or a type whose places [hold what they are given as it
   is](language/typing.md). Those are `float`, which holds an `int`; `int` and `str` in a
-  program with an `IntEnum`, `IntFlag` or `StrEnum` class; `list` and `dict` in a
-  program with a class that derives from them; and type aliases. A `return` in a function
-  whose result annotation names one of those stops the check too.
+  program with an `IntEnum`, `IntFlag` or `StrEnum` class; and type aliases. A `return`
+  in a function whose result annotation names one of those stops the check too.
+- A class of the program derives from `list` or `dict`. One store of such an object
+  makes every container of that type hold both, so any statement may decide how other
+  code compiles.
 - Its statement holds a `yield`, `await`, `:=` or `lambda`, or names a function nested
   in the same function.
 - Its statement names a variable or field that was given an empty container with no
