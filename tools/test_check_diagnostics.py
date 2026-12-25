@@ -849,6 +849,25 @@ def size(n: Node) -> int:
 print(size(Node()))
 """
 
+# The error is found again in the declaration that stays (x: list = x)
+AGAIN = """\
+def g() -> list[int]:
+    return [1, 2]
+
+
+x: list = g(1)
+y: int = x[0] + 1
+print(y)
+"""
+
+# An imported module's functions are compiled where they are called
+HELPER = """\
+def run(x: int) -> int:
+    y: str = x
+    return x
+"""
+
+
 class CheckDiagnostics(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="pystachy-check-")
@@ -1404,6 +1423,28 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual((run.returncode, run.stdout), (1, ""))
         self.assertEqual(run.stderr, "p.py:9: warning: a value that may be None is used here: at run time, None raises TypeError: "
                                      "object of type 'NoneType' has no len(); test it with 'is not None' first\n")
+
+    def test_the_note_names_a_reported_error_as_reported(self):
+        run = self.check(AGAIN, "--semantic")
+        self.assertEqual(run.stderr, "p.py:5: error: unsupported type annotation\n"
+                                     "pystachy check: note: stopped at the last error: it is found again without its statement" + REMAIN)
+
+    def test_the_note_names_an_imported_function_as_messages_do(self):
+        (self.dir / "h2.py").write_text(HELPER)
+        run = self.check("import h2 as hh\nprint(hh.run(1, 2))\n", "--semantic")
+        self.assertEqual(run.stderr, "p.py:2: error: run() takes 1 positional argument but 2 were given\n"
+                                     "pystachy check: note: without the statements left out, nothing has compiled h2.run(), "
+                                     "which may decide types that other code reads" + REMAIN)
+
+    def test_a_warning_of_the_compilers_own_is_no_part_of_the_report(self):
+        # (a misplaced '# pystachy:' comment: a line on standard error, as for the other commands)
+        source = "x: int = 1\n# pystachy: dynamic-any\nprint(x)\n"
+        run = self.check(source, "--semantic", "--json")
+        self.assertEqual((run.returncode, json.loads(run.stdout)), (0, {"version": 1, "complete": True, "diagnostics": []}))
+        self.assertTrue(run.stderr.startswith("p.py:2: warning: '# pystachy: dynamic-any' has no effect here"), run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1)
+        (self.dir / "p.py").write_text(source)
+        self.assertEqual(self.pystachy("ir", "p.py").stderr, run.stderr)
 
     def test_other_commands_report_one_error_as_before(self):
         (self.dir / "p.py").write_text(TWO)

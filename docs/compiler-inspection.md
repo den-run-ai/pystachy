@@ -373,9 +373,12 @@ marked `partial` and `verification.completed` is false.
 also compiles the program and its imports as `ir` does, and reports what it finds
 without LLVM or output. [Checking a program](getting-started.md#checking-a-program)
 introduces the options. The check verifies the typed IR as the other commands do
-([`PYSTACHY_IRCHECK`](internals.md#environment-variables)). A finding of that verifier,
-like the compiler's other warnings, stays a `pystachy: warning:` line on standard error
-in both report formats, and changes neither the report nor the exit status.
+([`PYSTACHY_IRCHECK`](internals.md#environment-variables)).
+
+The compiler's own warnings are no part of a report. A finding of the IR verifier is a
+`pystachy: warning:` line, and a `# pystachy:` comment that has no effect where it
+stands is a `FILE:LINE: warning:` line. Both go to standard error, as for `ir`, in both
+report formats, and change neither the JSON report nor the exit status.
 
 ### Report and exit status
 
@@ -409,7 +412,7 @@ command line gives no JSON: its message is text on standard error, with exit sta
 
 | Exit status | Meaning |
 |---|---|
-| `0` | No error and no warning. Notes do not count |
+| `0` | No error and no warning of `--strict`. Notes do not count |
 | `1` | An error, or a warning of `--strict` |
 | `2` | A wrong command line, such as `--max-errors 0` |
 
@@ -456,6 +459,8 @@ The check stops at the error, after reporting it, in every other case:
 - It is `NAME: T = VALUE` where the value is a display or a comprehension
   (`names: list[str] = ["x", "y"]`). The compiler reads a display where it compiles the
   name's other uses: a loop over such a list of names is compiled once for each.
+- The error is found again in what replaces its statement: `x: list = g(1)` stays
+  `x: list = x`, whose annotation is the error.
 - Its statement calls a function that the compiler [compiles again for the call's
   arguments](language/typing.md#int-arguments-for-float-parameters), though every
   parameter is annotated. Those are a function with a parameter annotated `float`,
@@ -489,7 +494,9 @@ The check stops at the error, after reporting it, in every other case:
   `setattr`, `exec`, `eval`, `globals`, `locals` or `vars`. Such a call can give a
   container or an object its type.
 - Its statement is in a nested function and names a variable of the function around it.
-- `--max-errors` errors are reported, four times as many are found, or 60 seconds pass.
+- `--max-errors` errors are reported, or 60 seconds pass. A program with exactly
+  `--max-errors` errors is reported incomplete: the check has not compiled it without
+  the last one.
 - `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` is set: the fallback compiles the program again in
   its own way.
 

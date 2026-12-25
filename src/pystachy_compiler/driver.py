@@ -276,10 +276,8 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
 
 
 # pystachy check (docs/compiler-inspection.md#the-check-command): how many errors a check reports
-# before it stops (--max-errors), how many times that it may find, those it does not report
-# included, and the seconds after which it compiles the program no more
+# before it stops (--max-errors), and the seconds after which it compiles the program no more
 CHECK_MAX = 20
-CHECK_FOUND = 4
 CHECK_SECONDS = 60.0
 # its options that take no value
 CHECK_FLAGS: list[str] = ["--semantic", "--stubs", "--strict", "--json"]
@@ -934,7 +932,6 @@ class CheckRun:
         self.json = json
         self.started = time.time()
         self.diags: list[Diag] = []  # the errors reported, in the order found
-        self.found = 0  # the errors found, those not reported too
         self.seen: dict[str, bool] = {}  # each one's line and message
         self.left: list[int] = []  # the lines of the statements left out (in all files' numbering)
         self.how: list[int] = []  # what replaces each (OUT_PASS, OUT_END or OUT_SELF)
@@ -983,10 +980,13 @@ class CheckRun:
         return False
 
     def stop_here(self, why: str) -> bool:
-        # the check ends at the last error found, for the reason why
-        if self.shown:
+        # the check ends at the last error found, for the reason why: the last one reported, one
+        # reported before it (found again), or one that is not reported
+        if not self.shown:
+            return self.stop(f"stopped at an error at {self.last}, which is not reported: {why}")
+        if len(self.diags) > 0 and f"{self.diags[-1].file}:{self.diags[-1].line}" == self.last:
             return self.stop(f"stopped at the last error: {why}")
-        return self.stop(f"stopped at an error at {self.last}, which is not reported: {why}")
+        return self.stop(f"stopped at the error at {self.last}: {why}")
 
     def report(self, e: Found) -> None:
         d = Diag(e.file, e.line, e.at, "error", e.message)
@@ -1010,7 +1010,7 @@ class CheckRun:
         now = learned(g)
         for k in self.learned:
             if k not in now or now[k] != self.learned[k]:
-                return f"the compiler's passes decide '{k}' another way, or not yet"
+                return f"the compiler's passes decide '{diagnostics.shown(k)}' another way, or not yet"
         gone = self.uncompiled(g)
         return f"nothing has compiled {gone}, which may decide types that other code reads" if gone != "" else ""
 
@@ -1027,11 +1027,12 @@ class CheckRun:
                     turns = in_turn(g)
                     told = True
                 if ll not in self.waiting or ll not in turns:
-                    return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
+                    # (@f.NAME, a function, and @m.CLASS.NAME, a method: as messages name them)
+                    return diagnostics.shown(f"{ll[3:]}()" if ll.startswith("@f.") or ll.startswith("@m.") else ll[1:])
         made = instance_keys(g)
         for key in self.insts:
             if key not in made:
-                return key
+                return diagnostics.shown(key)
         for name in self.names:
             if name in g.funcs and on_demand(g, g.funcs[name], g.funcs[name].mod != ""):
                 return f"{short(name)}()"
@@ -1066,11 +1067,12 @@ class CheckRun:
         where = f"{e.file}:{e.line}"
         key = f"{e.at}\t{e.message}"
         self.last = where
-        self.shown = False
-        if key in self.seen or e.at in self.left:
+        self.shown = key in self.seen  # (one found again is in the report already)
+        if key in self.seen:
             return self.stop_here("it is found again without its statement")
+        if e.at in self.left:
+            return self.stop_here("its line is one of a statement left out, which another error was reported for")
         self.seen[key] = True
-        self.found += 1
         gone = self.lost(g)
         if gone != "":
             return self.stop_here(f"without the statements left out, {gone}")
@@ -1080,8 +1082,6 @@ class CheckRun:
         self.shown = True
         if len(self.diags) >= self.limit:
             return self.stop(f"stopped at {self.limit} error{'s' if self.limit > 1 else ''} (--max-errors)")
-        if self.found >= self.limit * CHECK_FOUND:
-            return self.stop(f"stopped at {self.found} errors found, {len(self.diags)} of them reported")
         if time.time() - self.started > CHECK_SECONDS:
             return self.stop(f"stopped after {int(CHECK_SECONDS)} seconds")
         if os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1":
