@@ -1,0 +1,29 @@
+left
+right
+asked 1
+asked 5
+0 False True
+left
+right
+asked 1
+asked 5
+1 True False
+left
+right
+asked 1
+asked 5
+2 True False
+left
+right
+asked 1
+ValueError: no 1
+False True True
+False True False
+left
+right
+False
+False
+left
+right
+TypeError: argument of type 'NoneType' is not iterable
+[exit 0]

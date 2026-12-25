@@ -1,0 +1,20 @@
+[1, 2] has 2; AttributeError: 'NoneType' object has no attribute '__len__'; [] has 0
+2
+3
+1
+2
+3
+AttributeError: 'NoneType' object has no attribute '__len__'
+AttributeError: 'NoneType' object has no attribute '__len__'
+AttributeError: 'NoneType' object has no attribute '__len__'
+AttributeError: 'NoneType' object has no attribute '__len__'
+AttributeError: 'NoneType' object has no attribute '__len__'
+ABC
+argument replace
+replacebc
+argument append
+['x', 'append']
+AttributeError: 'NoneType' object has no attribute 'upper'
+AttributeError: 'NoneType' object has no attribute 'replace'
+AttributeError: 'NoneType' object has no attribute 'append'
+[exit 0]

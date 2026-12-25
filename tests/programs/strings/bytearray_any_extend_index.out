@@ -1,0 +1,8 @@
+TypeError 'Inst' object cannot be interpreted as an integer bytearray(b'ab')
+bytearray(b'ab\x01')
+TypeError __index__ returned non-int (type str) bytearray(b'ab')
+ValueError byte must be in range(0, 256) bytearray(b'ab')
+TypeError 'Plain' object cannot be interpreted as an integer bytearray(b'ab')
+bytearray(b'abB\x01C')
+bytearray(b'abD\x00\x01')
+[exit 0]

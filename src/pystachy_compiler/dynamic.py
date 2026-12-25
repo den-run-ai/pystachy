@@ -3095,6 +3095,27 @@ def gen_dyn_isinst_types(self, c: Node) -> list[str]:
     return [""]
 
 
+def dyn_holds_none(self, c: Node) -> bool:
+    # is c a type that no box holds a value of, or a tuple or | of such types: bytes, memoryview
+    # and slice, and complex and range in a program without their classes, which
+    # dyn_isinst_types gives no box for. isinstance(x, c) of an Any value x is then false: static
+    # decides it at compile time, so that a branch that would use x as one is not compiled. No
+    # Any value holds a bytes (dyn_boxable), nor an object of a class deriving from it, which
+    # Pystachy does not compile. Unlike dyn_isinst_types it declares no class's DynType
+    if c.kind == "tuple" or (c.kind == "binop" and c.s == "|"):
+        for x in c.kids:
+            if not dyn_holds_none(self, x):
+                return False
+        return len(c.kids) > 0
+    if c.kind != "name" or c.s in self.classes or self.bound(c.s):
+        return False
+    if c.s == "complex":
+        return COMPLEXC not in self.classes
+    if c.s == "range":
+        return RANGEC not in self.classes
+    return c.s == "bytes" or c.s == "memoryview" or c.s == "slice"
+
+
 def gen_dyn_seq_types(self) -> list[str]:
     # the boxes of an Any subject that a sequence pattern takes, as isinstance() of list, tuple
     # and range tests them (dyn_isinst_types): a list's, a tuple's, a NamedTuple's object (which
@@ -3521,11 +3542,80 @@ def gen_dyn_arith(self, op: str, a: Val, b: Val, inplace: bool = False) -> Val:
             b = dyn_dict_or(self, a, b, True)
         else:
             a = dyn_dict_or(self, b, a, False)
+    if op == "+" and a.t == DYN and b.t == "bytes":
+        return dyn_bytes_concat(self, a, b, inplace)
     x = self.dyn_box(a)
     y = self.dyn_box(b)
     suffix = ".promote" if self.int_policy(self.line) else ""
     f = self.dyn_dispatcher(("i" if inplace else "") + "op" + str(BINOPS[op]) + suffix, [DYN, DYN], DYN, BINDUNDERS[op])
     return self.dyn_call(f, [x, y])
+
+
+def dyn_bytes_concat(self, o: Val, d: Val, inplace: bool) -> Val:
+    # o + d (o += d where inplace) of Any value o and a bytes d, which no Any value holds
+    # (dyn_boxable): CPython calls o's __add__ (__iadd__) with d, and a bytes has no __radd__.
+    # Where o holds a bytearray, lib's method takes d itself, and its result is boxed. A list's +=
+    # extends it by d's ints, as by a list of them; a str's, a tuple's and a list's + raises
+    # CPython's TypeError, and so does a value of every other builtin type, whose message names
+    # its type and d's. An object of a class (one of lib's, such as a deque, a complex number or a
+    # bytearray subclass's, among them), whose method would be given d, raises
+    # NotImplementedError where it runs (#2235)
+    if self.drying > 0:
+        return Val("undef", DYN)  # (its type alone)
+    line = self.line
+    shown = "+=" if inplace else "+"
+    t = Val(self.dyn_typeof(o), "dyntype")
+    end = self.label()
+    ph = Ins("phi", DYN, "")
+    if BYTEARRAYC in self.classes:
+        # (a program whose code makes no bytearray has no box of one)
+        ba = self.label()
+        rest = self.label()
+        self.cbr(self.ptr_cmp("==", t, Val(self.dyn_class_type(BYTEARRAYC), "dyntype")).v, ba, rest)
+        self.place(ba)
+        m = mk("attr", "__iadd__" if inplace else "__add__", line, [self.vnode(self.dyn_payload(o, BYTEARRAYC))])
+        r = self.dyn_box(self.expr(mk("call", "", line, [m, self.vnode(d)]), ""))
+        self.incoming(ph, r.v, self.cur)
+        self.br(end)
+        self.place(rest)
+    lists = ""
+    for k in ["pys_dyntype_list", "pys_dyntype_intlist", "pys_dyntype_biglist"]:
+        x = self.ptr_cmp("==", t, Val(self.rtdata(k), "dyntype")).v
+        lists = x if lists == "" else self.scalar("or", [Val(lists, "bool"), Val(x, "bool")])
+    if inplace:
+        lst = self.label()
+        rest = self.label()
+        self.cbr(lists, lst, rest)
+        self.place(lst)
+        item = made_var("__pys_byte", line)
+        ints = self.expr(mk("listcomp", "", line, [item, item, self.vnode(d)]), "list[dyn]")
+        suffix = ".promote" if self.int_policy(line) else ""
+        f = self.dyn_dispatcher("iop" + str(BINOPS["+"]) + suffix, [DYN, DYN], DYN, BINDUNDERS["+"])
+        r = self.dyn_call(f, [o, self.dyn_box(ints)])
+        self.incoming(ph, r.v, self.cur)
+        self.br(end)
+        self.place(rest)
+    for name in ["str", "tuple", "list"]:
+        if name == "list" and inplace:
+            continue
+        hit = self.label()
+        rest = self.label()
+        self.cbr(lists if name == "list" else self.ptr_cmp("==", t, Val(self.rtdata("pys_dyntype_" + name), "dyntype")).v, hit, rest)
+        self.place(hit)
+        self.raise_("TypeError", self.sconst(f'can only concatenate {name} (not "bytes") to {name}'))
+        self.place(rest)
+    obj = self.label()
+    rest = self.label()
+    kind = Val(self.mload("int", t.v), "int")
+    self.cbr(self.num_cmp("==", kind, Val(str(DK_OBJ), "int")).v, obj, rest)
+    self.place(obj)
+    self.raise_("NotImplementedError", self.sconst(f"{shown} of an object held as an Any value and a bytes is not supported: its class's method would take the bytes, which cannot become an Any value"))
+    self.place(rest)
+    self.raise_("TypeError", self.concat([Val(self.sconst(f"unsupported operand type(s) for {shown}: '"), "str"), self.dyn_type_name(o), Val(self.sconst("' and 'bytes'"), "str")]).v)
+    if len(ph.a) == 0:
+        return Val("undef", DYN)  # (+ in a program without bytearrays: every value raises)
+    self.place(end)
+    return Val(self.phi(ph), DYN)
 
 
 # the DynTypes of the builtin types whose | never keeps its other operand (dyn_dict_or)
@@ -4452,6 +4542,12 @@ def gen_dyn_body(self, key: str) -> None:
             # (CPython's bytearray has no number methods: a right operand's __rmul__ runs first, for
             # *= too, before the bytearray repeats by its count: bytearray_arm)
             for s in [x for x in self.dynclasses if x != c and not self.derives(x, c) and r in self.classes[x].methods]:
+                self.dyn_reflected(f, s, r, o, ps[1], "true")
+        if arith and dunder == "__add__" and bytearray_yields(self, c, key.startswith("iop")):
+            # (nor has it a number method for +: a right operand's __radd__ runs first, before the
+            # bytearray concatenates or raises its TypeError. A strict subclass's own was tried above
+            # for +; += tried none, as the class has __iadd__)
+            for s in [x for x in self.dynclasses if x != c and r in self.classes[x].methods and (key.startswith("iop") or not self.derives(x, c))]:
                 self.dyn_reflected(f, s, r, o, ps[1], "true")
         self.dyn_arm(f, key, dunder, self.dyn_payload(o, c), ps[1:])
         if not self.term:
@@ -5498,6 +5594,21 @@ def bytearray_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val
     self.dyn_return(f, self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])] + an), ""))
 
 
+def bytearray_yields(self, c: str, inplace: bool) -> bool:
+    # does + (+= where inplace) of an object of class c on the left ask the right operand's
+    # __radd__ before c's own method: a bytearray's does, as CPython's bytearray concatenates by
+    # its sequence slots and has no number slot for + or +=, which binary_op1 asks first. So does +
+    # of a subclass that defines neither __add__ nor __radd__ (either gives its class the number
+    # slot, whose __add__, bytearray's, raises for another operand rather than declines). A
+    # subclass's += does not: its class takes bytearray's __iadd__ as its number slot
+    if c == BYTEARRAYC:
+        return True
+    if inplace or BYTEARRAYC not in self.classes or not self.derives(c, BYTEARRAYC):
+        return False
+    ms = self.classes[c].methods
+    return "__radd__" not in ms and ms["__add__"] is self.classes[BYTEARRAYC].methods["__add__"]
+
+
 NUMBER_SLOTS = ["__index__", "__int__", "__float__"]
 
 
@@ -5652,8 +5763,11 @@ def dyn_length_hint(self, x: Val) -> None:
             self.raise_("TypeError", self.sconst(self.dyn_arity(fm, own, 0)))
         else:
             value = self.call_fn(fm, [x] if own else [], [], direct=True)
-            if method == "__length_hint__":
+            if method == "__length_hint__" and not self.term:
+                # A block takes its handler when placed (gen_place): validate
+                # in a block of its own, outside the region that declines.
                 self.handler = outer
+                self.place(self.label())
             if not self.term:
                 r = dyn_hint_result(self, value, method == "__len__", method == "__length_hint__")
                 self.ret_(r)

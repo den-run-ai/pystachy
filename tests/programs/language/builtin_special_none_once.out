@@ -1,0 +1,22 @@
+get a
+get b
+get c
+get d
+3 None False False
+get e
+get f
+get g
+True 12 None
+get h
+get i
+get j
+no True
+5:True:5 None:False:True 0:False:0
+true none zero 3 1
+'a'/a/1/True None/None/None/False ''//0/False
+1 None False False
+['1', 'None'] [1, 2]
+4 NONE   None
+dropped
+dropped
+[exit 0]

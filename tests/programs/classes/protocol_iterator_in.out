@@ -1,0 +1,21 @@
+True
+[3, 4, 5]
+False True
+[]
+False 5 False -1
+True
+[3, 4, 5]
+False True
+[]
+False 5 False -1
+Sticky.__contains__ 2
+False
+[1, 2, 3]
+Sticky.__contains__ 42
+Sticky.__contains__ 9
+True True
+[1, 2, 3]
+Sticky.__contains__ 4
+Sticky.__contains__ 0
+True 1 False 2
+[exit 0]

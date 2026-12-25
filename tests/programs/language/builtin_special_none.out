@@ -1,0 +1,30 @@
+3 3 True 3
+0 0 False 0
+None None False 4238894112
+-1 -1 True -2
+1.5 1.5 True 1152921504606846977
+None None False 4238894112
+0.0 0.0 False 0
+True True True 1
+None None False 4238894112
+False False False 0
+'ab' ab True
+None None True
+''  True
+b'xy' b'xy' True
+None None True
+b'' b'' True
+[1, 2] [1, 2]
+None None
+[] []
+{'k': 1} {'k': 1}
+None None
+{} {}
+(1, 'a') (1, 'a') True
+None None True
+(1, 2, 3) (1, 2, 3) 529344067295497451
+None None 4238894112
+() () 5740354900026072187
+[(1, 'a'), (None, None)] [(1, 'a'), (None, None)]
+None None
+[exit 0]

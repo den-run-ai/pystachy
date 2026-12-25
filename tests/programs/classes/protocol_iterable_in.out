@@ -1,0 +1,13 @@
+True True False False
+False True True False
+True False True True
+[0, 2] True
+Evens.__contains__ 10
+True
+Evens.__contains__ 3
+False
+True False True True False
+False True True False
+Evens.__iter__
+2
+[exit 0]

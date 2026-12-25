@@ -320,6 +320,7 @@ from src.pystachy_compiler.interfaces import (
     gen_iface_none as interfaces_iface_none,
     gen_iface_eq as interfaces_iface_eq,
     gen_iface_hash as interfaces_iface_hash,
+    gen_iface_member as interfaces_iface_member,
     gen_iface_format as interfaces_iface_format,
     gen_iface_classes as interfaces_iface_classes,
     gen_iface_held as interfaces_iface_held,
@@ -517,6 +518,7 @@ from src.pystachy_compiler.builtins import (
     gen_obj_into as builtins_obj_into,
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
+    gen_none_special as builtins_none_special,
     gen_tmethod as builtins_tmethod,
     gen_vtuple_scan as builtins_vtuple_scan,
     gen_dict_pairs as builtins_dict_pairs,
@@ -4282,6 +4284,9 @@ class Gen:
     def iface_hash(self, v: Val) -> Val:
         return interfaces_iface_hash(self, v)
 
+    def iface_member(self, op: str, a: Val, b: Val) -> Val:
+        return interfaces_iface_member(self, op, a, b)
+
     def iface_format(self, v: Val, sv: Val) -> Val:
         return interfaces_iface_format(self, v, sv)
 
@@ -6820,6 +6825,9 @@ class Gen:
 
     def bmethod(self, o: Val, m: str, args: list[Node], first: bool=False) -> Val:
         return builtins_bmethod(self, o, m, args, first)
+
+    def none_special(self, o: Val, m: str, args: list[Node], want: str, resultsoft: bool, quiet: bool, special: bool) -> Val:
+        return builtins_none_special(self, o, m, args, want, resultsoft, quiet, special)
 
     def update(self, o: Val, args: list[Node]) -> Val:
         return builtins_update(self, o, args)

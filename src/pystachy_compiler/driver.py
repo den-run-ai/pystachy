@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, ITERFIELDS, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, ITERFIELDS, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -1139,10 +1139,15 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # compile is compiled from the start once more (diagnostics.Again), now with the field as the
     # stored interface of X (ITERFIELDS, #1404), and that compilation reports what it finds; a
     # program that compiles without it compiles as before.
+    # By default the IR of each attempt is verified (PYSTACHY_IRCHECK, diagnostics.ircheck_mode),
+    # and what the verifier finds is no error, in a trial or out of one: it changes no attempt's
+    # outcome, and is a warning only of the attempt whose IR is the result (check_warnings). An
+    # attempt that is discarded takes its findings with it, and leaves the result cacheable.
     # pystachy check passes check: an error then ends no command but an attempt
     # (diagnostics.Found), and where check can leave the error's statement out, the program is
     # compiled from the start without it, as the first attempt compiled it, to find the errors
-    # of other code (CheckRun). The result is "" where the check ends at an error.
+    # of other code (CheckRun). The result is "" where the check ends at an error. It verifies
+    # the IR as the other commands do: a finding is the same warning, and no part of its report.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
     ITERFIELDS[0] = 0
@@ -1181,10 +1186,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     ended = False  # (pystachy check: an error ended it)
     while True:
         attempt = timing_start()
+        CHECKFAILS.clear()  # (what the verifier found in the attempt before is that attempt's)
+        CHECKING[0] = False
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
-            diagnostics.CHECKING = check is not None
+            diagnostics.FINDING = check is not None
             ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
             if reload:
                 loaded = timing_start()
@@ -1240,6 +1247,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             WRITES.clear()
             if check is not None:
                 check.passed()
+            diagnostics.check_warnings()  # (of the IR that is the result: what its verification found)
             return result
         except Found as found:
             # (pystachy check: the error is reported, and the program compiled again from the
@@ -1320,7 +1328,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         finally:
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             diagnostics.FALLBACK = False
-            diagnostics.CHECKING = False
+            diagnostics.FINDING = False
             ITERFIELDS[0] = 0
             timing_end("program.attempt", attempt)
         if ended:
@@ -2180,14 +2188,14 @@ def main() -> None:
             f = open(diagnostics.SRC, "r", encoding=RAW)
             if as_json:
                 parsed = CheckRun(limit, True)
-                diagnostics.CHECKING = True
+                diagnostics.FINDING = True
                 try:
                     Parser(Lexer(f.read(), 1).file()).module()
                     parsed.complete = True
                 except Found as found:
                     parsed.report(found)
                     parsed.stop(f"stopped at {found.file}:{found.line}: the parse ends at its first error")
-                diagnostics.CHECKING = False
+                diagnostics.FINDING = False
                 f.close()
                 timing_end("driver.total", total)
                 parsed.finish("")

@@ -1630,6 +1630,79 @@ class UnionProofTests(unittest.TestCase):
                                else "ubox needs matching tag and payload provenance")
                     self.assertIn(message, errors.getvalue())
 
+    def test_optional_int_box_supplies_its_int_under_a_none_guard(self):
+        # An int | None's box holds the int at offset zero, and Gen.ubox boxes that word into a
+        # union as it is (#2255). Only the box's declaration and a None test on the way supply
+        # the int payload: no other owner's word, no other offset, tag or branch does. (A str's
+        # first word is its length: test_length_box_requires_owner_and_integer_tag.)
+        U3 = "opt[" + U + "]"
+        cases = [("opt[int]", "int", "!=", False, False, "")]
+        cases += [("opt[int]", "int", "!=", False, True, "")]
+        cases += [("opt[int]", "int", "", False, False, "mach.load needs a nonnull proof")]
+        cases += [("opt[int]", "int", "==", False, False, "mach.load needs a nonnull proof")]
+        cases += [("opt[int]", "float", "!=", False, False, "ubox needs matching tag and payload provenance")]
+        cases += [("opt[int]", "int", "!=", True, False, "ubox needs matching tag and payload provenance")]
+        cases += [(owner, "int", "!=", False, False, "ubox needs matching tag and payload provenance")
+                  for owner in ("opt[float]", "opt[bool]", U3, "opt[list[int]]")]
+        for owner, tag, guard, offset, loaded, message in cases:
+            with self.subTest(owner=owner, tag=tag, guard=guard, offset=offset, loaded=loaded):
+                c = Case("optional_int_box", ["&" + owner if loaded else owner])
+                c.g.runtime("pys_ubox")
+                value = c.op("mem.load", owner, a=[("%a0", "&" + owner)]) if loaded else "%a0"
+                if guard:
+                    condition = c.op("ptr.cmp", "bool", guard, [(value, owner), ("null", "None")])
+                    c.op("cbr", a=[(condition, "bool")], b=["read", "exit"])
+                    c.block("read")
+                addr = c.op("mach.addr", "%ptr", "int", [(value, "%ptr"), ("1", "int")]) if offset else value
+                word = c.op("mach.load", "int", a=[(addr, "%ptr")])
+                c.op("rt", "%ptr", "ubox", [(str(c.g.utags[tag]), "int"), (word, "*int")])
+                c.ret()
+                if guard:
+                    c.block("exit")
+                    c.ret()
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    if message == "":
+                        c.g.verify(c.fn, False)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            c.g.verify(c.fn, False)
+                        self.assertIn(message, errors.getvalue())
+
+    def test_tuple_store_takes_the_payload_of_its_items_member(self):
+        # A fixed tuple's item slot is the item's packed slot, *T, and a union's payload is one
+        # where its tag was tested for the member T (#1360: (x, x) of an int | str narrowed to
+        # int). Another member's payload is no item, nor is one read where no test of the tag
+        # leads; a payload that claims no type (%slot) is no packed slot of the item's.
+        for item, member, typed, guarded, message in (
+                ("int", "int", True, True, ""), ("float", "float", True, True, ""),
+                ("int", "int", False, True, "tuple.store operand 1 reads %t4 as *int, but it is %slot"),
+                ("int", "float", False, True, "tuple.store interprets payload %t4 as int without its tag proof"),
+                ("float", "int", False, True, "tuple.store interprets payload %t4 as float without its tag proof"),
+                ("int", "int", True, False, "union.payload needs tag int for %a0"),
+                ("float", "float", True, False, "union.payload needs tag float for %a0")):
+            with self.subTest(item=item, member=member, typed=typed, guarded=guarded):
+                c = Case("tuple_store_payload")
+                c.g.runtime("pys_alloc")
+                if guarded:
+                    c.guard(member=member)
+                    c.block("hit")
+                bits = c.op("union.payload", "*" + member if typed else "%slot", member, [("%a0", U)])
+                owner = c.op("alloc.fixed", "tuple[" + item + "," + item + "]")
+                c.op("tuple.store", s=item, a=[(owner, "tuple[" + item + "," + item + "]"), (bits, "*" + item)])
+                c.ret()
+                if guarded:
+                    c.block("miss")
+                    c.ret()
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    if message == "":
+                        c.g.verify(c.fn, False)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            c.g.verify(c.fn, False)
+                        self.assertIn(message, errors.getvalue())
+
     def test_yielded_payload_is_read_as_the_generator_element_type(self):
         # (gen_slots passes an int member's payload register itself, as the %slot word yielded)
         for element, member in (("int", "int"), ("float", "int"), ("int", "float")):

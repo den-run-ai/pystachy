@@ -1,7 +1,6 @@
 """Optimizations component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-import os
-from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
+from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, CheckFailed, check_begin, check_end, check_found, dynamic_program, fail, int_lists, int_program, ircheck_mode
 from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, rename_loops, tmp_number, tmpname, one_num
 from src.pystachy_compiler.ircheck import EffectSummaries
 from src.pystachy_compiler.specs import CANON_DEPTH, FXALL, FXBIT, LOOKUPS, NONEVAR, RAWW, REACH
@@ -55,10 +54,27 @@ PASS_CONTRACTS: list[PassContract] = [
 ]
 
 
+def gen_pass_checked(self, fn: IFn, contract: PassContract, after: bool, mode: int) -> None:
+    # gen_pass_check as PYSTACHY_IRCHECK asks for it (mode, not IRCHECK_OFF): an error's own report
+    # where a finding is one, by default kept for the driver's warning while the passes go on
+    # as they do unchecked (ircheck.gen_checked)
+    if mode == IRCHECK_ERROR:
+        gen_pass_check(self, fn, contract, after)
+    elif check_begin(fn.f.ll):
+        try:
+            gen_pass_check(self, fn, contract, after)
+        except CheckFailed as found:
+            check_found(fn.f.ll, found.error)
+        except Exception as raised:
+            check_found(fn.f.ll, "the verifier raised " + type(raised).__name__ + ": " + str(raised))
+        finally:
+            check_end()
+
+
 def gen_pass_check(self, fn: IFn, contract: PassContract, after: bool) -> None:
-    # Debug-only enforcement. program() verifies the initial typed IR; a changed
-    # pass reruns it before another pass can consume the result. No analysis of the
-    # function or effect recomputation is added to the normal compilation path.
+    # Enforcement for checked compilations only (gen_pass_checked). program() verifies the
+    # initial typed IR; a changed pass reruns it before another pass can consume the result. No
+    # analysis of the function or effect recomputation is added to an unchecked compilation.
     checks = contract.rerun if after else contract.requires
     if after and "typed-ir" in checks:
         self.verify(fn, False)
@@ -340,7 +356,8 @@ def gen_recursionscope(self) -> int:
 
 def gen_optimize(self, fn: IFn, on: dict[str, bool]) -> int:
     # Run the registered passes in contract order; how many ops they rewrote.
-    chk = os.getenv("PYSTACHY_IRCHECK", "") == "1"
+    mode = ircheck_mode(self.rtmode)
+    chk = mode != IRCHECK_OFF
     checked = False
     n = 0
     for contract in PASS_CONTRACTS:
@@ -349,7 +366,7 @@ def gen_optimize(self, fn: IFn, on: dict[str, bool]) -> int:
         # These passes share their entry requirements. Check them once, and only
         # check again after a rewrite, while the previous checks still hold.
         if chk and not checked:
-            gen_pass_check(self, fn, contract, False)
+            gen_pass_checked(self, fn, contract, False, mode)
             checked = True
         changed = 0
         if contract.name == "charslots":
@@ -368,7 +385,7 @@ def gen_optimize(self, fn: IFn, on: dict[str, bool]) -> int:
             fail(f"internal error: no implementation of IR pass {contract.name}", 0)
         n += changed
         if chk and changed > 0:
-            gen_pass_check(self, fn, contract, True)
+            gen_pass_checked(self, fn, contract, True, mode)
     return n
 
 def gen_preds(self, fn: IFn) -> dict[str, list[int]]:

@@ -1,0 +1,6 @@
+b'ab' b'?' -1 False False
+b'12' b'?' -1 False False
+b's' b'?' -1 False False
+b'None' b'?' -1 False False
+b'(1, 2)' b'?' -1 False False
+[exit 0]

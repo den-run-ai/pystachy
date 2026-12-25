@@ -1,0 +1,15 @@
+iter 1
+extend bytearray(b'!AB')
+skip 33
+extend bytearray(b'!BC')
+fresh
+extend bytearray(b'!FG')
+iter 1
+extend TypeError 'str' object cannot be interpreted as an integer bytearray(b'!')
+iter 1
+extend ValueError byte must be in range(0, 256) bytearray(b'!')
+extend bytearray(b'!HI')
+extend bytearray(b'Z\x01\x00\x07')
+extend TypeError 'float' object cannot be interpreted as an integer bytearray(b'!')
+extend TypeError 'NoneType' object cannot be interpreted as an integer bytearray(b'!')
+[exit 0]

@@ -1,0 +1,8 @@
+Evens.__contains__ 8
+Evens.__contains__ 3
+Listed.__contains__ 3
+Listed.__contains__ 2
+True False True False
+False False True
+False False False True
+[exit 0]

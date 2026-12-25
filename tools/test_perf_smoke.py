@@ -238,6 +238,28 @@ class ReportTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             yield
 
+    def test_bootstrap_alone_compiles_without_the_ir_check(self):
+        # Each compiler compiles itself with PYSTACHY_IRCHECK=0, as make's bootstrap does (under
+        # CPython the default check takes 2.5 times as long); the workloads are measured with
+        # the check that a user's compilation runs, whatever the caller's environment holds.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            builds, measured = [], []
+
+            def execute(command, env, timeout, **kwargs):
+                if "build" in command:
+                    builds.append(env.get("PYSTACHY_IRCHECK"))
+                return {"stdout": "revision\n", "stderr": "", "wall_s": 1.0, "returncode": 0}
+
+            def measure(name, compilers, environments, *args):
+                measured.extend("PYSTACHY_IRCHECK" in env for env in environments.values())
+                return self.result(name)
+
+            with mock.patch.dict(os.environ, PYSTACHY_IRCHECK="1"), self.main_context(path, measure, execute):
+                perf.main()
+        self.assertEqual(builds, ["0", "0"])
+        self.assertEqual(measured, [False] * 4)
+
     def test_complete_report_preserves_finished_workload_checkpoints(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"

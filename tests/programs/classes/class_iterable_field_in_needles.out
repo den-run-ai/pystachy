@@ -1,0 +1,13 @@
+True True False False
+True True False
+True False False False
+0 TypeError: 'in <string>' requires string as left operand, not Plain
+1 TypeError: 'in <string>' requires string as left operand, not NoneType
+2 TypeError: 'in <string>' requires string as left operand, not function
+3 TypeError: 'in <string>' requires string as left operand, not type
+4 TypeError: 'in <string>' requires string as left operand, not generator
+5 TypeError: 'in <string>' requires string as left operand, not tuple
+6 TypeError: 'in <string>' requires string as left operand, not dict
+False False False False
+True ['bc', 'x']
+[exit 0]

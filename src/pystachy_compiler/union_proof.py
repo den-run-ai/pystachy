@@ -790,6 +790,14 @@ class UnionProof:
         i = self.defs[addr] if addr in self.defs else None
         return i is not None and i.op == "slot.unpack" and has_length_word(i.t) and i.a[0].v in self.raw and s.dom(pkey("B:", i.a[0].v)) == [i.t]
 
+    def int_box(self, s: UnionState, addr: str) -> bool:
+        # Is an integer machine load from addr the int that an int | None's box holds, read
+        # where the box is proved not to be None (#2255)? The box's declaration establishes
+        # the word, as a length word's owner does (length_header), never the load's own
+        # annotation: an int read so is boxed into a union as it is (Gen.ubox), where a float's
+        # or a bool's goes through slot.unpack, whose type is that op's own contract.
+        return self.declared(addr) == "opt[int]" and s.dom(pkey("U:", addr)) == ["int"]
+
     def declared(self, v: str) -> str:
         # The type that value v's definition declares: a load's is that of its storage
         # (memtypes: a parameter's, a local's, a global's or a field's declaration), and a
@@ -1052,6 +1060,8 @@ class UnionProof:
                     if checking and "None" in s.dom(u):
                         self.error(b, "mach.load needs a nonnull proof for " + addr)
                     s.copy(pkey("T:", r), u)
+                    if r in self.bitsneeded and self.int_box(s, addr):
+                        s.set(pkey("B:", r), ["int"])
                     return
             if pkey("U:", r) in self.base:
                 mk = pkey("MU:", addr)
@@ -1204,6 +1214,10 @@ class UnionProof:
                 transport = (op == "phi" or op == "select" or op == "slot.pack" or op == "slot.unpack" or op == "mem.load" or op == "mach.load" or op == "cast") or (op == "rt" and ((i.s == "ubox" and j == 1) or (i.s == "box" and j == 0)))
                 if not transport:
                     t = self.runtime_type(i, operand.t, j + 1) if op == "rt" else operand.t
+                    if op == "tuple.store" and j == 1 and t.startswith("*"):
+                        # (a fixed tuple's item slot is its item's packed slot, *T, which Gen.verify
+                        # holds the operand to: the payload of a member T is one, #1360)
+                        t = t[1:]
                     if op == "gen.yield" and j == 0 and is_gen(self.fn.f.ret):
                         # (the word a suspension yields is its value as the generator's element
                         # type, gen_slots, which its consumer's slot.unpack reads)
