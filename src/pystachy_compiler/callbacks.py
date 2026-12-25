@@ -102,6 +102,7 @@ def callback_clone(fn: IFn, param: int, target: str, code: str, ft: str, codes: 
     out.ps, out.n, out.located, out.casts = [p for p in fn.ps], fn.n, fn.located, [n for n in fn.casts]
     out.fa, out.cold, out.coldh = dict(fn.fa), dict(fn.cold), dict(fn.coldh)
     out.rdepth, out.resumes, out.setslimit = fn.rdepth, fn.resumes, fn.setslimit
+    out.unkept, out.retired = dict(fn.unkept), dict(fn.retired)  # (the same slots: keep_bindings)
     # The original entry owns the source frame; a version is an uncounted helper.
     arg = f"%a{param}"
     out.slots = [callback_ins(i, arg, target, code, ft, codes) for i in fn.slots]
@@ -174,7 +175,8 @@ def specialize_callbacks(fns: list[IFn], adapters: dict[str, str], objects: dict
     for key in adapters:
         ft, ct = key.split(" ")
         target = "@cvo." + adapters[key][4:]
-        if ft.startswith("fn[f:") and target in objects:
+        # (not a class's raising unbound adapter of ft, keyed "FT? T": a call of it must raise)
+        if ft.startswith("fn[f:") and ft.endswith("]") and target in objects:
             if ct not in candidates:
                 candidates[ct] = []
             if len(candidates[ct]) < 2:

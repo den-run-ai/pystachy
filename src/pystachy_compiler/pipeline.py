@@ -8,9 +8,10 @@ from __future__ import annotations
 import os
 import sys
 from src.pystachy_compiler.callbacks import specialize_callbacks
-from src.pystachy_compiler.diagnostics import fail
+from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, check_found, fail, ircheck_mode
 from src.pystachy_compiler.interfaces import Iface
 from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, OPERANDS, one_nums_intact, operands_intact
+from src.pystachy_compiler.ircheck import gen_checked
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.optimizations import call_counts
@@ -35,7 +36,10 @@ class PipelineState:
         self.stage = "new"
         self.active = ""
         self.history: list[str] = []
+        # PYSTACHY_IRCHECK: whether the stages verify the IR (checks), and how (checkmode:
+        # diagnostics.ircheck_mode's, an error or a warning for what the verifier finds)
         self.checks = False
+        self.checkmode = IRCHECK_OFF
         self.dump = False
 
     def begin(self, name: str) -> None:
@@ -153,7 +157,9 @@ def gen_analyze_program(self) -> None:
         fail("internal error: an op changed the lists all ops start with", 0)
     if len(NOKIDS) > 0:
         fail("internal error: a node grew the kids that leaves share (syntax.NOKIDS)", 0)
-    self.pipeline.checks = os.getenv("PYSTACHY_IRCHECK", "") == "1"
+    mode = ircheck_mode(self.rtmode)
+    self.pipeline.checkmode = mode
+    self.pipeline.checks = mode != IRCHECK_OFF
     chk = self.pipeline.checks
     self.pipeline.dump = os.getenv("PYSTACHY_IRFX", "") == "1" and not self.rtcache
     dump = self.pipeline.dump
@@ -171,7 +177,7 @@ def gen_analyze_program(self) -> None:
         # Union proofs distinguish read-only callees from calls that can invalidate
         # storage facts, so the first verification uses complete effect summaries too.
         for fn in self.fns:
-            self.verify(fn, False)
+            gen_checked(self, fn, False, mode)
     timing_end(phase + ".analysis", started)
     self.pipeline.complete("analyze")
 
@@ -203,14 +209,21 @@ def gen_finalize_program(self) -> None:
     phase = "runtime" if self.rtmode else "program"
     on = self.opts
     chk = self.pipeline.checks
+    mode = self.pipeline.checkmode
     dump = self.pipeline.dump
     started = timing_start()
     for fn in self.fns if self.eh else self.fns[:0]:
         if len(fn.tries) > 0:
             self.eh_ir(fn)
             if chk:
-                self.verify(fn, True)
+                gen_checked(self, fn, True, mode)
             safepoint()
+    # (then each local that may hold an object whose lifetime the program observes is kept until
+    # its function returns, as CPython's frame holds it: the optimized IR's last use need not be.
+    # After eh_ir, whose labels its loads' numbers would otherwise shift)
+    for fn in self.keep_bindings():
+        if chk:
+            gen_checked(self, fn, self.eh and len(fn.tries) > 0, mode)
     if dump:
         for fn in self.fns:
             print(f"{fn.f.ll}: {fxs(fn.fx)}".rstrip(), file=sys.stderr)
@@ -224,7 +237,10 @@ def gen_finalize_program(self) -> None:
     # frontend, after admission's errors as before: tools/typed_ir_text.py prints the boundary)
     self.key_kinds()
     if chk and not one_nums_intact():
-        fail("internal error: an op changed the shared list of its number (one_num)", 0)
+        if mode == IRCHECK_ERROR:
+            fail("internal error: an op changed the shared list of its number (one_num)", 0)
+        # (by default a warning, as a function's finding is; LLVM lowering then reports it itself)
+        check_found("the program", "an op changed the shared list of its number (one_num)")
     timing_end(phase + ".finalize", started)
     self.pipeline.complete("finalize")
 

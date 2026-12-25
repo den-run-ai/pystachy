@@ -870,7 +870,10 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (8, 9))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 10))
+        # (the two functions that the cases about calls call read no object at a narrower class)
+        callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
+        admitted = [a for a in admitted if a not in callees]
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(field.addr|ret) operand 0 reads %\w+ as (\w+) without a proof that its class derives from \2$")
@@ -884,6 +887,16 @@ entry:
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@the_class_word_a_constructor_stores"))
         for problem in problems:
             self.assertRegex(problem, r"reads %\w+ as \w+ without a proof that its class derives from \w+$")
+        # (a call keeps what a test showed of a field only where its effects are known and write
+        # no object: read as a call that may do anything, the runtime's write between the test
+        # and the read forgets it, as every call did before #2249)
+        from src.pystachy_compiler import ircheck
+
+        with patch.object(ircheck, "call_table", return_value={}):
+            unknown = text.verify_errors(source)
+        self.assertEqual(len(unknown), 1)
+        self.assertRegex(unknown[0], r"^@a_field_read_after_a_call_that_writes_no_object: unexpected error in block L7: "
+                                     r"field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf$")
 
     def test_a_union_read_at_a_union_without_its_members_needs_a_test_of_its_tag(self):
         def errors(source, utags):
@@ -947,6 +960,51 @@ L4:
         skipped = text.to_ifn(next(r for r in admitted if r["symbol"] == "@a_loop_entered_after_a_test_that_may_skip_it"))
         flow = Structure(skipped)
         self.assertTrue(flow.dominates(0, 3) and not flow.dominates(1, 3))
+
+    def test_dominance_answers_as_reachability_does(self):
+        # Structure.dominates reads a preorder numbering of the dominator tree, and the dominators
+        # come from intersecting each block's predecessors from the last one (structure.py): both
+        # must answer as the definition does, that every path from entry to b passes a
+        from random import Random
+        from src.pystachy_compiler.structure import Structure
+        rng = Random(2178)
+        shapes = []
+        for _ in range(150):
+            n = rng.randint(2, 12)
+            shapes.append([[rng.randrange(n) for _ in range(rng.choice([0, 1, 1, 2, 2]))] for _ in range(n)])
+        # (a loop of breaks: its exit, the last block, has a predecessor at each depth)
+        shapes.append([[j + 1, 40] if j % 2 == 0 else [j + 1] for j in range(40)] + [[]])
+        for succ in shapes:
+            n = len(succ)
+            lines = ["function @f(c: bool) -> None {"]
+            for j in range(n):
+                lines.append("entry:" if j == 0 else f"L{j}:")
+                names = ["entry" if k == 0 else f"L{k}" for k in succ[j]]
+                if len(names) == 2 and names[0] != names[1]:
+                    lines.append(f"  cbr(bool %a0) -> {names[0]}, {names[1]}")
+                elif len(names) > 0:
+                    lines.append(f"  br -> {names[0]}")
+                else:
+                    lines.append("  ret.none")
+            flow = Structure(text.to_ifn(text.parse_functions("\n".join(lines + ["}"]) + "\n")[0]))
+
+            def reach(flow_of, without):
+                seen = set()
+                work = [] if without == 0 else [0]
+                while work:
+                    j = work.pop()
+                    if j not in seen:
+                        seen.add(j)
+                        work.extend(k for k in flow_of[j] if k != without)
+                return seen
+
+            everything = reach(succ, -1)
+            for a in range(n):
+                cut = reach(succ, a)
+                for b in range(n):
+                    want = b in everything and (a == b or b not in cut)
+                    with self.subTest(flow=succ, a=a, b=b):
+                        self.assertEqual(flow.dominates(a, b), want)
 
     def test_an_optional_read_at_its_type_needs_a_test_that_it_is_not_none(self):
         source = self.OPTIONAL.read_text()

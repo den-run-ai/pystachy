@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler.driver import compile_program
 from src.pystachy_compiler.gen import Gen
+from src.pystachy_compiler.ir import label_number
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -87,11 +88,16 @@ def probe(path, observe=True):
         all_state = Snapshot(vars(g))
         event = {"line": node.line, "depth": g.drying, "outcome": "aborted"}
         events.append(event)
+        first = g.n  # (the dry run's labels are numbered past it)
         # An exception abandons the pass. Never catch one and resume compilation.
         result = original(g, node, want)
         changed = local.changed(emission_roots(g))
         if changed:
             raise AssertionError(f"successful dry changed saved emission: {changed}")
+        # A raise block keyed by a landing block of the dropped blocks would raise to no block.
+        stale = sorted(key for key, landing in g.fn.coldh.items() if label_number(landing) > first)
+        if stale:
+            raise AssertionError(f"successful dry kept raise blocks of its own landing blocks: {stale}")
         event.update(outcome="returned", result=result,
                      retained=all_state.changed(vars(g)))
         return result

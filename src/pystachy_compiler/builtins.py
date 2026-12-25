@@ -4,7 +4,7 @@ import os
 from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
-from src.pystachy_compiler.dynamic import enum_class_derives
+from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
@@ -515,6 +515,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 self.err("_weakref.ref() prototype does not support exception or slotted instances")
             if self.classes[o.t].mod == "_weakref":
                 self.err("cannot create weak reference to a weakref.ReferenceType object")
+            self.weakcls[o.t] = True  # (its objects' lifetimes are observable: keep_bindings)
             fire = self.coerce(self.expr(args[1], "callable[None]"), "callable[None]").v if n == 2 else "null"
             return Val(self.rt("pys_weakref_new", "ptr", [f"ptr {o.v}", f"ptr {fire}"]), "weakhandle[" + o.t + "]")
         if not o.t.startswith("weakhandle["):
@@ -525,12 +526,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "__pys_enum_is":
         return self.enum_is(args)  # (lib/enum.py's: reflection.py)
     if name == "__pys_is_any" or name == "__pys_same_type":
-        # (lib/_pystachy_mappingproxy.py's and lib/collections' defaultdict's: whether x is an Any
-        # value, and collections' whether x and y have the same type, not Any, which static()
-        # decides as the program compiles, so that a method compiles a branch for an Any argument
-        # alone, or the merge of a dict of its own dict's type)
-        mapproxy = name == "__pys_is_any" and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py")
-        if not (mapproxy or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        # (lib/_pystachy_mappingproxy.py's, lib/_pystachy_bytearray.py's and lib/collections'
+        # defaultdict's: whether x is an Any value, and collections' whether x and y have the same
+        # type, not Any, which static() decides as the program compiles, so that a method compiles
+        # a branch for an Any argument alone, or the merge of a dict of its own dict's type)
+        own = name == "__pys_is_any" and (self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") or self.curfn.mod == "_pystachy_bytearray" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_bytearray.py"))
+        if not (own or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
             self.err(f"name '{name}' is not defined")
         if name == "__pys_is_any":
             return Val("true" if self.expr(args[0], "").t == "dyn" else "false", "bool")
@@ -936,8 +937,15 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         args = args + base
     if name == "math.isclose":
         return self.isclose(args)
-    if name == "math.fsum" and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"] and dyn_iterable(self, args[0]):
-        return self.dyn_stream(name, args[0], None)
+    if name == "math.fsum" and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"]:
+        items = fsum_items(self, args[0])
+        if items == "dyn":
+            return self.dyn_stream(name, args[0], None)
+        if items == "number":
+            # a generator expression's numbers, and a generator's (gen_stream gives the expression
+            # of its items): each added as it comes (reduce), as CPython's math_fsum adds it, so
+            # that an intermediate overflow stops the iteration at the item that causes it (#2256)
+            return self.reduce(name, args, "")
     if name == "math.prod":
         # prod(iterable, /, *, start=1): start is sum()'s second argument
         npos = len([a for a in args if a.kind != "kw"])
@@ -1016,6 +1024,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 one = mk("listcomp", "gen", a.line, [mk("tuple", "", a.line, [g.kids[0]])] + g.kids[1:])
                 return self.dict_pairs(Val("", self.ctype("list", [et])), want, self.listcomp(one, "", "any").v)
         return self.dict_pairs(self.consume(a, pw, None, resultsoft), want)
+    copied = False  # (the argument's items were copied into a new list: math.fsum() and prod() below)
     if npos == 1 and (name == "sorted" or name == "min" or name == "max" or name == "sum" or name == "any" or name == "all" or name == "list" or name == "math.fsum" or name == "math.prod"):
         # these iterate their argument at once, so range(), reversed(), enumerate() and zip() may be it
         fresh = self.iterator_call(args[0]) or args[0].kind == "listcomp"
@@ -1023,6 +1032,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         ka = IterArg(mk("tuple", "", self.line, [a.kids[0] for a in kws])) if len(kws) > 0 and lazy else None
         self.gencall = ""
         v0 = self.consume(args[0], w, ka, resultsoft)
+        if (v0.t == "dyn" or (is_gen(v0.t) and gelem(v0.t) == "dyn")) and (name == "math.fsum" or name == "math.prod") and ka is None:
+            # an Any iterable or a generator of Any items in a module that compiles Any statically:
+            # its items as they come, as CPython's fsum() and prod() take them (dyn_stream), not a
+            # list of them made first, which would not see items added while it runs or stop a
+            # generator at a failing item
+            return self.dyn_stream(name, self.vnode(v0), None)
         if is_gen(v0.t) and ka is None and (name == "sum" or name == "min" or name == "max" or name == "any" or name == "all" or name == "math.fsum" or name == "math.prod"):
             # (a generator's items as they come, as of a generator expression: any() and all()
             # stop at the deciding one, and nothing is kept)
@@ -1037,6 +1052,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             # any(f) reads one line: lines are never empty
             first = self.rt("pys_file_readline", "ptr", [f"ptr {v0.v}"])
             return self.num_cmp('!=', Val(self.mload('int', first), "int"), Val('0', "int"))
+        if name == "math.fsum" and len(kws) == 0 and self.iter_object(v0.t):
+            # (an iterator object's numbers too, as those of the generator expression over it)
+            item = made_var("__item", self.line)
+            g = mk("listcomp", "gen", self.line, [item, item, self.vnode(v0)])
+            if fsum_items(self, g) == "number":
+                return self.reduce(name, [g], "")
         kv = [kvals[j] for j in range(len(kws)) if kws[j].s == "key" and kvals[j].t != "None"]
         if (self.iter_object(v0.t) or v0.t == "dyn" or (v0.t == RANGEC and len(kv) == 0)) and (name == "any" or name == "all" or name == "sum" or name == "min" or name == "max") and not (len(kv) > 0 and name != "sum" and v0.t != "dyn" and self.classes[v0.t].methods["__iter__"].gen):
             # an object whose __iter__ returns an iterator object, or a range object: its items as
@@ -1047,7 +1068,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             item = made_var("__item", self.line)
             g = mk("listcomp", "gen", self.line, [item, item, self.vnode(v0)])
             return self.listcomp(g, "", name) if name == "any" or name == "all" else self.reduce(name, [g], "")
+        if (name == "math.fsum" or name == "math.prod") and ka is None and (is_set(v0.t) or is_dict(v0.t)) and self.iter_elem(v0.t) == "dyn":
+            # a set's or a dict's Any items in a module that compiles Any statically: taken through
+            # its own iterator as they come (dyn_stream), as CPython's fsum() and prod() take them,
+            # so that an item's __float__() that changes its size raises CPython's RuntimeError
+            return self.dyn_stream(name, self.vnode(v0), None)
         vals = [self.as_list(v0, name)]
+        copied = not (is_list(v0.t) or is_tuple(v0.t) or is_vtuple(v0.t))
         fresh = fresh or is_set(v0.t) or self.iter_object(v0.t)  # (the list of a set's elements, or an iterator's items, is a new one)
         if v0.t == "tuple[]" and is_list(w):
             self.decide_value(vals[0], w)
@@ -1105,6 +1132,15 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and (vals[0].t == "dyn" or vals[0].t == "list[dyn]" or (len(vals) == 2 and vals[1].t == "dyn")):
         # A boxed accumulator accepts a wide start without narrowing it to int64.
         return self.dyn_sum(vals[0] if vals[0].t == "dyn" else self.as_list(vals[0], name), vals[1] if len(vals) == 2 else Val("0", "int"))
+    if (name == "math.fsum" or name == "math.prod") and len(kws) == 0 and 1 <= len(vals) <= (1 if name == "math.fsum" else 2) and dyn_items(vals[0].t) and not (args[0].kind == "listcomp" and args[0].s == "gen") and not self.iterator_call(args[0]) and not copied and not (len(vals) == 2 and vals[1].t == "bool"):
+        # Any items in a module that compiles Any statically, where dyn_iterable() does not ask
+        # (lib's statistics.fmean() given an opted-in caller's list): taken as an opted-in module
+        # takes them (dyn_stream), once every argument is evaluated, and before a promoting-int
+        # start is narrowed below (the product of Any values keeps it wide). Not a generator
+        # expression's or an iterator call's, nor an iterable object's items copied into a list
+        # above (copied): CPython takes each item as it comes, so they stay unsupported here; nor a
+        # bool start's, which stays unsupported below
+        return self.dyn_stream(name, self.vnode(vals[0]), self.vnode(vals[1]) if len(vals) == 2 else None)
     if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum" or name == "round") and self.int_policy(self.line)):
         if name == "sum" and len(vals) == 2 and (vals[1].t == "int" or vals[1].t == BIG) and (is_tuple(vals[0].t) or is_dict(vals[0].t) or (vals[0].t in self.classes and not self.iter_object(vals[0].t))):
             vals[0] = self.as_list(vals[0], name)  # (as below: sum(o, start) iterates o once start is evaluated)
@@ -1312,13 +1348,20 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # ceil() its PyFloat_AsDouble() (__float__(), else __index__()), else CPython's TypeError
         protocol = name[5:] + (".promote" if self.int_policy(self.line) else "")
         return self.dyn_call(self.dyn_dispatcher(protocol, ["dyn"], "dyn", PROTOCOL_MATH[name]), [vals[0]])
-    if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and "dyn" in [v.t for v in vals]:
-        # an Any argument of a math function: what its parameter takes, once every argument is
-        # evaluated, as CPython's function converts them in order: a float as PyFloat_AsDouble()
-        # gives it (dyn_real), an int by the index protocol
+    if key not in CALLS and name.startswith("math.") and name not in PROTOCOL_MATH and len([v for v in vals if v.t == "dyn" or v.t in self.classes]) > 0:
+        # an Any or object argument of a math function: what its parameter takes, once every
+        # argument is evaluated, as CPython's function converts them in order: a float as
+        # PyFloat_AsDouble() gives it (dyn_real, math_real), an int by the index protocol
         mathsigs = [k[len(name) + 1 : -1].split(",") for k in CALLS if k.startswith(name + "(") and len(k[len(name) + 1 : -1].split(",")) == len(vals)]
         for i in range(len(vals)):
-            if vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
+            if name == "math.log" and i == 1 and (vals[0].t in ["float", "int", "bool"] or self.num_union(vals[0].t)):
+                # CPython's math.log(x, base) takes the logarithm of x, with its domain check,
+                # before it converts base: a nonpositive x raises without base's __float__ running
+                vals[0] = self.usplit("float", [vals[0]], 0, "float") if self.num_union(vals[0].t) else self.as_float(vals[0])
+                self.guard(self.num_cmp("<=", vals[0], Val(fbits("0.0"), "float")).v, "ValueError: math domain error")
+            if vals[i].t in self.classes and len([s for s in mathsigs if s[i] == "float"]) > 0:
+                vals[i] = math_real(self, vals[i])
+            elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "float"]) > 0:
                 vals[i] = self.dyn_real(vals[i])
             elif vals[i].t == "dyn" and len([s for s in mathsigs if s[i] == "int"]) > 0:
                 vals[i] = self.dyn_index(vals[i], "TypeError: 'NoneType' object cannot be interpreted as an integer")
@@ -2158,7 +2201,7 @@ def gen_reduce(self, name: str, args: list[Node], stt: str) -> Val:
     if name == "math.prod":
         return Val(self.mload(r.stt, r.acc), r.stt)
     if name == "math.fsum":
-        return self.rres(self.rt("pys_m_fsum", "double", [f"ptr {self.mload('list[float]', r.acc)}"]), "float")
+        return self.rres(self.rt("pys_m_fsum_end", "double", [f"ptr {self.mload('list[float]', r.acc)}"]), "float")
     if name == "sum" and r.start != "":
         return self.sum_object_end(r)
     if name != "sum" and r.collect:
@@ -2320,7 +2363,9 @@ def gen_reduce_item(self, r: Reduce, e: Node) -> None:
             r.t = "float"
             r.acc = self.alloca("list[float]", "")
         x = self.dyn_real(v) if v.t == "dyn" else self.as_float(v)
-        self.list_store(Val(self.mload("list[float]", r.acc), "list[float]"), self.list_hold(x, "float"), "append")
+        # (added to the partials before the next item is taken, as math_fsum adds it, so that an
+        # intermediate overflow stops the iteration there: pys_m_fsum_add)
+        self.rt("pys_m_fsum_add", "void", [f"ptr {self.mload('list[float]', r.acc)}", f"double {x.v}"])
         return
     if r.t == "" and r.name == "sum" and self.sum_objects(v.t, r.stt):
         r.t = v.t
@@ -3304,11 +3349,26 @@ def gen_ba_prim(self, name: str, args: list[Node]) -> Val:
     # src[lo:lo + n], which may overlap; __pys_ba_same(a, i, b, j, n), whether a[i:i + n] is
     # b[j:j + n]; __pys_ba_find_byte(b, x, lo, hi) and __pys_ba_find(b, sub, lo, hi), the first
     # index of byte x or of sub's bytes in b[lo:hi], or -1. An index outside the bytes raises
-    # IndexError
+    # IndexError. __pys_ba_byte(x), an Any value x as CPython's _getbytevalue() takes it, as a
+    # bytearray store through Any converts it (dyn_index: the __index__() of x's class, a bool
+    # result as its int, another result's TypeError; then bytearray_byte's ValueError outside
+    # range(0, 256), checked before a promoting int past 64 bits is narrowed). __pys_ba_hint(x),
+    # CPython's PyObject_LengthHint() of an Any value x for its effects, as list(x) takes it (the
+    # lengthhint dispatcher, dyn_length_hint): the __len__ of x's class, else its __length_hint__,
+    # each looked up on the class, not on the object, a TypeError declined and a result that is no
+    # int or is negative CPython's error; a builtin value's length runs no code, and gives -1
     ops = {"__pys_ba_new": "str_new", "__pys_ba_get": "byte", "__pys_ba_put": "str_put", "__pys_ba_copy": "copy",
-           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub"}
+           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub", "__pys_ba_byte": "",
+           "__pys_ba_hint": ""}
     if self.curfn.mod != BYTEARRAYS or name not in ops or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
         self.err(f"name '{name}' is not defined")
+    if name == "__pys_ba_byte" or name == "__pys_ba_hint":
+        if len(args) != 1:
+            self.err(f"name '{name}' is not defined")
+        x = self.dyn_box(self.expr(args[0], ""))
+        if name == "__pys_ba_hint":
+            return self.dyn_call(self.dyn_dispatcher("lengthhint", ["dyn"], "int", "__len__"), [x])
+        return bytearray_byte(self, self.dyn_index(x, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
     vals: list[Val] = []
     for a in args:
         v = self.expr(a, "")
@@ -3463,6 +3523,51 @@ def special_builtin(t: str, m: str) -> bool:
     if m == "__hash__":
         return scalar or is_tuple(t) or is_vtuple(t)
     return m == "__bool__" and t in ["int", "bool", "float", BIG]
+
+
+def none_answer(self, m: str, t: str) -> Val:
+    # what None's special method m returns, as a t: what the builtin that m names gives of None
+    # (repr(None), str(None), hash(None), bool(None)), a constant
+    return self.coerce(self.builtin(m[2:-2], [mk("None", "", self.line, [])], ""), t)
+
+
+def gen_none_special(self, o: Val, m: str, args: list[Node], want: str, resultsoft: bool, quiet: bool, special: bool) -> Val:
+    # o.m() of a builtin value o that may be None (an int | None, a list[int] | None), where m is
+    # a special method that special_builtin admits of the value o holds and that None defines
+    # too: __repr__, __str__, __hash__ or __bool__. None answers as CPython's does (none_answer);
+    # a value's call is the one compiled where o cannot be None, in a block that only a value
+    # reaches. Not __len__, which None lacks: that call, like any other method's, raises
+    # CPython's AttributeError for None (Gen.method), which a Val of no type asks for here
+    if len(args) != 0 or m not in ["__repr__", "__str__", "__hash__", "__bool__"] or not special_builtin(unopt(o.t), m):
+        return Val("", "")
+    none = self.label()
+    some = self.label()
+    end = self.label()
+    self.cbr(self.ptr_cmp("==", o, Val("null", "None")).v, none, some)
+    self.place(some)
+    r = self.method(self.deref(o), m, args, want, resultsoft, quiet, special)
+    e1 = "" if self.term else self.cur
+    self.br(end)
+    self.place(none)
+    nv = none_answer(self, m, r.t)
+    e2 = self.cur
+    self.br(end)
+    self.place(end)
+    if e1 == "":
+        return none_answer(self, m, r.t)  # (the value's call never returns: only None's answer reaches here)
+    if r.v == o.v:
+        # (the call gives the value itself, as a str's __str__() does: the test selects it here, as
+        # str() of a str | None does. A phi would read o as a value from a block that reads it
+        # nowhere else: where nothing uses the phi, the IR check's proof keeps no fact there
+        # that o is not None, union_proof.py's check_phis)
+        return Val(self.select(self.ptr_cmp("==", o, Val("null", "None")).v, none_answer(self, m, r.t), r), r.t)
+    ph = Ins("phi", r.t, "")
+    self.incoming(ph, r.v, e1)
+    self.incoming(ph, nv.v, e2)
+    result = Val(self.phi(ph), r.t)
+    if not self.idhere() or not numeric_identity(r.t):
+        return result
+    return self.numeric_phi(result, [r, nv], [e1, e2])  # (a hash's int: its identity, as a conditional's arms join it)
 
 
 def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> Val:
@@ -4022,6 +4127,63 @@ def gen_isclose(self, args: list[Node]) -> Val:
             self.err(f"must be real number, not {tname(v.t)} (argument '{nm}' of math.isclose())")
         fs.append(f"double {self.as_float(v).v}")  # (a promoting int's float, as CPython's PyFloat_AsDouble gives it: OverflowError past the float range)
     return self.rres(self.rt("pys_m_isclose", "i64", fs), "bool")
+
+def math_real(self, v: Val) -> Val:
+    # object v where a math function takes a float, as CPython's PyFloat_AsDouble() gives it:
+    # its class's __float__(), which returns a float, else __index__() as a float; a class with
+    # neither raises CPython's TypeError. When no class v may be of has either, v stays as it
+    # is, which the call rejects
+    t = v.t
+    kinds = self.refl_concrete(t)
+    chosen = ["__float__" if "__float__" in self.classes[c].methods else "__index__" if "__index__" in self.classes[c].methods else "" for c in kinds]
+    protocol = "__float__" if "__float__" in self.classes[t].methods else "__index__" if "__index__" in self.classes[t].methods else ""
+    if len([p for p in chosen if p != ""]) == 0 and protocol == "":
+        return v
+    self.notnone(v, "TypeError: must be real number, not NoneType")
+    if len([p for p in chosen if p != protocol]) == 0:
+        conv = self.method(v, protocol, [], special=True)
+        if protocol == "__float__" and conv.t != "float":
+            self.err(f"{tname(t)}.__float__ returned non-float (type {tname(conv.t)})")
+        if protocol != "__float__" and conv.t != "int" and conv.t != BIG:
+            self.err(f"{protocol} returned non-int (type {tname(conv.t)})")
+        return conv if protocol == "__float__" else self.as_float(conv)
+    # A class derived from t defines a method that t has not: CPython asks the object's own
+    # class, so each class the object may be of calls its own, and one with neither raises
+    arms: list[Val] = []
+    blocks: list[str] = []
+    end = self.label()
+    for lf in self.refl_split_class(v):
+        self.place(lf.label)
+        own = chosen[kinds.index(lf.c)]
+        if own == "":
+            self.raise_("TypeError", self.sconst(f"must be real number, not {tname(lf.c)}"))
+            continue
+        conv = self.method(lf.v, own, [], special=True)
+        if own == "__float__" and conv.t != "float":
+            self.err(f"{tname(lf.c)}.__float__ returned non-float (type {tname(conv.t)})")
+        if own != "__float__" and conv.t != "int" and conv.t != BIG:
+            self.err(f"{own} returned non-int (type {tname(conv.t)})")
+        if not self.term:
+            arms.append(conv if own == "__float__" else self.as_float(conv))
+            blocks.append(self.cur)
+            self.br(end)
+    return self.refl_phi(arms, blocks, end, "a math function's argument")
+
+def fsum_items(self, a: Node) -> str:
+    # how math.fsum() takes the items of its argument a as they come, by one dry() of it (a second
+    # would double the work of each level of nested calls): "dyn" for Any values (dyn_iterable),
+    # "number" for the ints, bools or floats of a generator expression, typed as the list
+    # comprehension of its parts (which makes no generator; reduce_item makes a float of each),
+    # else "". The numbers of a union, which a list of them converts by their tags, and items that
+    # fsum() rejects keep their list
+    lazy = a.kind == "listcomp" and a.s == "gen"
+    dynamic = self.dyn_policy(a.line) and not self.iterator_call(a)
+    if not lazy and not dynamic:
+        return ""
+    t = self.dry(mk("listcomp", "", a.line, a.kids) if lazy else a)
+    if dynamic and dyn_items(t):
+        return "dyn"
+    return "number" if lazy and is_list(t) and elem(t) in ["float", "int", "bool"] else ""
 
 def dyn_items(t: str) -> bool:
     # are the items of a value of type t Any values: an Any iterable's, or a list's, a tuple's or a

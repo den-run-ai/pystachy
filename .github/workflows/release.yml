@@ -223,7 +223,7 @@ jobs:
     needs: npm-build
     name: ${{ inputs.npm == 'stage' && 'Stage' || 'Publish' }} the verified package on npm
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: npm
       url: https://www.npmjs.com/package/pystachy/v/${{ needs.npm-build.outputs.package_version }}
@@ -282,10 +282,12 @@ jobs:
         run: |
           tarball=(dist/*.tgz)
           want="sha512-$(openssl dgst -sha512 -binary "${tarball[0]}" | base64 -w0)"
-          for attempt in 1 2 3 4 5 6; do
+          # npm accepts a version, then processes it before serving it (0.8.0-rc.1 took 150 s).
+          for _ in $(seq 1 40); do
             served=$(npm view "pystachy@$PACKAGE_VERSION" dist.integrity 2>/dev/null || true)
             [ "$served" = "$want" ] && exit 0
-            sleep $((attempt * 5))
+            [ -n "$served" ] && break
+            sleep 15
           done
           echo "the registry serves ${served:-nothing}, not $want" >&2
           exit 1

@@ -603,7 +603,8 @@ returns share the one final suspend), `gen.promise` addresses a promise, `gen.re
 a handle (an `invoke` in a `try`), and `gen.drop` closes and destroys a generator a loop owns
 (and one that `close()` or `throw()` finishes without resuming it).
 `coro.free` frees nothing: the collector reclaims an unreachable frame, and an elided frame
-lives in a scanned stack frame.
+lives in a scanned stack frame. A finished generator's frame stays while its object is
+reachable, holding nothing (below).
 
 A generator object is the coroutine's handle, so every generator that yields `Y` has the type
 `gen[Y]` (shown as `Generator[Y]`), whatever function made it; one whose function takes `S` from
@@ -1185,7 +1186,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_PROFILE_USE=FILE` | Make `build` optimize with the indexed profile `FILE`; not together with `PYSTACHY_PROFILE_GENERATE` |
 | `PYSTACHY_DEBUG_LINES=0\|1` | Deterministic Python file, function and instruction line metadata in LLVM IR, which executables keep as DWARF line tables; no local variable descriptions. Unset, `build` and cached `run` give the program's functions line tables, which [tracebacks](#errors-and-cleanup) read, and `ir`, JIT code and `runtime.py` have none; `1` gives all of them line tables; `0` gives none. `build -g` sets `1` for one build. Part of the runtime and program cache keys. See [source attribution](../bench/source_attribution/README.md) for JIT and profiler limits. |
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
-| `PYSTACHY_IRCHECK=1` | Verify typed IR before lowering and after transforming passes |
+| `PYSTACHY_IRCHECK=0\|1` | The compiler [verifies the typed IR](typed-ir.md#validation) of a program before lowering and after transforming passes. Unset, what the verifier finds is a warning on stderr: the program compiles as it does without the check, and is not cached. `1` makes a finding an internal error and verifies `runtime.py` too; `0`, or any other value, turns the check off |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
 | `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), with a warning; bypasses the program cache |
 | `PYSTACHY_OPT_IN` | Opt every module of the program in, as if its source began with the comments: `dynamic-any`, `python-int` or both, comma-separated, adding `lib` for Pystachy's own `lib/` modules; see [opting in a whole program](dynamic-any.md#opting-in-a-whole-program). Bypasses the program cache |

@@ -457,6 +457,7 @@ and fields are available. See [single inheritance](typing.md#single-inheritance)
 | `int(o)`, `float(o)` | `__int__` or `__float__`, otherwise `__index__`, of the object's own class: a derived class's method is chosen through a base-typed reference, and a class with neither raises `TypeError`; the method's result type is checked when the call is compiled |
 | `round(o)`, `round(o, n)` | `__round__`, which may be a template: each call types its result |
 | `math.floor(o)`, `math.ceil(o)`, `math.trunc(o)` | `__floor__`, `__ceil__`, `__trunc__` |
+| A `math` function's float argument, as in `math.sqrt(o)` or `math.isfinite(Decimal("1.5"))` | `__float__`, otherwise `__index__` as a float, of the object's own class, as `float(o)`; a class with neither raises CPython's `TypeError` (`must be real number, not X`) |
 | A builtin number on the left, as in `2 * o` | `__radd__` and the other reflected arithmetic and bitwise methods |
 | Equality and ordering | `__eq__`, `__ne__` and rich comparisons; `x == o` asks `o.__eq__(x)` where `x` is a value of a builtin type or an object whose class has no such method, as described below |
 | `sum(objects)`, `sum(objects, start)` | `__add__`, and `__radd__` for the first addition to a number; see [sums of objects](#sums-of-objects) |

@@ -293,6 +293,42 @@ final:
             with self.subTest(after=after), self.assertRaisesRegex(T.Refused, reason):
                 emit(source.replace(before, after))
 
+    def test_finished_generator_clears_its_slots(self):
+        # A finished generator's frame holds none of its locals (CPython's finished frame holds
+        # none), though the generator object stays bound: at gen.ret, once it is GENDONE, its
+        # frame's words from the slots on are zeroed (release_generator_frame)
+        source = """module complete plain=[gen[int]] {
+  const @name kind=string text=gen
+}
+function @main.init() -> None kind=block {
+entry:
+  ret
+}
+function @generator() -> gen[int] coroutine {
+  %a.1 = slot : str
+entry:
+  gen.start (str @name) -> initial
+initial:
+  mem.store (&str %a.1, str @name)
+  ~%t1 ~%t2 = gen.yield (%slot 1) -> final
+final:
+  ~%t3 ~%t4 = gen.ret (%slot 4)
+}
+"""
+        m = T.parse(source)
+        functions = T.generator_functions(m, {}, set())
+        resume = [fn for fn in functions if fn.name.startswith("@wasm.resume.")][0]
+        done = [b for b in resume.blocks if any(i.op == "mach.store" and i.args[0].v == "%wasm.state"
+                                                 and i.args[1].v == str(T.GENDONE) for i in b.code)]
+        self.assertEqual(len(done), 1)
+        stores = [(i.args[0].v, i.args[1].v) for i in done[0].code if i.op == "mach.store"]
+        released = stores[stores.index(("%wasm.state", str(T.GENDONE))):]
+        words = {int(a.rsplit(".", 1)[1]) for a, v in released if a.startswith("%wasm.release.") and v == "0"}
+        self.assertIn(T.promise_words(m) + 2, words)  # (%a.1's word, the first slot's)
+        # (nor the value it yielded last, which the frame keeps)
+        self.assertIn(("%wasm.value", "0"), released)
+        self.assertIn(b"__indirect_function_table", emit(source))
+
     def test_finished_generator_clears_what_was_sent_and_thrown(self):
         # In a module with send() and throw() (protocol), the value sent and the exception thrown
         # into a generator last are released with its frame, as lowering's release_frame clears

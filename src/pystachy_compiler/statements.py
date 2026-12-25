@@ -6,7 +6,7 @@ from src.pystachy_compiler.utils import identity_abi, identity_default, is_union
 from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
-from src.pystachy_compiler.interfaces import iface_read
+from src.pystachy_compiler.interfaces import iface_member_entry, iface_read
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALWHY, local_class, owner, short
@@ -521,7 +521,7 @@ def gen_hoist_class(self, ci: ClassInfo) -> None:
             # early_default, as calls.py decides from the default, int | C's too)
             cv = cv or (syn and identity_default(st.kids[2]))
             if (cv or not is_const(st.kids[2])) and (fl not in ci.fglob or ci.fglob[fl] in self.pending):
-                value = self.expr(st.kids[2], t)
+                value = self.class_function_value(ci, fl, st.kids[2], t)  # (self.expr, but for #2073's unbound functions)
                 if self.hint_has("container-items:" + self.field_key(ci, fl)) and value.t != t and ((is_list(t) and is_list(value.t)) or (is_dict(t) and is_dict(value.t))):
                     # A shared default may alias a module allocation. Rebuild that
                     # origin and all its aliases before storing the final layout.
@@ -854,6 +854,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.gen_drop(self.expr(n.kids[0], ""))  # (a generator a loop owns: owned_loop)
     elif k == "iface_read":
         iface_read(self, n)
+    elif k == "iface_member":
+        iface_member_entry(self, n)  # (the body of an interface's entry for x in p: interfaces.py)
     elif k == "dynbody":
         self.dyn_body(n.s)  # (a dispatcher of dynamic values: dynamic.py)
     elif k == "dynx":
@@ -1598,6 +1600,7 @@ def gen_del_name(self, n: Node) -> None:
         self.mstore('bool', 'false', self.lflag[name])
     elif name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')
+    self.unkept(name)
 
 def gen_augassign(self, n: Node) -> None:
     t = n.kids[0]
@@ -1990,6 +1993,11 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
     im = "__i" + DUNDER.get(op, "__?")[2:]
     if cur.t in self.classes and im in self.classes[cur.t].methods:
         b = self.expr(rhs, cur.t)  # (as for cur op rhs: c += Counter() types the empty Counter)
+        if op == "+" and b.t == "dyn" and cur.t == BYTEARRAYC:
+            # (a bytearray += an Any value: the operation of the bytearray's box, as cur + rhs is,
+            # which asks the value's __radd__ before the bytearray's own method, as CPython does
+            # (dynamic.py). The target holds a bytearray: the result is checked to be one)
+            return self.coerce(self.dyn_arith(op, cur, b, True), cur.t)
         self.none_operand(op + "=", cur, b)
         return self.call_fn(self.classes[cur.t].methods[im], [cur, b], [])
     b = self.expr(rhs, cur.t)

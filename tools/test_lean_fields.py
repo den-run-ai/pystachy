@@ -251,6 +251,13 @@ class FieldInitTests(unittest.TestCase):
                 instruction("mach.store", operands=[("@g.leaked", "%ptr"), ("%t9102" if chosen else "null", "%ptr")])]
             return "@f.either"
 
+        def keep_use(snapshot, stored):  # a keep holds the object until there and lets it escape nowhere
+            fn, block, offset, obj = either_point(snapshot)
+            block["operations"].insert(offset + 1, instruction("keep", operands=[(obj, "Point")]))
+            if stored:  # (the object stored where other code reaches it: an escape)
+                block["operations"].insert(offset + 2, instruction("mach.store", operands=[("@g.leaked", "%ptr"), (obj, "%ptr")]))
+            return "@f.either"
+
         def tag_read(snapshot, after):  # a raw read at word 0 reads the class tag
             main = self.function(snapshot, "@main.init")
             block, offset = at(main, lambda op: op["op"] == "alloc.fixed" and op["type"] == "Square")
@@ -288,7 +295,7 @@ class FieldInitTests(unittest.TestCase):
                 self.remove(main, lambda b, op: op["op"] == "mem.store" and op["operands"][0]["value"] == address)
             return "@main.init"
 
-        for control, kind in ((private_slot, "escapes"), (select_escape, "escapes"), (tag_read, "reads"),
+        for control, kind in ((private_slot, "escapes"), (select_escape, "escapes"), (keep_use, "escapes"), (tag_read, "reads"),
                               (flag_branch, "reads"), (hasattr_field, "reads"), (exception_class, "escapes")):
             for bounded in (False, True):
                 with self.subTest(control=control.__name__, past_bound=bounded):

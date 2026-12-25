@@ -378,7 +378,7 @@ class DeclinedHere(unittest.TestCase):
     def test_corpus_declines_match_restarts(self):
         for name in ["tests/programs/classes/classvar_callable_defaults.py",
                      "tests/programs/inference/dynany_cmp_alias_fields.py",
-                     "tests/programs/inference/dynany_bytearray_eq_other.py",
+                     "tests/programs/inference/dynany_eq_template.py",
                      "tests/programs/inference/dynany_class_construct_binding.py"]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 here, ir = self.compile(ROOT / name, "here", directory)

@@ -188,9 +188,12 @@ applies. Bytes case methods remain ASCII-only.
   expressions and iterator objects (`int`, `float`, `bool`, `str`) without keywords,
   and iterator objects with `key=`. Other types and generator expressions with
   `key=` materialize first. With `default=`, lists and dynamic inputs stay live;
-  other inputs materialize, as do those of `math.fsum()`/`math.prod()`.
+  other inputs materialize, as do those of `math.prod()`. `math.fsum()` streams the
+  `int`, `float` and `bool` items of generators, generator expressions and iterator
+  objects; items of a union of those types materialize.
   Later input effects or exceptions can therefore
-  precede a comparison error or `fsum()` overflow.
+  precede a comparison error or `fsum()` overflow
+  ([deviation](../../tests/deviations/min_generator_objects.py)).
 
 ### Functions and object identity
 
@@ -228,6 +231,11 @@ applies. Bytes case methods remain ASCII-only.
   ([test](../../tests/deviations/classvar_unbindable_subclass.py),
   [test](../../tests/deviations/classvar_unbindable_factory.py),
   [test](../../tests/deviations/classvar_unbindable_closure.py)).
+  A def whose first parameter takes the object but not the `Callable`'s first argument, as
+  `def neg(first: "G", *rest: int)` held as a `Callable[[int], int]`, binds where it is read
+  through an object; called through the class (`H.f(-3)`), it raises `NotImplementedError`,
+  where CPython calls it unbound
+  ([test](../../tests/deviations/classvar_unbound_first.py)).
   A builtin method descriptor such as `str.lower`, made by a call and read through an object
   whose class is not a `str`: CPython raises `TypeError` (descriptor 'lower' for 'str' objects
   doesn't apply to a 'C' object) at the read itself, so code between the read and a call does not
@@ -261,6 +269,18 @@ applies. Bytes case methods remain ASCII-only.
   f-string) of a generator or file held by a [protocol](typing.md#protocols-and-stored-interfaces)
   value raises `NotImplementedError`; CPython prints its address. Pystachy prints neither type
   directly.
+- **Membership in protocol values:** `x in p` asks the object that a protocol value without
+  `__contains__` holds, such as an `Iterable[T]` field. A class's `__contains__` is called
+  only with an `x` that its parameter takes: a value of its declared type, or of the items'
+  type `T` for a parameter annotated `object` or left without an annotation, also an `x`
+  that may be `None` and is not. Any other `x`, such as a `bool`, a `float` or a `None`
+  where the parameter is an `int`, is compared with the object's items and `__contains__`
+  is not called, where CPython calls it with `x`. The answer differs only where the method
+  disagrees with `__iter__`; declare a parameter type that takes `x`, such as `int | None`,
+  to have it called ([test](../../tests/deviations/protocol_iterable_in_narrow.py)). A held
+  `str` raises CPython's `TypeError` for an `x` that is no `str`; the message names `x`'s
+  static type where only the run time knows its class, and an `x` that is itself a protocol
+  value is compared with the characters.
 
 ### Errors and control flow
 
@@ -403,6 +423,13 @@ or generator/async initializers retain eager formatting
   `__del__` execution. Allocation elision can delay collection, file closing,
   weak-reference clearing and `ffi.track` release; only unretained objects/fixed
   tuples containing `int`, `float` and `bool` are eligible. See [optimization](../internals.md#whole-program-optimization).
+- **Locals keep their objects until return** in a program that makes weak
+  references or whose own modules take `id()` of an `Any` value. CPython keeps
+  them only until the name is rebound or the function returns. Comprehension variables, names unbound
+  by `del` or `except ... as`, a binding that a value of another type ends
+  ([#2164](https://github.com/den-run-ai/pystachy/issues/2164)) and generator locals
+  ([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept and may be
+  collected earlier; see [weak references](../weakref.md#collection-timing).
 - **Close files explicitly.** Dropped files close on collection or exit; buffers
   contribute to collection pressure. Temporary files used in one expression close
   immediately, and opening a file with an existing writer first triggers collection.

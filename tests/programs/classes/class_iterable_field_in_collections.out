@@ -1,0 +1,31 @@
+True False True False True False True
+True False True False True False True
+True False True False True False True
+True False True False True False True
+2 [1, 2]
+Key.__hash__ 2
+True
+Key.__hash__ 3
+Key.__eq__ 1
+False
+Key.__hash__ 4
+Key.__eq__ 2
+True
+Key.__hash__ 2
+True
+Key.__hash__ 3
+Key.__eq__ 1
+False
+Key.__hash__ 4
+Key.__eq__ 2
+True
+Key.__eq__ 1
+True
+Key.__eq__ 1
+Key.__eq__ 2
+False
+Key.__eq__ 1
+Key.__eq__ 2
+True
+2
+[exit 0]

@@ -1,7 +1,7 @@
 """Ircheck component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.class_proof import ClassProof
-from src.pystachy_compiler.diagnostics import dynamic_program, fail, int_lists, int_program
+from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, CheckFailed, check_begin, check_end, check_found, dynamic_program, fail, int_lists, int_program
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
 from src.pystachy_compiler.ir import OPERAND_PARAM, OPERAND_SLOT, OPERAND_VALUE, Blk, IFn, Ins, Loop, digits, merged_blocks, operand_kind, param_name, slot_register, tmpname, value_definitions
 from src.pystachy_compiler.scalar_ir import SCALAR_INTS
@@ -663,6 +663,22 @@ def narrows_class(self, d: str, u: str) -> bool:
     return x != y and y in self.classes and (x in self.classes or x == "object") and related(self, x, y) and not self.derives(x, y)
 
 
+def call_table(self, fn: IFn) -> dict[str, dict[str, dict[str, int]]]:
+    # each call op's effects in fn, by its op, s and x, which say what it may write and whether
+    # it may raise (UnionProof.call_effects, and ClassProof's field facts); tables rather than a
+    # string key for each, #1644
+    calls: dict[str, dict[str, dict[str, int]]] = {}
+    for b in fn.blocks:
+        for i in b.code:
+            if (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
+                if i.op not in calls:
+                    calls[i.op] = {}
+                if i.s not in calls[i.op]:
+                    calls[i.op][i.s] = {}
+                calls[i.op][i.s][i.x] = self.opfx(i, fn.fa)
+    return calls
+
+
 def class_members(self, fn: IFn, types: dict[str, str], reads: dict[str, dict[str, bool]]) -> dict[str, list[str]]:
     # for each class that fn's values, slots and class reads name, the classes that may have
     # objects (not those bad_class excluded) and derive from it, sorted: ClassProof's domains
@@ -1008,8 +1024,28 @@ def verify_dynamic_raw(self, fn: IFn) -> None:
                     self.bad_ir(fn, b, "dyn.raw bits require a bits cast to an int that a direct integer equality comparison reads")
 
 
+def gen_checked(self, fn: IFn, eh: bool, mode: int) -> None:
+    # Gen.verify of fn as PYSTACHY_IRCHECK asks for it (mode: diagnostics.ircheck_mode's, which is
+    # not IRCHECK_OFF). Where a finding is an error (IRCHECK_ERROR), it is verify's own report. By
+    # default (IRCHECK_WARN) a finding, or an exception the verifier raises, is kept for the
+    # driver's warning (diagnostics.check_found) and the compilation goes on as it does unverified:
+    # the verifier changes nothing of fn or of the program, so stopping it where it found
+    # something leaves both as they were. A function with a finding is not verified again
+    if mode == IRCHECK_ERROR:
+        self.verify(fn, eh)
+    elif check_begin(fn.f.ll):
+        try:
+            self.verify(fn, eh)
+        except CheckFailed as found:
+            check_found(fn.f.ll, found.error)
+        except Exception as raised:
+            check_found(fn.f.ll, "the verifier raised " + type(raised).__name__ + ": " + str(raised))
+        finally:
+            check_end()
+
+
 def gen_verify(self, fn: IFn, eh: bool) -> None:
-    # PYSTACHY_IRCHECK=1: fn is well formed. Every op is in IROPS, an rt op's key in RUNTIME;
+    # The verifier (PYSTACHY_IRCHECK, gen_checked): fn is well formed. Every op is in IROPS, an rt op's key in RUNTIME;
     # call and init ops call compiled
     # functions (or, in runtime mode, runtime.c's functions that runtime.py declares), a call of
     # a compiled function at its type (call_error); every block
@@ -1291,6 +1327,8 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
         verify_dynamic_raw(self, fn)
     # (the values each block may still read, which every proof below reads: found once, #1644)
     live: dict[str, LiveAt] | None = None
+    # (each call op's effects, which the union and class proofs read: call_table, made once)
+    calls: dict[str, dict[str, dict[str, int]]] | None = None
     if dynamic_proofs:
         live = live_values(fn, at)
         dynamic = DynamicProof(fn, DynTypes(self.consts, self.dyntypes, self.dynfnt), live, at)
@@ -1312,17 +1350,7 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     if not unions and len(narrowed) > 0 and private_optional_reads(fn, narrowed, at, succ):
         narrowed.clear()
     if len(narrowed) > 0 or len(ureads) > 0 or (unions and not simple_union_proof(fn, self.utags, at, succ, union_types, self.classes)):
-        # (each call op's effects, by its op, s and x, which say what it may write and whether
-        # it may raise: UnionProof.call_effects; tables rather than a string key for each, #1644)
-        calls: dict[str, dict[str, dict[str, int]]] = {}
-        for b in fn.blocks:
-            for i in b.code:
-                if (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
-                    if i.op not in calls:
-                        calls[i.op] = {}
-                    if i.s not in calls[i.op]:
-                        calls[i.op][i.s] = {}
-                    calls[i.op][i.s][i.x] = self.opfx(i, fn.fa)
+        calls = call_table(self, fn)
         # (the classes of the objects whose fields fn addresses, each with those that may be the
         # same object: related, ClassInfo.overlaps, or equal; a store to one's field may change
         # another's only so)
@@ -1344,7 +1372,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     if len(reads) > 0:
         if live is None:
             live = live_values(fn, at)
-        cproof = ClassProof(fn, self.classes, class_members(self, fn, defined, reads), defined, reads, live, at)
+        if calls is None:
+            calls = call_table(self, fn)
+        cproof = ClassProof(fn, self.classes, class_members(self, fn, defined, reads), defined, reads, live, at, calls)
         cproof.run()
         for j in range(len(cproof.bad)):
             self.bad_ir(fn, fn.blocks[at[cproof.badblocks[j]]], cproof.bad[j])

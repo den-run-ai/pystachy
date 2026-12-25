@@ -1,0 +1,19 @@
+True True True True
+False False False
+False False True
+True False
+0 TypeError: 'in <string>' requires string as left operand, not NoneType
+1 TypeError: 'in <string>' requires string as left operand, not int
+2 TypeError: 'in <string>' requires string as left operand, not NoneType
+3 TypeError: 'in <string>' requires string as left operand, not float
+4 TypeError: 'in <string>' requires string as left operand, not bool
+5 TypeError: 'in <string>' requires string as left operand, not int
+6 TypeError: 'in <string>' requires string as left operand, not NoneType
+7 TypeError: 'in <string>' requires string as left operand, not NoneType
+8 TypeError: 'in <string>' requires string as left operand, not Tag
+9 TypeError: 'in <string>' requires string as left operand, not Marked
+10 TypeError: 'in <string>' requires string as left operand, not list
+False True False
+False False False False False
+['a', 'ab', 'c']
+[exit 0]

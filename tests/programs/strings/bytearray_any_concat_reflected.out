@@ -1,0 +1,75 @@
+R.__radd__ bytearray
+bytearray R + int 123
+R.__radd__ bytearray
+bytearray R += int 123
+R.__radd__ bytearray
+bytearray Inherits + int 123
+R.__radd__ bytearray
+bytearray Inherits += int 123
+Overrides.__radd__ bytearray
+bytearray Overrides + int 456
+Overrides.__radd__ bytearray
+bytearray Overrides += int 456
+Wraps.__radd__ bytearray
+bytearray Wraps + bytearray b'<a>'
+Wraps.__radd__ bytearray
+bytearray Wraps += bytearray b'<a>'
+bytearray Raises + ValueError Raises.__radd__
+bytearray Raises += ValueError Raises.__radd__
+bytearray Plain + TypeError can't concat Plain to bytearray
+bytearray Plain += TypeError can't concat Plain to bytearray
+bytearray Sub + bytearray b'ab'
+bytearray Sub += bytearray b'ab'
+bytearray SubReflects + str 'SubReflects.__radd__ of a bytearray'
+bytearray SubReflects += str 'SubReflects.__radd__ of a bytearray'
+R.__radd__ Sub
+Sub R + int 123
+Sub R += TypeError can't concat R to Sub
+Wraps.__radd__ Sub
+Sub Wraps + bytearray b'<a>'
+Sub Wraps += TypeError can't concat Wraps to Sub
+Sub Plain + TypeError can't concat Plain to Sub
+Sub Plain += TypeError can't concat Plain to Sub
+Sub bytearray + bytearray b'ab'
+Sub bytearray += Sub b'ab'
+Sub SubReflects + str 'SubReflects.__radd__ of a Sub'
+Sub SubReflects += Sub b'ab'
+SubReflects R + TypeError can't concat R to SubReflects
+SubReflects R += TypeError can't concat R to SubReflects
+SubReflects SubReflects + bytearray b'ab'
+SubReflects SubReflects += SubReflects b'ab'
+R bytearray + TypeError unsupported operand type(s) for +: 'R' and 'bytearray'
+R bytearray += TypeError unsupported operand type(s) for +=: 'R' and 'bytearray'
+Plain bytearray + TypeError unsupported operand type(s) for +: 'Plain' and 'bytearray'
+Plain bytearray += TypeError unsupported operand type(s) for +=: 'Plain' and 'bytearray'
+R Sub + TypeError unsupported operand type(s) for +: 'R' and 'Sub'
+R Sub += TypeError unsupported operand type(s) for +=: 'R' and 'Sub'
+R.__radd__ bytearray
+123
+Wraps.__radd__ bytearray
+bytearray(b'<a>')
+Wraps.__radd__ bytearray
+bytearray(b'<a>') False bytearray(b'a')
+bytearray(b'<a>!') True
+TypeError can't concat Plain to bytearray
+TypeError can't concat Plain to bytearray
+Wraps.__radd__ Sub
+bytearray(b'<s>')
+TypeError can't concat Wraps to Sub
+Sub b's!'
+R.__radd__ bytearray
+123
+R.__radd__ bytearray
+123
+Wraps.__radd__ bytearray
+bytearray(b'<c]')
+Wraps.__radd__ bytearray
+bytearray(b'<c]')
+Overrides.__radd__ bytearray
+456
+TypeError can't concat Plain to bytearray
+TypeError can't concat Plain to bytearray
+bytearray(b'd')
+TypeError unsupported operand type(s) for +: 'R' and 'bytearray'
+TypeError unsupported operand type(s) for +=: 'R' and 'bytearray'
+[exit 0]

@@ -320,6 +320,7 @@ from src.pystachy_compiler.interfaces import (
     gen_iface_none as interfaces_iface_none,
     gen_iface_eq as interfaces_iface_eq,
     gen_iface_hash as interfaces_iface_hash,
+    gen_iface_member as interfaces_iface_member,
     gen_iface_format as interfaces_iface_format,
     gen_iface_classes as interfaces_iface_classes,
     gen_iface_held as interfaces_iface_held,
@@ -517,6 +518,7 @@ from src.pystachy_compiler.builtins import (
     gen_obj_into as builtins_obj_into,
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
+    gen_none_special as builtins_none_special,
     gen_tmethod as builtins_tmethod,
     gen_vtuple_scan as builtins_vtuple_scan,
     gen_dict_pairs as builtins_dict_pairs,
@@ -581,6 +583,7 @@ from src.pystachy_compiler.calls import (
     gen_callback_body as calls_callback_body,
     gen_bound_callback_code as calls_bound_callback_code,
     gen_unbound_callback_code as calls_unbound_callback_code,
+    gen_class_function_value as calls_class_function_value,
     gen_bind_callback as calls_bind_callback,
     gen_method_family as calls_method_family,
     gen_adapter_ret as calls_adapter_ret,
@@ -1038,6 +1041,7 @@ from src.pystachy_compiler.exceptions import (
     gen_throw as exceptions_throw,
     gen_try_ as exceptions_try_,
     gen_unbind as exceptions_unbind,
+    gen_unkept as exceptions_unkept,
     gen_unbinds as exceptions_unbinds,
     gen_unnarrowed as exceptions_unnarrowed,
     gen_unshadow as exceptions_unshadow,
@@ -1347,6 +1351,7 @@ from src.pystachy_compiler.lowering import (
     gen_eh_ir as lowering_eh_ir,
     gen_key_kinds as lowering_key_kinds,
     gen_tuple_rets as lowering_tuple_rets,
+    gen_keep_bindings as lowering_keep_bindings,
 )
 from src.pystachy_compiler.lower_module import (
     ExternDecl,
@@ -1822,6 +1827,12 @@ class Gen:
         # object (dyn_box, #797)
         self.idbox: dict[str, str] = {}
         self.gidbox: dict[str, str] = {}
+        # the classes the program makes a weak reference to (weakref.ref's __pys_weakref_new), and
+        # "id" once it compiles id() of an Any value: what makes the lifetime of a local's object
+        # observable, which keep_bindings then holds to the binding (#2143, #2148). Compiling only
+        # adds to them, a speculative pass (dry, tried) too: an extra entry only keeps more bindings
+        self.weakcls: dict[str, bool] = {}
+        self.idseen: dict[str, bool] = {}
         # (class_values.py) the files of modules that opt in to dynamic Any whose classes are
         # read as class boxes (the driver's, kept across passes); those that read one as a typed
         # class object in this pass, but those that name type[C] of an ordinary class themselves;
@@ -4273,6 +4284,9 @@ class Gen:
     def iface_hash(self, v: Val) -> Val:
         return interfaces_iface_hash(self, v)
 
+    def iface_member(self, op: str, a: Val, b: Val) -> Val:
+        return interfaces_iface_member(self, op, a, b)
+
     def iface_format(self, v: Val, sv: Val) -> Val:
         return interfaces_iface_format(self, v, sv)
 
@@ -4839,6 +4853,9 @@ class Gen:
     def eh_ir(self, fn: IFn) -> None:
         return lowering_eh_ir(self, fn)
 
+    def keep_bindings(self) -> list[IFn]:
+        return lowering_keep_bindings(self)
+
     def subclass_problem(self, st: Node) -> str:
         return program_subclass_problem(self, st)
 
@@ -5291,6 +5308,9 @@ class Gen:
 
     def unbind(self, x: Exit) -> None:
         return exceptions_unbind(self, x)
+
+    def unkept(self, name: str) -> None:
+        return exceptions_unkept(self, name)
 
     def exc_args(self, e: Node) -> list[Node]:
         return exceptions_exc_args(self, e)
@@ -6230,6 +6250,9 @@ class Gen:
     def unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = False) -> str:
         return calls_unbound_callback_code(self, cls, t, ft, captured)
 
+    def class_function_value(self, ci: ClassInfo, fl: str, e: Node, t: str) -> Val:
+        return calls_class_function_value(self, ci, fl, e, t)
+
     def bind_callback(self, o: Val, t: str, own: str, code: str, raw: str) -> str:
         return calls_bind_callback(self, o, t, own, code, raw)
 
@@ -6802,6 +6825,9 @@ class Gen:
 
     def bmethod(self, o: Val, m: str, args: list[Node], first: bool=False) -> Val:
         return builtins_bmethod(self, o, m, args, first)
+
+    def none_special(self, o: Val, m: str, args: list[Node], want: str, resultsoft: bool, quiet: bool, special: bool) -> Val:
+        return builtins_none_special(self, o, m, args, want, resultsoft, quiet, special)
 
     def update(self, o: Val, args: list[Node]) -> Val:
         return builtins_update(self, o, args)

@@ -1,0 +1,2 @@
+loop [True, True, False] 1000
+[exit 0]

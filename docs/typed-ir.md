@@ -60,7 +60,7 @@ stages in order, for both ordinary programs and `runtime.py`:
 | `discover_program(prepared)` | Reachable functions, module initializers, specializations and helpers produce typed `IFn` bodies. C declarations become validated ABI plans with their dependencies registered. Empty-container holes resolve as types become known; a pending inference retry prevents completion. |
 | `analyze_program()` | Callback versions and the function index are complete. Effect summaries and the recursion policy precede requested typed-IR verification. |
 | `optimize_program()` | Enabled typed-IR passes run under their existing prerequisites, preserved facts and invalidation contracts. Exception regions remain in pre-lowering form. |
-| `finalize_program()` | Required exception edges, tuple-return ABI decisions and the key kinds of holes (`Gen.key_kinds`) are ready for the backend, which asks the frontend nothing. Runtime-module and CPython-export admission checks have passed. Function bodies, ABI plans and representation tables remain available for inspection, and print as a module that [compiles](#text-form). |
+| `finalize_program()` | The [keeps of bound locals](#binding-lifetime), required exception edges, tuple-return ABI decisions and the key kinds of holes (`Gen.key_kinds`) are ready for the backend, which asks the frontend nothing. Runtime-module and CPython-export admission checks have passed. Function bodies, ABI plans and representation tables remain available for inspection, and print as a module that [compiles](#text-form). |
 | `lower_program()` | The finalized program becomes an `IRModule` ([`ir_module.py`](../src/pystachy_compiler/ir_module.py)): its functions and the tables [lowering reads](#lowering-state), with LLVM state of its own. Lowering takes the module, not `Gen`. Each function's layout reads first become machine operations (`IRModule.machine_ir`, see [machine lowering](#machine-lowering)). Function, adapter and module lowering serialize LLVM. Function bodies are consumed; summaries remain available. |
 
 `Gen.typed_program(modules)` runs through finalization without calling
@@ -99,7 +99,8 @@ declarations are serialized only during lowering. Their attempt-owned plans copy
 the admitted signatures and conversion policy, so serialization does not revisit
 ASTs, register dependencies or read changing dynamic/integer policy.
 
-`PYSTACHY_IRCHECK=1` verifies IR before the passes and after transformations. Function effect
+The compiler verifies IR before the passes and after transformations (`PYSTACHY_IRCHECK`, see
+[validation](#validation)). Function effect
 summaries remain available after the rest of the function's IR is released.
 
 The hosted [inspection prototype](compiler-inspection.md) captures those live
@@ -297,6 +298,7 @@ specialized classes are supplied by the frontend; the IR does not turn them into
 | Optimized list reads and stores | `list.len`, `list.load`, `list.store` |
 | Exception handling | `landing`, `throw`, `exc.match` |
 | Generators (LLVM coroutines) | `gen.start`, `gen.yield`, `gen.ret`, `gen.promise`, `gen.resume`, `gen.drop` |
+| A binding's lifetime | `keep` |
 
 ### Operation reference
 
@@ -420,6 +422,7 @@ one, whatever block defines it.
 | `field.addr` | none | 1 | 1 | 0 | `t`, `k:index` | first | `class -> &$F` |
 | `slot.pack` | none | 1 | 1 | 0 | `t` | first | `native -> packed` |
 | `slot.unpack` | none | 1 | 1 | 0 | `t` | first | `packed -> native` |
+| `keep` | none | 1 | 0 | 0 | none | none | `ref` |
 | `cast` | none | 1 | 1 | 0 | `t`, `s:operator` | none | `any -> any` |
 | `scalar.bin` | none | 1 to 2 | 1 | 0 | `t`, `s:operator`, `x:flags` | first | `$T:arith, $T -> $T` |
 | `scalar.cast` | none | 1 | 1 | 0 | `t`, `s:operator` | first | `bits -> bits` |
@@ -679,7 +682,9 @@ provably disjoint fresh storage retain facts across unrelated writes.
 
 Standalone tag reads and box construction also require these proofs. An integer
 machine load whose defined source is a union is checked as a tag read, including its
-nonnull requirement; one from a `tuple[T, ...] | None` reads its length word, no tag. A
+nonnull requirement; one from a `tuple[T, ...] | None` reads its length word, no tag. One
+from an `int | None` reads the box's int, which a box built from it may hold as its `int`
+member: the optional's declaration and the None test give the payload its type. A
 `select` whose values are each `None` or a box built in the function, whatever its type, has
 those boxes' members and `None`, whatever is known of its condition: a later read still needs
 its own None test (an object that may be `None` is boxed this way, in a `select` of the
@@ -724,7 +729,8 @@ objects begin with their tag (`ClassInfo.tag`), and an exception's with its desc
 `@x.<class>`. A test of that word against a tag or a descriptor, a `switch` on it, a test
 against `None` and the word a constructor stores narrow the domain. Private slots carry facts,
 and so does an object's field of a class, keyed by the slot the object was loaded from or its
-SSA value. A store to the field or any call forgets the field facts it may change. A `ptr.cmp`
+SSA value. A store to the field forgets the field facts it may change, and so does a call,
+unless its [effects](#effects) are known and write no object (no `wO`). A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
 [`class_reads.tir`](../tools/fixtures/typed_ir/class_reads.tir) holds the cases each proof admits
@@ -1033,9 +1039,9 @@ rerun `Gen.effects`; exact effect reporting already does so after a rewrite.
 | `unionslots` | Values, uses, aliases and reaching stores | Read-effect bounds, slot layout and instruction-derived proofs |
 | `nullcheck` | Predecessors, dominators, values and reaching stores | CFG, dominance and instruction-derived proofs |
 
-With `PYSTACHY_IRCHECK=1`, scheduling checks reject lowered exception edges or
+Where the IR is verified ([`PYSTACHY_IRCHECK`](#validation)), scheduling checks reject lowered exception edges or
 insufficient bounds on those preserved effects, and every changed pass reruns typed-IR verification
-before the next pass. Normal compilation does not add these verification scans.
+before the next pass. A compilation with `PYSTACHY_IRCHECK=0` adds none of these verification scans.
 
 | Option | Implemented behavior |
 |---|---|
@@ -1216,6 +1222,45 @@ The runtime uses table-driven native unwinding, rather than the error-flag schem
 in the original design. `finally` and `with` cleanup are part of the shipped implementation;
 see [architecture](internals.md#errors-and-cleanup) for the runtime overview.
 
+## Binding lifetime
+
+The collector finds an object through the stack and registers, so an object that
+optimized code no longer reads may be collected while a local still names it.
+CPython keeps it until the name is bound again or the function returns, which weak
+references and `id()` of an `Any` value observe. `Gen.keep_bindings` therefore adds,
+before each `ret` and `ret.none` of a function that may collect (`A` or `U`, or `R`
+with a handler of its own), a `mem.load` and a `keep` of each local slot and of each
+parameter that no slot holds whose type may hold or reach such an object, as Go's
+`runtime.KeepAlive` does ([#2148](https://github.com/den-run-ai/pystachy/issues/2148)).
+Reaching is a closure over the type graph (`keep_related`, `keep_reaches`): the weakly
+referenced classes, their bases and subclasses, roles and Protocol classes, then every
+class with a field that reaches one; a container, tuple, `Any`, callable or other type
+that does not say what it holds reaches any. With an `id()` of an `Any` value in the
+program's own modules (`Gen.idseen`; not `lib/`'s), every pointer slot and box slot is
+kept. A program that makes no weak reference (`Gen.weakcls`) and has no such `id()` gets
+no keep, nor do runtime mode, generator functions (a value kept to `gen.ret` would stay
+in the finished frame) and slots that `IFn.unkept` names (comprehension variables, and
+names that `del` or an `except ... as` clause's end unbinds). A binding of a generator or
+an iterator is kept like any other: a finished generator's frame and an exhausted iterator
+hold nothing, as CPython's
+([internals](internals.md#generators)). A name bound again to a
+value of another type takes a new slot there (`IFn.retired`), whose first store on each
+path ends the old slot's binding: `clear_retired` stores null into the old slot before
+it, so a return after it keeps no object. Nothing keeps the old object from its last read
+to that store ([#2164](https://github.com/den-run-ai/pystachy/issues/2164)). A
+`callbacks` version copies both maps from its function, and `unionslots` moves a split
+new slot's entry to its tag; where a pass leaves no store into the new slot
+(`charslots`), the old slot is not kept, as before. It runs in
+`finalize_program()` after the passes and `eh_ir`, so no pass moves or drops a keep and
+no label is renumbered; `PYSTACHY_IRCHECK` verifies each function it changes. LLVM
+lowers `keep` to an empty `asm sideeffect` that reads the value, which keeps it in a
+register or stack slot the collector scans, and on the LLVM Wasm route in a local that
+`spill_roots.py` stores at each collecting call (`wasm32_ir.py` gives the asm a `local.get`
+of it, which an empty asm would not emit). The direct Wasm backend emits nothing
+for it and counts it as a use, so its typed-IR liveness keeps the value in the frame of
+each collecting call before the return; an op is needed for that, which a keep added
+only at LLVM lowering would not give.
+
 ## Machine lowering
 
 `IRModule.lower` begins with `IRModule.erase_casts` (see [casts](#casts)) and `IRModule.machine_ir`, the last
@@ -1228,7 +1273,7 @@ word offsets (`WORD_READS` in `machine_ir.py`). The LLVM printer has no case for
 and rejects one that reaches it.
 
 The rewrite keeps every value number, label and source line, so the emitted LLVM is unchanged.
-With `PYSTACHY_IRCHECK=1`, `IRModule.verify_machine` then checks that no layout read is left and
+Where the IR is verified, `IRModule.verify_machine` then checks that no layout read is left and
 that machine memory operations keep their shape; only there may a `mach.load` give a payload's
 opaque `%slot`. Other layout-dependent operations are still printed directly. Inline list
 items need a struct address and TBAA tags that `mach.addr` cannot express, and `tupleret`
@@ -1243,6 +1288,17 @@ decides a fixed tuple's slots while its function is printed.
 <a id="65-cost-and-budget"></a>
 
 ## Validation
+
+The compiler verifies the IR of every program it compiles (`Gen.verify`, the passes' contracts and
+`IRModule.verify_machine`), and `PYSTACHY_IRCHECK` says what a finding is. Unset, it is a warning
+on stderr, one line for each of the first five functions and a count of the rest, once the IR it
+is about is the compilation's result: the program compiles exactly as it does without the check
+(a finding in an attempt that the driver discards is not reported), and a compilation that
+warned is not [cached](program-cache.md). With `PYSTACHY_IRCHECK=1` a finding is an internal
+error, as the rules of this page state it ("with `PYSTACHY_IRCHECK=1` the verifier rejects"), and
+`runtime.py`'s IR is verified too; the tests and `make check-ir` run so. `PYSTACHY_IRCHECK=0`
+verifies nothing: the check takes 1.8 times the compiler's own compilation, which the bootstrap
+therefore runs without it. `tools/test_typed_ir_check_modes.py` holds the three modes to this.
 
 - `make check-ir` verifies generated IR, among its checks each operand's type against its
   value's [definition](#operation-reference) and each op's [source line](#locations), and checks
@@ -1380,6 +1436,7 @@ function @f.fact(n: int) -> int effects="R I" name=fact rdepth=%t1 closed {
 | Extern and C ABI plans (`Gen.externs`: `ExternDecl`) | `extern KEY symbol=... params=[...] result=...` and the plan's fields |
 | The object dispatchers' classes (`Gen.ocls`, `ocmp`, `hcls`, `one`, `xobj`: `gen_dispatch`) | module attributes `objects`, `compared`, `hashed`, `unequal`, `crossed` |
 | Generator types that never recur (`Gen.genplain`) | module attribute `plain` |
+| Whether the program can observe when an object dies (`IRModule.lifetimes`, where a finished generator zeroes its slots): the classes it makes weak references to and its `id()` of an `Any` value (`Gen.weakcls`, `idseen`) | module attributes `weakrefs`, `ids` |
 | Closed recursion (`Gen.rdpass`, `IFn.rdepth`) and tuples returned by value (`vrets`, `vconst`, `vcalls`) | function attributes `closed`, `rdepth`, `tupleret`, `tupleconst`, `tuplecalls` |
 | A function's `FnInfo` (`name`, `cls`, `deco`, `nullable_self`, `mod`, `node.kind`, `export`, `pyexport`, `extern`, `gret`) and its casts' numbers (`IFn.casts`, which `erase_casts` renumbers by) | function attributes `name`, `class`, `decorator`, `nullable`, `module`, `kind`, `export`, `pyexport`, `extern`, `gret`, `casts` |
 | `IFn.ps`, `pads` and `n` | derived from the parameters not typed `None`, the landing ops and the largest number the function names (its casts' too); the printer names a function whose `ps` or `pads` differ `unsupported` |

@@ -771,6 +771,47 @@ def gen_unbound_callback_code(self, cls: str, t: str, ft: str, captured: bool = 
     return callable_adapter(self, env, t, key, error, "", "NotImplementedError")
 
 
+def gen_class_function_value(self, ci: ClassInfo, fl: str, e: Node, t: str) -> Val:
+    # the value of class ci's default e for its class attribute fl of Callable type t, which a read
+    # through the class calls unbound and a read through an object calls bound to it. Where e
+    # names a def whose first parameter's annotation takes ci's objects but not t's first argument
+    # (neg(first: G, *rest: int) as a Callable[[int], int] of class H(G)), the unbound Callable may
+    # not compile. Then the class holds an adapter that raises NotImplementedError where a read
+    # through the class calls it, as reads through H's objects bind neg (#2073). Its key, "FT? T",
+    # is no function value's, so no other Callable of FT reuses it. Everything else is e as before
+    ts = targs(t) if is_callable(t) else []
+    f = self.funcs[e.s] if e.kind == "name" and e.s in self.funcs and e.s not in self.mvars and self.drying == 0 else None
+    if f is None or len(ts) < 2 or len(f.params) == 0 or lib_standin(e.s, self.funcs, self.libdir):
+        return self.expr(e, t)
+    p = f.ptypes[0]
+    if p not in self.classes or not self.widens(ci.name, p) or self.widens(ts[1], p) or program_binds(self, "NotImplementedError"):
+        return self.expr(e, t)
+    ft = f"fn[f:{e.s}]"
+    attempt = "class-function:" + self.stable(ci.name + " " + ft + " " + t)
+    if not self.is_declined(attempt):
+        # (an error compiling the unbound Callable declines the attempt, and the next pass makes
+        # the raising adapter: the first argument cannot be the def's first parameter)
+        previous = self.xtry
+        self.xtry = attempt
+        try:
+            # (the Callable class_store makes, made here, within the attempt: field_value)
+            return field_value(self, ci, fl, self.expr(e, t))
+        finally:
+            self.xtry = previous
+    # (e is still read, for its checks: a def that the module defines after the class statement
+    # raises NameError there, as CPython's does)
+    self.expr(e, ft)
+    error = f"calling {typestr(ft)} through class {short(ci.name)} with a first argument of type {typestr(ts[1])}, which its first parameter (a '{short(p)}') does not take, is not supported here (CPython calls a function that a class attribute holds unbound)"
+    code = callable_adapter(self, ft, t, f"{ft}? {t}", error, "", "NotImplementedError")
+    g = f"@cvo.{code[4:]}"
+    if g not in self.cvos:
+        self.cvos[g] = True
+        d = Data("callable", g)
+        d.refs = [code, "null"]
+        self.consts.append(d)
+    return Val(g, t)
+
+
 def program_binds(self, name: str) -> bool:
     # does a module of the program bind builtin name, which an adapter's body may read: a def,
     # class or module-level variable of any module (module$name), as the adapter's module is the
@@ -840,6 +881,9 @@ def gen_callback_body(self, o: Val, v: Val, equality: bool) -> None:
         if not key.endswith(" " + v.t):
             continue
         ft = key[: -len(v.t) - 1]
+        # (a class's raising unbound adapter of def ft, keyed "FT? T" (class_function_value): an
+        # object's read binds ft as a read of the class's own Callable of ft does)
+        ft = ft[:-1] if ft.endswith("]?") else ft
         captured = callback_needs_env(self, ft)
         target = self.bound_callback_code(o.t, v.t, ft, "", captured)
         if target == "null":
@@ -1429,6 +1473,9 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         # (a closed value union's: its member's method, by the tag, unions.py)
         return self.uvalue_method(Val(o.v, self.rec_type(o.t)).identity(o), m, args, want, resultsoft)
     if is_opt(o.t):
+        sm = self.none_special(o, m, args, want, resultsoft, quiet, special)  # (a builtin value's special method that None defines too: builtins.py)
+        if sm.t != "":
+            return sm
         o = self.unwrap(o, f"AttributeError: 'NoneType' object has no attribute '{m}'")
     if is_union(o.t):
         return self.umethod(o, m, args)

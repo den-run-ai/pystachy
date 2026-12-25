@@ -214,7 +214,16 @@ def wasi_symbol(match: re.Match) -> str:
     return "@" + LIBC_WRAPPERS[name] if name in LIBC_WRAPPERS else match[0]
 
 
+# typed IR's keep (an empty asm that reads its value, so LLVM keeps the value until there): on
+# wasm32 the empty asm reads no local, so spill_roots.py would see the value's local dead after
+# its last other read and leave it out of the collector's frame. A local.get it drops reads it.
+KEEP = '  call void asm sideeffect "", "r"(ptr '
+WASM_KEEP = '  call void asm sideeffect "local.get $0\\0Adrop", "r"(ptr '
+
+
 def line_of(line: str) -> str:
+    if line.startswith(KEEP):
+        return WASM_KEEP + line[len(KEEP):]
     if "@" in line and "(" in line:
         line = SYMBOL.sub(wasi_symbol, line)
     if line.startswith("define i32 @main(i32 %argc, ptr %argv)"):

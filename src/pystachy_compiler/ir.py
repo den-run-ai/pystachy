@@ -219,6 +219,16 @@ def tmp_number(v: str) -> int:
     return n
 
 
+def label_number(l: str) -> int:
+    # n where l is a block's label L<n> (labelname), else -1
+    if not l.startswith("L") or len(l) > 20 or not digits(l, 1, len(l)):
+        return -1
+    n = 0
+    for j in range(1, len(l)):
+        n = n * 10 + ord(l[j]) - 48
+    return n
+
+
 def one_num(n: int) -> list[int]:
     if n < 0:
         return [n]
@@ -493,6 +503,14 @@ class IFn:
         # IR written by hand (tools/typed_ir_text.py) may leave lines unknown, as MLIR's
         # verifier accepts an unknown location
         self.located = False
+        # the registers of its slots that Gen.keep_bindings leaves alone: a comprehension
+        # variable's, whose binding ends with its comprehension, and those of names that del or
+        # the end of an except clause unbinds, whose slots still hold what they held (#2148)
+        self.unkept: dict[str, bool] = {}
+        # the slot whose binding each rebinding of a name to another type ends (local_versions),
+        # by the register of the name's new slot: keep_bindings clears the old slot at the first
+        # store into the new one, as CPython's store drops the object it held
+        self.retired: dict[str, str] = {}
 
 
 def cast_number(fn: IFn) -> int:

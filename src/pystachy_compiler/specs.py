@@ -970,6 +970,9 @@ OPS: dict[str, str] = {
     "tuple.load": "rL rD rO|1|.v|0|t s:item k:index|3|ftuple -> packed", "tuple.store": "wL wD wO|2|.|0|s:item k:index|3|ftuple, packed",
     "field.addr": "|1|1|0|t k:index|1|class -> &$F",
     "slot.pack": "|1|1|0|t|1|native -> packed", "slot.unpack": "|1|1|0|t|1|packed -> native",
+    # keep: its operand is live here, as Go's runtime.KeepAlive makes one (Gen.keep_bindings): no
+    # code, but the collector finds the object while its local is bound (#2148)
+    "keep": "|1|0|0||0|ref",
     "cast": "|1|1|0|t s:operator|0|any -> any",
     "scalar.bin": "|1-2|1|0|t s:operator x:flags|1|$T:arith, $T -> $T", "scalar.cast": "|1|1|0|t s:operator|1|bits -> bits", "scalar.cmp": "|2|1|0|t s:operator|1|$T:bits, $T -> bool",
     "num.cast": "|1|1|0|t|1|numeric -> number", "num.cmp": "|2|1|0|t s:operator|1|$N:number, $N -> bool", "int.ucmp": "|2|1|0|t s:operator|1|int, int -> bool", "ptr.cmp": "|2|1|0|t s:operator|1|ref, ref -> bool",
@@ -1567,7 +1570,8 @@ RUNTIME: dict[str, str] = {
     "complex.quot": "tuple[float,float]:float,float,float,float|R A|", "complex.pow": "tuple[float,float]:float,float,float,float|R A|",
     "complex.abs": "float:float,float|R|", "complex.hash": "int:float,float||",
     "m.nextafter": "float:float,float||", "m.ulp": "float:float||", "m.remainder": "float:float,float|R|",
-    "m.fma": "float:float,float,float|R|", "m.fsum": "float:list[float]|R A rL|", "m.prod_int": "int:list[T],int|R rL|",
+    "m.fma": "float:float,float,float|R|", "m.fsum": "float:list[float]|R A rL|", "m.fsum_add": "None:list[float],float|R A rL wL|", "m.fsum_end": "float:list[float]|R rL|",
+    "m.prod_int": "int:list[T],int|R rL|",
     "m.prod_float": "float:list[float],float|rL|", "m.floats": "list[float]:list[T]|A rL|", "m.ufloats": "list[float]:list[T],#|A rL|",
     "m.dist": "float:list[float],list[float]|R A rL|", "m.hypot_list": "float:list[float]|A rL|",
     "m.isclose": "bool:float,float,float,float|R|", "m.gamma": "float:float|R|", "m.lgamma": "float:float|R|",

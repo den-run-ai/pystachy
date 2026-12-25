@@ -84,6 +84,9 @@ NOT_RESET = {
 # base_reads): prep_admit fills them before any function compiles, gen_admission_back empties them.
 # selectors is the driver's record of templates keyed by literal arguments: every pass reads it, and
 # only an error that would end the compilation extends it (gen_err, NeedSelectors).
+# weakcls and idseen say what makes a local's object's lifetime observable (weakly referenced
+# classes, an id() of an Any value), which keep_bindings reads once every function is built: any
+# compile adds to them, dry() too, and an entry a speculative pass adds only keeps more bindings.
 # fholes names the fields that scan_fields left with no type yet, and fkk the holes of the empty
 # containers stored to each so far, which its first fill decides (field_hole_fill): a field is its
 # class's, whichever function fills it first. fklog_key and fklog_old are fkk's undo log.
@@ -104,6 +107,7 @@ PROGRAM = """
     tparams
     pep695 taliases recursive reflrecs reflstores refllate refltexts rtdatas dyntypes dynclasses
     dynfns dynkeys dynlines dynsig dynfuncs dynfnt dynboxes dynwide dynrets dynrline dynseen gidbox
+    weakcls idseen
     genplain rdpass
     genargs genreads earlycopies sentinelglobals globvalues globowners globalts pseq pcall pstamps plogk plogv pdry
     implicitgen iterabc clsany clsused clsbodies clsannfiles clsann bsubn bsub
