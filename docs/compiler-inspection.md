@@ -447,6 +447,10 @@ The check stops at the error, after reporting it, in every other case:
   code compiles.
 - Its statement holds a `yield`, `await`, `:=` or `lambda`, or names a function nested
   in the same function.
+- Its statement names a variable or field that holds a function: a lambda, a nested or
+  decorated function, a bound method, or an object that keeps one in a field, as the
+  object that `functools.lru_cache` returns does. Such a function is compiled where it
+  is called, which may be this statement only.
 - Its statement names a variable or field that was given an empty container with no
   annotation (`items = []`), unless other code had already given a global or field its
   type. Such a container takes its [type from its first
@@ -472,8 +476,9 @@ and the reason names its line:
 
 A report is also incomplete when the program compiles without the statements in error
 but no longer compiles code that they may have reached: a function or method compiled
-for each call's types, a method of a class that only they name, or a special method
-that an operator there may call. The check has not looked for the errors of that code.
+for each call's types, a method of a class that only they name, a special method that
+an operator there may call, or a lambda, nested or decorated function that nothing has
+called. The check has not looked for the errors of that code.
 
 These rules are conservative: the check stops wherever it cannot show that a later error
 is the program's own. Annotating parameters, results and empty containers lets it go

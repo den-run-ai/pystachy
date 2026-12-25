@@ -594,6 +594,75 @@ def open_locals(g: Gen) -> dict[str, bool]:
     return out
 
 
+def type_name_char(c: str) -> bool:
+    # is c a character of a class's name in a type
+    return c.isalnum() or c == "_" or c == "$" or c == "." or c == "-"
+
+
+def holds_function(t: str, classes: dict[str, bool]) -> bool:
+    # may a value of type t hold a function that only a call compiles: one made in a function,
+    # a lambda's or a decorated def's (Gen.closure), a template or a method, as a value; or an
+    # object of one of classes (function_classes), which holds one
+    if "fn[c:" in t or "fn[f:" in t or "fn[m:" in t:
+        return True
+    for c in classes:
+        at = t.find(c)
+        while at >= 0:
+            end = at + len(c)
+            if (at == 0 or not type_name_char(t[at - 1])) and (end == len(t) or not type_name_char(t[end])):
+                return True
+            at = t.find(c, at + 1)
+    return False
+
+
+def function_classes(g: Gen) -> dict[str, bool]:
+    # the classes of g's whose objects may hold such a function: in a field, or in an object that
+    # a field holds (functools.lru_cache's wrapper holds the function it decorates); and the
+    # classes that derive from one or that one derives from, whose variables hold its objects
+    out: dict[str, bool] = {}
+    changed = True
+    while changed:
+        changed = False
+        for ci in g.classes.values():
+            if ci.name in out:
+                continue
+            found = ci.base in out
+            for role in ci.roles:
+                found = found or role in out
+            for field in ci.ftypes:
+                found = found or holds_function(ci.ftypes[field], out)
+            if found:
+                out[ci.name] = True
+                changed = True
+        for name in [name for name in out]:
+            ci = g.classes[name]
+            for base in [ci.base] + ci.roles:
+                if base in g.classes and base not in out:
+                    out[base] = True
+                    changed = True
+    return out
+
+
+def uncalled(g: Gen) -> str:
+    # a function of the program's that a def in a function, a lambda or a decorated def made
+    # (Gen.closure) and that nothing has called once g's program has compiled, so that nothing
+    # has compiled its code; "" if there is none
+    for c in g.closures:
+        line = c.f.node.line
+        if len(c.f.insts) == 0 and (line < LINES or not diagnostics.FILES[line // LINES].startswith(g.libdir + "/")):
+            return f"{c.qual}()"
+    return ""
+
+
+def function_locals(g: Gen, classes: dict[str, bool]) -> dict[str, bool]:
+    # the locals of the function g is compiling that may hold such a function
+    out: dict[str, bool] = {}
+    for name in g.ltype:
+        if holds_function(g.ltype[name], classes):
+            out[name] = True
+    return out
+
+
 def in_turn(g: Gen) -> dict[str, bool]:
     # the functions and methods that g compiles in their turn whether or not anything calls
     # them (Gen.discover_code): the program's own that are no templates, but the methods of the
@@ -713,7 +782,8 @@ class CheckRun:
     # - every function, method and class that a statement left out names is still compiled for
     #   other code, and so is all that the compilation it failed in had compiled or called,
     #   templates' functions by their argument types (lost): code compiled only for that
-    #   statement might alone have given a field or a global its type;
+    #   statement might alone have given a field or a global its type; and no variable or field
+    #   that it names holds a function, which is compiled where it is called (leave_out);
     # - a later error is in code that no compilation before it got through: one in a function
     #   that was compiled already, in the lines before a statement left out, or outside the code
     #   of functions and modules can only come of the statements left out (earlier).
@@ -739,6 +809,8 @@ class CheckRun:
         # decided, or would have: its function's locals that an empty container gave no type
         # (open_locals), every global's type and every field's (as Class.field)
         self.empties: dict[str, bool] = {}
+        self.callables: dict[str, bool] = {}  # (those that may hold a function: function_locals)
+        self.holders: dict[str, bool] = {}  # the classes then whose objects may (function_classes)
         self.gthen: dict[str, str] = {}
         self.fthen: dict[str, str] = {}
         # the types then of the globals and fields that the statements left out name: each must
@@ -887,6 +959,8 @@ class CheckRun:
         self.insts = instance_keys(g)
         self.joins = joining(g)
         self.empties = open_locals(g)
+        self.holders = function_classes(g)
+        self.callables = function_locals(g, self.holders)
         self.gthen = {}
         for name in g.gtypes:
             self.gthen[name] = g.gtypes[name]
@@ -939,6 +1013,10 @@ class CheckRun:
             gone = self.lost(g)
             if gone != "":
                 self.stopped = f"without the statements left out, {gone}"
+            elif len(self.left) > 0 and uncalled(g) != "":
+                # (a statement left out may have been alone to call it, by a way that no type
+                # of the names there shows: leave_out sees the others)
+                self.stopped = f"without the statements left out, nothing has called {uncalled(g)}, whose code is compiled where it is called"
             elif self.operated and left_stores(g, True) != "":
                 self.stopped = f"without the statements left out, nothing has compiled {left_stores(g, True)}, which an operator there may call"
         self.complete = self.stopped == ""
@@ -1122,20 +1200,30 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                 return f"its statement names '{name}', a container made empty with no annotation: the statement may decide its type"
             if name in outer and name not in local:
                 return f"its statement names '{name}', a variable of the function around its own"
+            # (a function that a variable holds is compiled where it is called, for that call:
+            # the statement may be alone to call it, or to call it with its argument types)
+            if name in check.callables:
+                return f"its statement names '{name}', which holds a function that the statement may be alone to compile"
             if name in check.gthen and name not in local:
                 if "?" in check.gthen[name]:
                     return f"its statement names '{short(name)}', a container made empty with no annotation: the statement may decide its type"
+                if holds_function(check.gthen[name], check.holders):
+                    return f"its statement names '{short(name)}', which holds a function that the statement may be alone to compile"
                 grefs[name] = check.gthen[name]
         for a in attrs:
             for name in check.gthen:
                 if check_base(name) == a:
                     if "?" in check.gthen[name]:
                         return f"its statement names '{a}', a container made empty with no annotation: the statement may decide its type"
+                    if holds_function(check.gthen[name], check.holders):
+                        return f"its statement names '{a}', which holds a function that the statement may be alone to compile"
                     grefs[name] = check.gthen[name]
             for key in check.fthen:
                 if key.endswith("." + a):
                     if "?" in check.fthen[key]:
                         return f"its statement names field '{a}', a container made empty with no annotation: the statement may decide its type"
+                    if holds_function(check.fthen[key], check.holders):
+                        return f"its statement names field '{a}', which holds a function that the statement may be alone to compile"
                     frefs[key] = check.fthen[key]
         for name in grefs:
             check.grefs[name] = grefs[name]

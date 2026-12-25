@@ -243,6 +243,43 @@ def same(n: int) -> bool:
 print(same(1))
 """
 
+# Only a call compiles the code of a function that a variable holds: f's is the statement in error
+HELD = """\
+def outer() -> int:
+    f = lambda: len(5)
+    print(str(1) + 1, f())
+    return 1
+
+
+print(outer())
+"""
+
+# ... and the code of fib, which the object that lru_cache() makes holds in a field
+WRAPPED = """\
+from functools import lru_cache
+
+
+@lru_cache(maxsize=None)
+def fib(n: int) -> int:
+    return len(5)
+
+
+print(str(1) + 1, fib(3))
+"""
+
+# Nothing calls the lambda, so nothing compiles its code: with a statement left out, the check
+# cannot tell that from a function which only that statement called
+UNCALLED = """\
+def outer() -> int:
+    unused = lambda: 1
+    print(str(1) + 1)
+    print(len(5))
+    return 1
+
+
+print(outer())
+"""
+
 # One store of a Reg makes every list[dict[str, int]] hold both, and the code that reads them is
 # compiled so: without ms.append(Reg(...)), line 59 of
 # tests/programs/classes/builtin_subclass_family_inplace_operand.py (d |= src[i]) is an error
@@ -439,7 +476,8 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, FAMILY, ASSIGN, MIXED):
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, HELD, WRAPPED, UNCALLED, FAMILY, ASSIGN,
+                       MIXED):
             with self.subTest(source=source.splitlines()[:3]):
                 check = self.check(source, "--semantic")
                 ir = self.pystachy("ir", "p.py")
@@ -557,6 +595,35 @@ class CheckDiagnostics(unittest.TestCase):
                                  "which an operator there may call; other errors may remain"])
         (self.dir / "p.py").write_text(UNCOMPARED.replace("len(n), ", ""))
         self.assertIn("p.py:3: error: unsupported call len(int)", self.pystachy("ir", "p.py").stderr)
+
+    def test_a_statement_that_names_a_variable_holding_a_function_ends_the_check(self):
+        for source, name, line in ((HELD, "f", 2), (WRAPPED, "fib", 6)):
+            with self.subTest(name=name):
+                run = self.check(source, "--semantic")
+                listed, other = self.errors(run)
+                at = source.splitlines().index([text for text in source.splitlines() if "str(1) + 1" in text][0]) + 1
+                self.assertEqual(listed, [f'{at}: can only concatenate str (not "int") to str'])
+                self.assertEqual(other, [f"pystachy check: note: stopped at the last error: its statement names '{name}', which holds a function "
+                                         "that the statement may be alone to compile; other errors may remain"])
+                self.assertFalse(json.loads(self.check(source, "--semantic", "--json").stdout)["complete"])
+                # (the error that only the statement's call finds)
+                (self.dir / "p.py").write_text(source.replace("str(1) + 1, ", ""))
+                self.assertIn(f"p.py:{line}: error: unsupported call len(int)", self.pystachy("ir", "p.py").stderr)
+
+    def test_a_function_that_nothing_calls_makes_the_report_incomplete(self):
+        run = self.check(UNCALLED, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ['3: can only concatenate str (not "int") to str', "4: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: without the statements left out, nothing has called outer.<locals>.<lambda>(), "
+                                 "whose code is compiled where it is called; other errors may remain"])
+        report = json.loads(self.check(UNCALLED, "--semantic", "--json").stdout)
+        self.assertFalse(report["complete"])
+        self.assertEqual([d["line"] for d in report["diagnostics"]], [3, 4])
+        # (with the function called, or without it, the same report is complete)
+        report = json.loads(self.check(UNCALLED.replace("return 1", "return unused()"), "--semantic", "--json").stdout)
+        self.assertEqual(([d["line"] for d in report["diagnostics"]], report["complete"]), ([3, 4], True))
+        report = json.loads(self.check(UNCALLED.replace("    unused = lambda: 1\n", ""), "--semantic", "--json").stdout)
+        self.assertEqual(([d["line"] for d in report["diagnostics"]], report["complete"]), ([2, 3], True))
 
     def test_a_class_that_derives_from_a_container_type_ends_the_check(self):
         run = self.check(FAMILY, "--semantic")
