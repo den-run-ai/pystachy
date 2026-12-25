@@ -4,7 +4,7 @@ import os
 from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import int_lists
-from src.pystachy_compiler.dynamic import enum_class_derives
+from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
@@ -526,12 +526,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name == "__pys_enum_is":
         return self.enum_is(args)  # (lib/enum.py's: reflection.py)
     if name == "__pys_is_any" or name == "__pys_same_type":
-        # (lib/_pystachy_mappingproxy.py's and lib/collections' defaultdict's: whether x is an Any
-        # value, and collections' whether x and y have the same type, not Any, which static()
-        # decides as the program compiles, so that a method compiles a branch for an Any argument
-        # alone, or the merge of a dict of its own dict's type)
-        mapproxy = name == "__pys_is_any" and self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py")
-        if not (mapproxy or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        # (lib/_pystachy_mappingproxy.py's, lib/_pystachy_bytearray.py's and lib/collections'
+        # defaultdict's: whether x is an Any value, and collections' whether x and y have the same
+        # type, not Any, which static() decides as the program compiles, so that a method compiles
+        # a branch for an Any argument alone, or the merge of a dict of its own dict's type)
+        own = name == "__pys_is_any" and (self.curfn.mod == "_pystachy_mappingproxy" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_mappingproxy.py") or self.curfn.mod == "_pystachy_bytearray" and lib_source(self.curfn.node.line, self.libdir, "_pystachy_bytearray.py"))
+        if not (own or self.curfn.mod == "collections" and lib_source(self.curfn.node.line, self.libdir, "collections/__init__.py")) or len(args) != (1 if name == "__pys_is_any" else 2) or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
             self.err(f"name '{name}' is not defined")
         if name == "__pys_is_any":
             return Val("true" if self.expr(args[0], "").t == "dyn" else "false", "bool")
@@ -3312,11 +3312,26 @@ def gen_ba_prim(self, name: str, args: list[Node]) -> Val:
     # src[lo:lo + n], which may overlap; __pys_ba_same(a, i, b, j, n), whether a[i:i + n] is
     # b[j:j + n]; __pys_ba_find_byte(b, x, lo, hi) and __pys_ba_find(b, sub, lo, hi), the first
     # index of byte x or of sub's bytes in b[lo:hi], or -1. An index outside the bytes raises
-    # IndexError
+    # IndexError. __pys_ba_byte(x), an Any value x as CPython's _getbytevalue() takes it, as a
+    # bytearray store through Any converts it (dyn_index: the __index__() of x's class, a bool
+    # result as its int, another result's TypeError; then bytearray_byte's ValueError outside
+    # range(0, 256), checked before a promoting int past 64 bits is narrowed). __pys_ba_hint(x),
+    # CPython's PyObject_LengthHint() of an Any value x for its effects, as list(x) takes it (the
+    # lengthhint dispatcher, dyn_length_hint): the __len__ of x's class, else its __length_hint__,
+    # each looked up on the class, not on the object, a TypeError declined and a result that is no
+    # int or is negative CPython's error; a builtin value's length runs no code, and gives -1
     ops = {"__pys_ba_new": "str_new", "__pys_ba_get": "byte", "__pys_ba_put": "str_put", "__pys_ba_copy": "copy",
-           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub"}
+           "__pys_ba_same": "same", "__pys_ba_find_byte": "find_byte", "__pys_ba_find": "find_sub", "__pys_ba_byte": "",
+           "__pys_ba_hint": ""}
     if self.curfn.mod != BYTEARRAYS or name not in ops or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
         self.err(f"name '{name}' is not defined")
+    if name == "__pys_ba_byte" or name == "__pys_ba_hint":
+        if len(args) != 1:
+            self.err(f"name '{name}' is not defined")
+        x = self.dyn_box(self.expr(args[0], ""))
+        if name == "__pys_ba_hint":
+            return self.dyn_call(self.dyn_dispatcher("lengthhint", ["dyn"], "int", "__len__"), [x])
+        return bytearray_byte(self, self.dyn_index(x, "TypeError: 'NoneType' object cannot be interpreted as an integer", True))
     vals: list[Val] = []
     for a in args:
         v = self.expr(a, "")

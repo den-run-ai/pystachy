@@ -1,0 +1,11 @@
+str hint
+TypeError __length_hint__ must be an integer, not str
+float hint
+TypeError __length_hint__ must be an integer, not float
+object hint
+TypeError __length_hint__ must be an integer, not Index
+raising hint
+[4]
+int hint
+[5]
+[exit 0]

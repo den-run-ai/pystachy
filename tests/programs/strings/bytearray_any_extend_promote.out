@@ -1,0 +1,9 @@
+ValueError byte must be in range(0, 256) bytearray(b'x')
+ValueError byte must be in range(0, 256) bytearray(b'x')
+ValueError byte must be in range(0, 256) bytearray(b'x')
+bytearray(b'xAB')
+ValueError byte must be in range(0, 256) bytearray(b'xAB')
+bytearray(b'xABC')
+ValueError byte must be in range(0, 256)
+bytearray(b'y')
+[exit 0]

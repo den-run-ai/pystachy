@@ -200,13 +200,7 @@ class bytearray:
 
     def __add__(self, other) -> "bytearray":
         if isinstance(other, bytearray):
-            # (from other's buffer: no copy of its bytes first)
-            r = bytearray()
-            _reserve(r, self._n + other._n)
-            __pys_ba_copy(r._b, 0, self._b, 0, self._n)
-            __pys_ba_copy(r._b, self._n, other._b, 0, other._n)
-            r._n = self._n + other._n
-            return r
+            return _added(self, other)
         tail = _concat(other)
         r = bytearray()
         _reserve(r, self._n + len(tail))
@@ -255,7 +249,28 @@ class bytearray:
         if isinstance(iterable_of_ints, bytearray):
             _extend(self, iterable_of_ints)
             return
-        _append(self, _items(iterable_of_ints))
+        if __pys_is_any(iterable_of_ints):
+            # (an Any value: CPython's errors for a str, whose items are no ints, and for a value
+            # that is no iterable)
+            if isinstance(iterable_of_ints, str) and len(iterable_of_ints) > 0:
+                raise TypeError("expected iterable of integers; got: 'str'")
+            try:
+                it = iter(iterable_of_ints)
+            except TypeError:
+                raise TypeError(f"can't extend bytearray with {type(iterable_of_ints).__name__}") from None
+            _hint(iterable_of_ints)
+            # (the items of the iterator just acquired, by next(): a for loop would call its
+            # __iter__() again, which CPython does not)
+            t = bytearray()
+            while True:
+                try:
+                    x = next(it)
+                except StopIteration:
+                    break
+                t.append(_byte(x))
+            _append(self, _bytes(t, 0, t._n))
+        else:
+            _append(self, _items(iterable_of_ints))
 
     def insert(self, index: int, item: int) -> None:
         if item < 0 or item > 255:
@@ -361,6 +376,8 @@ class bytearray:
     def join(self, iterable_of_bytes) -> "bytearray":
         parts: list[bytes] = []
         for x in iterable_of_bytes:
+            if not isinstance(x, bytes) and not isinstance(x, bytearray):
+                raise TypeError(f"sequence item {len(parts)}: expected a bytes-like object, {type(x).__name__} found")
             parts.append(_like(x))
         return _from(_bytes(self, 0, self._n).join(parts))
 
@@ -499,6 +516,17 @@ def _append(b: bytearray, data: bytes) -> None:
     b._n = n + m
 
 
+def _added(b: bytearray, other: bytearray) -> bytearray:
+    # b + other, from other's buffer: no copy of its bytes first (a parameter, so that an Any
+    # other's box is read once, where it is passed)
+    r = bytearray()
+    _reserve(r, b._n + other._n)
+    __pys_ba_copy(r._b, 0, b._b, 0, b._n)
+    __pys_ba_copy(r._b, b._n, other._b, 0, other._n)
+    r._n = b._n + other._n
+    return r
+
+
 def _extend(b: bytearray, other: bytearray) -> None:
     # b's bytes followed by other's, read from other's buffer (b's own, where other is b: reserving
     # room keeps its first n bytes, the ones copied)
@@ -563,6 +591,22 @@ def _ordered(x, op: str) -> bytes:
     if isinstance(x, bytearray):
         return _bytes(x, 0, x._n)
     raise TypeError(f"'{op}' not supported between instances of 'bytearray' and '{type(x).__name__}'")
+
+
+def _hint(o) -> None:
+    # CPython's PyObject_LengthHint(o), by which bytearray.extend() sizes its buffer once it has
+    # o's iterator and before it takes an item, for its effects: the __len__ of o's class, a
+    # TypeError declined, else its __length_hint__, a TypeError declined, a result that is no int
+    # or is negative CPython's error. Both are looked up on o's class, as CPython's special
+    # methods are: an attribute of o itself of either name is not called (__pys_ba_hint)
+    __pys_ba_hint(o)
+
+
+def _byte(x) -> int:
+    # an item of an Any iterable as CPython's _getbytevalue() takes it (__pys_ba_byte): an int,
+    # else what the __index__() of its class gives, else CPython's TypeError, and CPython's
+    # ValueError outside range(0, 256), checked before a promoting int past 64 bits is narrowed
+    return __pys_ba_byte(x)
 
 
 def _items(source) -> bytes:

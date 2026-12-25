@@ -1,0 +1,5 @@
+NotImplementedError + of an object held as an Any value and a bytes is not supported: its class's method would take the bytes, which cannot become an Any value
+NotImplementedError += of an object held as an Any value and a bytes is not supported: its class's method would take the bytes, which cannot become an Any value
+NotImplementedError + of an object held as an Any value and a bytes is not supported: its class's method would take the bytes, which cannot become an Any value
+NotImplementedError += of an object held as an Any value and a bytes is not supported: its class's method would take the bytes, which cannot become an Any value
+[exit 0]
