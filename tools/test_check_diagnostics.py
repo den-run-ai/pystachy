@@ -182,6 +182,26 @@ def b(s: str) -> int:
 print(half(1), b("x"))
 """
 
+# An annotated int holds a member of an IntEnum class as it is, where the program has one
+MEMBERS = """\
+from enum import Enum, IntEnum
+
+
+class Color(BASE):
+    RED = 1
+
+
+def a(s: str) -> int:
+    return s
+
+
+def b(n: int) -> str:
+    return n
+
+
+print(a("x"), b(1), Color.RED)
+"""
+
 # An assignment that no annotation declares gives x its type: the check ends there
 ASSIGN = """\
 def a(n: int) -> int:
@@ -447,6 +467,17 @@ class CheckDiagnostics(unittest.TestCase):
         listed, other = self.errors(run)
         self.assertEqual(listed, ["2: unsupported call len(int)"])
         self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement returns in a function annotated float, "
+                                 "where the value returned may decide more of the type than the annotation does; other errors may remain"])
+
+    def test_an_int_is_more_than_an_int_only_where_an_enum_has_int_members(self):
+        run = self.check(MEMBERS.replace("BASE", "Enum"), "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["9: expected int, got str", "13: expected str, got int"])
+        self.assertEqual(other, [])
+        run = self.check(MEMBERS.replace("BASE", "IntEnum"), "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["9: expected int, got str"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement returns in a function annotated int, "
                                  "where the value returned may decide more of the type than the annotation does; other errors may remain"])
 
     def test_a_declaration_of_builtin_types_is_left_without_its_value(self):

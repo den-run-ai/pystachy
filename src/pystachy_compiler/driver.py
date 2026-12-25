@@ -379,8 +379,18 @@ def find_stmt(block: Node, at: int, site: Site) -> bool:
     # none, or two statements of a block hold the line (site.shared)
     hit = -1
     for i in range(len(block.kids)):
+        st = block.kids[i]
         span = [at + 1, -1]
-        node_span(block.kids[i], at // LINES, span)
+        node_span(st, at // LINES, span)
+        if st.line // LINES == at // LINES and st.line % LINES != 0 and span[1] > st.line:
+            # (code that the loader adds to a statement, as an enum class's methods, keeps the
+            # lines of its own text: the statement ends before the next one begins)
+            for j in range(i + 1, len(block.kids)):
+                after = block.kids[j].line
+                if after // LINES == at // LINES and after > st.line:
+                    if after <= span[1]:
+                        span[1] = after - 1
+                    break
         if span[0] <= at and at <= span[1]:
             if hit >= 0:
                 site.shared = True
@@ -442,13 +452,14 @@ def typed_ann(a: Node) -> bool:
 def joining(g: Gen) -> dict[str, bool]:
     # the names of the types whose annotated places may hold more than the annotation names, in
     # g's program, by what they are given (docs/language/typing.md): float, which holds an int
-    # as it is; int and str, where an enum class's members are ints or strs too; a builtin type
-    # that a class derives from, whose containers may come to hold that class's objects; and
-    # the type aliases, which may name any of them
+    # as it is; int and str, where an enum class's members are ints or strs too (a class with
+    # members: lib/enum.py's own IntEnum, IntFlag and StrEnum have none); a builtin type that a
+    # class derives from, whose containers may come to hold that class's objects; and the type
+    # aliases, which may name any of them
     out: dict[str, bool] = {"float": True}
     for name in g.classes:
         base = g.enum_builtin(name)
-        if base != "":
+        if base != "" and not name.startswith("enum$"):
             out[base] = True
     for name in g.bsubn:
         kind = g.bkind(name)
