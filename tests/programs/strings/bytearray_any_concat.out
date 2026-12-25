@@ -1,0 +1,35 @@
+bytearray(b'abcd')
+bytearray(b'abcd')
+bytearray(b'xyz') bytearray(b'xyzz') bytearray(b'zxyz')
+True bytearray(b'abcd')
+False bytearray(b'abcd!') bytearray(b'abcd')
+True bytearray(b'abcdef')
+int TypeError can't concat int to bytearray
+int TypeError can't concat int to bytearray
+rint TypeError unsupported operand type(s) for +: 'int' and 'bytearray'
+rint TypeError unsupported operand type(s) for +=: 'int' and 'bytearray'
+str TypeError can't concat str to bytearray
+str TypeError can't concat str to bytearray
+rstr TypeError can only concatenate str (not "bytearray") to str
+rstr TypeError can only concatenate str (not "bytearray") to str
+list TypeError can't concat list to bytearray
+list TypeError can't concat list to bytearray
+rlist TypeError can only concatenate list (not "bytearray") to list
+rlist [1, 97, 98]
+NoneType TypeError can't concat NoneType to bytearray
+NoneType TypeError can't concat NoneType to bytearray
+rNoneType TypeError unsupported operand type(s) for +: 'NoneType' and 'bytearray'
+rNoneType TypeError unsupported operand type(s) for +=: 'NoneType' and 'bytearray'
+float TypeError can't concat float to bytearray
+float TypeError can't concat float to bytearray
+rfloat TypeError unsupported operand type(s) for +: 'float' and 'bytearray'
+rfloat TypeError unsupported operand type(s) for +=: 'float' and 'bytearray'
+tuple TypeError can't concat tuple to bytearray
+tuple TypeError can't concat tuple to bytearray
+rtuple TypeError can only concatenate tuple (not "bytearray") to tuple
+rtuple TypeError can only concatenate tuple (not "bytearray") to tuple
+dict TypeError can't concat dict to bytearray
+dict TypeError can't concat dict to bytearray
+rdict TypeError unsupported operand type(s) for +: 'dict' and 'bytearray'
+rdict TypeError unsupported operand type(s) for +=: 'dict' and 'bytearray'
+[exit 0]

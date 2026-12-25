@@ -1,0 +1,23 @@
+iter
+len
+ValueError length failed
+bytearray(b'z')
+bytearray(b'zC')
+ValueError __len__() should return >= 0
+bytearray(b'z')
+iter
+hint
+bytearray(b'zDE')
+ValueError __length_hint__() should return >= 0
+bytearray(b'z')
+TypeError __length_hint__ must be an integer, not str
+bytearray(b'z')
+bytearray(b'zG')
+bytearray(b'zMN')
+class hint
+bytearray(b'zO')
+bytearray(b'zAB')
+bytearray(b'zHI')
+bytearray(b'zJK')
+bytearray(b'zL')
+[exit 0]

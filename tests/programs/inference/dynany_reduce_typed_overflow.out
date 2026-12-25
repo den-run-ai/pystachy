@@ -1,0 +1,9 @@
+typed generator OverflowError intermediate overflow in fsum
+typed list OverflowError intermediate overflow in fsum
+own generator OverflowError intermediate overflow in fsum
+own list OverflowError intermediate overflow in fsum
+float called
+typed fine 1.5
+float called
+own fine 1.5
+[exit 0]

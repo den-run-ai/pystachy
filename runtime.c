@@ -2036,6 +2036,8 @@ I pys_m_factorial(I n);
 I pys_m_comb(I n, I k);
 I pys_m_perm(I n, I k);
 double pys_m_fsum(List *l);
+void pys_m_fsum_add(List *p, double v);
+double pys_m_fsum_end(List *p);
 I pys_m_prod_int(List *l, I start);
 double pys_m_prod_float(List *l, double start);
 List *pys_m_floats(List *l);

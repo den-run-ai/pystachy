@@ -188,9 +188,12 @@ applies. Bytes case methods remain ASCII-only.
   expressions and iterator objects (`int`, `float`, `bool`, `str`) without keywords,
   and iterator objects with `key=`. Other types and generator expressions with
   `key=` materialize first. With `default=`, lists and dynamic inputs stay live;
-  other inputs materialize, as do those of `math.fsum()`/`math.prod()`.
+  other inputs materialize, as do those of `math.prod()`. `math.fsum()` streams the
+  `int`, `float` and `bool` items of generators, generator expressions and iterator
+  objects; items of a union of those types materialize.
   Later input effects or exceptions can therefore
-  precede a comparison error or `fsum()` overflow.
+  precede a comparison error or `fsum()` overflow
+  ([deviation](../../tests/deviations/min_generator_objects.py)).
 
 ### Functions and object identity
 

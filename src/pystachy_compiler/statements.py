@@ -1991,6 +1991,11 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
     im = "__i" + DUNDER.get(op, "__?")[2:]
     if cur.t in self.classes and im in self.classes[cur.t].methods:
         b = self.expr(rhs, cur.t)  # (as for cur op rhs: c += Counter() types the empty Counter)
+        if op == "+" and b.t == "dyn" and cur.t == BYTEARRAYC:
+            # (a bytearray += an Any value: the operation of the bytearray's box, as cur + rhs is,
+            # which asks the value's __radd__ before the bytearray's own method, as CPython does
+            # (dynamic.py). The target holds a bytearray: the result is checked to be one)
+            return self.coerce(self.dyn_arith(op, cur, b, True), cur.t)
         self.none_operand(op + "=", cur, b)
         return self.call_fn(self.classes[cur.t].methods[im], [cur, b], [])
     b = self.expr(rhs, cur.t)

@@ -522,6 +522,9 @@ class. A list test keeps the layout-aware dynamic reference described above; `se
 (`tests/programs/inference/dynany_set_narrow.py`).
 A boxed range passes `isinstance(x, range)`, alone or in a tuple or union of types,
 and narrows to a range (`tests/programs/inference/dynany_isinstance_range.py`).
+No `Any` value holds a `bytes`, a `memoryview` or a `slice`, so a test of those types alone, in
+a tuple or in a union is false at compile time: a branch that would use the value as one is not
+compiled (`tests/programs/inference/dynany_isinstance_bytes.py`).
 A tuple test narrows to a tuple unless the program holds a NamedTuple's object
 in an `Any` value: that object passes the test with its class's layout, so the
 value then stays `Any`. A `None` item in the tuple of types is no type: the test
@@ -1003,7 +1006,17 @@ right-hand type is considered, then builtin helpers. `str % x` uses formatting
 instead of that reflected path. An object's dynamic slice still raises `TypeError`
 because its `__getitem__` would need a slice object, which Pystachy does not have. A
 bytearray's slice is a new bytearray of those bytes, its bounds converted as CPython converts
-them (`tests/programs/strings/bytearray_any_slice.py`).
+them (`tests/programs/strings/bytearray_any_slice.py`). A bytearray's `+` and `+=` take another
+bytearray, typed or held in `Any`, and a typed `bytes`, and raise CPython's `TypeError` for
+other operands (`tests/programs/strings/bytearray_any_concat.py`). An operand whose class
+defines `__radd__` is asked first, as CPython asks it: a bytearray has no number method for
+`+`. A subclass of bytearray gives way for `+` but not for `+=`. A typed bytearray's `+=` keeps
+a bytearray result and raises `TypeError` for another, where CPython rebinds the name
+(`tests/programs/strings/bytearray_any_concat_reflected.py`). Its `join` and `extend` of an
+`Any` value give CPython's results and its errors, which name the item's or value's type
+(`tests/programs/strings/bytearray_any_join_extend.py`); `extend` acquires an iterator once and
+takes each item by the index protocol, as CPython does
+(`tests/programs/strings/bytearray_any_extend_iterator.py`).
 
 A call shape records the positional count and keyword names: `2-sep-end` means two
 positional arguments followed by `sep=` and `end=`. Method and callable-field
@@ -1389,9 +1402,14 @@ can still need an explicit `list[Any]` destination.
 
 - `math.fsum()`, `math.prod()`, `math.dist()` and `math.isclose()` take `Any` values as CPython's
   do: `fsum()`'s and `prod()`'s items as they come (a generator's next item only after the last
-  was converted or multiplied), coordinates and numbers made floats as `PyFloat_AsDouble()`
-  makes them (`__float__`, else `__index__`; no `str` is parsed), and `prod()`'s product by
-  `*` from its start (`tests/programs/inference/dynany_math_iterables.py`).
+  was converted or multiplied, and an `fsum()` overflow raised at the item that causes it),
+  coordinates and numbers made floats as `PyFloat_AsDouble()` makes them (`__float__`, else
+  `__index__`; no `str` is parsed), and `prod()`'s product by `*` from its start
+  (`tests/programs/inference/dynany_math_iterables.py`). A module that does not opt in, such as
+  lib's `statistics`, takes an opted-in caller's `Any` items the same way, a promoting-int start
+  whole (`tests/programs/inference/dynany_reduce_typed_module.py`,
+  `tests/programs/inference/dynany_reduce_typed_overflow.py`,
+  `tests/programs/inference/dynany_reduce_typed_wide_start.py`).
 
 - `send()` through `Any` of a value other than `None` to a generator whose send type is `None`
   raises `TypeError` where a generator function of its type uses a yield's value or yields from
@@ -1510,6 +1528,12 @@ can still need an explicit `list[Any]` destination.
   mutable-container layouts remain unsupported except for the native `list[int]`
   boundary described in [The typed/dynamic contract](#the-typeddynamic-contract): a set or
   frozenset of typed elements cannot become one either, where CPython's can.
+  A typed `bytes` on the right of `+` or `+=` of an `Any` value is not boxed: a bytearray's
+  method takes it, a list's `+=` extends the list by its ints, and another builtin value raises
+  CPython's `TypeError` (`tests/programs/strings/bytes_any_concat.py`). An object of a class,
+  whose method would take the bytes, raises `NotImplementedError` there, where CPython calls
+  the method or raises `TypeError` (`tests/deviations/dynany_bytes_concat_object.py`). A `bytes`
+  on the left of an `Any` value is still rejected.
 
 - `dataclasses.asdict()`, `astuple()`, `fields()` and `replace()` of an `Any` value are rejected
   at compile time: narrow it to its dataclass with `isinstance()` first. `is_dataclass()` answers

@@ -419,6 +419,26 @@ probe("tools/fixtures/compiler_state_dry_template.py")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("successful dry changed saved emission: ['line']", result.stderr)
 
+    def test_dry_drops_raise_blocks_of_its_own_landing_blocks(self):
+        case = "tools/fixtures/compiler_state_dry_landing.py"
+        observed = self.run_probe(case)
+        self.assertEqual(observed["ir_sha256"], self.run_probe(case, baseline=True)["ir_sha256"])
+        self.assertTrue(any(e["outcome"] == "returned" for e in observed["dry_calls"]))
+
+    def test_kept_raise_block_of_a_dry_landing_block_is_detected(self):
+        script = '''
+import sys
+sys.path.insert(0, "tools")
+from compiler_state_probe import probe
+import src.pystachy_compiler.variables as variables
+variables.label_number = lambda label: -1
+probe("tools/fixtures/compiler_state_dry_landing.py")
+'''
+        result = subprocess.run([sys.executable, "-c", script], cwd=ROOT, text=True,
+                                capture_output=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("successful dry kept raise blocks of its own landing blocks", result.stderr)
+
     def test_global_inference_reproducer_keeps_valid_method(self):
         case = "tests/programs/inference/dynany_eq_restart_global.py"
         observed = self.run_probe(case)

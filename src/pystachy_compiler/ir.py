@@ -219,6 +219,16 @@ def tmp_number(v: str) -> int:
     return n
 
 
+def label_number(l: str) -> int:
+    # n where l is a block's label L<n> (labelname), else -1
+    if not l.startswith("L") or len(l) > 20 or not digits(l, 1, len(l)):
+        return -1
+    n = 0
+    for j in range(1, len(l)):
+        n = n * 10 + ord(l[j]) - 48
+    return n
+
+
 def one_num(n: int) -> list[int]:
     if n < 0:
         return [n]
