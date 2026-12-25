@@ -6,7 +6,7 @@
 ; without one verify. tools/test_typed_ir_text.py removes the check to see them fail. Check with
 ;   python3 tools/typed_ir_text.py verify tools/fixtures/typed_ir/container_stores.tir
 
-module version=4 {
+module version=4 recursive=[Tree:opt[union[int,list[rec[Tree]],str]]] {
   class Stack tag=1 fields=[" class":int items:list[int]]
 }
 
@@ -253,6 +253,33 @@ function @set_update_list_of_strs_into_a_set_of_ints(s: set[int], xs: list[str])
 entry:
   ; expected-error {{rt set.update_list operand 1 needs list[int], got list[str]}}
   rt entry=set.update_list (set[int] %a0, list[str] %a1) : None
+  ret.none
+}
+
+; ---- a recursive type's name and its own type are one type (#2261)
+
+function @dict_set_of_a_recursive_types_own_slot(d: dict[str,rec[Tree]], k: str, v: opt[union[int,list[rec[Tree]],str]]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[union[int,list[rec[Tree]],str]] %a2) : *opt[union[int,list[rec[Tree]],str]]
+  rt entry=dict.set (dict[str,rec[Tree]] %a0, *str %t1, *opt[union[int,list[rec[Tree]],str]] %t2) : None
+  ret.none
+}
+
+function @dict_set_of_a_named_slot_into_the_types_own_dict(d: dict[str,opt[union[int,list[rec[Tree]],str]]], k: str, v: rec[Tree]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(rec[Tree] %a2) : *rec[Tree]
+  rt entry=dict.set (dict[str,opt[union[int,list[rec[Tree]],str]]] %a0, *str %t1, *rec[Tree] %t2) : None
+  ret.none
+}
+
+function @dict_set_of_another_union_than_a_recursive_types_own(d: dict[str,rec[Tree]], k: str, v: opt[union[int,str]]) -> None {
+entry:
+  %t1 = slot.pack(str %a1) : *str
+  %t2 = slot.pack(opt[union[int,str]] %a2) : *opt[union[int,str]]
+  ; expected-error {{rt dict.set operand 2 needs *rec[Tree], got *opt[union[int,str]]}}
+  rt entry=dict.set (dict[str,rec[Tree]] %a0, *str %t1, *opt[union[int,str]] %t2) : None
   ret.none
 }
 

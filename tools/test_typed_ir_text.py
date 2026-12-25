@@ -728,7 +728,7 @@ L1:
         source = self.STORES.read_text()
         self.assertEqual(text.verify_errors(source), [])
         expected = text.expectations(source)
-        self.assertEqual((sum(1 for e in expected if e), len(expected)), (26, 31))
+        self.assertEqual((sum(1 for e in expected if e), len(expected)), (27, 34))
         stores = [e["message"] for found in expected for e in found if e["message"].split()[1] in CONTAINER_STORES]
         self.assertEqual(sorted({m.split()[1] for m in stores}), sorted(CONTAINER_STORES))
         with patch.object(ircheck, "container_store_error", return_value=""):
@@ -736,6 +736,15 @@ L1:
         self.assertEqual(len(unchecked), len(stores))
         for problem in unchecked:
             self.assertRegex(problem, r"^@\w+: line \d+: expected error \{\{rt [a-z_.]+ operand \d needs .*\}\} was not reported$")
+        # (a recursive type's name and its own type are one type, as a dict display of
+        # json.loads() values stores them, #2261: without that rule both spellings are reported,
+        # and with it a slot of another union than the type's own still is)
+        from src.pystachy_compiler import utils
+        with patch.object(utils, "recursive_slot", return_value=False):
+            compared = text.verify_errors(source)
+        self.assertEqual(sorted(p.split(":")[0] for p in compared),
+                         ["@dict_set_of_a_named_slot_into_the_types_own_dict", "@dict_set_of_a_recursive_types_own_slot"])
+        self.assertIn("@dict_set_of_another_union_than_a_recursive_types_own", source)
 
     # A container made empty is lowered by its hole's type, not its own (its allocator, atomic or
     # scanned, and a dict's or set's key kind), so the two agree once a use decides the hole: a
