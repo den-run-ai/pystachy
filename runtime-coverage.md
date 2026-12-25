@@ -1,12 +1,16 @@
 ## Native runtime coverage
 
-Commit `14d5413bbe96e0c993f7c6a1e4c77c6916a048e5`: lines **90.4%** (4884 of 5405) and branches **76.0%** (4348 of 5722) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.0%, regions 86.1%. `pys_init` ran 8547 times: the program runs whose profiles were written.
+Commit `917cabbdd6ef5379d4c67c6d0b84f7dd5187ff08`: lines **90.4%** (4884 of 5405) and branches **76.0%** (4348 of 5722) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.0%, regions 86.1%. `pys_init` ran 8667 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 11437 passed, 0 failed | 3437 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 150 passed, 0 failed | 182 s |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 11561 passed, 0 failed | 3051 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 150 passed, 0 failed | 136 s |
+
+### Changed since 14d5413bbe96e0c993f7c6a1e4c77c6916a048e5 (merge base `14d5413bbe96`)
+
+Changed lines of code: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -29,16 +33,16 @@ Programs built by the native compiler against an instrumented runtime; `runtime.
 | the page heap | 461 | 448 | 94.4% | 382 | 81.7% | 48 | 97.9% |
 | strings | 1075 | 150 | 94.0% | 220 | 89.5% | 24 | 95.8% |
 | promoting ints (# pystachy: python-int, docs/python-int.md) | 1416 | 400 | 97.0% | 290 | 87.9% | 69 | 97.1% |
-| generic repr / equality / ordering driven by a type descriptor | 2100 | 107 | 97.2% | 106 | 75.5% | 32 | 93.8% |
-| lists | 2355 | 28 | 82.1% | 18 | 72.2% | 12 | 83.3% |
-| dicts: CPython's compact ordered layout | 2527 | 31 | 90.3% | 18 | 66.7% | 14 | 78.6% |
-| dynamic values | 2685 | 160 | 93.8% | 194 | 83.5% | 57 | 98.2% |
-| formatting: f"{x:spec}" | 3013 | 60 | 100.0% | 152 | 92.1% | 4 | 100.0% |
-| I/O and process | 3086 | 836 | 93.8% | 1126 | 79.5% | 100 | 94.0% |
-| child processes (lib/subprocess.py) | 4128 | 467 | 71.1% | 542 | 47.4% | 53 | 77.4% |
-| exceptions: table-driven unwinding (the Itanium C++ ABI's) | 4754 | 785 | 87.8% | 892 | 72.4% | 100 | 93.0% |
-| the time module: clocks and sleep | 5851 | 51 | 98.0% | 50 | 48.0% | 11 | 90.9% |
-| select: a POSIX integer-descriptor subset | 5911 | 73 | 87.7% | 62 | 71.0% | 2 | 100.0% |
-| the errno module: the platform's error numbers | 5991 | 4 | 50.0% | 4 | 75.0% | 1 | 100.0% |
-| temporary directories: tempfile.mkdtemp, os.remove, os.rmdir | 6267 | 302 | 93.0% | 406 | 67.5% | 35 | 97.1% |
-| tables | 6610 | 122 | 95.9% | 124 | 79.0% | 24 | 91.7% |
+| generic repr / equality / ordering driven by a type descriptor | 2102 | 107 | 97.2% | 106 | 75.5% | 32 | 93.8% |
+| lists | 2357 | 28 | 82.1% | 18 | 72.2% | 12 | 83.3% |
+| dicts: CPython's compact ordered layout | 2529 | 31 | 90.3% | 18 | 66.7% | 14 | 78.6% |
+| dynamic values | 2687 | 160 | 93.8% | 194 | 83.5% | 57 | 98.2% |
+| formatting: f"{x:spec}" | 3015 | 60 | 100.0% | 152 | 92.1% | 4 | 100.0% |
+| I/O and process | 3088 | 836 | 93.8% | 1126 | 79.5% | 100 | 94.0% |
+| child processes (lib/subprocess.py) | 4130 | 467 | 71.1% | 542 | 47.4% | 53 | 77.4% |
+| exceptions: table-driven unwinding (the Itanium C++ ABI's) | 4756 | 785 | 87.8% | 892 | 72.4% | 100 | 93.0% |
+| the time module: clocks and sleep | 5853 | 51 | 98.0% | 50 | 48.0% | 11 | 90.9% |
+| select: a POSIX integer-descriptor subset | 5913 | 73 | 87.7% | 62 | 71.0% | 2 | 100.0% |
+| the errno module: the platform's error numbers | 5993 | 4 | 50.0% | 4 | 75.0% | 1 | 100.0% |
+| temporary directories: tempfile.mkdtemp, os.remove, os.rmdir | 6269 | 302 | 93.0% | 406 | 67.5% | 35 | 97.1% |
+| tables | 6612 | 122 | 95.9% | 124 | 79.0% | 24 | 91.7% |
