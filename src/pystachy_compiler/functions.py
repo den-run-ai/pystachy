@@ -1,7 +1,7 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, str_appends, targets
-from src.pystachy_compiler.diagnostics import Rejoin, int_program
+from src.pystachy_compiler.diagnostics import NORETURNS, STRICT, Rejoin, int_program, stub_key
 from src.pystachy_compiler.ir import IFn, Ins, Try, Val, share_operands
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
@@ -539,6 +539,8 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             # also C | None for a class C, whose type, C's, includes None without showing it)
             self.ret_(Val("null", f.ret))
         else:
+            if STRICT[0]:
+                NORETURNS[stub_key(f.node.line, short(f.name))] = True  # (check --strict: driver.strict_diags)
             self.raise_("RuntimeError", self.sconst(f"{short(f.name)}() ended without returning a value"))
     # One raise block serves every check of its message (guard). With line tables, one serves the
     # checks of a line, whose line it has (its key's last line); never the line of the statement the

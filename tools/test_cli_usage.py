@@ -140,7 +140,11 @@ class CommandLine(unittest.TestCase):
             with self.subTest(args=args):
                 result = self.pystachy(*args, llvm=str(self.root / "no LLVM"))
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
-                self.assertEqual(result.stderr, "a.py:1: error: async functions are not supported\n")
+                # (the error is in a declaration, which the check cannot leave out to go on)
+                self.assertEqual(result.stderr, "a.py:1: error: async functions are not supported\n"
+                                                "pystachy check: note: stopped at the last error: it is in the program's syntax, "
+                                                "imports or declarations, not in a statement that the check can leave out; "
+                                                "other errors may remain\n")
         result = self.pystachy("check", "g.py", "--semantic", "-O3", llvm=str(self.root / "no LLVM"))
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertEqual(result.stderr, "pystachy check: warning: ignoring argument '-O3'\n")
@@ -151,7 +155,9 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(result.stderr, "pystachy check: warning: ignoring argument 'a.py'\n")
 
     def test_semantic_check_reports_the_rejection_corpus_as_ir_does(self):
-        # A spread of tests/errors cases (not those that need an import path or compile as runtime.py)
+        # A spread of tests/errors cases (not those that need an import path or compile as runtime.py):
+        # what ir reports comes first, unchanged; then the errors of other statements, if the check
+        # finds any, and a note where it stopped before the program's end
         cases = sorted(p for p in (ROOT / "tests/errors").glob("*/*.py")
                        if not p.with_suffix(".path").exists() and not p.name.startswith("rtmode_"))
         for case in cases[:: max(1, len(cases) // 8)]:
@@ -159,7 +165,12 @@ class CommandLine(unittest.TestCase):
                 ir = self.pystachy("ir", str(case))
                 check = self.pystachy("check", str(case), "--semantic")
                 self.assertEqual(ir.returncode, 1, ir.stderr)
-                self.assertEqual((check.returncode, check.stdout, check.stderr), (1, "", ir.stderr))
+                self.assertEqual((check.returncode, check.stdout), (1, ""))
+                self.assertTrue(check.stderr.startswith(ir.stderr), check.stderr)
+                more = check.stderr[len(ir.stderr):].splitlines()
+                if more and more[-1].startswith("pystachy check: note: "):
+                    self.assertTrue(more.pop().endswith("; other errors may remain"), check.stderr)
+                self.assertFalse([line for line in more if ": error: " not in line], check.stderr)
 
     def test_ignored_arguments_warn_and_the_command_still_succeeds(self):
         result = self.pystachy("ir", "g.py", "-O3", "-o")
