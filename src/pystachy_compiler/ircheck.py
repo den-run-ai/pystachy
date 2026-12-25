@@ -1163,7 +1163,7 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 if i.s in CONTAINER_STORES:
                     # (what another call stores into its receiver, which its instance does not
                     # compare with the receiver's items)
-                    error = container_store_error(i, self.rtfns[i.s].sig)
+                    error = container_store_error(i, self.rtfns[i.s].sig, self.recursive)
                     if error != "":
                         self.bad_ir(fn, b, error)
             if i.op == "list.store" and (int_lists() or dynamic_program()):
