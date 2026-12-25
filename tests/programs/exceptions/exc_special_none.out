@@ -1,0 +1,7 @@
+ValueError('bad') / bad; None / None; FileNotFoundError(2, 'gone') / [Errno 2] gone
+made 0
+made 1
+made 2
+None bad KeyError('k')
+negative: -3 None None
+[exit 0]

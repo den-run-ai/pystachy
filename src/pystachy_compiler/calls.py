@@ -1473,6 +1473,9 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         # (a closed value union's: its member's method, by the tag, unions.py)
         return self.uvalue_method(Val(o.v, self.rec_type(o.t)).identity(o), m, args, want, resultsoft)
     if is_opt(o.t):
+        sm = self.none_special(o, m, args, want, resultsoft, quiet, special)  # (a builtin value's special method that None defines too: builtins.py)
+        if sm.t != "":
+            return sm
         o = self.unwrap(o, f"AttributeError: 'NoneType' object has no attribute '{m}'")
     if is_union(o.t):
         return self.umethod(o, m, args)

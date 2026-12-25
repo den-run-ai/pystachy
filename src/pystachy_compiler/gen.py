@@ -517,6 +517,7 @@ from src.pystachy_compiler.builtins import (
     gen_obj_into as builtins_obj_into,
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
+    gen_none_special as builtins_none_special,
     gen_tmethod as builtins_tmethod,
     gen_vtuple_scan as builtins_vtuple_scan,
     gen_dict_pairs as builtins_dict_pairs,
@@ -6820,6 +6821,9 @@ class Gen:
 
     def bmethod(self, o: Val, m: str, args: list[Node], first: bool=False) -> Val:
         return builtins_bmethod(self, o, m, args, first)
+
+    def none_special(self, o: Val, m: str, args: list[Node], want: str, resultsoft: bool, quiet: bool, special: bool) -> Val:
+        return builtins_none_special(self, o, m, args, want, resultsoft, quiet, special)
 
     def update(self, o: Val, args: list[Node]) -> Val:
         return builtins_update(self, o, args)
