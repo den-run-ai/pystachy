@@ -1381,6 +1381,18 @@ operation for its implementation.
 - `==` and `!=` with a value of any type compare the object as CPython does: its class's
   method, then the other operand's reflected one, then identity, where a class defines no
   `__eq__` (a protocol's value on the other side is its object in turn);
+- `in` and `not in` ask the object where the protocol declares `__iter__` and no
+  `__contains__`, as an `Iterable[X]` field or result does: a `str` answers with its
+  substring test, an object with its class's `__contains__`, and a set or dict whose keys
+  have `x`'s type with its lookup. Any other object is iterated, each item compared by
+  identity and then `==`, and an iterator keeps the items after the first match
+  ([strings](../../tests/programs/classes/class_iterable_field_in_str.py),
+  [`__contains__`](../../tests/programs/classes/class_iterable_field_in_contains.py),
+  [builtin containers](../../tests/programs/classes/class_iterable_field_in_builtins.py),
+  [results](../../tests/programs/classes/protocol_iterable_in.py),
+  [iterators](../../tests/programs/classes/protocol_iterator_in.py)). A `__contains__`
+  is called with a value of its parameter's type; an `x` of another type is a
+  [deviation](compatibility.md#functions-and-object-identity);
 - `hash()` is the object's, also inside a tuple, with CPython's `TypeError` for an
   unhashable class. For a list, dict or mutable set, [calling `p.__hash__()`](../../tests/programs/classes/protocol_explicit_hash.py)
   raises `TypeError` because the attribute is `None`.

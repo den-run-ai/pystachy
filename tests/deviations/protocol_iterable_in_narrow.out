@@ -1,0 +1,13 @@
+Evens.__contains__ 4
+Evens.__contains__ 3
+Listed.__contains__ 3
+Listed.__contains__ 2
+True False True False
+NotImplementedError: 'in' of a value of Iterable[int] that holds an object of Evens is not supported with a left operand of type bool: there Evens.__contains__() takes a value of type int (annotate its parameter with a type that takes the operand's)
+NotImplementedError: 'in' of a value of Iterable[int] that holds an object of Evens is not supported with a left operand of type float: there Evens.__contains__() takes a value of type int (annotate its parameter with a type that takes the operand's)
+NotImplementedError: 'in' of a value of Iterable[int] that holds an object of Evens is not supported with a left operand of type int | None: there Evens.__contains__() takes a value of type int (annotate its parameter with a type that takes the operand's)
+NotImplementedError: 'in' of a value of Iterable[int] that holds an object of Listed is not supported with a left operand of type None: there Listed.__contains__() takes a value of type int (annotate its parameter with a type that takes the operand's)
+NotImplementedError: 'in' of a value of Iterable[int] that holds an object of Listed is not supported with a left operand of type str: there Listed.__contains__() takes a value of type int (annotate its parameter with a type that takes the operand's)
+NotImplementedError: 'in' of a value of Iterable[int] that holds an object of Listed is not supported with a left operand of type int | None: there Listed.__contains__() takes a value of type int (annotate its parameter with a type that takes the operand's)
+True True False False
+[exit 0]

@@ -266,6 +266,17 @@ applies. Bytes case methods remain ASCII-only.
   f-string) of a generator or file held by a [protocol](typing.md#protocols-and-stored-interfaces)
   value raises `NotImplementedError`; CPython prints its address. Pystachy prints neither type
   directly.
+- **Membership in protocol values:** `x in p` asks the object that a protocol value without
+  `__contains__` holds, such as an `Iterable[T]` field. A class's `__contains__` is called
+  with a value of its parameter's declared type, or of the items' type `T` for a parameter
+  annotated `object` or left without an annotation. For an `x` of another type, such as a
+  `bool`, a `float` or a `None` where the parameter is an `int`, the test raises
+  `NotImplementedError`, where CPython calls the method with `x`; declare a parameter type
+  that takes it, such as `int | None`
+  ([test](../../tests/deviations/protocol_iterable_in_narrow.py)). A held `str` raises
+  CPython's `TypeError` for an `x` that is no `str`; the message names `x`'s static type
+  where only the run time knows its class, and an `x` that is itself a protocol value is
+  compared with the characters.
 
 ### Errors and control flow
 

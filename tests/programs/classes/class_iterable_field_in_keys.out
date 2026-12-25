@@ -1,0 +1,28 @@
+set
+Key.__hash__ 1
+Key.__hash__ 2
+Key.__hash__ 1
+True
+Key.__hash__ 3
+Key.__eq__ 1
+False
+Key.__hash__ 4
+Key.__eq__ 2
+True
+dict
+Key.__hash__ 1
+Key.__hash__ 2
+Key.__hash__ 2
+True
+Key.__hash__ 5
+Key.__eq__ 1
+False
+list
+Key.__eq__ 1
+True
+Key.__eq__ 1
+True
+Key.__eq__ 1
+Key.__eq__ 2
+True
+[exit 0]

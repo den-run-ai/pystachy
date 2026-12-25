@@ -6,7 +6,7 @@ from src.pystachy_compiler.utils import identity_abi, identity_default, is_union
 from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
 from src.pystachy_compiler.diagnostics import Rejoin, shown
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
-from src.pystachy_compiler.interfaces import iface_read
+from src.pystachy_compiler.interfaces import iface_member_entry, iface_read
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALWHY, local_class, owner, short
@@ -854,6 +854,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.gen_drop(self.expr(n.kids[0], ""))  # (a generator a loop owns: owned_loop)
     elif k == "iface_read":
         iface_read(self, n)
+    elif k == "iface_member":
+        iface_member_entry(self, n)  # (the body of an interface's entry for x in p: interfaces.py)
     elif k == "dynbody":
         self.dyn_body(n.s)  # (a dispatcher of dynamic values: dynamic.py)
     elif k == "dynx":

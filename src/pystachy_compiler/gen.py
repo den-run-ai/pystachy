@@ -320,6 +320,7 @@ from src.pystachy_compiler.interfaces import (
     gen_iface_none as interfaces_iface_none,
     gen_iface_eq as interfaces_iface_eq,
     gen_iface_hash as interfaces_iface_hash,
+    gen_iface_member as interfaces_iface_member,
     gen_iface_format as interfaces_iface_format,
     gen_iface_classes as interfaces_iface_classes,
     gen_iface_held as interfaces_iface_held,
@@ -4281,6 +4282,9 @@ class Gen:
 
     def iface_hash(self, v: Val) -> Val:
         return interfaces_iface_hash(self, v)
+
+    def iface_member(self, op: str, a: Val, b: Val) -> Val:
+        return interfaces_iface_member(self, op, a, b)
 
     def iface_format(self, v: Val, sv: Val) -> Val:
         return interfaces_iface_format(self, v, sv)

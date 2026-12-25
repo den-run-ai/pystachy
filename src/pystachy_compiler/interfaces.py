@@ -13,9 +13,9 @@ from src.pystachy_compiler.diagnostics import Unmade, where
 from src.pystachy_compiler.ir import Data, Ins, Val
 from src.pystachy_compiler.names import own_name, short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.specs import BIG, HASATTR, SPECSHOW
+from src.pystachy_compiler.specs import BIG, EMPTYFS, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
-from src.pystachy_compiler.utils import clone, clsof, elem, gelem, is_callable, is_clsval, is_const, is_dict, is_fset, is_gen, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, lt, selem, takes_self, targs, tname, typestr, unopt
+from src.pystachy_compiler.utils import clone, clsof, elem, gelem, is_aset, is_callable, is_clsval, is_const, is_dict, is_fset, is_gen, is_list, is_opt, is_set, is_sopt, is_tuple, is_union, is_vtuple, lib_file, lt, selem, takes_self, targs, tname, typestr, unopt
 
 # the intrinsic that an interface method's body calls: its table entry (iface_call)
 IFACE_CALL = "__pystachy_iface__"
@@ -811,6 +811,8 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
                     body = [mk("raise", "", line, [mk("call", "", line, [mk("name", "AttributeError", line, []), msg])])]
     if e.kind == "assign" or e.kind == "del":
         body = [e]  # (o[a0] = a1, del o[a0]: statements, whose operation returns None)
+    if e.kind == "iface_member":
+        body = [e]  # (a0 in o, as the object's class answers it: iface_member_entry returns it)
     if ((op in face.implicit and (op == "__repr__" or op == "__str__")) or op == "format()") and (is_gen(tab.impl) or tab.impl == "file"):
         # (Pystachy prints neither: a list of the interface's values has a repr that may never
         # print one, which CPython prints by its address, <generator object f at 0x...>; and
@@ -1259,6 +1261,206 @@ def gen_iface_eq(self, op: str, a: Val, b: Val) -> Val:
     show = f"its object {op} {typestr(other.t)}" if left else f"{typestr(other.t)} {op} its object"
     nul = Val("null", "None")
     return self.iface_apply(x, key, [] if none else [other.t], "bool", e, show, [] if none else [other], op, nul if left else other, other if left else nul)
+
+
+def gen_iface_member(self, op: str, a: Val, b: Val) -> Val:
+    # a in b or a not in b (op) where b is a value of an interface that declares __iter__ and no
+    # __contains__ (Iterable[T], Iterator[T], a Protocol with __iter__): CPython asks b's object,
+    # whose class only the run time knows, for its own membership test before it iterates. The
+    # entry of the object's table for a's type (iface_member_entry) answers 1 or 0 where the
+    # object's class decides (a str's substring test, a class's __contains__, a set's or dict's
+    # lookup), and 2 where it has no test of its own, or one that gives what iterating gives: its
+    # items are then stepped through as they were before the object was asked (#2178), each
+    # compared by identity and then equality, the rest staying in an iterator. b None raises
+    # before anything is asked. The entry takes a's value where it is of a type that an entry's
+    # parameter has (member_passed), and else only knows its type, which the operation's key
+    # names. Val("", "") for an interface without __iter__: the caller's error
+    if "__iter__" not in self.classes[b.t].methods:
+        return Val("", "")
+    none = "TypeError: argument of type 'NoneType' is not iterable"
+    self.notnone(b, none)
+    at = "None" if unopt(a.t) == "None" else a.t
+    passed = member_passed(self, at)
+    asked = self.iface_op(b, "in|" + at, [at] if passed else [], "int", mk("iface_member", b.t, self.line, [mk("str", at, self.line, [])]), "in", [a] if passed else [])
+    hit = self.num_cmp("==", asked, Val("1", "int"))
+    walks = self.num_cmp("==", asked, Val("2", "int"))
+    walk = self.label()
+    end = self.label()
+    ph = Ins("phi", "bool", "")
+    self.incoming(ph, hit.v, self.cur)
+    self.cbr(walks.v, walk, end)
+    self.place(walk)
+    checked = b.v not in self.nn
+    if checked:
+        self.nn[b.v] = True  # (it is not None here: checked above, once)
+    it = self.obj_iterator(b, none, f"argument of type '{tname(b.t)}' is not iterable")
+    if checked:
+        self.nn.pop(b.v, False)
+    found = self.cmp2("in", a, it) if is_list(it.t) or is_gen(it.t) else self.iter_in("in", a, it)
+    if not self.term:
+        self.incoming(ph, found.v, self.cur)
+        self.br(end)
+    self.place(end)
+    r = Val(self.phi(ph), "bool")
+    return r if op == "in" else Val(self.scalar('xor', [r, Val('true', 'bool')]), "bool")
+
+
+def member_passed(self, t: str) -> bool:
+    # is t a type whose values an interface's entry for x in p takes as x (iface_member): a
+    # number, bool, str or bytes, an object of a class, a list, dict, set or tuple, a generator,
+    # a file, an exception, a class object, a Callable or an Any value, also one that may be
+    # None. Of a value of another type (None itself, which the entry needs no value of, a
+    # function as its name gives it, a container nothing has typed yet) the entry knows the
+    # type alone, which is all that it needs to answer: the items are compared with the value
+    # where the caller holds it
+    if t == "dyn":
+        return True
+    u = unopt(t)
+    if u == "None" or "?" in u or u == EMPTYFS or is_union(u) or is_aset(u):
+        return False
+    return u in ["int", "float", "bool", "str", "bytes", BIG, "file", "exc", "exctype"] or u in self.classes or is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u) or is_gen(u) or is_clsval(u) or is_callable(u)
+
+
+def member_named(self, t: str) -> bool:
+    # is t a type of which each value's class has the name that tname gives its exact type
+    # (refl_split's leaves): what CPython's TypeError names where a str is asked for a value
+    # that is no str (member_answer)
+    u = unopt(t)
+    if u in ["int", "float", "bool", "bytes", BIG, "None"] or is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u):
+        return True
+    return u in self.classes and not self.is_iface(u) and self.classes[u].exc == ""
+
+
+def iface_member_entry(self, n: Node) -> None:
+    # the body of a table's entry for x in p (iface_member, of interface n.s): its object _o,
+    # of the implementation's type, is asked for x, _a0 (of the type n's kid names, where the
+    # entry takes no value of it: None itself, or else a Val without one), by its exact class,
+    # as CPython looks __contains__ up on the object's class: the entry returns 1 or 0 for its
+    # answer, or 2 for the caller to iterate (member_answer)
+    line = n.line
+    o = self.expr(mk("name", "_o", line, []), "")
+    self.nn[o.v] = True
+    a = self.expr(mk("name", "_a0", line, []), "") if len(self.curfn.params) > 1 else Val("null", "None") if n.kids[0].s == "None" else Val("", n.kids[0].s)
+    end = self.label()
+    ph = Ins("phi", "int", "")
+    for leaf in self.refl_split_class(o):
+        self.place(leaf.label)
+        self.line = line
+        member_answer(self, n.s, leaf.v, a, ph, end)
+        if not self.term:
+            self.br(end)
+    self.place(end)
+    if len(ph.a) == 0:
+        self.unreachable()
+        return
+    self.stmt(mk("return", "", line, [self.vnode(Val(self.phi(ph), "int"))]))
+
+
+def member_answer(self, iface: str, o: Val, a: Val, ph: Ins, end: str) -> None:
+    # x in o for object o of exact type o.t, held by a value of interface iface, and x's value a
+    # (a.v "" where the entry has only its type, member_passed): phi ph, of the block end that
+    # each path here goes on to or leaves open, takes 1 or 0 where o's class has a membership
+    # test of its own whose answer may differ from iterating over o, and 2 where iterating gives
+    # CPython's answer (a list, a tuple, a range, a generator, a file, a class without
+    # __contains__), which the caller then does.
+    # - a str: its substring test, of the text of a StrEnum's member too; CPython's TypeError for
+    #   an x that is no str, which names x's exact class where its type tells (member_named) or
+    #   an Any value holds it, and else its type (a value of an interface, whose object may be a
+    #   str, is compared with the characters)
+    # - a dict or set whose keys have x's type: its lookup, which hashes x and compares only
+    #   the keys of that hash, where iterating would compare each key; CPython's TypeError for
+    #   an x that is a list, a dict or (in a dict) a set, which the lookup cannot hash
+    # - a class of the program with __contains__: its call, where its parameter takes a value
+    #   of x's type: the type it declares, or the items' type for a parameter of no declared
+    #   type. A method that takes none raises NotImplementedError, where CPython calls it; one
+    #   that takes x's type but for None, only where x is None; an Any value is converted to the
+    #   parameter's declared type as a call converts it, and raises NotImplementedError where
+    #   it holds none of the items' type for a parameter of no declared type
+    # - one of lib's classes with __contains__: its call where x has that type; x of another
+    #   type is compared with the items, which is what lib's containers answer
+    t = o.t
+    if t == "str":
+        if a.v != "" and unopt(a.t) == "str":
+            self.incoming(ph, self.as_int(self.cmp2("in", a, o)).v, self.cur)
+            return
+        text = "'in <string>' requires string as left operand, not "
+        if a.v != "" and a.t == "dyn":
+            # (an Any value: a str's test where it holds one, else the TypeError, which names the
+            # type of what it holds; no member of a StrEnum becomes an Any value)
+            yes = self.label()
+            no = self.label()
+            self.cbr(self.dyn_test(a, ["str"]), yes, no)
+            self.place(yes)
+            self.incoming(ph, self.as_int(self.cmp2("in", self.dyn_unbox(a, "str"), o)).v, self.cur)
+            self.br(end)
+            self.place(no)
+            self.raise_("TypeError", self.concat([Val(self.sconst(text), "str"), self.dyn_type_name(a)]).v)
+            return
+        if a.v == "" or not member_named(self, a.t):
+            u = unopt(a.t)
+            if self.is_iface(u):
+                self.incoming(ph, "2", self.cur)  # (whose object may be a str: compared with the characters, as it was)
+            else:
+                self.raise_("TypeError", self.sconst(text + ("NoneType" if u == "None" else tname(u))))
+            return
+        for leaf in self.refl_split(a):
+            self.place(leaf.label)
+            if leaf.c in self.classes and self.enum_builtin(leaf.c) == "str":
+                held = self.mem_load(Val(self.fgep(leaf.v, self.classes[leaf.c].fpos[" enum str"]), "&str"))
+                self.incoming(ph, self.as_int(self.cmp2("in", held, o)).v, self.cur)
+                self.br(end)
+            else:
+                self.raise_("TypeError", self.sconst(text + tname(leaf.c)))
+        return
+    if is_dict(t) or is_set(t):
+        if a.v != "" and a.t == (targs(t)[0] if is_dict(t) else selem(t)):
+            self.incoming(ph, self.as_int(self.cmp2("in", a, o)).v, self.cur)
+        elif is_list(a.t) or is_dict(a.t) or (is_set(a.t) and not is_fset(a.t) and is_dict(t)):
+            # (which the lookup cannot hash; a set looks a set up as the frozenset of its items)
+            self.raise_("TypeError", self.sconst(f"unhashable type: '{tname(a.t)}'"))
+        else:
+            self.incoming(ph, "2", self.cur)
+        return
+    if t not in self.classes or "__contains__" not in self.classes[t].methods:
+        self.incoming(ph, "2", self.cur)
+        return
+    m = self.classes[t].methods["__contains__"]
+    # (the type its parameter takes: a parameter of no declared type, x: object too, is a
+    # template's, which a call would compile the method again for, for whatever x's type is;
+    # its body may not compile for that, where it does for the items' type)
+    pt = "" if m.bad != "" or len(m.params) != 2 else m.ptypes[1] if m.ptypes[1] != "" else self.next_type(iface)
+    if lib_file(m.node.line, self.libdir):
+        if a.v == "" or pt == "" or a.t != pt:
+            self.incoming(ph, "2", self.cur)
+            return
+    else:
+        why = m.bad if m.bad != "" else f"there {own_name(t)}.__contains__() takes a value of type {typestr(pt)} (annotate its parameter with a type that takes the operand's)" if pt != "" else f"{own_name(t)}.__contains__() must take one argument besides self"
+        unsupported = f"'in' of a value of {typestr(iface)} that holds an object of {own_name(t)} is not supported with a left operand of type {typestr(a.t)}: {why}"
+        if a.v != "" and pt != "" and a.t != "dyn" and not member_takes(self, t, a.t, pt) and is_opt(a.t) and not is_union(unopt(pt)) and member_takes(self, t, unopt(a.t), pt):
+            a = self.unwrap(a, "NotImplementedError: " + unsupported)  # (it takes the value that is not None, as it is: a union's box would be a new one of it)
+        elif a.v == "" or pt == "" or (self.is_iface(pt) or not self.dyn_unboxable(pt) if a.t == "dyn" else not member_takes(self, t, a.t, pt)):
+            self.raise_("NotImplementedError", self.sconst(unsupported))
+            return
+        if a.t == "dyn" and m.ptypes[1] == "":
+            # (an Any value for a parameter of no declared type: one of the items' type, which
+            # only the run time knows it to hold)
+            isa = self.dyn_isa(a, pt)
+            if isa != "":
+                self.guard(self.scalar("xor", [Val(isa, "bool"), Val("true", "bool")]), "NotImplementedError: " + unsupported)
+        if m.ptypes[1] == "" or a.t == "dyn":
+            a = self.coerce(a, pt)  # (an Any value as a call converts it: TypeError where it holds none of a declared type, dynamic.py)
+    self.incoming(ph, self.as_int(Val(self.truth(self.call_fn(m, [o, a], [], direct=True)), "bool")).v, self.cur)
+
+
+def member_takes(self, c: str, t: str, pt: str) -> bool:
+    # does class c's __contains__, called with a value of type pt (member_answer), take one of
+    # type t: as its declared parameter takes an operand (cmp_method), or a call boxes one (an
+    # int for an int | None, a member of a union); for a parameter of no declared type, a value
+    # that is one of the items' type as it is, an int as a promoting int or the other way, or
+    # one that an Any item boxes
+    if self.classes[c].methods["__contains__"].ptypes[1] != "":
+        return self.cmp_method(c, "__contains__", t) != "" or (is_sopt(pt) and t == unopt(pt)) or (is_union(unopt(pt)) and not is_opt(t) and self.uboxes(t, pt))
+    return self.widens(t, pt) or (t == "int" and pt == BIG) or (t == BIG and pt == "int") or (pt == "dyn" and self.dyn_boxable(t) == "")
 
 
 def gen_iface_hash(self, v: Val) -> Val:
