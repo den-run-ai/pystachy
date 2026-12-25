@@ -1,0 +1,11 @@
+{"k": "Paris"}
+{"k": "Paris", "n": null, "l": [9, 11], "d": {"ok": true, "n": null}}
+{"city": "Paris", "hi": [9, 11], "meta": {"ok": true, "n": null}} 3
+{"k": "Paris", "n": [9, 11], "z": {"ok": true, "n": null}, "y": "Paris"} "Paris" [9, 11]
+{"k": ["Paris"]}
+{"k": "Paris", "m": [9, 11], "w": {"city": "Paris", "hi": [9, 11], "meta": {"ok": true, "n": null}}}
+{"k": "Paris", "m": {"ok": true, "n": null}}
+{"a": "Paris", "b": [9, 11]}
+{"city": "Oslo", "days": 2}
+{"k": "Bergen", "n": null, "b": true, "f": 1.5, "s": "x", "l": [1, "a"], "d": {"q": 1}, "more": 3}
+[exit 0]

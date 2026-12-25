@@ -1333,7 +1333,21 @@ def list_write_error(i: Ins, promoting: bool, sig: list[str] | None = None) -> s
     return ""
 
 
-def container_store_error(i: Ins, sig: list[str]) -> str:
+def recursive_slot(t: str, want: str, recursive: dict[str, str]) -> bool:
+    # do slot types t and want hold one type, which one names as a recursive type (*rec[JSONValue])
+    # and the other spells out as that name's own type (*opt[union[bool,...,str]]): a value of
+    # json.loads() stored into a dict that a display or a comprehension makes of such values
+    # (ircheck.type_view's alias, for a slot)
+    if not t.startswith("*") or not want.startswith("*"):
+        return False
+    a = t[1:]
+    b = want[1:]
+    if b.startswith("rec[") and b.endswith("]") and b[4:-1] in recursive and recursive[b[4:-1]] == a:
+        return True
+    return a.startswith("rec[") and a.endswith("]") and a[4:-1] in recursive and recursive[a[4:-1]] == b
+
+
+def container_store_error(i: Ins, sig: list[str], recursive: dict[str, str]) -> str:
     # What makes an operand of rt op i (CONTAINER_STORES) no key, value or item of its receiver,
     # or "": a slot it stores (*K, *V, *T) is a slot of the receiver's, as a list write's is
     # (list_write_error), and so is a default it gives back for a value, which may be None too
@@ -1341,7 +1355,8 @@ def container_store_error(i: Ins, sig: list[str]) -> str:
     # items it copies in (list[T], list.extend's U) is a list of the receiver's items, or of what
     # they are but None where None is null (a list[str] into a list[str | None]). A receiver that
     # may be None holds what its value does. A slot that claims no type (%slot) and an empty
-    # container's placeholder (?) are not compared, as rt_bind binds nothing of them
+    # container's placeholder (?) are not compared, as rt_bind binds nothing of them; a recursive
+    # type's name and its own type (recursive: Gen.recursive) are one type (recursive_slot)
     if len(i.a) != len(sig) - 1 or len(i.a) < 2 or sig[1] != "S":
         return ""
     r = unopt(i.a[0].t)
@@ -1367,6 +1382,8 @@ def container_store_error(i: Ins, sig: list[str]) -> str:
         bound[v] = items[v]
         want = rt_subst(form, bound)
         if t == want or t == "%slot" or t == "%ptr" or "?" in t or "?" in want:
+            continue
+        if recursive_slot(t, want, recursive):
             continue
         if stores[j].endswith("|None") and t == "*opt[" + items[v] + "]" and not is_sopt("opt[" + items[v] + "]"):
             continue
