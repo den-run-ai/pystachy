@@ -419,7 +419,7 @@ other code reads:
 |---|---|
 | An expression statement | `pass`, or `assert False` for a call of `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort` |
 | `return` or `raise` in a function whose result annotation declares a type | `assert False`, which ends the block as the statement did |
-| `NAME: T = VALUE`, where `T` declares the type | `NAME: T = NAME`, which keeps the declaration |
+| `NAME: T = VALUE`, where `T` is made of builtin types only (`int`, `list[str]`) | `NAME: T = NAME`, which keeps the declaration |
 
 The check stops at the error, after reporting it, in every other case:
 
@@ -436,6 +436,13 @@ The check stops at the error, after reporting it, in every other case:
   or one that leaves the type to the values: a quoted annotation, or one that names `Any`,
   `object`, `Self`, `Iterator`, `Iterable` or `Generator`. An annotated assignment with
   such an annotation, or with `Final`, `ClassVar` or `TypeAlias`, stops the check too.
+- It is `NAME: T = VALUE` where the value can decide more of the type than `T` does:
+  `T` names a class, `None` or a union, which the value narrows (`x: str | None = f()`
+  makes `x` a `str`), or a type whose places [hold what they are given as it
+  is](language/typing.md). Those are `float`, which holds an `int`; `int` and `str` in a
+  program with an enum class whose members are ints or strs; `list` and `dict` in a
+  program with a class that derives from them; and type aliases. A `return` in a function
+  whose result annotation names one of those stops the check too.
 - Its statement holds a `yield`, `await`, `:=` or `lambda`, or names a function nested
   in the same function.
 - Its statement names a variable or field that was given an empty container with no
@@ -458,10 +465,8 @@ and the reason names its line:
   is no longer compiled, or a special method such as `__eq__` that stores to a field is
   no longer used.
 - A global or field that a left-out statement names no longer has the type it had.
-- The code now in error had compiled before a statement was left out.
-- The error follows a declaration left without its value in the same function, where
-  the value could have narrowed the name: `x: str | None = f()` narrows `x` to `str`.
-  The check goes on to other functions and is incomplete.
+- The code now in error had compiled before a statement was left out, or is the
+  statement left out.
 
 These rules are conservative: the check stops wherever it cannot show that a later error
 is the program's own. Annotating parameters, results and empty containers lets it go

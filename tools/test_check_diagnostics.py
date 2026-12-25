@@ -137,7 +137,7 @@ def first() -> int:
 print(note("a"), first())
 """
 
-# The value of x's declaration might have narrowed it to str for size(x): that error is kept back
+# The value of x's declaration would have narrowed it to str for size(x): the check ends there
 NARROWED = """\
 def size(s: str) -> int:
     return len(s)
@@ -153,6 +153,33 @@ def b(s: str) -> int:
 
 
 print(a(1), b("x"))
+"""
+
+# An annotated float holds an int as it is: range(x) compiles where the value is one
+JOINED = """\
+def a(n: int) -> int:
+    x: float = len(n)
+    return len(range(x))
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(a(1), b("x"))
+"""
+
+# half() returns an int | float once its return is one: the check does not go past it
+JOINED_RETURN = """\
+def half(n: int) -> float:
+    return len(n)
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(half(1), b("x"))
 """
 
 # An assignment that no annotation declares gives x its type: the check ends there
@@ -334,7 +361,7 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, ASSIGN, MIXED):
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, ASSIGN, MIXED):
             with self.subTest(source=source.splitlines()[:3]):
                 check = self.check(source, "--semantic")
                 ir = self.pystachy("ir", "p.py")
@@ -401,12 +428,32 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(other, ["pystachy check: note: stopped at an error at p.py:10, which is not reported: without the statements left out, "
                                  "'SEEN' has another type, or none yet; other errors may remain"])
 
-    def test_an_error_that_a_lost_value_may_cause_is_kept_back(self):
+    def test_a_value_that_decides_more_than_its_annotation_ends_the_check(self):
+        why = "whose value may decide more of its type than the annotation does; other errors may remain"
         run = self.check(NARROWED, "--semantic")
         listed, other = self.errors(run)
-        self.assertEqual(listed, ["6: unsupported operand type(s) for +: 'int' and 'str'", "11: expected int, got str"])
-        self.assertEqual(len(other), 1, run.stderr)
-        self.assertTrue(other[0].startswith("pystachy check: note: an error at p.py:7 is not reported: "), other)
+        self.assertEqual(listed, ["6: unsupported operand type(s) for +: 'int' and 'str'"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement declares 'x', " + why])
+        run = self.check(JOINED, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["2: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement declares 'x', " + why])
+        # (with an int there, the range() after it compiles: its error would be the check's own)
+        (self.dir / "p.py").write_text(JOINED.replace("len(n)", "n").replace("return s", "return 1"))
+        self.assertEqual(self.pystachy("ir", "p.py").stderr, "")
+        (self.dir / "p.py").write_text(JOINED.replace("len(n)", "x").replace("return s", "return 1"))
+        self.assertIn("p.py:3: error: expected int, got float", self.pystachy("ir", "p.py").stderr)
+        run = self.check(JOINED_RETURN, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["2: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement returns in a function annotated float, "
+                                 "where the value returned may decide more of the type than the annotation does; other errors may remain"])
+
+    def test_a_declaration_of_builtin_types_is_left_without_its_value(self):
+        run = self.check(JOINED.replace("x: float", "x: int").replace("len(range(x))", "x"), "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["2: unsupported call len(int)", "7: expected int, got str"])
+        self.assertEqual(other, [])
 
     def test_max_errors_stops_and_says_so(self):
         run = self.check(ORDER, "--semantic", "--max-errors", "2")

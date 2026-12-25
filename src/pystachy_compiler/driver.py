@@ -439,6 +439,38 @@ def typed_ann(a: Node) -> bool:
     return items and not open_ann(a)
 
 
+def joining(g: Gen) -> dict[str, bool]:
+    # the names of the types whose annotated places may hold more than the annotation names, in
+    # g's program, by what they are given (docs/language/typing.md): float, which holds an int
+    # as it is; int and str, where an enum class's members are ints or strs too; a builtin type
+    # that a class derives from, whose containers may come to hold that class's objects; and
+    # the type aliases, which may name any of them
+    out: dict[str, bool] = {"float": True}
+    for name in g.classes:
+        base = g.enum_builtin(name)
+        if base != "":
+            out[base] = True
+    for name in g.bsubn:
+        kind = g.bkind(name)
+        if kind != "":
+            out[kind] = True
+    for name in g.taliases:
+        out[check_base(name)] = True
+    return out
+
+
+def joined(a: Node, joins: dict[str, bool]) -> str:
+    # a type that annotation a names and that is one of joins (joining), or ""
+    pending = [a]
+    while len(pending) > 0:
+        x = pending.pop()
+        if (x.kind == "name" or x.kind == "attr") and check_base(x.s) in joins:
+            return check_base(x.s)
+        for kid in x.kids:
+            pending.append(kid)
+    return ""
+
+
 def plain_ann(a: Node) -> bool:
     # is annotation a made of CHECK_PLAIN's types only (list[int], dict[str, float]): no class,
     # whose objects a value may narrow the name to, and no None
@@ -640,9 +672,11 @@ class CheckRun:
     #   NAME: T = NAME; it binds no other name, and gives no container or object that other
     #   code may read its type (leave_out), in a module's code or in a function that is no
     #   template (a template's function is compiled for one call's types);
-    # - a later error in the function of a declaration left so whose annotation names a class
-    #   or None is not reported: the value may have narrowed the name there (T | None to T). Its
-    #   statement is left out too, and the check says that it reported less;
+    # - the value of a declaration or of a return left out cannot decide more than the
+    #   annotation does: T is made of builtin types only, so that no value narrows the name
+    #   (T | None to T), and neither it nor the function's annotation names a type whose places
+    #   hold what they are given as it is (joining): an int for a float, an enum's member for an
+    #   int or str, an object of a class that derives from list or dict among their items;
     # - every function, method and class that a statement left out names is still compiled for
     #   other code, and so is all that the compilation it failed in had compiled or called,
     #   templates' functions by their argument types (lost): code compiled only for that
@@ -664,8 +698,6 @@ class CheckRun:
         self.left: list[int] = []  # the lines of the statements left out (in all files' numbering)
         self.how: list[int] = []  # what replaces each (OUT_PASS, OUT_END or OUT_SELF)
         self.verified = 0  # how many of them a load has found and replaced
-        self.los: list[int] = []  # the first and last lines of the functions whose later errors are not reported
-        self.his: list[int] = []
         self.names: dict[str, bool] = {}  # the names in them, and their attributes' and strings'
         self.attrs: dict[str, bool] = {}
         self.before: dict[str, bool] = {}  # the functions compiled or called when the last error was found
@@ -681,13 +713,13 @@ class CheckRun:
         self.grefs: dict[str, str] = {}
         self.frefs: dict[str, str] = {}
         self.insts: dict[str, bool] = {}  # and the templates' functions and classes made (instance_keys)
+        self.joins: dict[str, bool] = {}  # the types whose places hold more than they name, as the program was then (joining)
         self.done: dict[str, bool] = {}  # the functions that a compilation has completed
         self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
         self.curfn = 0  # the line of the function being compiled then, and whether it was a module's code
         self.curmod = False
         self.complete = False
         self.stopped = ""  # why it is not
-        self.unreported = ""  # the first error found in a function whose later errors are not reported
         self.unwarned = ""  # how the finished program differs from what it might be (lost): no warnings then
         self.last = ""  # FILE:LINE of the last error found, and whether it is reported
         self.shown = True
@@ -711,13 +743,6 @@ class CheckRun:
         self.diags.append(d)
         if not self.json and len(self.diags) == 1:
             print(d.text(), file=sys.stderr)  # (the first, where and as diagnostics.fail prints it: the others at the end, in order)
-
-    def hidden(self, at: int) -> bool:
-        # is line at in a function whose later errors are not reported
-        for i in range(len(self.los)):
-            if self.los[i] <= at and at <= self.his[i]:
-                return True
-        return False
 
     def lost(self, g: Gen) -> str:
         # how g's program, compiled without the statements left out, differs so far from what it
@@ -747,7 +772,9 @@ class CheckRun:
                 if not told:
                     turns = in_turn(g)
                     told = True
-                if ll not in self.waiting or ll not in turns:
+                # (but for a program with a class that derives from a builtin type, where a
+                # call may ask for its parameter's container to hold that class's objects)
+                if ll not in self.waiting or ll not in turns or len(g.bsubn) > 0:
                     return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
         made = instance_keys(g)
         for key in self.insts:
@@ -783,7 +810,7 @@ class CheckRun:
         key = f"{e.at}\t{e.message}"
         self.last = where
         self.shown = False
-        if key in self.seen:
+        if key in self.seen or e.at in self.left:
             return self.stop_here("it is found again without its statement")
         self.seen[key] = True
         self.found += 1
@@ -792,11 +819,8 @@ class CheckRun:
             return self.stop_here(f"without the statements left out, {gone}")
         if self.earlier(g, e.at):
             return self.stop_here("its code compiled before a statement was left out, so it may come of that")
-        if not self.hidden(e.at):
-            self.report(e)
-            self.shown = True
-        elif self.unreported == "":
-            self.unreported = where
+        self.report(e)
+        self.shown = True
         if len(self.diags) >= self.limit:
             return self.stop(f"stopped at {self.limit} error{'s' if self.limit > 1 else ''} (--max-errors)")
         if self.found >= self.limit * CHECK_FOUND:
@@ -820,6 +844,7 @@ class CheckRun:
             if ll not in g.compiled:
                 self.waiting[ll] = True
         self.insts = instance_keys(g)
+        self.joins = joining(g)
         self.empties = open_locals(g)
         self.gthen = {}
         for name in g.gtypes:
@@ -865,9 +890,7 @@ class CheckRun:
 
     def passed(self) -> None:
         # the program, without the statements left out, compiles: the check is complete unless it
-        # kept an error or the warnings to itself
-        if self.stopped == "" and self.unreported != "":
-            self.stopped = f"an error at {self.unreported} is not reported: it may come of the reported one in the same function, whose declaration is left without its value"
+        # kept the warnings to itself
         if self.stopped == "" and self.unwarned != "":
             self.stopped = f"the warnings are not reported: without the statements left out, {self.unwarned}"
         self.complete = self.stopped == ""
@@ -970,10 +993,16 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
         if st.kind == "annassign":
             if len(st.kids) != 3 or st.kids[0].kind != "name" or open_ann(st.kids[1]):
                 return "its statement binds names that no annotation declares"
+            if not plain_ann(st.kids[1]) or joined(st.kids[1], check.joins) != "" or is_dunder(st.kids[0].s):
+                # (T | None to T, a float that holds an int: the code after it reads what the
+                # value made of the name)
+                return f"its statement declares '{st.kids[0].s}', whose value may decide more of its type than the annotation does"
             how = OUT_SELF
         elif st.kind != "expr":
             if not scoped or open_ann(fn.kids[1]):
                 return "its statement returns or raises in code whose annotation does not declare what it returns"
+            if st.kind == "return" and joined(fn.kids[1], check.joins) != "":
+                return f"its statement returns in a function annotated {joined(fn.kids[1], check.joins)}, where the value returned may decide more of the type than the annotation does"
             how = OUT_END
         elif st.kids[0].kind == "call" and len(st.kids[0].kids) > 0 and check_base(st.kids[0].kids[0].s) in CHECK_ENDS:
             how = OUT_END
@@ -1028,11 +1057,6 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
             node_span(defs[0], at // LINES, span)
             if check.curfn < span[0] or check.curfn > span[1]:
                 return "the error is not in the code that was being compiled"
-            if how == OUT_SELF and not plain_ann(st.kids[1]):
-                # (the value may have narrowed the name for the code after it: T | None to T, a
-                # class to its subclass)
-                check.los.append(span[0])
-                check.his.append(span[1])
         # (a container made empty with no annotation takes its type from its first use: the
         # statement is not left out where it may be that use, and what it names keeps its type)
         grefs: dict[str, str] = {}
@@ -1241,7 +1265,7 @@ def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
                     if g.strvals[int(i.a[1].v[3:])] == f"{name}() ended without returning a value" and diagnostics.stub_key(fn.f.node.line, name) in NORETURNS and fn.f.node.line not in check.closed:
                         line = fn.f.node.line
                         msg = f"{name}() can end without returning a value, which its annotation does not allow: at run time, that raises RuntimeError; end it with a return or a raise"
-                if line == 0 or check.hidden(line) or (i.op != "raise" or i.s == "TypeError") and line in check.globals:
+                if line == 0 or (i.op != "raise" or i.s == "TypeError") and line in check.globals:
                     continue
                 if line >= LINES and diagnostics.FILES[line // LINES].startswith(g.libdir + "/"):
                     continue
