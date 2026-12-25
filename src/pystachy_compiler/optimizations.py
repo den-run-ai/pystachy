@@ -54,15 +54,15 @@ PASS_CONTRACTS: list[PassContract] = [
 ]
 
 
-def gen_pass_checked(self, fn: IFn, contract: PassContract, after: bool, mode: int) -> None:
-    # gen_pass_check as PYSTACHY_IRCHECK asks for it (mode, not IRCHECK_OFF): an error's own report
-    # where a finding is one, by default kept for the driver's warning while the passes go on
-    # as they do unchecked (ircheck.gen_checked)
+def gen_pass_checked(self, fn: IFn, contract: PassContract, mode: int) -> None:
+    # What the passes require of fn as they start (gen_pass_check), as PYSTACHY_IRCHECK asks for
+    # it (mode, not IRCHECK_OFF): an error's own report where a finding is one, by default kept
+    # for the driver's warning while the passes go on as they do unchecked (ircheck.gen_checked)
     if mode == IRCHECK_ERROR:
-        gen_pass_check(self, fn, contract, after)
+        gen_pass_check(self, fn, contract, False)
     elif check_begin(fn.f.ll):
         try:
-            gen_pass_check(self, fn, contract, after)
+            gen_pass_check(self, fn, contract, False)
         except CheckFailed as found:
             check_found(fn.f.ll, found.error)
         except Exception as raised:
@@ -72,9 +72,11 @@ def gen_pass_checked(self, fn: IFn, contract: PassContract, after: bool, mode: i
 
 
 def gen_pass_check(self, fn: IFn, contract: PassContract, after: bool) -> None:
-    # Enforcement for checked compilations only (gen_pass_checked). program() verifies the
-    # initial typed IR; a changed pass reruns it before another pass can consume the result. No
-    # analysis of the function or effect recomputation is added to an unchecked compilation.
+    # Enforcement for checked compilations only (gen_optimize). program() verifies the initial
+    # typed IR. Where a finding is an error (PYSTACHY_IRCHECK=1), a changed pass reruns it before
+    # another pass can consume the result (after); by default the passes' result is verified
+    # once, with what follows them (pipeline.gen_finalize_program). No analysis of the function
+    # or effect recomputation is added to an unchecked compilation.
     checks = contract.rerun if after else contract.requires
     if after and "typed-ir" in checks:
         self.verify(fn, False)
@@ -366,7 +368,7 @@ def gen_optimize(self, fn: IFn, on: dict[str, bool]) -> int:
         # These passes share their entry requirements. Check them once, and only
         # check again after a rewrite, while the previous checks still hold.
         if chk and not checked:
-            gen_pass_checked(self, fn, contract, False, mode)
+            gen_pass_checked(self, fn, contract, mode)
             checked = True
         changed = 0
         if contract.name == "charslots":
@@ -384,8 +386,8 @@ def gen_optimize(self, fn: IFn, on: dict[str, bool]) -> int:
         else:
             fail(f"internal error: no implementation of IR pass {contract.name}", 0)
         n += changed
-        if chk and changed > 0:
-            gen_pass_checked(self, fn, contract, True, mode)
+        if mode == IRCHECK_ERROR and changed > 0:
+            gen_pass_check(self, fn, contract, True)
     return n
 
 def gen_preds(self, fn: IFn) -> dict[str, list[int]]:
