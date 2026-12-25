@@ -343,16 +343,21 @@ def fallback_file(line: int) -> str:
 # and what a finding of the verifier's is. By default one is a warning, never an error: a program
 # that compiles without the verifier compiles with it, to the same code (#409)
 IRCHECK_OFF = 0  # "0", or any value but "1": nothing is verified
-IRCHECK_WARN = 1  # unset or empty: a finding warns, once the IR it is about is the compilation's result
+IRCHECK_WARN = 1  # unset or empty: a finding warns, once the compilation has its result
 IRCHECK_ERROR = 2  # "1": a finding is an internal error, which ends the compilation
 # is a verification under way whose findings warn (check_begin): fail() raises CheckFailed, which the
 # check takes as its finding, whatever else an error would do there (a trial's Untried, a Fallback)
 CHECKING = [False]
 # the functions (IFn.f.ll) whose verification found something in the compilation attempt under way,
 # each with what it found first; no later check of the attempt verifies one again.
-# driver.compile_program clears them as each attempt starts, and warns of those of the attempt whose
-# IR it keeps (check_warnings): what a trial or an attempt that it discards found is never reported
+# driver.compile_program moves them to CHECKPAST as each attempt starts (check_attempt), and warns
+# of them once it has the compilation's result (check_warnings)
 CHECKFAILS: dict[str, str] = {}
+# those of the compilation's earlier attempts, which the driver discarded (a trial that failed, an
+# attempt that it compiled again): their IR is no part of the result, but the compiler built it
+# for this program, so check_warnings names them too, after the result's own and as what they are.
+# With PYSTACHY_IRCHECK=1 the first of them ends the compilation, in a trial too (STRICT_TRIALS)
+CHECKPAST: dict[str, str] = {}
 # how many functions check_warnings names, each on a line of its own, before it counts the rest
 CHECKSHOWN = 5
 
@@ -387,6 +392,16 @@ def check_end() -> None:
     CHECKING[0] = False
 
 
+def check_attempt() -> None:
+    # a compilation attempt starts: what the verifier found in the one before it, which the driver
+    # discarded, is kept for the compilation's warning (CHECKPAST: each function's first finding)
+    for name in CHECKFAILS:
+        if name not in CHECKPAST:
+            CHECKPAST[name] = CHECKFAILS[name]
+    CHECKFAILS.clear()
+    CHECKING[0] = False
+
+
 def check_found(name: str, error: str) -> None:
     # what a verification of function name's IR found (a CheckFailed's error, or an exception's text):
     # the function's name and the words every finding begins with are not said twice
@@ -396,22 +411,33 @@ def check_found(name: str, error: str) -> None:
 
 
 def check_warnings() -> None:
-    # warn of what the verifications of the IR that the compilation keeps found (CHECKFAILS, which it
-    # empties), on stderr: each of the first CHECKSHOWN functions on a line, by its IR's name and
-    # with the finding as the verifier words it (a report quotes both), the first with what to do
-    # about it, then how many more there are. A compilation that warned is not cached (WARNED)
-    n = 0
+    # warn of what the compilation's verifications found, on stderr: in the IR that is its result
+    # (CHECKFAILS), then in the attempts it discarded (CHECKPAST, said to be so; a function of both
+    # once, as the result has it). Each of the first CHECKSHOWN functions on a line, by its IR's
+    # name and with the finding as the verifier words it (a report quotes both), the first with
+    # what to do about it, then how many more there are. Both are emptied. A compilation that
+    # warned is not cached (WARNED)
+    names: list[str] = []
+    found: list[str] = []
     for name in CHECKFAILS:
-        if n == 0:
-            print(f"pystachy: warning: internal check failed in {name} ({CHECKFAILS[name]}); the compiled program may misbehave. Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
-        elif n < CHECKSHOWN:
-            print(f"pystachy: warning: internal check failed in {name} ({CHECKFAILS[name]})", file=sys.stderr)
-        n += 1
+        names.append(name)
+        found.append(CHECKFAILS[name])
+    for name in CHECKPAST:
+        if name not in CHECKFAILS:
+            names.append(name)
+            found.append(CHECKPAST[name] + ", in an attempt whose result was discarded")
+    n = len(names)
+    for k in range(min(n, CHECKSHOWN)):
+        if k == 0:
+            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]}); the compiled program may misbehave. Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
+        else:
+            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]})", file=sys.stderr)
     if n > CHECKSHOWN:
         print(f"pystachy: warning: internal check failed in {n - CHECKSHOWN} more function{'s' if n - CHECKSHOWN > 1 else ''}", file=sys.stderr)
     if n > 0:
         WARNED[0] = True
         CHECKFAILS.clear()
+        CHECKPAST.clear()
 
 
 def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) -> None:

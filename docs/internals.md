@@ -200,7 +200,8 @@ exception of the compiler's, and the program then compiles without the trial, so
 that only a trial reaches is compiled around. With `PYSTACHY_IRCHECK=1`, which tests and
 verification set, those two end the compilation instead, as they would without the trial
 (`diagnostics.STRICT_TRIALS`); only the trial's own failure (`diagnostics.Untried`) still ends
-the trial.
+the trial. By default what the IR verifier found in a discarded attempt is part of the
+compilation's [warning](typed-ir.md#validation) (`diagnostics.CHECKPAST`).
 A class body's `Iterable[X]` field takes the opposite order. The first
 compilation rejects the annotation as before. An error that it would report, once no trial
 or fallback takes it, starts a second compilation from the start instead (`diagnostics.Again`),

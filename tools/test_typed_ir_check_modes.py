@@ -5,9 +5,9 @@ stderr: the compilation succeeds with the LLVM IR it has unverified (`0`), warns
 function, and counts as one that warned, which the driver does not cache. `1` makes a finding an
 internal error, as before the default. By default a function is verified after analysis and, where
 a later stage changed it, once more as that leaves it; `1` verifies after each stage that changed
-it. A finding of an attempt that the driver discards (a trial's) is never reported by default;
-with `1` it ends the compilation, where it was compiled around. runtime.py is verified only where
-the setting is `1`.
+it. A finding of an attempt that the driver discards (a trial's) warns too, as one of an attempt
+whose result was discarded; with `1` it ends the compilation, where it was compiled around.
+runtime.py is verified only where the setting is `1`.
 
 Each case compiles in a fresh CPython-hosted interpreter, where a wrapper of the verifier's entry
 points reports a finding in the functions a case names: the verifier accepts all the IR that the
@@ -104,7 +104,7 @@ if spec.get("runtime"):
 else:
     ir = driver.compile_program(path, source, driver.program_dirs(path, sys.argv[1]), "")
 print(json.dumps({"ir": hashlib.sha256(ir.encode(diagnostics.RAW)).hexdigest(), "warned": diagnostics.WARNED[0],
-                  "calls": calls, "seen": seen, "left": len(diagnostics.CHECKFAILS),
+                  "calls": calls, "seen": seen, "left": len(diagnostics.CHECKFAILS) + len(diagnostics.CHECKPAST),
                   "checking": diagnostics.CHECKING[0], **state}))
 '''
 # tally: two passes change it; guarded: no pass does, and eh_ir rewrites it; plain: neither
@@ -273,7 +273,7 @@ class IRCheckModes(unittest.TestCase):
                 self.assertNotEqual(error.status, 0)
                 self.assertIn("KeyError: 'injected'", error.stderr)
 
-    def test_a_discarded_trial_takes_its_findings_with_it(self):
+    def test_a_discarded_trial_s_finding_warns_as_one(self):
         # (optional_subclass_call.py's one attempt is a trial, which keeps optional imports' except
         # clauses: driver.compile_program. Here it fails once its IR is built and verified, so the
         # driver compiles the program again without it)
@@ -284,8 +284,14 @@ class IRCheckModes(unittest.TestCase):
         self.assertEqual(default.status, 0, default.stderr)
         self.assertTrue(default.record["found_in_trial"], "the trial's verification found nothing")
         self.assertEqual(default.record["calls"], {"@f.need": 1})
-        # (no warning of IR that was thrown away, and the result is one the driver may cache)
-        self.assertEqual((default.stderr, default.record["warned"], default.ir), ("", False, off.ir))
+        # (the compiler built bad IR for this program, though none of the result: the warning says
+        # so, the program compiles as it does unverified, and the driver does not cache it)
+        self.assertEqual(default.stderr, "pystachy: warning: internal check failed in @f.need (block entry: "
+                         f"injected finding, in an attempt whose result was discarded){ADVICE}\n")
+        self.assertEqual((default.record["warned"], default.ir, default.record["left"]), (True, off.ir, 0))
+        # (no finding in a trial that fails: nothing to warn of)
+        clean = self.compile(program, None, then="fail-trial")
+        self.assertEqual((clean.status, clean.stderr, clean.record["warned"], clean.ir), (0, "", False, off.ir))
 
     def test_an_error_setting_reports_a_trial_s_finding(self):
         # With PYSTACHY_IRCHECK=1 a finding inside a trial ends the compilation (#2107,

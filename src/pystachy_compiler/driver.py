@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -320,14 +320,17 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # program that compiles without it compiles as before.
     # By default the IR of each attempt is verified (PYSTACHY_IRCHECK, diagnostics.ircheck_mode),
     # and what the verifier finds is no error, in a trial or out of one: it changes no attempt's
-    # outcome, and is a warning only of the attempt whose IR is the result (check_warnings). An
-    # attempt that is discarded takes its findings with it, and leaves the result cacheable.
+    # outcome, and is a warning once the compilation has its result (check_warnings), of that
+    # result's IR and of the attempts that were discarded before it (diagnostics.CHECKPAST): the
+    # compiler built bad IR for this program either way.
     # With PYSTACHY_IRCHECK=1, where a finding is an error, a trial's internal error (the verifier's
     # among them), or an exception that is not its own failure (Untried), ends the compilation as
     # it would without the trial (diagnostics.STRICT_TRIALS, #2107): otherwise a compiler bug that
     # only a trial reaches would be compiled around, as it still is without that setting.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     diagnostics.STRICT_TRIALS = os.getenv("PYSTACHY_IRCHECK", "") == "1"
+    CHECKFAILS.clear()  # (what the verifier found is this compilation's: an earlier one may have ended in an error)
+    CHECKPAST.clear()
     FORCEDYN.clear()
     ITERFIELDS[0] = 0
     declares = False  # (the program as loaded declares such a field)
@@ -362,8 +365,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     around: NormalizedProgram | None = None
     while True:
         attempt = timing_start()
-        CHECKFAILS.clear()  # (what the verifier found in the attempt before is that attempt's)
-        CHECKING[0] = False
+        diagnostics.check_attempt()  # (what the verifier found in the attempt before is kept for the warning)
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
@@ -410,7 +412,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 raise Untried()
             diagnostics.TRIAL = False
             WRITES.clear()
-            diagnostics.check_warnings()  # (of the IR that is the result: what its verification found)
+            diagnostics.check_warnings()  # (what the verifier found: in the result, and in the attempts before it)
             return result
         except Fallback as fell:
             # (compiled again from the start, as the first attempt was, with fell.file opted in: not

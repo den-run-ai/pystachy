@@ -1298,9 +1298,10 @@ function is verified.
   `keep_bindings` changed it, once more as it is lowered. A finding is a warning on stderr, one
   line for each of the first five functions and a count of the rest, once the compilation has
   its result: the program compiles exactly as it does without the check, and a compilation that
-  warned is not [cached](program-cache.md). A finding in an attempt that the driver discards
-  (a [trial](internals.md#frontend-and-specialization) that failed) is not reported, nor is bad
-  IR that one pass makes and a later stage removes again.
+  warned is not [cached](program-cache.md). A finding in an attempt that the driver discarded
+  (a [trial](internals.md#frontend-and-specialization) that failed) warns too, as one "in an
+  attempt whose result was discarded". Bad IR that one pass makes and a later stage removes
+  again is not seen.
 - With `PYSTACHY_IRCHECK=1` a finding is an internal error, as the rules of this page state it
   ("with `PYSTACHY_IRCHECK=1` the verifier rejects"). A function is verified again after each
   pass and stage that changed it, so the error comes where the bad IR was made, in a trial too,
