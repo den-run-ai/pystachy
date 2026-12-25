@@ -26,6 +26,7 @@ cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
 declarations.LATEHOOKS diagnostics.PRAGMAS
 cache_toolchain.SYSTEM_INPUTS
 diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
+driver.CHECK_FLAGS driver.CHECK_FILLS driver.CHECK_SETTERS driver.CHECK_OPEN driver.CHECK_PLAIN driver.CHECK_ENDS driver.CHECK_CTORS
 dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
 dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.NUMBER_SLOTS dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS expressions.MATCHKINDS
@@ -91,6 +92,9 @@ RETAINED = {
     "diagnostics.ITERFIELDS": "whether a class body's Iterable field is a stored interface (#1404): compile_program sets it for each attempt, 2 for those of the second compilation that an Again began, and clears it after each",
     "diagnostics.LISTSTUBS": "whether check --stubs asked for the stubs: main sets it before compiling, for the whole command",
     "diagnostics.STUBS": "check --stubs' record of the compiler's NotImplementedError raises: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and stub_lines lists only those the finished IR keeps",
+    "diagnostics.STRICT": "whether check --strict asked for its warnings: main sets it before compiling, for the whole command",
+    "diagnostics.NONEUSES": "check --strict's record of the guards of values that may be None: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and strict_diags lists only those the finished IR keeps",
+    "diagnostics.NORETURNS": "check --strict's record of the functions that can end without their value: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and strict_diags lists only those the finished IR keeps",
     "diagnostics.PRAGMAWARNED": "the places of the pragma warnings printed: compile_program clears them as it starts, kept across the attempts and loads that follow so each warns once",
     "diagnostics.WARNED": "whether the compilation warned, so the driver does not cache its run: compile_program clears it as it starts",
     "diagnostics.OPTIN": "PYSTACHY_OPT_IN's opt-ins (#1208): compile_program sets them from the setting as it starts, kept across its attempts",
@@ -144,6 +148,9 @@ WRITERS = {
     "diagnostics.ITERFIELDS": {"driver.compile_program"},
     "diagnostics.LISTSTUBS": {"driver.main"},
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
+    "diagnostics.STRICT": {"driver.main"},
+    "diagnostics.NONEUSES": {"driver.compile_program", "emission.gen_unwrap", "statements.gen_none_operands"},
+    "diagnostics.NORETURNS": {"driver.compile_program", "functions.gen_function_body"},
     "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
     "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},

@@ -4,7 +4,7 @@ from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
-from src.pystachy_compiler.diagnostics import Rejoin, shown
+from src.pystachy_compiler.diagnostics import NONEUSES, STRICT, Rejoin, shown, stub_key
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
 from src.pystachy_compiler.interfaces import iface_read
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
@@ -2104,6 +2104,9 @@ def gen_none_operands(self, op: str, a: Val, b: Val, shown: str, right: bool = T
         lok = self.label()
         self.cbr(self.ptr_cmp('==', a, Val('null', 'None')).v, lerr, lok)
         self.place(lerr)
+        if STRICT[0]:
+            # (check --strict: driver.strict_diags; "?" where the message is chosen as it runs)
+            NONEUSES[stub_key(self.line, "TypeError: ?" if is_opt(b.t) else "TypeError: " + self.strvals[int(m2[3:])])] = True
         self.raise_("TypeError", self.select(self.ptr_cmp('==', b, Val('null', 'None')).v, Val(m1, "str"), Val(m2, "str")) if is_opt(b.t) else m2)
         self.place(lok)
     if is_opt(b.t) and right:
@@ -2112,6 +2115,8 @@ def gen_none_operands(self, op: str, a: Val, b: Val, shown: str, right: bool = T
             msg = "'NoneType' object is not iterable" if sh == "+=" and is_list(x) else f'can only concatenate {tname(x)} (not "NoneType") to {tname(x)}'
         elif op == "*" and (x == "str" or is_list(x)):
             msg = "can't multiply sequence by non-int of type 'NoneType'"
+        if STRICT[0]:
+            NONEUSES[stub_key(self.line, "TypeError: " + msg)] = True
         self.guard(self.ptr_cmp('==', b, Val('null', 'None')).v, "TypeError: " + msg)
 
 def gen_hide(self, names: list[str]) -> None:

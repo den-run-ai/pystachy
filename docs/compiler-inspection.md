@@ -10,10 +10,11 @@ The tool runs the real `pystachy ir` path in a fresh worker process, with
 `PYSTACHY_IRCHECK=1`. It does not execute the input program, run LLVM's optimization
 pipeline, build an executable or prove JIT/AOT correctness. `pystachy check`
 remains parse-only; it is not the inspection tool's compilation oracle.
-`pystachy check --semantic` compiles as `ir` does and reports only the first error,
-without this tool's JSON capture or snapshots. `pystachy check --stubs` compiles the
-same way and lists where the program raises `NotImplementedError` in place of an
-operation the compiler could not compile.
+`pystachy check --semantic` compiles as `ir` does and reports the errors of
+independent statements, as text or with `--json`, without this tool's specialization
+notes or snapshots. Its `--strict` and `--stubs` options add warnings and notes read
+from the finished typed IR. [Checking a program](getting-started.md#checking-a-program)
+describes them.
 
 ## Quick start
 

@@ -4,7 +4,7 @@ from src.pystachy_compiler.utils import is_union, unionnames
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.builtin_bases import bfamily_retry
-from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
+from src.pystachy_compiler.diagnostics import LISTSTUBS, NONEUSES, STRICT, STUBS, ClassBoxes, NeedHierarchy, NeedSelectors, Rejoin, fail, int_lists, stub_key
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.ircheck import CONSTRAINT_PARTS, held_none, native_type, placeholder, ref_type, value_view
 from src.pystachy_compiler.ir import slot_register
@@ -1573,6 +1573,8 @@ def gen_unwrap(self, v: Val, msg: str) -> Val:
     # an optional value used where only the type it holds works: None raises msg ("Kind: text")
     if not is_opt(v.t):
         return v
+    if STRICT[0]:
+        NONEUSES[stub_key(self.line, msg)] = True  # (check --strict: driver.strict_diags)
     self.guard(self.ptr_cmp('==', v, Val('null', 'None')).v, msg)
     return self.deref(v)
 

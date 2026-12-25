@@ -140,6 +140,16 @@ def stub_key(line: int, msg: str) -> str:
     return f"{line}\t{msg}"
 
 
+# pystachy check FILE.py --strict: the run-time failures the compiler keeps where a strict type
+# checker reports an error, recorded while STRICT[0], each as stub_key(line, message): a guard of a
+# value whose type is T | None, used where only a T works (Gen.unwrap: the message is the guard's),
+# and the raise that ends a function whose code can end without returning a value (the function's
+# line, and its name). check warns of those the finished program keeps (driver.strict_diags)
+STRICT = [False]
+NONEUSES: dict[str, bool] = {}
+NORETURNS: dict[str, bool] = {}
+
+
 # a comment spelled as a pragma ("# pystachy: WORD") that is not one of them, or that comes after
 # the module's first statement, has no effect: the loader warns of it (pragma_warnings). The
 # identity-inert comment had an effect in v0.9.0 only and is accepted as an ordinary comment
@@ -324,6 +334,23 @@ class Fallback(Exception):
         self.error = error
 
 
+# pystachy check, when it compiles the program or prints JSON (driver.CheckRun): an error is no
+# line on stderr and exit, but a Found, which the check reports, and after which it may compile the
+# program again without the statement that failed
+CHECKING = False
+
+
+class Found(Exception):
+    # fail() while CHECKING: the file and line it would have named (FILE:LINE), that line in the
+    # numbering of all files' lines (at), and its message as shown
+    def __init__(self, file: str, line: int, at: int, message: str):
+        super().__init__(message)
+        self.file = file
+        self.line = line
+        self.at = at
+        self.message = message
+
+
 def fallback_file(line: int) -> str:
     # the file of the module whose code line is in, which a Fallback would opt in to dynamic Any;
     # "" where none would (not FALLBACK, no line, or a module that opts in, or was made to, or is static)
@@ -346,6 +373,8 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
         raise Again()
     if CAPTURE:
         CAPTURED.append(Diagnostic(msg, line, [] if context is None else context))
+    if CHECKING:
+        raise Found(FILES[line // LINES] if line >= LINES else SRC, line % LINES if line >= LINES else line, line, shown(msg))
     print(f"{where(line)}: error: {shown(msg)}", file=sys.stderr)
     sys.exit(1)
 

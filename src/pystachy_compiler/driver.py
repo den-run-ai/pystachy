@@ -6,19 +6,20 @@ import tempfile
 import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
-from src.pystachy_compiler.analysis import iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, ITERFIELDS, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
 from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_runtime_ir, jit_alloc, unprofiled_generators
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import RENAMED
+from src.pystachy_compiler.names import RENAMED, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.pipeline import NormalizedProgram
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
-from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, undo_writes, undo_writes_to
+from src.pystachy_compiler.symbols import FnInfo
+from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, Node, mk, put_kid, undo_writes, undo_writes_to
 from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
@@ -274,8 +275,827 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     return g
 
 
+# pystachy check (docs/getting-started.md#checking-a-program): how many errors a check reports
+# before it stops (--max-errors), how many times that it may find, those it does not report
+# included, and the seconds after which it compiles the program no more
+CHECK_MAX = 20
+CHECK_FOUND = 4
+CHECK_SECONDS = 60.0
+# its options that take no value
+CHECK_FLAGS: list[str] = ["--semantic", "--stubs", "--strict", "--json"]
+# the methods whose call may give a container its item type (docs/language/typing.md#variables-and-
+# empty-containers), and the functions that may give an object a field: a statement that calls one
+# is left out only where an annotation declares the container (leave_out)
+CHECK_FILLS: list[str] = ["append", "appendleft", "insert", "extend", "extendleft", "add", "update", "setdefault", "push", "put"]
+CHECK_SETTERS: list[str] = ["setattr", "delattr", "__setattr__", "__setitem__", "globals", "locals", "vars", "exec", "eval"]
+# the names in an annotation that leave what it declares to the values: no declaration to leave_out
+CHECK_OPEN: list[str] = ["Any", "Self", "Iterator", "Iterable", "Generator", "object", "TypeVar", "Final", "ClassVar", "TypeAlias"]
+# the methods whose code the declarations of their classes read: none of their statements is left out
+CHECK_CTORS: list[str] = ["__init__", "__new__", "__post_init__", "__init_subclass__", "__set_name__"]
+# the types whose names alone make an annotation plain: a value assigned to a name so declared
+# has the declared type, and narrows nothing (plain_ann)
+CHECK_PLAIN: list[str] = ["int", "float", "str", "bool", "bytes", "complex", "list", "dict", "set", "frozenset", "tuple"]
+# the functions that end the program (analysis.may_end): a statement that calls one ends its block
+CHECK_ENDS: list[str] = ["exit", "quit", "_exit", "abort"]
+# what leave_out puts in a statement's place: a pass statement; assert False, which ends its
+# block as a return or a raise does; or, for NAME: T = VALUE, the name itself as its value,
+# which keeps the declaration (NAME: T = NAME)
+OUT_PASS = 0
+OUT_END = 1
+OUT_SELF = 2
+
+
+class Diag:
+    # one line of a check's report: FILE:LINE: SEVERITY: MESSAGE (an error, a warning or a note)
+    def __init__(self, file: str, line: int, severity: str, message: str):
+        self.file = file
+        self.line = line
+        self.severity = severity
+        self.message = message
+
+    def text(self) -> str:
+        return f"{self.file}:{self.line}: {self.severity}: {self.message}"
+
+
+class Site:
+    # where the statement of a line stands in its module's tree as loaded (find_stmt): the block
+    # that holds it and its place there, the def and class statements around it, outermost
+    # first, whether the line is also one of a statement around it, outside its blocks, and
+    # whether two statements of a block hold the line
+    def __init__(self) -> None:
+        self.block = mk("block", "", 0, [])
+        self.index = -1
+        self.scopes: list[Node] = []
+        self.header = False
+        self.shared = False
+
+
+def node_span(n: Node, k: int, span: list[int]) -> None:
+    # widen span, [first, last], to the lines of n's nodes in file k
+    pending = [n]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.line // LINES == k and x.line % LINES != 0:
+            if x.line < span[0]:
+                span[0] = x.line
+            if x.line > span[1]:
+                span[1] = x.line
+        for kid in x.kids:
+            pending.append(kid)
+
+
+def inner_blocks(st: Node) -> list[Node]:
+    # the blocks of statement st: those its nodes reach through no other block
+    out: list[Node] = []
+    pending = [kid for kid in st.kids]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "block":
+            out.append(x)
+        else:
+            for kid in x.kids:
+                pending.append(kid)
+    return out
+
+
+def on_header(st: Node, at: int) -> bool:
+    # is line at one of statement st's own nodes, outside its blocks
+    pending = [st]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.line == at:
+            return True
+        for kid in x.kids:
+            if kid.kind != "block":
+                pending.append(kid)
+    return False
+
+
+def find_stmt(block: Node, at: int, site: Site) -> bool:
+    # the innermost statement of block whose lines hold line at, into site; False where there is
+    # none, or two statements of a block hold the line (site.shared)
+    hit = -1
+    for i in range(len(block.kids)):
+        span = [at + 1, -1]
+        node_span(block.kids[i], at // LINES, span)
+        if span[0] <= at and at <= span[1]:
+            if hit >= 0:
+                site.shared = True
+                return False
+            hit = i
+    if hit < 0:
+        return False
+    st = block.kids[hit]
+    blocks = inner_blocks(st)
+    if len(blocks) > 0:
+        scope = st.kind == "def" or st.kind == "class" or st.kind == "subclass"
+        if scope:
+            site.scopes.append(st)
+        for b in blocks:
+            if find_stmt(b, at, site):
+                if on_header(st, at):
+                    site.header = True
+                return True
+            if site.shared:
+                return False
+        if scope:
+            site.scopes.pop()
+    site.block = block
+    site.index = hit
+    return True
+
+
+def check_base(name: str) -> str:
+    # a method's own name, without its module and class, and a specialization's as its class's
+    s = short(name)
+    return s[s.rfind(".") + 1 :]
+
+
+def open_ann(a: Node) -> bool:
+    # does annotation a leave what it declares to the values: none, a quoted one (not read
+    # here), or one that names Any or another of CHECK_OPEN
+    pending = [a]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "str" or x.kind == "noann" or check_base(x.s) in CHECK_OPEN:
+            return True
+        for kid in x.kids:
+            pending.append(kid)
+    return False
+
+
+def typed_ann(a: Node) -> bool:
+    # does annotation a declare a container's items (list[int]; not list)
+    items = False
+    pending = [a]
+    while len(pending) > 0:
+        x = pending.pop()
+        items = items or x.kind == "index"
+        for kid in x.kids:
+            pending.append(kid)
+    return items and not open_ann(a)
+
+
+def plain_ann(a: Node) -> bool:
+    # is annotation a made of CHECK_PLAIN's types only (list[int], dict[str, float]): no class,
+    # whose objects a value may narrow the name to, and no None
+    pending = [a]
+    while len(pending) > 0:
+        x = pending.pop()
+        if (x.kind != "name" or x.s not in CHECK_PLAIN) and x.kind != "index" and x.kind != "tuple":
+            return False
+        for kid in x.kids:
+            pending.append(kid)
+    return True
+
+
+def declares_items(scope: Node, name: str) -> bool:
+    # does scope hold an annotated assignment of name that declares a container's items
+    # (NAME: list[int] = ...), outside the def and class statements in it
+    pending = [kid for kid in scope.kids]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "annassign" and len(x.kids) >= 2 and x.kids[0].kind == "name" and x.kids[0].s == name and typed_ann(x.kids[1]):
+            return True
+        if x.kind != "def" and x.kind != "class" and x.kind != "subclass" and x.kind != "lambda":
+            for kid in x.kids:
+                pending.append(kid)
+    return False
+
+
+def declares_field(cls: Node, name: str, owner: str) -> bool:
+    # does class statement cls declare field name's items: NAME: list[int] in its body, or
+    # OWNER.NAME: list[int] = ... in a method whose object is named owner
+    if declares_items(cls, name):
+        return True
+    methods: list[Node] = []
+    pending = [kid for kid in cls.kids]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "def":
+            methods.append(x)
+        elif x.kind != "class" and x.kind != "subclass" and x.kind != "lambda":
+            for kid in x.kids:
+                pending.append(kid)
+    for d in methods:
+        if len(d.kids) < 3 or len(d.kids[0].kids) == 0 or d.kids[0].kids[0].s != owner:
+            continue
+        pending = [d.kids[2]]
+        while len(pending) > 0:
+            x = pending.pop()
+            if x.kind == "annassign" and len(x.kids) >= 2 and x.kids[0].kind == "attr" and x.kids[0].s == name and typed_ann(x.kids[1]):
+                t = x.kids[0]
+                if len(t.kids) == 1 and t.kids[0].kind == "name" and t.kids[0].s == owner:
+                    return True
+            if x.kind != "def" and x.kind != "class" and x.kind != "subclass" and x.kind != "lambda":
+                for kid in x.kids:
+                    pending.append(kid)
+    return False
+
+
+def declared_param(fn: Node, name: str) -> bool:
+    # is name a parameter of def statement fn whose annotation declares a container's items
+    for p in fn.kids[0].kids:
+        if p.kind == "param" and p.s == name and len(p.kids) >= 1 and typed_ann(p.kids[0]):
+            return True
+    return False
+
+
+def nested_defs(fn: Node) -> dict[str, bool]:
+    # the names of the def statements inside def statement fn
+    out: dict[str, bool] = {}
+    pending = [kid for kid in fn.kids]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "def":
+            out[x.s] = True
+        for kid in x.kids:
+            pending.append(kid)
+    return out
+
+
+def stores(body: Node) -> bool:
+    # does body hold a statement that may give a field, a global or a container its type: a store
+    # to an attribute or an item, a call of one of CHECK_FILLS or CHECK_SETTERS, or a global or
+    # nonlocal statement
+    pending = [body]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "global" or x.kind == "nonlocal":
+            return True
+        if (x.kind == "assign" or x.kind == "annassign" or x.kind == "augassign") and len(x.kids) > 0 and x.kids[0].kind != "name":
+            return True
+        if x.kind == "call" and len(x.kids) > 0 and (x.kids[0].kind == "attr" or x.kids[0].kind == "name") and (x.kids[0].s in CHECK_FILLS or check_base(x.kids[0].s) in CHECK_SETTERS):
+            return True
+        for kid in x.kids:
+            pending.append(kid)
+    return False
+
+
+def on_demand(g: Gen, f: FnInfo, lazy: bool) -> bool:
+    # is f one that the program as compiled so far leaves out, and that a call in other code
+    # would compile: a template, compiled for each call's argument types, or a function or method
+    # compiled only once called (lazy: an imported module's are, and some classes'), that
+    # nothing has called
+    return f.generic or (lazy and f.ll not in g.compiled and f.ll not in g.called)
+
+
+def lazy_class(g: Gen, name: str) -> bool:
+    # are the methods of class name compiled only once called (Gen.discover_code)
+    ci = g.classes[name]
+    return ci.mod != "" or ci.init_only or name in g.ifaces or name in g.tmpl
+
+
+def is_dunder(name: str) -> bool:
+    return len(name) > 4 and name.startswith("__") and name.endswith("__")
+
+
+def instance_keys(g: Gen) -> dict[str, bool]:
+    # the functions that g has compiled of its templates, each by its template and argument
+    # types, and the classes it has made (the specializations of its class templates too)
+    out: dict[str, bool] = {}
+    for f in g.funcs.values():
+        for k in f.insts:
+            out[f"{f.name}({k})"] = True
+    for ci in g.classes.values():
+        out[f"class {ci.name}"] = True
+        for m in ci.methods.values():
+            for k in m.insts:
+                out[f"{m.name}({k})"] = True
+    return out
+
+
+def left_methods(g: Gen) -> dict[str, str]:
+    # the methods that g's program, as compiled so far, has left out (on_demand), by their own
+    # names: each as Class.method
+    out: dict[str, str] = {}
+    for ci in g.classes.values():
+        lazy = lazy_class(g, ci.name)
+        for m in ci.methods.values():
+            if on_demand(g, m, lazy):
+                out[check_base(m.name)] = f"{short(ci.name)}.{check_base(m.name)}()"
+    return out
+
+
+def left_stores(g: Gen) -> str:
+    # a special method (__eq__, __str__, ...) of a class outside Pystachy's lib/ that g's
+    # program, as compiled so far, has left out entirely, and whose own code may give a field, a
+    # global or a container its type (stores): an operator of a statement left out might have
+    # been its only use; "" if none
+    for ci in g.classes.values():
+        line = ci.node.line
+        if line >= LINES and diagnostics.FILES[line // LINES].startswith(g.libdir + "/"):
+            continue
+        lazy = lazy_class(g, ci.name)
+        for m in ci.methods.values():
+            base = check_base(m.name)
+            if m.cls == ci.name and is_dunder(base) and base != "__init__" and on_demand(g, m, lazy) and len(m.insts) == 0:
+                if len(m.node.kids) < 3 or stores(m.node.kids[2]):
+                    return f"{short(ci.name)}.{base}()"
+    return ""
+
+
+class CheckRun:
+    # pystachy check FILE.py --semantic: what it found, and the statements it compiles the
+    # program without. A compilation stops at its first error. The check reports it, as the other
+    # commands do, and compiles the program again from the start with the statement that failed
+    # left out (leave_out puts one that does nothing in its place), to find the errors of other
+    # code, until no error is left, limit are reported or CHECK_SECONDS have passed. It goes on
+    # only where the statement left out cannot have changed what other code compiles to, so
+    # that no error it reports comes of leaving one out:
+    # - the statement is an expression statement, or a return or raise in a function whose
+    #   annotation declares what it returns, or NAME: T = VALUE, which stays as the declaration
+    #   NAME: T = NAME; it binds no other name, and gives no container or object that other
+    #   code may read its type (leave_out), in a module's code or in a function that is no
+    #   template (a template's function is compiled for one call's types);
+    # - a later error in the function of a declaration left so whose annotation names a class
+    #   or None is not reported: the value may have narrowed the name there (T | None to T). Its
+    #   statement is left out too, and the check says that it reported less;
+    # - every function, method and class that a statement left out names is still compiled for
+    #   other code, and so is all that the compilation it failed in had compiled or called,
+    #   templates' functions by their argument types (lost): code compiled only for that
+    #   statement might alone have given a field or a global its type;
+    # - a later error is in code that no compilation before it got through: one in a function
+    #   that was compiled already, in the lines before a statement left out, or outside the code
+    #   of functions and modules can only come of the statements left out (earlier).
+    # Where one of these does not hold, the check stops and says so (stopped): the errors of
+    # other code may remain. What the rules do not see: a function that an operator or an
+    # attribute of the part of the statement that was not compiled would alone have called, other
+    # than a special method whose own code stores (left_stores).
+    def __init__(self, limit: int, json: bool) -> None:
+        self.limit = limit
+        self.json = json
+        self.started = time.time()
+        self.diags: list[Diag] = []  # the errors reported, in the order found
+        self.found = 0  # the errors found, those not reported too
+        self.seen: dict[str, bool] = {}  # each one's line and message
+        self.left: list[int] = []  # the lines of the statements left out (in all files' numbering)
+        self.how: list[int] = []  # what replaces each (OUT_PASS, OUT_END or OUT_SELF)
+        self.verified = 0  # how many of them a load has found and replaced
+        self.los: list[int] = []  # the first and last lines of the functions whose later errors are not reported
+        self.his: list[int] = []
+        self.names: dict[str, bool] = {}  # the names in them, and their attributes' and strings'
+        self.attrs: dict[str, bool] = {}
+        self.before: dict[str, bool] = {}  # the functions compiled or called when the last error was found
+        self.insts: dict[str, bool] = {}  # and the templates' functions and classes made (instance_keys)
+        self.done: dict[str, bool] = {}  # the functions that a compilation has completed
+        self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
+        self.curfn = 0  # the line of the function being compiled then, and whether it was a module's code
+        self.curmod = False
+        self.complete = False
+        self.stopped = ""  # why it is not
+        self.unreported = ""  # the first error found in a function whose later errors are not reported
+        self.unwarned = ""  # what the finished program has not compiled that it might (lost): no warnings then
+        self.last = ""  # FILE:LINE of the last error found, and whether it is reported
+        self.shown = True
+        self.warnings: list[Diag] = []  # --strict's, of the finished program
+        self.globals: dict[int, bool] = {}  # the lines that read a module's variable (global_reads)
+        self.endless: dict[int, bool] = {}  # the lines of the functions that end in a loop without end (endless_defs)
+        self.notes: list[Diag] = []  # --stubs'
+
+    def stop(self, why: str) -> bool:
+        self.stopped = why
+        return False
+
+    def stop_here(self, why: str) -> bool:
+        # the check ends at the last error found, for the reason why
+        if self.shown:
+            return self.stop(f"stopped at the last error: {why}")
+        return self.stop(f"stopped at an error at {self.last}, which is not reported: {why}")
+
+    def report(self, e: Found) -> None:
+        d = Diag(e.file, e.line, "error", e.message)
+        self.diags.append(d)
+        if not self.json:
+            print(d.text(), file=sys.stderr)  # (as diagnostics.fail prints it)
+
+    def hidden(self, at: int) -> bool:
+        # is line at in a function whose later errors are not reported
+        for i in range(len(self.los)):
+            if self.los[i] <= at and at <= self.his[i]:
+                return True
+        return False
+
+    def lost(self, g: Gen) -> str:
+        # what g's program, compiled without the statements left out, has not compiled so far
+        # that it might with them; "" if nothing
+        if len(self.left) == 0:
+            return ""
+        for ll in self.before:
+            if ll not in g.compiled and ll not in g.called:
+                return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
+        made = instance_keys(g)
+        for key in self.insts:
+            if key not in made:
+                return key
+        for name in self.names:
+            if name in g.funcs and on_demand(g, g.funcs[name], g.funcs[name].mod != ""):
+                return f"{short(name)}()"
+            if name in g.classes:
+                if name in g.tmpl:
+                    return f"class {short(name)}"
+                for m in g.classes[name].methods.values():
+                    if is_dunder(check_base(m.name)) and on_demand(g, m, lazy_class(g, name)):
+                        return f"{short(name)}.{check_base(m.name)}()"
+        methods = left_methods(g)
+        for a in self.attrs:
+            if a in methods:
+                return methods[a]
+        return left_stores(g)
+
+    def earlier(self, g: Gen, at: int) -> bool:
+        # is an error at line at, which ended an attempt of g's without the statements left out,
+        # in code that a compilation got through before one of them was left out
+        if len(self.left) == 0:
+            return False
+        ll = g.curfn.ll
+        return g.pipeline.active != "discover" or ll in self.done or (ll in self.fnmax and at < self.fnmax[ll])
+
+    def error(self, g: Gen, e: Found) -> bool:
+        # an error that ended an attempt of g's: reported, unless it may come of a statement left
+        # out; True if the program is to be compiled again without the error's own statement
+        where = f"{e.file}:{e.line}"
+        key = f"{e.at}\t{e.message}"
+        self.last = where
+        self.shown = False
+        if key in self.seen:
+            return self.stop_here("it is found again without its statement")
+        self.seen[key] = True
+        self.found += 1
+        gone = self.lost(g)
+        if gone != "":
+            return self.stop_here(f"without the statements left out, nothing has compiled {gone}, which may decide types that other code reads")
+        if self.earlier(g, e.at):
+            return self.stop_here("its code compiled before a statement was left out, so it may come of that")
+        if not self.hidden(e.at):
+            self.report(e)
+            self.shown = True
+        elif self.unreported == "":
+            self.unreported = where
+        if len(self.diags) >= self.limit:
+            return self.stop(f"stopped at {self.limit} errors (--max-errors)")
+        if self.found >= self.limit * CHECK_FOUND:
+            return self.stop(f"stopped at {self.found} errors found, {len(self.diags)} of them reported")
+        if time.time() - self.started > CHECK_SECONDS:
+            return self.stop(f"stopped after {int(CHECK_SECONDS)} seconds")
+        if os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1":
+            return self.stop_here("PYSTACHY_DYNAMIC_ANY_FALLBACK=1 compiles the program again in its own way")
+        if g.pipeline.active == "" or g.pipeline.active == "prepare":
+            return self.stop_here("it is in the program's syntax, imports or declarations, not in a statement that the check can leave out")
+        if g.pipeline.active != "discover":
+            return self.stop_here(f"it was found after the program's code was compiled (stage {g.pipeline.active}), not in one statement")
+        if g.curfn.inst or g.curfn.infer or g.curfn.generic:
+            return self.stop_here("it is in a function compiled for one call's argument types (a parameter or the result has no annotation)")
+        self.before = {}
+        for ll in g.compiled:
+            self.before[ll] = True
+        for ll in g.called:
+            self.before[ll] = True
+        self.insts = instance_keys(g)
+        self.curfn = g.curfn.node.line
+        self.curmod = g.curfn.name == "<module>"
+        for fn in g.fns:
+            self.done[fn.f.ll] = True
+        if g.curfn.ll not in self.fnmax or self.fnmax[g.curfn.ll] < e.at:
+            self.fnmax[g.curfn.ll] = e.at
+        self.left.append(e.at)
+        self.how.append(OUT_PASS)
+        return True
+
+    def leave_out(self, mods: list[Mod]) -> bool:
+        # the program as loaded, without the statements left out: each replaced again, and the
+        # last one, which no load has replaced yet, only if it can be left out (else False)
+        if STRICT[0]:
+            self.globals = global_reads(mods)
+            self.endless = {}
+            for m in mods:
+                endless_defs(m.body, self.endless)
+        for i in range(len(self.left)):
+            why = leave_out(self, mods, i)
+            if why != "":
+                return self.stop_here(why)
+        self.verified = len(self.left)
+        return True
+
+    def finished(self, g: Gen) -> None:
+        # the notes and warnings of g's finished program
+        self.notes = stub_diags(g) if LISTSTUBS[0] else []
+        self.warnings = []
+        if STRICT[0]:
+            gone = self.lost(g)
+            self.unwarned = gone
+            if gone == "":
+                self.warnings = strict_diags(g, self)
+
+    def passed(self) -> None:
+        # the program, without the statements left out, compiles: the check is complete unless it
+        # kept an error or the warnings to itself
+        if self.stopped == "" and self.unreported != "":
+            self.stopped = f"an error at {self.unreported} is not reported: it may come of the reported one in the same function, whose declaration is left without its value"
+        if self.stopped == "" and self.unwarned != "":
+            self.stopped = f"the warnings are not reported: without the statements left out, nothing has compiled {self.unwarned}, which may decide types that other code reads"
+        self.complete = self.stopped == ""
+
+    def finish(self, listed: str) -> None:
+        # the end of the check: its report, and exit status 1 if it reports an error or a warning
+        if self.json:
+            listing: list[Diag] = []
+            for d in self.diags:
+                listing.append(d)
+            for d in self.warnings:
+                listing.append(d)
+            for d in self.notes:
+                if len(self.diags) == 0:
+                    listing.append(d)
+            parts: list[str] = []
+            for d in listing:
+                parts.append('{"file": ' + json_text(d.file) + ', "line": ' + str(d.line) + ', "severity": ' + json_text(d.severity) + ', "message": ' + json_text(d.message) + "}")
+            head = '{"version": 1, "complete": ' + ("true" if self.complete else "false")
+            if not self.complete:
+                head += ', "stopped": ' + json_text(self.stopped)
+            print(head + ', "diagnostics": [' + ", ".join(parts) + "]}")
+        else:
+            if len(self.diags) == 0:
+                print(listed, end="")
+            for d in self.warnings:
+                print(d.text(), file=sys.stderr)
+            if not self.complete:
+                print(f"pystachy check: note: {self.stopped}; other errors may remain", file=sys.stderr)
+        if len(self.diags) + len(self.warnings) > 0:
+            sys.exit(1)
+
+
+def json_text(s: str) -> str:
+    # s as a JSON string; the bytes of a character outside ASCII are written as they are (the
+    # source's, UTF-8)
+    out: list[str] = ['"']
+    for c in s:
+        o = ord(c)
+        if c == '"' or c == "\\":
+            out.append("\\" + c)
+        elif c == "\n":
+            out.append("\\n")
+        elif c == "\t":
+            out.append("\\t")
+        elif c == "\r":
+            out.append("\\r")
+        elif o < 32 or o == 127:
+            out.append("\\u00" + "0123456789abcdef"[o // 16] + "0123456789abcdef"[o % 16])
+        else:
+            out.append(c)
+    out.append('"')
+    return "".join(out)
+
+
+def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
+    # replace statement k of those check leaves out, in mods' trees as loaded, by one that does
+    # nothing (a return or a raise: by one that ends its block as it does), and return ""; or,
+    # for a statement that no load has replaced before, why leaving it out might change what
+    # other code compiles to (CheckRun), as its own text tells
+    at = check.left[k]
+    site = Site()
+    top = mk("block", "", 0, [])
+    for m in mods:
+        if find_stmt(m.body, at, site) or site.shared:
+            top = m.body
+            break
+    if site.index < 0 or site.shared:
+        return "its line holds no statement, or more than one"
+    st = site.block.kids[site.index]
+    if k >= check.verified:
+        defs = [s for s in site.scopes if s.kind == "def"]
+        scoped = len(site.scopes) > 0
+        if site.header:
+            return "its line is also one of the statement around it"
+        if st.kind != "expr" and st.kind != "return" and st.kind != "raise" and st.kind != "annassign":
+            return "its statement binds names that no annotation declares, or holds other statements"
+        if scoped and site.scopes[len(site.scopes) - 1].kind != "def":
+            return "its statement is in a class's body"
+        if scoped == check.curmod:
+            return "the error is not in the code that was being compiled"
+        fn = defs[len(defs) - 1] if scoped else top
+        if scoped and check_base(fn.s) in CHECK_CTORS:
+            return f"its statement is in {check_base(fn.s)}(), whose code declares its class"
+        how = OUT_PASS
+        if st.kind == "annassign":
+            if len(st.kids) != 3 or st.kids[0].kind != "name" or open_ann(st.kids[1]):
+                return "its statement binds names that no annotation declares"
+            how = OUT_SELF
+        elif st.kind != "expr":
+            if not scoped or open_ann(fn.kids[1]):
+                return "its statement returns or raises in code whose annotation does not declare what it returns"
+            how = OUT_END
+        elif st.kids[0].kind == "call" and len(st.kids[0].kids) > 0 and check_base(st.kids[0].kids[0].s) in CHECK_ENDS:
+            how = OUT_END
+        owner = ""  # (a method's object: its first parameter)
+        cls = top
+        depth = len(site.scopes)
+        if depth >= 2 and len(defs) == 1 and site.scopes[depth - 2].kind != "def" and len(fn.kids[0].kids) > 0:
+            owner = fn.kids[0].kids[0].s
+            cls = site.scopes[depth - 2]
+        local: dict[str, bool] = {}  # (the names that fn's own code binds)
+        if scoped:
+            binds(fn.kids[2].kids, local, False)
+            for p in fn.kids[0].kids:
+                local[p.s] = True
+        inner: dict[str, bool] = nested_defs(defs[0]) if scoped else {}
+        names: dict[str, bool] = {}
+        attrs: dict[str, bool] = {}
+        pending = [st]
+        while len(pending) > 0:
+            x = pending.pop()
+            if x.kind == "yield" or x.kind == "await" or x.kind == "walrus" or x.kind == "lambda" or x.kind == "block":
+                return f"its statement holds a {x.kind}"
+            if x.kind == "name":
+                names[x.s] = True
+                if x.s in inner:
+                    return f"its statement names {x.s}(), a function of the same function"
+                if x.s == "super":
+                    return "its statement calls super(), which the declaration of its class may read"
+            elif x.kind == "attr" or x.kind == "str":
+                attrs[check_base(x.s)] = True
+                if x.kind == "attr" and check_base(x.s) in CHECK_CTORS:
+                    return f"its statement names {check_base(x.s)}(), which the declaration of a class may read"
+            if x.kind == "call" and len(x.kids) > 0:
+                f = x.kids[0]
+                if f.kind == "attr" and f.s in CHECK_FILLS and len(f.kids) > 0:
+                    r = f.kids[0]
+                    known = False
+                    if r.kind == "name" and (not scoped or (len(defs) == 1 and r.s not in local)):
+                        known = declares_items(top, r.s)
+                    elif r.kind == "name" and len(defs) == 1:
+                        known = declared_param(fn, r.s) or declares_items(fn.kids[2], r.s)
+                    elif r.kind == "attr" and owner != "" and len(r.kids) == 1 and r.kids[0].kind == "name" and r.kids[0].s == owner:
+                        known = declares_field(cls, r.s, owner)
+                    if not known:
+                        return f"its statement calls {f.s}() on a container that no annotation there declares: the call may decide its type"
+                if (f.kind == "name" or f.kind == "attr") and check_base(f.s) in CHECK_SETTERS:
+                    return f"its statement calls {check_base(f.s)}(), which may give an object a field"
+            for kid in x.kids:
+                pending.append(kid)
+        if scoped:
+            span = [at + 1, -1]
+            node_span(defs[0], at // LINES, span)
+            if check.curfn < span[0] or check.curfn > span[1]:
+                return "the error is not in the code that was being compiled"
+            if how == OUT_SELF and not plain_ann(st.kids[1]):
+                # (the value may have narrowed the name for the code after it: T | None to T, a
+                # class to its subclass)
+                check.los.append(span[0])
+                check.his.append(span[1])
+        for name in names:
+            check.names[name] = True
+        for a in attrs:
+            check.attrs[a] = True
+        check.how[k] = how
+    if check.how[k] == OUT_SELF:
+        put_kid(st, 2, mk("name", st.kids[0].s, st.line, []))
+    elif check.how[k] == OUT_END:
+        put_kid(site.block, site.index, mk("assert", "", st.line, [mk("False", "", st.line, [])]))
+    else:
+        put_kid(site.block, site.index, mk("pass", "", st.line, []))
+    return ""
+
+
+def module_vars(mods: list[Mod]) -> dict[str, bool]:
+    # the variables of mods: the names that their own code binds, but for their functions,
+    # classes and imports
+    out: dict[str, bool] = {}
+    for m in mods:
+        bound: dict[str, bool] = {}
+        binds(m.body.kids, bound, False)
+        pending = [st for st in m.body.kids]
+        while len(pending) > 0:
+            x = pending.pop()
+            if x.kind == "def" or x.kind == "class" or x.kind == "subclass" or x.kind == "bound":
+                if x.s in bound:
+                    del bound[x.s]
+            else:
+                for kid in x.kids:
+                    pending.append(kid)
+        for name in bound:
+            out[name] = True
+    return out
+
+
+def mark_reads(n: Node, st: int, names: dict[str, bool], local: dict[str, bool], out: dict[int, bool]) -> None:
+    # the lines in n, a node of the statement of line st, that read one of names where the
+    # function around does not bind it as its own (local), and their statements' lines, into out
+    if n.kind == "def" and len(n.kids) >= 3:
+        own: dict[str, bool] = {}
+        binds(n.kids[2].kids, own, False)
+        for p in n.kids[0].kids:
+            own[p.s] = True
+        decl: dict[str, bool] = {}
+        globals_in(n.kids[2].kids, decl)
+        for name in decl:
+            if name in own:
+                del own[name]
+        mark_reads(n.kids[2], n.line, names, own, out)
+        return
+    if n.kind == "name" and n.s in names and n.s not in local:
+        out[n.line] = True
+        out[st] = True
+    for kid in n.kids:
+        mark_reads(kid, kid.line if n.kind == "block" else st, names, local, out)
+
+
+def global_reads(mods: list[Mod]) -> dict[int, bool]:
+    # the lines of mods' statements that read a module's variable. The compiler narrows no such
+    # variable after a test (docs/language/typing.md), and guards each use: check --strict does
+    # not warn of a use that the program may have tested (strict_diags)
+    names = module_vars(mods)
+    out: dict[int, bool] = {}
+    for m in mods:
+        mark_reads(m.body, m.body.line, names, {}, out)
+    return out
+
+
+def breaks(n: Node) -> bool:
+    # does n hold a break of the loop around it: outside the loops, functions and classes in n
+    if n.kind == "break":
+        return True
+    if n.kind == "while" or n.kind == "for" or n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return False
+    for kid in n.kids:
+        if breaks(kid):
+            return True
+    return False
+
+
+def endless_defs(n: Node, out: dict[int, bool]) -> None:
+    # the lines of the def statements in n whose code ends with a while True loop that no break
+    # leaves, into out. Such a function cannot end without returning, but the compiler, which
+    # does not prove that, ends it with the raise all the same: check --strict does not warn of it
+    if n.kind == "def" and len(n.kids) >= 3 and len(n.kids[2].kids) > 0:
+        last = n.kids[2].kids[len(n.kids[2].kids) - 1]
+        if last.kind == "while" and len(last.kids) >= 2 and (last.kids[0].kind == "True" or (last.kids[0].kind == "int" and last.kids[0].s == "1")):
+            left = False
+            for kid in last.kids[1:]:
+                left = left or breaks(kid)
+            if not left:
+                out[n.line] = True
+    for kid in n.kids:
+        endless_defs(kid, out)
+
+
+def site_diag(line: int, severity: str, message: str) -> Diag:
+    if line >= LINES:
+        return Diag(diagnostics.FILES[line // LINES], line % LINES, severity, message)
+    return Diag(diagnostics.SRC, line, severity, message)
+
+
+def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
+    # check --strict: each place in the program's own files (not Pystachy's lib/) where the
+    # finished program keeps a failure for when it runs that a strict type checker reports
+    # before: a value whose type is T | None used where only a T works (diagnostics.NONEUSES),
+    # and a function whose code can end without returning the value its annotation declares
+    # (NORETURNS); by file and line, once each, outside the functions whose later errors are not
+    # reported (CheckRun.hidden). A use in a statement that reads a module's variable is not
+    # listed: the compiler guards it after a test too (global_reads); nor is a function that ends
+    # in a while True loop without a break (endless_defs)
+    at: dict[int, list[str]] = {}
+    for fn in g.fns:
+        cold: dict[str, bool] = {}
+        for key in fn.cold:
+            cold[fn.cold[key]] = True
+        for b in fn.blocks:
+            for i in b.code:
+                line = 0
+                msg = ""
+                if i.op == "check" and diagnostics.stub_key(i.line, i.s) in NONEUSES:
+                    line = i.line
+                    msg = f"a value that may be None is used here: at run time, None raises {i.s}; test it with 'is not None' first"
+                elif i.op == "raise" and i.s == "TypeError" and len(i.a) > 1 and b.label not in cold:
+                    # (an operator's left operand: its message is chosen as it runs where the right one may be None too)
+                    text = g.strvals[int(i.a[1].v[3:])] if i.a[1].v.startswith("@s.") else "?"
+                    if diagnostics.stub_key(i.line, "TypeError: " + text) in NONEUSES:
+                        line = i.line
+                        kind = f"TypeError: {text}" if text != "?" else "TypeError: unsupported operand type(s)"
+                        msg = f"a value that may be None is used here: at run time, None raises {kind}; test it with 'is not None' first"
+                elif i.op == "raise" and i.s == "RuntimeError" and len(i.a) > 1 and i.a[1].v.startswith("@s."):
+                    name = short(fn.f.name)
+                    if g.strvals[int(i.a[1].v[3:])] == f"{name}() ended without returning a value" and diagnostics.stub_key(fn.f.node.line, name) in NORETURNS and fn.f.node.line not in check.endless:
+                        line = fn.f.node.line
+                        msg = f"{name}() can end without returning a value, which its annotation does not allow: at run time, that raises RuntimeError; end it with a return or a raise"
+                if line == 0 or check.hidden(line) or (i.op != "raise" or i.s == "TypeError") and line in check.globals:
+                    continue
+                if line >= LINES and diagnostics.FILES[line // LINES].startswith(g.libdir + "/"):
+                    continue
+                if line not in at:
+                    at[line] = []
+                if msg not in at[line]:
+                    at[line].append(msg)
+    out: list[Diag] = []
+    for line in sorted(at):
+        for msg in sorted(at[line]):
+            out.append(site_diag(line, "warning", diagnostics.shown(msg)))
+    return out
+
+
 @overload
-def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None, target: str = "") -> str: ...
+def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None, target: str = "",
+                    check: CheckRun | None = None) -> str: ...
 
 
 @overload
@@ -284,7 +1104,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
 
 
 def compile_program(path: str, src: str, dirs: list[str], ext: str,
-                    backend: Callable[[Gen], BackendResult] | None = None, target: str = "") -> str | BackendResult:
+                    backend: Callable[[Gen], BackendResult] | None = None, target: str = "",
+                    check: CheckRun | None = None) -> str | BackendResult:
     # the program's IR: where a join finds a location's inferred type too narrow for a value the
     # program stores to it (Gen.join_hint), the program is compiled again with the union of both
     # types, as if annotated, until no join widens one (at most JOINS passes after the first).
@@ -318,11 +1139,17 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # compile is compiled from the start once more (diagnostics.Again), now with the field as the
     # stored interface of X (ITERFIELDS, #1404), and that compilation reports what it finds; a
     # program that compiles without it compiles as before.
+    # pystachy check passes check: an error then ends no command but an attempt
+    # (diagnostics.Found), and where check can leave the error's statement out, the program is
+    # compiled from the start without it, as the first attempt compiled it, to find the errors
+    # of other code (CheckRun). The result is "" where the check ends at an error.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
     ITERFIELDS[0] = 0
     declares = False  # (the program as loaded declares such a field)
     STUBS.clear()
+    NONEUSES.clear()
+    NORETURNS.clear()
     PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
     WARNED[0] = False
     # PYSTACHY_OPT_IN: opt-ins for every module of the program, as if its source began with their
@@ -351,16 +1178,20 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # new Gen with the facts as learned, on the tree as it was at the mark; it runs admission,
     # declarations and discover, and so every body, again
     around: NormalizedProgram | None = None
+    ended = False  # (pystachy check: an error ended it)
     while True:
         attempt = timing_start()
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
+            diagnostics.CHECKING = check is not None
             ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
             if reload:
                 loaded = timing_start()
                 kept = len(facts.keeps)
                 mods = load_program(facts, dirs, ext, target, path, src)
+                if check is not None and not check.leave_out(mods):
+                    return ""  # (the statement of the last error stays: the check ends)
                 if len(facts.keeps) > kept:
                     handlers_trial = True  # (load_program loaded it again keeping handlers)
                 timing_end("program.load", loaded)
@@ -380,7 +1211,15 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 # (check --stubs: the finished program's stubs, from its IR before LLVM lowers it)
                 g.typed_program(mods)
                 diagnostics.FALLBACK = False
+                if check is not None:
+                    check.finished(g)
                 result = "".join([line + "\n" for line in stub_lines(g)])
+            elif backend is None and check is not None and STRICT[0]:
+                # (check --strict: its warnings, from the finished IR too; then as check --semantic)
+                g.typed_program(mods)
+                check.finished(g)
+                result = g.lower_program()
+                diagnostics.FALLBACK = False
             elif backend is None:
                 result = g.program(mods)
                 diagnostics.FALLBACK = False
@@ -399,7 +1238,22 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 raise Untried()
             diagnostics.TRIAL = False
             WRITES.clear()
+            if check is not None:
+                check.passed()
             return result
+        except Found as found:
+            # (pystachy check: the error is reported, and the program compiled again from the
+            # start, as the first attempt was, without the error's statement: CheckRun)
+            around = None
+            WRITES.clear()
+            if check is None or not check.error(g, found):
+                ended = True
+            FORCEDYN.clear()
+            facts = Facts()
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
         except Fallback as fell:
             # (compiled again from the start, as the first attempt was, with fell.file opted in: not
             # a round from mark A)
@@ -466,8 +1320,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         finally:
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             diagnostics.FALLBACK = False
+            diagnostics.CHECKING = False
             ITERFIELDS[0] = 0
             timing_end("program.attempt", attempt)
+        if ended:
+            rewind_globals(lambdas, libs, linkdl)
+            return ""
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;
         # Loader.program rebuilds its file-index space)
@@ -1071,8 +1929,11 @@ def print_usage(err: bool) -> None:
         "       pystachy ir FILE.py [-o OUT.ll]  emit LLVM IR",
         "                    [--target-platform wasi] fold platform tests for a Wasm program",
         "       pystachy check FILE.py           only parse it, with the checks CPython makes before running it",
-        "                    [--semantic]       also compile it as ir does, without LLVM, and report its first error",
+        "                    [--semantic]       also compile it as ir does, without LLVM, and report the errors of independent statements",
         "                    [--stubs]          as --semantic, and list where it raises NotImplementedError for code it could not compile",
+        "                    [--strict]         as --semantic, and warn where a value that may be None is used or a function can end without its value",
+        "                    [--json]           print the report as one JSON object",
+        "                    [--max-errors N]   stop at N errors (20)",
         "       pystachy rt runtime.py [-o OUT.ll] emit the LLVM IR of the runtime's part written in the subset",
         "       pystachy doctor                  report the LLVM toolchain and runtime cache",
         "       pystachy --version               show version and source commit",
@@ -1132,7 +1993,7 @@ def ir_options(argv: list[str]) -> tuple[list[str], str]:
     return kept, target
 
 
-def stub_lines(g: Gen) -> list[str]:
+def stub_diags(g: Gen) -> list[Diag]:
     # check --stubs: each place where the finished program raises a NotImplementedError that the
     # compiler made in place of an operation it could not compile (diagnostics.STUBS), as
     # "FILE:LINE: note: ...", by file and line, once each. A guard's message is its check's (the
@@ -1156,12 +2017,16 @@ def stub_lines(g: Gen) -> list[str]:
                     at[i.line] = []
                 if msg not in at[i.line]:
                     at[i.line].append(msg)
-    out: list[str] = []
+    out: list[Diag] = []
     for line in sorted(at):
         for msg in sorted(at[line]):
             shown = msg if msg != "" else "(its message is made where it runs)"
-            out.append(f"{diagnostics.where(line)}: note: raises NotImplementedError where it runs: {shown}")
+            out.append(site_diag(line, "note", f"raises NotImplementedError where it runs: {shown}"))
     return out
+
+
+def stub_lines(g: Gen) -> list[str]:
+    return [d.text() for d in stub_diags(g)]
 
 
 def ignored_arguments(cmd: str, args: list[str]) -> None:
@@ -1219,11 +2084,12 @@ def main() -> None:
         sys.exit(2)
     # check --semantic FILE.py, as check FILE.py --semantic (where no file is named --semantic: before,
     # that one was checked)
-    semantic = False
-    while len(argv) >= 3 and argv[1] == "check" and (argv[2] == "--semantic" or argv[2] == "--stubs") and not os.path.exists(argv[2]):
-        LISTSTUBS[0] = LISTSTUBS[0] or argv[2] == "--stubs"
-        argv = argv[:2] + argv[3:]
-        semantic = True
+    # (and check's other options before the file, as after it)
+    lead: list[str] = []
+    while len(argv) >= 3 and argv[1] == "check" and (argv[2] in CHECK_FLAGS or argv[2] == "--max-errors") and not os.path.exists(argv[2]):
+        n = 2 if argv[2] == "--max-errors" and len(argv) >= 4 else 1
+        lead = lead + argv[2 : 2 + n]
+        argv = argv[:2] + argv[2 + n :]
     known_cmd = len(argv) >= 2 and (argv[1] == "run" or argv[1] == "build" or argv[1] == "ext" or argv[1] == "ir" or argv[1] == "check" or argv[1] == "rt")
     if known_cmd and len(argv) >= 3 and (argv[2] == "--help" or argv[2] == "-h") and not os.path.exists(argv[2]):
         print_usage(False)
@@ -1283,17 +2149,49 @@ def main() -> None:
         # LLVM 18 can give a function containing only unreachable a zero-length unwind
         # entry at the next function's address. GCC 8's unwinder then misses its handler.
         jitflags = " -profile-guided-section-prefix=false -trap-unreachable"
+    limit = CHECK_MAX
+    as_json = False
     if cmd == "check":
-        extra = [a for a in argv[3:] if a != "--semantic" and a != "--stubs"]
+        opts = lead + argv[3:]
+        extra: list[str] = []
+        j = 0
+        while j < len(opts):
+            if opts[j] == "--max-errors":
+                j += 1
+                if j == len(opts) or not opts[j].isdigit() or len(opts[j]) > 6 or int(opts[j]) == 0:
+                    print("pystachy check: error: --max-errors takes a number from 1", file=sys.stderr)
+                    sys.exit(2)
+                limit = int(opts[j])
+            elif opts[j] not in CHECK_FLAGS:
+                extra.append(opts[j])
+            j += 1
         ignored_arguments(cmd, extra)
-        # --semantic: on to the frontend below, which stops once the program is compiled (#261);
+        # --semantic: on to the frontend below, which stops once the program is compiled (#261),
+        # and reports the errors of statements that do not depend on one another (CheckRun);
         # without it, only the parse, as CPython makes before running a file. --stubs compiles it
         # as --semantic does and lists where it raises a NotImplementedError the compiler made in
-        # place of an operation it could not compile (stub_lines)
-        LISTSTUBS[0] = LISTSTUBS[0] or "--stubs" in argv[3:]
-        semantic = semantic or len(extra) < len(argv) - 3
-        if not semantic:
+        # place of an operation it could not compile (stub_diags); --strict compiles it so too, and
+        # warns where the compiled program keeps a failure that a strict type checker reports
+        # (strict_diags). --json prints what a check reports as one JSON object (CheckRun.finish)
+        LISTSTUBS[0] = "--stubs" in opts
+        STRICT[0] = "--strict" in opts
+        as_json = "--json" in opts
+        if not ("--semantic" in opts or LISTSTUBS[0] or STRICT[0]):
             f = open(diagnostics.SRC, "r", encoding=RAW)
+            if as_json:
+                parsed = CheckRun(limit, True)
+                diagnostics.CHECKING = True
+                try:
+                    Parser(Lexer(f.read(), 1).file()).module()
+                    parsed.complete = True
+                except Found as found:
+                    parsed.report(found)
+                    parsed.stop(f"stopped at {found.file}:{found.line}: the parse ends at its first error")
+                diagnostics.CHECKING = False
+                f.close()
+                timing_end("driver.total", total)
+                parsed.finish("")
+                return
             Parser(Lexer(f.read(), 1).file()).module()
             f.close()
             timing_end("driver.total", total)
@@ -1342,13 +2240,16 @@ def main() -> None:
     # (runtime.c); code that the JIT runs has them only where PYSTACHY_DEBUG_LINES=1 asks
     PROGRAM[0] = cmd == "build" or pcroot != ""
     frontend = timing_start()
-    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)
+    check: CheckRun | None = CheckRun(limit, as_json) if cmd == "check" else None
+    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target, check)
     timing_end("program.frontend", frontend)
     f.close()
-    if cmd == "check":  # (--semantic: what ir would emit is valid; no LLVM, no output but --stubs')
-        if LISTSTUBS[0]:
-            print(ir, end="")
+    if check is not None:  # (--semantic: what ir would emit is valid; no LLVM, no output but its report)
         timing_end("driver.total", total)
+        listed = ""
+        if LISTSTUBS[0] and isinstance(ir, str):
+            listed = ir
+        check.finish(listed)
         return
     # a program that opts in to neither dynamic Any nor promoting ints, and stores no value annotated
     # object (a Dyn box, diagnostics.OBJSTORE): pys_plain, below (read now, as building the runtime

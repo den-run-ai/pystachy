@@ -1,0 +1,421 @@
+"""pystachy check FILE.py --semantic: the errors of independent statements in one run, --json and
+--strict (docs/getting-started.md#checking-a-program).
+
+The default suite runs the hosted compiler and needs no LLVM. PYSTACHY_TEST_COMPILER selects a
+native executable.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPILER = os.environ.get("PYSTACHY_TEST_COMPILER", "")
+REMAIN = "; other errors may remain\n"
+
+# Two functions, each with one error that the other does not depend on
+TWO = """\
+def a(n: int) -> str:
+    return n
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(a(1), b("x"))
+"""
+
+# Module code is compiled first, then the functions: errors come in that order. d() has two, in a
+# declaration, which stays one, and in a call on the list that another declaration types
+ORDER = """\
+def a(n: int) -> str:
+    return n
+
+
+def c(n: int) -> None:
+    print(n + "x")
+
+
+def d(n: int) -> None:
+    x: int = "a"
+    ys: list[int] = []
+    ys.append("b")
+    print(x, ys)
+
+
+LIMIT: int = "many"
+print(a(1))
+c(1)
+d(1)
+print(len(5))
+print(LIMIT)
+"""
+
+# Only f()'s call compiles note() for an int, and only that types ITEMS: without the call, g()'s
+# read of ITEMS is an error that the program does not have
+TEMPLATE = """\
+ITEMS = []
+
+
+def note(x):
+    ITEMS.append(x)
+
+
+def f(n: int) -> None:
+    note(n + "a")
+
+
+def g() -> int:
+    return ITEMS[0]
+
+
+f(1)
+print(g())
+"""
+
+# The call that fails is the one that types the field: first() has no error of its own
+FILL = """\
+class Bag:
+    def __init__(self) -> None:
+        self.items = []
+
+    def add(self, x: int) -> None:
+        self.items.append(x + "a")
+
+    def first(self) -> int:
+        return self.items[0]
+
+
+b = Bag()
+b.add(1)
+print(b.first())
+"""
+
+# The value of x's declaration might have narrowed it to str for size(x): that error is kept back
+NARROWED = """\
+def size(s: str) -> int:
+    return len(s)
+
+
+def a(n: int) -> int:
+    x: str | None = n + "a"
+    return size(x)
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(a(1), b("x"))
+"""
+
+# An assignment that no annotation declares gives x its type: the check ends there
+ASSIGN = """\
+def a(n: int) -> int:
+    x = n + "a"
+    return x
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(a(1), b("x"))
+"""
+
+# find() returns str | None, used as a str behind a check where the program runs
+NONE_USE = """\
+def find(names: list[str], key: str) -> str | None:
+    for name in names:
+        if name == key:
+            return name
+    return None
+
+
+print(find(["a"], "b").upper())
+"""
+
+# The same use, after a test: nothing to warn of
+NONE_TESTED = """\
+def find(names: list[str], key: str) -> str | None:
+    for name in names:
+        if name == key:
+            return name
+    return None
+
+
+found = find(["a"], "a")
+if found is not None:
+    print(found.upper())
+"""
+
+# sign(0) ends without a return
+NO_RETURN = """\
+def sign(n: int) -> int:
+    if n > 0:
+        return 1
+    elif n < 0:
+        return -1
+
+
+def sign3(n: int) -> int:
+    if n > 0:
+        return 1
+    elif n < 0:
+        return -1
+    return 0
+
+
+print(sign(5), sign3(0))
+"""
+
+
+# An operator on a value that may be None, which a local's test narrows and a module variable's
+# does not: the compiler guards each use of TOTAL, tested or not, so none of them is listed
+ARITHMETIC = """\
+def first(xs: list[int]) -> int | None:
+    return xs[0] if xs else None
+
+
+def tested(xs: list[int]) -> int:
+    x = first(xs)
+    if x is not None:
+        return x + 1
+    return 0
+
+
+def untested(xs: list[int]) -> int:
+    return first(xs) + 1
+
+
+TOTAL = first([3])
+if TOTAL is not None:
+    print(TOTAL + 1)
+print(tested([1]), untested([1]))
+"""
+
+
+# find() cannot end without returning, though the compiler ends it with the raise all the same;
+# leaves() can, through its break
+ENDLESS = """\
+def find(xs: list[int], k: int) -> int:
+    i = 0
+    while True:
+        if xs[i] == k:
+            return i
+        i += 1
+
+
+def leaves(xs: list[int], k: int) -> int:
+    i = 0
+    while True:
+        if xs[i] == k:
+            break
+        i += 1
+
+
+print(find([1, 2], 2), leaves([1], 1))
+"""
+
+
+class CheckDiagnostics(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="pystachy-check-")
+        self.addCleanup(temporary.cleanup)
+        self.dir = Path(temporary.name)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("PYSTACHY_")}
+        self.env["PYSTACHY_CACHE"] = str(self.dir / "cache")
+
+    def pystachy(self, *args):
+        command = [COMPILER] if COMPILER else [sys.executable, "-B", str(ROOT / "pystachy.py")]
+        return subprocess.run(command + list(args), cwd=self.dir, env=self.env, capture_output=True,
+                              text=True, timeout=600)
+
+    def check(self, source, *args, name="p.py"):
+        (self.dir / name).write_text(source)
+        return self.pystachy("check", name, *args)
+
+    def errors(self, run):
+        # the lines of the errors a text report lists, as LINE: MESSAGE, and its other lines
+        listed, other = [], []
+        for line in run.stderr.splitlines():
+            if line.startswith("p.py:") and ": error: " in line:
+                listed.append(line[len("p.py:"):].replace(": error: ", ": ", 1))
+            else:
+                other.append(line)
+        return listed, other
+
+    def test_independent_errors_are_all_reported(self):
+        run = self.check(TWO, "--semantic")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertEqual(run.stderr, "p.py:2: error: expected str, got int\n"
+                                     "p.py:6: error: expected int, got str\n")
+
+    def test_the_first_error_is_the_one_other_commands_report(self):
+        for source in (TWO, ORDER, TEMPLATE, FILL, NARROWED, ASSIGN):
+            with self.subTest(source=source.splitlines()[:3]):
+                check = self.check(source, "--semantic")
+                ir = self.pystachy("ir", "p.py")
+                self.assertEqual((ir.returncode, ir.stdout, len(ir.stderr.splitlines())), (1, "", 1))
+                self.assertEqual(check.returncode, 1)
+                self.assertTrue(check.stderr.startswith(ir.stderr), check.stderr)
+
+    def test_errors_come_in_the_order_compiled_and_declarations_stay(self):
+        run = self.check(ORDER, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["16: expected int, got str",
+                                  "20: unsupported call len(int)",
+                                  "2: expected str, got int",
+                                  "6: unsupported operand type(s) for +: 'int' and 'str'",
+                                  "10: expected int, got str",
+                                  "12: expected int, got str"])
+        self.assertEqual((run.returncode, run.stdout, other), (1, "", []))
+
+    def test_no_error_is_invented_from_a_statement_left_out(self):
+        run = self.check(TEMPLATE, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["9: unsupported operand type(s) for +: 'int' and 'str'"])
+        self.assertEqual(len(other), 1, run.stderr)
+        self.assertTrue(other[0].startswith("pystachy check: note: stopped at an error at p.py:13, which is not reported: "), other)
+        self.assertIn("note()", other[0])
+        self.assertTrue(run.stderr.endswith(REMAIN), run.stderr)
+        # (the error that only the program without the call has)
+        (self.dir / "p.py").write_text(TEMPLATE.replace('    note(n + "a")\n', "    pass\n"))
+        self.assertIn("p.py:13: error: ", self.pystachy("ir", "p.py").stderr)
+
+    def test_a_call_that_types_a_container_ends_the_check(self):
+        run = self.check(FILL, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["6: unsupported operand type(s) for +: 'int' and 'str'"])
+        self.assertEqual(len(other), 1, run.stderr)
+        self.assertTrue(other[0].startswith("pystachy check: note: stopped at the last error: its statement calls append() "), other)
+        run = self.check(ASSIGN, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["2: unsupported operand type(s) for +: 'int' and 'str'"])
+        self.assertTrue(len(other) == 1 and other[0].startswith("pystachy check: note: stopped at the last error: its statement binds names"), other)
+
+    def test_an_error_that_a_lost_value_may_cause_is_kept_back(self):
+        run = self.check(NARROWED, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["6: unsupported operand type(s) for +: 'int' and 'str'", "11: expected int, got str"])
+        self.assertEqual(len(other), 1, run.stderr)
+        self.assertTrue(other[0].startswith("pystachy check: note: an error at p.py:7 is not reported: "), other)
+
+    def test_max_errors_stops_and_says_so(self):
+        run = self.check(ORDER, "--semantic", "--max-errors", "2")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["16: expected int, got str", "20: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: stopped at 2 errors (--max-errors); other errors may remain"])
+        self.assertEqual(run.returncode, 1)
+        before = self.pystachy("check", "--max-errors", "2", "--semantic", "p.py")
+        self.assertEqual((before.returncode, before.stderr), (1, run.stderr))
+        for bad in (["--max-errors"], ["--max-errors", "0"], ["--max-errors", "many"]):
+            with self.subTest(bad=bad):
+                run = self.check(TWO, "--semantic", *bad)
+                self.assertEqual((run.returncode, run.stdout), (2, ""))
+                self.assertEqual(run.stderr, "pystachy check: error: --max-errors takes a number from 1\n")
+
+    def test_json_holds_the_same_report(self):
+        run = self.check(ORDER, "--semantic", "--json")
+        self.assertEqual((run.returncode, run.stderr), (1, ""))
+        report = json.loads(run.stdout)
+        self.assertEqual(sorted(report), ["complete", "diagnostics", "version"])
+        self.assertEqual((report["version"], report["complete"]), (1, True))
+        self.assertEqual([(d["file"], d["line"], d["severity"]) for d in report["diagnostics"]],
+                         [("p.py", n, "error") for n in (16, 20, 2, 6, 10, 12)])
+        self.assertEqual(report["diagnostics"][2]["message"], "expected str, got int")
+        self.assertEqual({key for d in report["diagnostics"] for key in d}, {"file", "line", "severity", "message"})
+        text, _ = self.errors(self.check(ORDER, "--semantic"))
+        self.assertEqual([f"{d['line']}: {d['message']}" for d in report["diagnostics"]], text)
+
+    def test_json_says_when_the_check_is_incomplete(self):
+        run = self.check(ORDER, "--json", "--semantic", "--max-errors", "1")
+        report = json.loads(run.stdout)
+        self.assertEqual((run.returncode, run.stderr, report["complete"]), (1, "", False))
+        self.assertEqual(report["stopped"], "stopped at 1 errors (--max-errors)")
+        self.assertEqual(len(report["diagnostics"]), 1)
+        report = json.loads(self.check(TEMPLATE, "--semantic", "--json").stdout)
+        self.assertEqual((report["complete"], [d["line"] for d in report["diagnostics"]]), (False, [9]))
+        self.assertIn("p.py:13", report["stopped"])
+
+    def test_json_of_a_program_without_errors_and_of_a_parse(self):
+        run = self.check("print(1)\n", "--semantic", "--json")
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual(json.loads(run.stdout), {"version": 1, "complete": True, "diagnostics": []})
+        run = self.check("print(1)\n", "--json")
+        self.assertEqual((run.returncode, json.loads(run.stdout)), (0, {"version": 1, "complete": True, "diagnostics": []}))
+        # (without --semantic only the parse: a type error is none, a syntax error is one)
+        self.assertEqual(json.loads(self.check(TWO, "--json").stdout)["diagnostics"], [])
+        run = self.check("x = (1\n", "--json")
+        report = json.loads(run.stdout)
+        plain = self.check("x = (1\n")
+        self.assertEqual((run.returncode, run.stderr, report["complete"], plain.returncode), (1, "", False, 1))
+        self.assertEqual(len(report["diagnostics"]), 1)
+        d = report["diagnostics"][0]
+        self.assertEqual(f"{d['file']}:{d['line']}: {d['severity']}: {d['message']}\n", plain.stderr)
+
+    def test_json_escapes_what_a_message_and_a_file_name_hold(self):
+        name = 'q"b\\c.py'
+        run = self.check('def f() -> int:\n    return "a\\tb\\"c"\n\n\nprint(f() + "\\\\")\n', "--semantic", "--json", name=name)
+        report = json.loads(run.stdout)
+        self.assertEqual({d["file"] for d in report["diagnostics"]}, {name})
+        self.assertEqual([d["line"] for d in report["diagnostics"]], [5, 2])
+        text = self.pystachy("check", name, "--semantic").stderr.splitlines()
+        self.assertEqual([f"{d['file']}:{d['line']}: error: {d['message']}" for d in report["diagnostics"]], text)
+
+    def test_strict_warns_where_the_compiled_program_keeps_the_failure(self):
+        for source, warning in ((NONE_USE, "p.py:8: warning: a value that may be None is used here: at run time, None raises "
+                                           "AttributeError: 'NoneType' object has no attribute 'upper'; test it with 'is not None' first\n"),
+                                (NO_RETURN, "p.py:1: warning: sign() can end without returning a value, which its annotation does not "
+                                            "allow: at run time, that raises RuntimeError; end it with a return or a raise\n")):
+            with self.subTest(warning=warning):
+                plain = self.check(source, "--semantic")
+                self.assertEqual((plain.returncode, plain.stdout, plain.stderr), (0, "", ""))
+                run = self.check(source, "--strict")
+                self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", warning))
+                both = self.check(source, "--semantic", "--strict")
+                self.assertEqual((both.returncode, both.stderr), (1, warning))
+                report = json.loads(self.check(source, "--strict", "--json").stdout)
+                self.assertEqual(report["complete"], True)
+                self.assertEqual([f"{d['file']}:{d['line']}: {d['severity']}: {d['message']}\n" for d in report["diagnostics"]], [warning])
+
+    def test_strict_is_silent_for_tested_values_and_complete_functions(self):
+        for source in (NONE_TESTED, "def twice(n: int) -> int:\n    return 2 * n\n\n\nprint(twice(2))\n"):
+            with self.subTest(source=source.splitlines()[0]):
+                run = self.check(source, "--strict")
+                self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+
+    def test_strict_lists_an_operator_on_none_and_no_use_of_a_module_variable(self):
+        run = self.check(ARITHMETIC, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertEqual(run.stderr, "p.py:13: warning: a value that may be None is used here: at run time, None raises TypeError: "
+                                     "unsupported operand type(s) for +: 'NoneType' and 'int'; test it with 'is not None' first\n")
+
+    def test_strict_does_not_list_a_function_that_ends_in_an_endless_loop(self):
+        run = self.check(ENDLESS, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertTrue(run.stderr.startswith("p.py:9: warning: leaves() can end without returning a value"), run.stderr)
+
+    def test_strict_reports_errors_first_and_warnings_of_the_rest(self):
+        run = self.check(TWO + NONE_USE, "--strict")
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stderr.splitlines()[:2], ["p.py:2: error: expected str, got int", "p.py:6: error: expected int, got str"])
+        self.assertEqual(len(run.stderr.splitlines()), 3, run.stderr)
+        self.assertTrue(run.stderr.splitlines()[2].startswith("p.py:17: warning: a value that may be None is used here"), run.stderr)
+
+    def test_other_commands_report_one_error_as_before(self):
+        (self.dir / "p.py").write_text(TWO)
+        run = self.pystachy("ir", "p.py")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", "p.py:2: error: expected str, got int\n"))
+        (self.dir / "p.py").write_text(NONE_USE)
+        run = self.pystachy("check", "p.py")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
