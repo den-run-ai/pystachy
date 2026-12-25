@@ -373,9 +373,12 @@ marked `partial` and `verification.completed` is false.
 also compiles the program and its imports as `ir` does, and reports what it finds
 without LLVM or output. [Checking a program](getting-started.md#checking-a-program)
 introduces the options. The check verifies the typed IR as the other commands do
-([`PYSTACHY_IRCHECK`](internals.md#environment-variables)). A finding of that verifier,
-like the compiler's other warnings, stays a `pystachy: warning:` line on standard error
-in both report formats, and changes neither the report nor the exit status.
+([`PYSTACHY_IRCHECK`](internals.md#environment-variables)).
+
+The compiler's own warnings are no part of a report. A finding of the IR verifier is a
+`pystachy: warning:` line, and a `# pystachy:` comment that has no effect where it
+stands is a `FILE:LINE: warning:` line. Both go to standard error, as for `ir`, in both
+report formats, and change neither the JSON report nor the exit status.
 
 ### Report and exit status
 
@@ -387,7 +390,9 @@ follow by file and line: the program's file first, then the files it imports, in
 order it loads them. An error precedes a warning of the same line.
 
 `--json` prints the same report, in the same order, as one line on standard output.
-Notes come last.
+Notes come last. The line is valid UTF-8: a byte of a file name that is not UTF-8 is
+written as the escape of the lone surrogate that Python reads it as (`\udcff` for the
+byte `0xff`).
 
 ```json
 {"version": 1, "complete": false, "stopped": "stopped at 1 error (--max-errors)", "diagnostics": [{"file": "two.py", "line": 2, "severity": "error", "message": "expected str, got int"}]}
@@ -398,13 +403,22 @@ Notes come last.
 | `version` | `1` |
 | `complete` | `true` when the program compiled without the statements in error, the check kept nothing back, and the program still compiles all the code it might with those statements |
 | `stopped` | Why the check is incomplete; present only when `complete` is `false`. The text report ends with the same reason, as `pystachy check: note: REASON; other errors may remain` |
-| `diagnostics` | An array of objects with `file` (as the compiler names it), `line` (from 1), `severity` (`error`, `warning` or `note`) and `message` |
+| `diagnostics` | An array of objects with `file` (as the compiler names it), `line` (from 1; 0 for an error about the file itself or a setting), `severity` (`error`, `warning` or `note`) and `message` |
+
+A file that is missing, is a directory or cannot be read gives a report too, and so does
+a wrong `PYSTACHY_OPT_IN` where the check compiles. It holds one error at line 0, with
+`"complete": false` and `"stopped": "stopped before the program was read"`. A wrong
+command line gives no JSON: its message is text on standard error, with exit status 2.
 
 | Exit status | Meaning |
 |---|---|
-| `0` | No error and no warning. Notes do not count |
+| `0` | No error and no warning of `--strict`. Notes do not count |
 | `1` | An error, or a warning of `--strict` |
 | `2` | A wrong command line, such as `--max-errors 0` |
+
+`--max-errors N` and `--max-errors=N` take a number from 1 to 999999. The option
+changes nothing without `--semantic`, `--strict` or `--stubs`: a parse ends at its first
+error.
 
 `tools/test_check_diagnostics.py` pins the order, the JSON fields and the exit statuses.
 
@@ -417,7 +431,7 @@ other code reads:
 
 | Statement | What replaces it |
 |---|---|
-| An expression statement | `pass`, or `assert False` for a call of `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort` |
+| An expression statement | `pass`, or `assert False` for a call that ends the program: `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort`, under the names that the program's imports give them. A function or method of the program with such a name is a call like any other |
 | `return` or `raise` in a function whose result annotation declares a type | `assert False`, which ends the block as the statement did |
 | `NAME: T = VALUE`, where `T` is made of builtin types only (`int`, `list[str]`) | `NAME: T = NAME`, which keeps the declaration |
 
@@ -445,6 +459,20 @@ The check stops at the error, after reporting it, in every other case:
 - It is `NAME: T = VALUE` where the value is a display or a comprehension
   (`names: list[str] = ["x", "y"]`). The compiler reads a display where it compiles the
   name's other uses: a loop over such a list of names is compiled once for each.
+- The error is found again in what replaces its statement: `x: list = g(1)` stays
+  `x: list = x`, whose annotation is the error.
+- Its statement calls a function that the compiler [compiles again for the call's
+  arguments](language/typing.md#int-arguments-for-float-parameters), though every
+  parameter is annotated. Those are a function with a parameter annotated `float`,
+  which takes an `int` as it is; one annotated `int` or `str`, in a program with an
+  `IntEnum`, `IntFlag` or `StrEnum` class; one annotated `Sequence[T]`, which takes a
+  tuple; a method called through its class (`C.method(obj)`); and a generator function
+  of lists of `Any`. The arguments are read as written. The check goes on where each
+  is a literal or a variable of type `float` or `str`, or of type `int` or `bool` for
+  a function with no `float` parameter: such a call compiles nothing more.
+- Its statement holds an operator or a call, and a class of the program has a
+  comparison method (`__eq__`, `__lt__` and the others) whose parameter is annotated a
+  `list` or a `dict`. That method is compiled again for a comparison with `None`.
 - A class of the program derives from `list` or `dict`. One store of such an object
   makes every container of that type hold both, so any statement may decide how other
   code compiles.
@@ -466,7 +494,9 @@ The check stops at the error, after reporting it, in every other case:
   `setattr`, `exec`, `eval`, `globals`, `locals` or `vars`. Such a call can give a
   container or an object its type.
 - Its statement is in a nested function and names a variable of the function around it.
-- `--max-errors` errors are reported, four times as many are found, or 60 seconds pass.
+- `--max-errors` errors are reported, or 60 seconds pass. A program with exactly
+  `--max-errors` errors is reported incomplete: the check has not compiled it without
+  the last one.
 - `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` is set: the fallback compiles the program again in
   its own way.
 
@@ -494,6 +524,10 @@ is the program's own. Annotating parameters, results and empty containers lets i
 further. A complete report lists one error for each statement: the compiler stops at
 the first, so a statement in error may hold another.
 
+Each error costs one more load and compilation of the whole program, so the time of a
+check grows with the number of errors times the size of the program. The default of 20
+errors and the 60 seconds bound it.
+
 ### What `--strict` covers
 
 `--strict` reads the finished typed IR for two failures that the compiler leaves to run
@@ -501,21 +535,34 @@ time and a strict type checker reports before:
 
 | Warning | Compiled behavior |
 |---|---|
-| `a value that may be None is used here` | A guard raises CPython's `AttributeError` or `TypeError` when the value is `None`. The warning covers attribute and method uses, subscripts, calls of builtins and operators on values typed `T \| None` |
+| `a value that may be None is used here` | A guard raises CPython's `AttributeError` or `TypeError` when the value is `None`. The warning covers attribute and method uses, subscripts, calls of builtins and operators on values typed `T \| None`, the ordering comparisons `<`, `<=`, `>` and `>=` among them |
 | `NAME() can end without returning a value` | The function raises `RuntimeError` where CPython returns `None` ([compatibility](language/compatibility.md#functions-and-object-identity)) |
 
 The warnings are incomplete in these ways:
 
 - A value of a class type can hold `None` whether or not its annotation says so, and its
   uses are not listed.
+- A variable annotated with a union that names a class and no `None` (`V | int`) is
+  such a value too: the check skips every statement that reads it. With `None` in the
+  union (`V | int | None`), its uses are listed.
 - The compiler narrows locals, parameters and fields after an `is not None` test, but not
   module-level variables, so it guards their tested uses too. The check therefore skips
-  every statement that reads a module-level variable, tested or not.
+  every statement that reads a module-level variable, tested or not. It skips the
+  statements that read a local which a nested function rebinds (`nonlocal`), or which a
+  generator expression binds with `:=`, for the same reason.
+- The warnings follow the compiler's narrowing, so a use that cannot fail is listed
+  where the compiler guards it all the same. A field is narrowed by a test, not by an
+  assignment: after `if n.label is None: n.label = "x"`, `len(n.label)` is guarded and
+  listed. Read the field into a local, test and assign that, and use it.
+- A format specification applied to a value that may be `None` (`f"{s:>5}"`) is not
+  listed: the runtime library raises its `TypeError`, not a guard.
 - A function is not listed when its shape shows that its end cannot be reached, although
   the compiler ends it with the `RuntimeError`: a `while True:` loop without `break`, a
-  `match` with a `case _:` whose cases all return, or a loop without `break` whose `else`
-  returns. A function that ends by calling one of the program's functions that never
-  returns still warns.
+  `match` whose last case is `case _:` or a capture pattern and whose cases all return,
+  a loop without `break` whose `else` returns, or a last statement that calls
+  `assert_never`, `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort` under the name
+  that the module's imports give it. A function that ends by calling one of the
+  program's functions that never returns still warns.
 - Code the compiler never compiles gives no warning: a function that nothing calls in an
   imported module, or a function with an unannotated parameter that nothing calls.
   Pystachy's own `lib/` is not listed.

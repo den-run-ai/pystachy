@@ -90,7 +90,7 @@ gives stronger evidence than any of them.
 | `--strict` | As `--semantic`, and warnings where the compiled program keeps a failure for run time that a strict type checker reports: a use of a value that may be `None`, and a function that can end without returning its value. |
 | `--stubs` | As `--semantic`, and a `FILE:LINE: note:` line for each place where the compiled program raises `NotImplementedError` in place of an operation the compiler could not compile. The program's own `raise` statements are not listed. |
 | `--json` | The same report as one JSON object on standard output. |
-| `--max-errors N` | At most `N` errors (20 by default). |
+| `--max-errors N` | With one of the three options above, at most `N` errors (20 by default). |
 
 ```console
 $ pystachy check two.py --semantic

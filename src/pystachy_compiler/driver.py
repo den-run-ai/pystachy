@@ -9,7 +9,7 @@ from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
 from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
-from src.pystachy_compiler.lexer import Lexer, host_text
+from src.pystachy_compiler.lexer import Lexer, host_text, utf8len
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
 from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_runtime_ir, jit_alloc, unprofiled_generators
 from src.pystachy_compiler.module import Mod
@@ -20,7 +20,7 @@ from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, Node, mk, put_kid, undo_writes, undo_writes_to
-from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
+from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_list, optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
     from _pystachy_cache import ignored_signals as native_ignored_signals  # type: ignore[import-not-found]
@@ -279,10 +279,8 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
 
 
 # pystachy check (docs/compiler-inspection.md#the-check-command): how many errors a check reports
-# before it stops (--max-errors), how many times that it may find, those it does not report
-# included, and the seconds after which it compiles the program no more
+# before it stops (--max-errors), and the seconds after which it compiles the program no more
 CHECK_MAX = 20
-CHECK_FOUND = 4
 CHECK_SECONDS = 60.0
 # its options that take no value
 CHECK_FLAGS: list[str] = ["--semantic", "--stubs", "--strict", "--json"]
@@ -298,8 +296,12 @@ CHECK_CTORS: list[str] = ["__init__", "__new__", "__post_init__", "__init_subcla
 # the types whose names alone make an annotation plain: a value assigned to a name so declared
 # has the declared type, and narrows nothing (plain_ann)
 CHECK_PLAIN: list[str] = ["int", "float", "str", "bool", "bytes", "complex", "list", "dict", "set", "frozenset", "tuple"]
-# the functions that end the program (analysis.may_end): a statement that calls one ends its block
-CHECK_ENDS: list[str] = ["exit", "quit", "_exit", "abort"]
+# the functions that end the program, as the compiler names them (builtins.py; exit() and quit()
+# are sys.exit): a statement that calls one ends its block (ends_program)
+CHECK_ENDS: list[str] = ["sys.exit", "os._exit", "os.abort"]
+# the comparison methods: one whose parameter is annotated a list or a dict is compiled again
+# for a comparison with None (none_compared)
+CHECK_COMPARES: list[str] = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"]
 # what leave_out puts in a statement's place: a pass statement; assert False, which ends its
 # block as a return or a raise does; or, for NAME: T = VALUE, the name itself as its value,
 # which keeps the declaration (NAME: T = NAME)
@@ -377,24 +379,40 @@ def on_header(st: Node, at: int) -> bool:
     return False
 
 
-def find_stmt(block: Node, at: int, site: Site) -> bool:
-    # the innermost statement of block whose lines hold line at, into site; False where there is
-    # none, or two statements of a block hold the line (site.shared)
-    hit = -1
+def block_spans(block: Node, k: int) -> list[int]:
+    # the lines in file k of each statement of block: its first and its last, one pair after
+    # another (a statement with no line there: a last below its first)
+    out: list[int] = []
     for i in range(len(block.kids)):
         st = block.kids[i]
-        span = [at + 1, -1]
-        node_span(st, at // LINES, span)
-        if st.line // LINES == at // LINES and st.line % LINES != 0 and span[1] > st.line:
+        span = [(k + 1) * LINES, -1]
+        node_span(st, k, span)
+        if st.line // LINES == k and st.line % LINES != 0 and span[1] > st.line:
             # (code that the loader adds to a statement, as an enum class's methods, keeps the
             # lines of its own text: the statement ends before the next one begins)
             for j in range(i + 1, len(block.kids)):
                 after = block.kids[j].line
-                if after // LINES == at // LINES and after > st.line:
+                if after // LINES == k and after > st.line:
                     if after <= span[1]:
                         span[1] = after - 1
                     break
-        if span[0] <= at and at <= span[1]:
+        out.append(span[0])
+        out.append(span[1])
+    return out
+
+
+def find_stmt(block: Node, at: int, site: Site, made: dict[str, list[int]], key: str) -> bool:
+    # the innermost statement of block whose lines hold line at, into site; False where there is
+    # none, or two statements of a block hold the line (site.shared). made: the lines of the
+    # blocks searched before (block_spans), each under its key, block's being key: a load's,
+    # in which every statement left out is searched for, and replacing one gives no other
+    # statement its lines
+    if key not in made:
+        made[key] = block_spans(block, at // LINES)
+    spans = made[key]
+    hit = -1
+    for i in range(len(block.kids)):
+        if spans[2 * i] <= at and at <= spans[2 * i + 1]:
             if hit >= 0:
                 site.shared = True
                 return False
@@ -407,8 +425,8 @@ def find_stmt(block: Node, at: int, site: Site) -> bool:
         scope = st.kind == "def" or st.kind == "class" or st.kind == "subclass"
         if scope:
             site.scopes.append(st)
-        for b in blocks:
-            if find_stmt(b, at, site):
+        for j in range(len(blocks)):
+            if find_stmt(blocks[j], at, site, made, f"{key}/{hit}.{j}"):
                 if on_header(st, at):
                     site.header = True
                 return True
@@ -425,6 +443,25 @@ def check_base(name: str) -> str:
     # a method's own name, without its module and class, and a specialization's as its class's
     s = short(name)
     return s[s.rfind(".") + 1 :]
+
+
+def ends_program(g: Gen, f: Node, bound: dict[str, bool]) -> bool:
+    # does a call of f end the program (CHECK_ENDS), as g, the compilation that failed in its
+    # statement, reads the name (calls.py's gen_call, builtins.py's gen_dotted): exit() and
+    # quit() where the program defines no function, class or variable of that name, and
+    # sys.exit(), os._exit() and os.abort() under the names that its imports give them (import
+    # sys as system, from os import _exit). A method or a function of the program that is
+    # named so ends nothing. bound: the names that the functions around the call bind
+    if f.kind == "name":
+        if f.s in bound or f.s in g.gtypes or f.s in g.funcs:
+            return False
+        if f.s in g.aliases:
+            return g.aliases[f.s] in CHECK_ENDS
+        return (f.s == "exit" or f.s == "quit") and f.s not in g.classes and f.s not in g.mvars
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name":
+        module = f.kids[0].s
+        return module not in bound and module not in g.gtypes and module in g.aliases and f"{g.aliases[module]}.{f.s}" in CHECK_ENDS
+    return False
 
 
 def open_ann(a: Node) -> bool:
@@ -583,6 +620,98 @@ def on_demand(g: Gen, f: FnInfo, lazy: bool) -> bool:
     # compiled only once called (lazy: an imported module's are, and some classes'), that
     # nothing has called
     return f.generic or (lazy and f.ll not in g.compiled and f.ll not in g.called)
+
+
+def per_call(f: FnInfo, joins: dict[str, bool]) -> str:
+    # which arguments compile f again for one call, though f is no template (calls.py's call_fn),
+    # as letters: f, an int or a bool for a parameter annotated float, which holds it as it is;
+    # m, an enum's member for one annotated int or str, in a program with such an enum (joins:
+    # joining); s, a tuple, or a list of a subclass's objects, for one annotated Sequence[T]
+    # (ann_param, seq_parameter); g, any, of a generator function of lists of Any, whose call's
+    # place decides what it yields (fresh_yield_context). "" where none does. (A list or a dict
+    # annotation takes the object of a subclass of the program's so too, bparameter: the check
+    # leaves no statement out of such a program, CheckRun.error)
+    if len(f.node.kids) < 3 or f.extern or f.export or f.pyexport or f.prop or f.acc != "" or f.deco != "":
+        return ""
+    if f.gen:
+        return "g" if is_gen(f.ret) and gelem(f.ret) == "list[dyn]" else ""
+    special = f.cls != "" and is_dunder(f.name) and not (f.name == "__init__" and f.node.kids[0].kind != "noann")
+    out = ""
+    for j in range(len(f.ptypes)):
+        if j == f.vararg or j == f.kwarg:
+            continue
+        t = f.ptypes[j]
+        if f.params[j] in f.seqs:
+            out += "s"
+        elif f.clo < 0 and not special and (t == "float" or ((t == "int" or t == "str") and t in joins)):
+            out += "f" if t == "float" else "m"
+    return out
+
+
+def text_type(g: Gen, e: Node, local: dict[str, bool]) -> str:
+    # the type of expression e in a statement that g failed in, where its text alone gives it: a
+    # literal's, or a variable's as g has it (local: the names that the statement's function
+    # binds); "" otherwise
+    if e.kind == "int" or e.kind == "float" or e.kind == "str":
+        return e.kind
+    if e.kind == "True" or e.kind == "False":
+        return "bool"
+    if e.kind == "name":
+        if e.s in local:
+            return g.ltype.get(e.s, "")
+        return g.gtypes.get(e.s, "")
+    return ""
+
+
+def own_instance(g: Gen, x: Node, local: dict[str, bool], joins: dict[str, bool]) -> str:
+    # the function that call x, in a statement that g failed in, may be alone to compile for
+    # its arguments, though it is no template (per_call), with why; "" if there is none. The
+    # arguments are taken as the statement has them: one whose text gives it a type that no
+    # such parameter takes as it is (text_type: a float or a str; an int where none is
+    # annotated float) compiles nothing more, wherever it is passed. A method called through
+    # its class is compiled for that call too (call_fn's nullable_self)
+    f = x.kids[0]
+    found: list[FnInfo] = []
+    if f.kind == "name" and f.s not in local:
+        if f.s in g.funcs:
+            found.append(g.funcs[f.s])
+        elif f.s in g.classes:
+            for m in g.classes[f.s].methods.values():
+                if m.name in CHECK_CTORS:
+                    found.append(m)
+    elif f.kind == "attr":
+        if len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in g.classes and f.kids[0].s not in local:
+            ms = g.classes[f.kids[0].s].methods
+            if f.s in ms and ms[f.s].deco == "" and len(ms[f.s].node.kids) >= 3:
+                return f"{short(f.kids[0].s)}.{f.s}() through its class, for which it is compiled again"
+        for ci in g.classes.values():
+            if f.s in ci.methods and ci.methods[f.s].cls == ci.name:
+                found.append(ci.methods[f.s])
+    for fn in found:
+        kinds = per_call(fn, joins)
+        if kinds == "":
+            continue
+        name = f"{short(fn.cls)}.{fn.name}()" if fn.cls != "" else f"{short(fn.name)}()"
+        if "g" in kinds:
+            return f"{name}, a generator of lists of Any, which is compiled again for what a call's place takes"
+        for a in x.kids[1:]:
+            t = text_type(g, a.kids[0] if a.kind == "kw" and len(a.kids) > 0 else a, local)
+            if not (t == "float" or t == "str" or ((t == "int" or t == "bool") and "f" not in kinds)):
+                what = "a parameter annotated float an int" if "f" in kinds else "a parameter annotated Sequence a tuple" if "s" in kinds else "a parameter annotated int or str an enum's member"
+                return f"{name}, which is compiled again for each call that gives {what}, as this one may"
+    return ""
+
+
+def none_compared(g: Gen) -> str:
+    # the comparison method of g's program that is compiled again for an operand that is or may
+    # be None, as Class.method(): one of a parameter annotated a list or a dict
+    # (builtin_bases.py's bparameter). An operator reaches it, or a search of a container, with
+    # no call that names it. "" if there is none
+    for ci in g.classes.values():
+        for m in ci.methods.values():
+            if m.cls == ci.name and m.name in CHECK_COMPARES and len(m.ptypes) > 1 and (is_list(m.ptypes[1]) or is_dict(m.ptypes[1])) and len(m.node.kids) >= 3:
+                return f"{short(ci.name)}.{m.name}()"
+    return ""
 
 
 def open_locals(g: Gen) -> dict[str, bool]:
@@ -822,7 +951,6 @@ class CheckRun:
         self.json = json
         self.started = time.time()
         self.diags: list[Diag] = []  # the errors reported, in the order found
-        self.found = 0  # the errors found, those not reported too
         self.seen: dict[str, bool] = {}  # each one's line and message
         self.left: list[int] = []  # the lines of the statements left out (in all files' numbering)
         self.how: list[int] = []  # what replaces each (OUT_PASS, OUT_END or OUT_SELF)
@@ -853,6 +981,12 @@ class CheckRun:
         self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
         self.curfn = 0  # the line of the function being compiled then, and whether it was a module's code
         self.curmod = False
+        # the compilation that the last error ended, which says what the names of the error's
+        # statement are (leave_out): none, or one
+        self.then: list[Gen] = []
+        # the lines of the statements of each block searched in the program as loaded
+        # (block_spans), by the block's place in it and the file of the lines: a load's
+        self.spans: dict[str, list[int]] = {}
         self.complete = False
         self.stopped = ""  # why it is not
         self.unwarned = ""  # how the finished program differs from what it might be (lost): no warnings then
@@ -868,10 +1002,13 @@ class CheckRun:
         return False
 
     def stop_here(self, why: str) -> bool:
-        # the check ends at the last error found, for the reason why
-        if self.shown:
+        # the check ends at the last error found, for the reason why: the last one reported, one
+        # reported before it (found again), or one that is not reported
+        if not self.shown:
+            return self.stop(f"stopped at an error at {self.last}, which is not reported: {why}")
+        if len(self.diags) > 0 and f"{self.diags[-1].file}:{self.diags[-1].line}" == self.last:
             return self.stop(f"stopped at the last error: {why}")
-        return self.stop(f"stopped at an error at {self.last}, which is not reported: {why}")
+        return self.stop(f"stopped at the error at {self.last}: {why}")
 
     def report(self, e: Found) -> None:
         d = Diag(e.file, e.line, e.at, "error", e.message)
@@ -895,7 +1032,7 @@ class CheckRun:
         now = learned(g)
         for k in self.learned:
             if k not in now or now[k] != self.learned[k]:
-                return f"the compiler's passes decide '{k}' another way, or not yet"
+                return f"the compiler's passes decide '{diagnostics.shown(k)}' another way, or not yet"
         gone = self.uncompiled(g)
         return f"nothing has compiled {gone}, which may decide types that other code reads" if gone != "" else ""
 
@@ -912,11 +1049,12 @@ class CheckRun:
                     turns = in_turn(g)
                     told = True
                 if ll not in self.waiting or ll not in turns:
-                    return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
+                    # (@f.NAME, a function, and @m.CLASS.NAME, a method: as messages name them)
+                    return diagnostics.shown(f"{ll[3:]}()" if ll.startswith("@f.") or ll.startswith("@m.") else ll[1:])
         made = instance_keys(g)
         for key in self.insts:
             if key not in made:
-                return key
+                return diagnostics.shown(key)
         for name in self.names:
             if name in g.funcs and on_demand(g, g.funcs[name], g.funcs[name].mod != ""):
                 return f"{short(name)}()"
@@ -951,11 +1089,12 @@ class CheckRun:
         where = f"{e.file}:{e.line}"
         key = f"{e.at}\t{e.message}"
         self.last = where
-        self.shown = False
-        if key in self.seen or e.at in self.left:
+        self.shown = key in self.seen  # (one found again is in the report already)
+        if key in self.seen:
             return self.stop_here("it is found again without its statement")
+        if e.at in self.left:
+            return self.stop_here("its line is one of a statement left out, which another error was reported for")
         self.seen[key] = True
-        self.found += 1
         gone = self.lost(g)
         if gone != "":
             return self.stop_here(f"without the statements left out, {gone}")
@@ -965,8 +1104,6 @@ class CheckRun:
         self.shown = True
         if len(self.diags) >= self.limit:
             return self.stop(f"stopped at {self.limit} error{'s' if self.limit > 1 else ''} (--max-errors)")
-        if self.found >= self.limit * CHECK_FOUND:
-            return self.stop(f"stopped at {self.found} errors found, {len(self.diags)} of them reported")
         if time.time() - self.started > CHECK_SECONDS:
             return self.stop(f"stopped after {int(CHECK_SECONDS)} seconds")
         if os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1":
@@ -1014,6 +1151,7 @@ class CheckRun:
             self.done[fn.f.ll] = True
         if g.curfn.ll not in self.fnmax or self.fnmax[g.curfn.ll] < e.at:
             self.fnmax[g.curfn.ll] = e.at
+        self.then = [g]
         self.left.append(e.at)
         self.how.append(OUT_PASS)
         return True
@@ -1025,7 +1163,10 @@ class CheckRun:
             self.globals = global_reads(mods)
             self.closed = {}
             for m in mods:
-                closed_defs(m.body, self.closed)
+                names: dict[str, str] = {}
+                imported(m.body, names)
+                closed_defs(m.body, defined(m), names, self.closed)
+        self.spans = {}
         for i in range(len(self.left)):
             why = leave_out(self, mods, i)
             if why != "":
@@ -1104,24 +1245,65 @@ class CheckRun:
             sys.exit(1)
 
 
+def json_char(c: str) -> str:
+    # an ASCII character, or one that is written as it is, in a JSON string
+    o = ord(c)
+    if c == '"' or c == "\\":
+        return "\\" + c
+    if c == "\n":
+        return "\\n"
+    if c == "\t":
+        return "\\t"
+    if c == "\r":
+        return "\\r"
+    if o < 32 or o == 127:
+        return "\\u00" + "0123456789abcdef"[o // 16] + "0123456789abcdef"[o % 16]
+    return c
+
+
+def json_escape(o: int) -> str:
+    # \uXXXX for o, a number below 65536
+    h = "0123456789abcdef"
+    return "\\u" + h[o // 4096] + h[o // 256 % 16] + h[o // 16 % 16] + h[o % 16]
+
+
 def json_text(s: str) -> str:
     # s as a JSON string; the bytes of a character outside ASCII are written as they are (the
-    # source's, UTF-8)
+    # source's, UTF-8). A file's name may hold bytes that are no UTF-8: such a string is
+    # written in ASCII, each character outside it as its \uXXXX escape (two for one past
+    # U+FFFF), and each byte that is part of none as \udcXX, the lone surrogate that Python
+    # reads such a byte of a file's name as (surrogateescape), so that the report stays UTF-8
+    raw = host_text(s)  # (a character per byte)
+    i = 0
+    while i < len(raw):
+        k = utf8len(raw, i)
+        if k <= 0:
+            break
+        i += k
     out: list[str] = ['"']
-    for c in s:
-        o = ord(c)
-        if c == '"' or c == "\\":
-            out.append("\\" + c)
-        elif c == "\n":
-            out.append("\\n")
-        elif c == "\t":
-            out.append("\\t")
-        elif c == "\r":
-            out.append("\\r")
-        elif o < 32 or o == 127:
-            out.append("\\u00" + "0123456789abcdef"[o // 16] + "0123456789abcdef"[o % 16])
+    if i == len(raw):
+        for c in s:
+            out.append(json_char(c))
+        out.append('"')
+        return "".join(out)
+    i = 0
+    while i < len(raw):
+        k = utf8len(raw, i)
+        o = ord(raw[i])
+        if k == 1:
+            out.append(json_char(raw[i]))
+        elif k <= 0:
+            out.append(json_escape(56320 + o))
+            k = 1
         else:
-            out.append(c)
+            o = o % (32 if k == 2 else 16 if k == 3 else 8)
+            for j in range(1, k):
+                o = o * 64 + ord(raw[i + j]) % 64
+            if o >= 65536:
+                out.append(json_escape(55296 + (o - 65536) // 1024) + json_escape(56320 + (o - 65536) % 1024))
+            else:
+                out.append(json_escape(o))
+        i += k
     out.append('"')
     return "".join(out)
 
@@ -1134,14 +1316,16 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
     at = check.left[k]
     site = Site()
     top = mk("block", "", 0, [])
-    for m in mods:
-        if find_stmt(m.body, at, site) or site.shared:
-            top = m.body
+    for i in range(len(mods)):
+        # (a block's statements are measured once a load, not once for each statement left out)
+        if find_stmt(mods[i].body, at, site, check.spans, f"{i}:{at // LINES}") or site.shared:
+            top = mods[i].body
             break
     if site.index < 0 or site.shared:
         return "its line holds no statement, or more than one"
     st = site.block.kids[site.index]
     if k >= check.verified:
+        then = check.then[0]
         defs = [s for s in site.scopes if s.kind == "def"]
         scoped = len(site.scopes) > 0
         if site.header:
@@ -1174,8 +1358,6 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                 return "its statement returns or raises in code whose annotation does not declare what it returns"
             if st.kind == "return" and joined(fn.kids[1], check.joins) != "":
                 return f"its statement returns in a function annotated {joined(fn.kids[1], check.joins)}, where the value returned may decide more of the type than the annotation does"
-            how = OUT_END
-        elif st.kids[0].kind == "call" and len(st.kids[0].kids) > 0 and check_base(st.kids[0].kids[0].s) in CHECK_ENDS:
             how = OUT_END
         owner = ""  # (a method's object: its first parameter)
         cls = top
@@ -1211,6 +1393,9 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                     return f"its statement names {check_base(x.s)}(), which the declaration of a class may read"
             if x.kind == "call" and len(x.kids) > 0:
                 f = x.kids[0]
+                alone = own_instance(then, x, local, check.joins)
+                if alone != "":
+                    return f"its statement calls {alone}"
                 if f.kind == "attr" and f.s in CHECK_FILLS and len(f.kids) > 0:
                     r = f.kids[0]
                     known = False
@@ -1226,6 +1411,10 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                     return f"its statement calls {check_base(f.s)}(), which may give an object a field"
             for kid in x.kids:
                 pending.append(kid)
+        if operated:
+            compared = none_compared(then)
+            if compared != "":
+                return f"its statement may compare a value with None, for which {compared} is compiled again"
         if scoped:
             span = [at + 1, -1]
             node_span(defs[0], at // LINES, span)
@@ -1240,6 +1429,21 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
             binds(defs[i].kids[2].kids, outer, False)
             for p in defs[i].kids[0].kids:
                 outer[p.s] = True
+        if st.kind == "expr" and st.kids[0].kind == "call" and len(st.kids[0].kids) > 0:
+            # (the names that the functions around the statement bind, but for those of their
+            # import statements, which name the module or the function as the program's do)
+            here: dict[str, str] = {}
+            for d in defs:
+                imported(d.kids[2], here)
+            around: dict[str, bool] = {}
+            for name in local:
+                if name not in here:
+                    around[name] = True
+            for name in outer:
+                if name not in here:
+                    around[name] = True
+            if ends_program(then, st.kids[0].kids[0], around):
+                how = OUT_END  # (the code after it is compiled as after the call: what it tested stays so)
         for name in names:
             if name in check.empties:
                 return f"its statement names '{name}', a container made empty with no annotation: the statement may decide its type"
@@ -1332,23 +1536,59 @@ def mark_reads(n: Node, st: int, names: dict[str, bool], local: dict[str, bool],
         mark_reads(kid, kid.line if n.kind == "block" else st, names, local, out)
 
 
+def rebound(n: Node, inner: bool, out: dict[str, bool]) -> None:
+    # the variables of a function that code inside it assigns as a function of its own does,
+    # into out: the names that the nonlocal statements in n declare, and those that a generator
+    # expression there binds with := (inner: n is in one)
+    if n.kind == "nonlocal":
+        for name in n.kids:
+            out[name.s] = True
+    if n.kind == "walrus" and inner:
+        out[n.s] = True
+    for kid in n.kids:
+        rebound(kid, inner or (n.kind == "listcomp" and n.s == "gen"), out)
+
+
+def mark_rebound(n: Node, st: int, names: dict[str, bool], out: dict[int, bool]) -> None:
+    # the lines in n, a node of the statement of line st, that read a variable of the function
+    # around them that code inside that one assigns as a function of its own (names: rebound;
+    # none yet outside a function), and their statements' lines, into out
+    if n.kind == "def" and len(names) == 0:
+        shared: dict[str, bool] = {}
+        rebound(n, False, shared)
+        if len(shared) > 0:
+            mark_rebound(n, st, shared, out)
+        return
+    if n.kind == "name" and n.s in names:
+        out[n.line] = True
+        out[st] = True
+    for kid in n.kids:
+        mark_rebound(kid, kid.line if n.kind == "block" else st, names, out)
+
+
 def global_reads(mods: list[Mod]) -> dict[int, bool]:
-    # the lines of mods' statements that read a module's variable. The compiler narrows no such
-    # variable after a test (docs/language/typing.md), and guards each use: check --strict does
-    # not warn of a use that the program may have tested (strict_diags)
+    # the lines of mods' statements that read a module's variable, or a function's variable that
+    # a function inside it assigns (nonlocal) or a generator expression binds (:=). The
+    # compiler narrows no such variable after a test (docs/language/typing.md), and guards each
+    # use: check --strict does not warn of a use that the program may have tested (strict_diags)
     names = module_vars(mods)
     out: dict[int, bool] = {}
     for m in mods:
         mark_reads(m.body, m.body.line, names, {}, out)
+        mark_rebound(m.body, m.body.line, {}, out)
     return out
 
 
 def breaks(n: Node) -> bool:
-    # does n hold a break of the loop around it: outside the loops, functions and classes in n
+    # does n hold a break of the loop around it: outside the functions and classes in n, and
+    # outside its loops, but for a loop's else block, whose break leaves the loop around
     if n.kind == "break":
         return True
-    if n.kind == "while" or n.kind == "for" or n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
         return False
+    if n.kind == "while" or n.kind == "for":
+        body = 1 if n.kind == "while" else 2
+        return len(n.kids) > body + 1 and breaks(n.kids[body + 1])
     for kid in n.kids:
         if breaks(kid):
             return True
@@ -1356,59 +1596,114 @@ def breaks(n: Node) -> bool:
 
 
 def always(e: Node) -> bool:
-    # is test e the constant True (also what a match statement's case _: is, as loaded) or 1
-    return e.kind == "True" or (e.kind == "int" and e.s == "1")
+    # is test e the constant True (also what a match statement's case _: is, as loaded) or 1, or
+    # what a case that only binds names is (case other:, as loaded: its bindings, joined by and)
+    if e.kind == "boolop" and e.s == "and" and len(e.kids) > 0:
+        for kid in e.kids:
+            if not always(kid):
+                return False
+        return True
+    return e.kind == "True" or (e.kind == "int" and e.s == "1") or e.kind == "matchbind"
 
 
-def closes(st: Node) -> bool:
+def never_returns(f: Node, own: dict[str, bool], names: dict[str, str]) -> bool:
+    # is f, which a statement calls, a function that ends the program (CHECK_ENDS; exit() and
+    # quit() are sys.exit()) or typing's assert_never(), which always raises: under a name that
+    # its module's import statements give it (names: imported) or, for exit() and quit(), under
+    # its own, and not under one that the module binds itself (own: defined)
+    if f.kind == "name":
+        if f.s in own:
+            return False
+        if f.s in names:
+            return names[f.s] in CHECK_ENDS or names[f.s] == "typing.assert_never" or names[f.s] == "typing_extensions.assert_never"
+        return f.s == "exit" or f.s == "quit"
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s not in own and f.kids[0].s in names:
+        module = names[f.kids[0].s]
+        return f"{module}.{f.s}" in CHECK_ENDS or ((module == "typing" or module == "typing_extensions") and f.s == "assert_never")
+    return False
+
+
+def closes(st: Node, own: dict[str, bool], names: dict[str, str]) -> bool:
     # does statement st never let the code after it run, as its shape alone shows: a return or a
-    # raise, a call that ends the program (sys.exit(), os._exit(), os.abort(), exit(), quit()), a
-    # while True loop that no break leaves, an if whose branches all close (a match statement
-    # with a case _: is one, as loaded), or a loop that no break leaves and whose else closes.
-    # A with or a try statement is taken to close nothing: a context manager or a handler may
-    # take the exception of a raise, or of a return's value, and go on
+    # raise, a call that ends the program or always raises (never_returns), a while True loop
+    # that no break leaves, an if whose branches all close (a match statement whose last case
+    # is case _: or binds a name is one, as loaded), or a loop that no break leaves and whose
+    # else closes. A with or a try statement is taken to close nothing: a context manager or a
+    # handler may take the exception of a raise, or of a return's value, and go on
     k = st.kind
     if k == "return" or k == "raise":
         return True
     if k == "expr" and len(st.kids) == 1 and st.kids[0].kind == "call" and len(st.kids[0].kids) > 0:
-        f = st.kids[0].kids[0]
-        if f.kind == "name" and (f.s == "exit" or f.s == "quit"):
-            return True
-        if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name":
-            return (f.kids[0].s == "sys" and f.s == "exit") or (f.kids[0].s == "os" and (f.s == "_exit" or f.s == "abort"))
-        return False
+        return never_returns(st.kids[0].kids[0], own, names)
     if k == "if" and len(st.kids) >= 2:
         if always(st.kids[0]):
-            return closed(st.kids[1])
-        return len(st.kids) >= 3 and closed(st.kids[1]) and closed(st.kids[2])
+            return closed(st.kids[1], own, names)
+        return len(st.kids) >= 3 and closed(st.kids[1], own, names) and closed(st.kids[2], own, names)
     if k == "while" or k == "for":
         body = 1 if k == "while" else 2
         if len(st.kids) <= body or breaks(st.kids[body]):
             return False
         if k == "while" and always(st.kids[0]):
             return True
-        return len(st.kids) > body + 1 and st.kids[body + 1].s == "else" and closed(st.kids[body + 1])
+        return len(st.kids) > body + 1 and st.kids[body + 1].s == "else" and closed(st.kids[body + 1], own, names)
     return False
 
 
-def closed(block: Node) -> bool:
+def closed(block: Node, own: dict[str, bool], names: dict[str, str]) -> bool:
     # does one of block's statements never let the code after it run (closes)
     if block.kind != "block":
         return False
     for st in block.kids:
-        if closes(st):
+        if closes(st, own, names):
             return True
     return False
 
 
-def closed_defs(n: Node, out: dict[int, bool]) -> None:
+def closed_defs(n: Node, own: dict[str, bool], names: dict[str, str], out: dict[int, bool]) -> None:
     # the lines of the def statements in n whose code cannot run to its end (closed), into out.
     # The compiler does not prove that of every such function, and ends one with the raise for
-    # a missing return all the same: check --strict does not warn of it
-    if n.kind == "def" and len(n.kids) >= 3 and closed(n.kids[2]):
-        out[n.line] = True
+    # a missing return all the same: check --strict does not warn of it. own: the names that
+    # the module and the functions around n bind, but for those of import statements
+    if n.kind == "def" and len(n.kids) >= 3:
+        inner: dict[str, bool] = {}
+        binds(n.kids[2].kids, inner, False)
+        for p in n.kids[0].kids:
+            inner[p.s] = True
+        here: dict[str, str] = {}
+        imported(n.kids[2], here)
+        both: dict[str, bool] = {}
+        for name in own:
+            both[name] = True
+        for name in inner:
+            if name not in here:
+                both[name] = True
+        if closed(n.kids[2], both, names):
+            out[n.line] = True
+        for kid in n.kids:
+            closed_defs(kid, both, names, out)
+        return
     for kid in n.kids:
-        closed_defs(kid, out)
+        closed_defs(kid, own, names, out)
+
+
+def defined(m: Mod) -> dict[str, bool]:
+    # the names that module m's own code binds, but for those its import statements bind: a
+    # function named exit there is the module's, and ends no program (never_returns)
+    out: dict[str, bool] = {}
+    binds([st for st in m.body.kids if st.kind != "import"], out, False)
+    return out
+
+
+def imported(n: Node, out: dict[str, str]) -> None:
+    # what the import statements in n bind each name to, as loaded, into out: a module ("sys",
+    # for import sys and for import sys as system) or a module's name ("sys.exit", for from sys
+    # import exit as leave)
+    if n.kind == "import":
+        for alias in n.kids:
+            if alias.kind == "alias" and len(alias.kids) > 0 and alias.kids[0].kind == "str":
+                out[alias.s] = alias.kids[0].s
+    for kid in n.kids:
+        imported(kid, out)
 
 
 def site_diag(line: int, severity: str, message: str) -> Diag:
@@ -1417,46 +1712,121 @@ def site_diag(line: int, severity: str, message: str) -> Diag:
     return Diag(diagnostics.SRC, line, line, severity, message)
 
 
+def open_union(g: Gen, a: Node, seen: list[str]) -> bool:
+    # is annotation a a union that does not name None (V | int, Union[V, int]; in a string or a
+    # type alias's value too: seen, the aliases being looked through). With a class among its
+    # members, whose objects may be None whatever an annotation says, the union may be None
+    # too, and so may what is left of it once isinstance() has told the class's objects apart:
+    # the compiler guards the uses of that, which the annotation does not call for
+    if a.kind == "noann" or g.ann_none(a, []):
+        return False
+    if a.kind == "str":
+        return open_union(g, g.parse_expr(a.s), seen)
+    if a.kind == "binop" and a.s == "|":
+        return True
+    b = a.kids[0] if a.kind == "index" else a
+    if b.kind == "name" and b.s in g.taliases and b.s not in seen:
+        return open_union(g, g.alias_value(b.s), seen + [b.s])
+    return a.kind == "index" and (b.kind == "name" or b.kind == "attr") and g.ann_base(b) == "union"
+
+
+def union_reads(g: Gen, fn: Node) -> dict[int, bool]:
+    # the lines in def statement fn that read a parameter or a variable that fn annotates with a
+    # union that does not name None (open_union), and their statements' lines: check --strict
+    # warns of no use of None there (strict_diags)
+    out: dict[int, bool] = {}
+    if fn.kind != "def" or len(fn.kids) < 3:
+        return out
+    names: dict[str, bool] = {}
+    for p in fn.kids[0].kids:
+        if p.kind == "param" and len(p.kids) > 0 and open_union(g, p.kids[0], []):
+            names[p.s] = True
+    pending = [fn.kids[2]]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "annassign" and len(x.kids) >= 2 and x.kids[0].kind == "name" and open_union(g, x.kids[1], []):
+            names[x.kids[0].s] = True
+        if x.kind != "def" and x.kind != "class" and x.kind != "subclass" and x.kind != "lambda":
+            for kid in x.kids:
+                pending.append(kid)
+    if len(names) > 0:
+        mark_rebound(fn.kids[2], fn.line, names, out)
+    return out
+
+
 def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
     # check --strict: each place in the program's own files (not Pystachy's lib/) where the
     # finished program keeps a failure for when it runs that a strict type checker reports
     # before: a value whose type is T | None used where only a T works (diagnostics.NONEUSES),
     # and a function whose code can end without returning the value its annotation declares
-    # (NORETURNS); by file and line, once each, outside the functions whose later errors are not
-    # reported (CheckRun.hidden). A use in a statement that reads a module's variable is not
-    # listed: the compiler guards it after a test too (global_reads); nor is a function whose
-    # code cannot run to its end (closed_defs)
+    # (NORETURNS); by file and line, once each. A use in a statement that reads a variable
+    # that the compiler narrows after no test is not listed, as it guards that use after a
+    # test too: a module's variable, or one that a function inside its function assigns
+    # (global_reads); nor is one in a statement that reads a variable annotated with a union
+    # that does not name None (union_reads), nor a function whose code cannot run to its end
+    # (closed_defs)
+    # (by line: what is known of the failures whose message is chosen as the program runs: by a
+    # raise, or by the runtime's comparison)
+    vague: dict[int, list[str]] = {}
+    for key in NONEUSES:
+        text = diagnostics.stub_text(key)
+        if text.startswith("TypeError: ?"):
+            line = diagnostics.stub_line(key)
+            if line not in vague:
+                vague[line] = []
+            vague[line].append("TypeError: " + text[12:] if len(text) > 12 else "TypeError: unsupported operand type(s)")
     at: dict[int, list[str]] = {}
     for fn in g.fns:
         cold: dict[str, bool] = {}
         for key in fn.cold:
             cold[fn.cold[key]] = True
+        unions: dict[int, bool] = {}
+        read = False  # (unions is fn's: made for its first use of None)
         for b in fn.blocks:
             for i in b.code:
                 line = 0
+                kinds: list[str] = []  # (the failures of a use of None at line)
                 msg = ""
                 if i.op == "check" and diagnostics.stub_key(i.line, i.s) in NONEUSES:
                     line = i.line
-                    msg = f"a value that may be None is used here: at run time, None raises {i.s}; test it with 'is not None' first"
+                    kinds.append(i.s)
                 elif i.op == "raise" and i.s == "TypeError" and len(i.a) > 1 and b.label not in cold:
                     # (an operator's left operand: its message is chosen as it runs where the right one may be None too)
-                    text = g.strvals[int(i.a[1].v[3:])] if i.a[1].v.startswith("@s.") else "?"
-                    if diagnostics.stub_key(i.line, "TypeError: " + text) in NONEUSES:
+                    if not i.a[1].v.startswith("@s."):
+                        if i.line in vague:
+                            line = i.line
+                            kinds = vague[i.line]
+                    elif diagnostics.stub_key(i.line, "TypeError: " + g.strvals[int(i.a[1].v[3:])]) in NONEUSES:
                         line = i.line
-                        kind = f"TypeError: {text}" if text != "?" else "TypeError: unsupported operand type(s)"
-                        msg = f"a value that may be None is used here: at run time, None raises {kind}; test it with 'is not None' first"
+                        kinds.append("TypeError: " + g.strvals[int(i.a[1].v[3:])])
+                elif i.op == "rt" and i.s == "cmpop" and i.line in vague:
+                    # (an ordering of strs or containers, which the runtime raises for where one is None)
+                    line = i.line
+                    kinds = vague[i.line]
                 elif i.op == "raise" and i.s == "RuntimeError" and len(i.a) > 1 and i.a[1].v.startswith("@s."):
                     name = short(fn.f.name)
                     if g.strvals[int(i.a[1].v[3:])] == f"{name}() ended without returning a value" and diagnostics.stub_key(fn.f.node.line, name) in NORETURNS and fn.f.node.line not in check.closed:
                         line = fn.f.node.line
                         msg = f"{name}() can end without returning a value, which its annotation does not allow: at run time, that raises RuntimeError; end it with a return or a raise"
-                if line == 0 or (i.op != "raise" or i.s == "TypeError") and line in check.globals:
+                if line == 0:
                     continue
                 if line >= LINES and diagnostics.FILES[line // LINES].startswith(g.libdir + "/"):
                     continue
+                if msg == "":
+                    if line in check.globals:
+                        continue
+                    if not read:
+                        unions = union_reads(g, fn.f.node)
+                        read = True
+                    if line in unions:
+                        continue
                 if line not in at:
                     at[line] = []
-                if msg not in at[line]:
+                for kind in kinds:
+                    msg = f"a value that may be None is used here: at run time, None raises {kind}; test it with 'is not None' first"
+                    if msg not in at[line]:
+                        at[line].append(msg)
+                if len(kinds) == 0 and msg not in at[line]:
                     at[line].append(msg)
     out: list[Diag] = []
     for line in sorted(at):
@@ -2455,6 +2825,39 @@ def stub_lines(g: Gen) -> list[str]:
     return [d.text() for d in stub_diags(g)]
 
 
+def unreadable(path: str) -> str:
+    # why check cannot read the file path, which exists, as an error's message; "" if it can
+    if os.path.isdir(path):
+        return "is a directory, not a file"
+    try:
+        f = open(path, "r", encoding=RAW)
+        f.close()
+    except OSError:
+        return "cannot be read"
+    return ""
+
+
+def unread_report(why: str) -> None:
+    # check --json of a program that no compilation begins on (its file is missing or cannot be
+    # read, or a setting is wrong): the report of that one error, as the text report's
+    # FILE:0: error: WHY, and exit status 1
+    report = CheckRun(1, True)
+    report.report(Found(diagnostics.SRC, 0, 0, why))
+    report.stop("stopped before the program was read")
+    report.finish("")
+
+
+def error_limit(s: str) -> int:
+    # the value of check's --max-errors: a number from 1, of at most six ASCII digits, or 0 for
+    # anything else (str.isdigit() takes digits that int() does not, as a superscript two)
+    if len(s) == 0 or len(s) > 6:
+        return 0
+    for c in s:
+        if c < "0" or c > "9":
+            return 0
+    return int(s)
+
+
 def ignored_arguments(cmd: str, args: list[str]) -> None:
     # arguments that a compiling command does not use: a warning, not an error, since those command
     # lines worked before (#409)
@@ -2512,7 +2915,7 @@ def main() -> None:
     # that one was checked)
     # (and check's other options before the file, as after it)
     lead: list[str] = []
-    while len(argv) >= 3 and argv[1] == "check" and (argv[2] in CHECK_FLAGS or argv[2] == "--max-errors") and not os.path.exists(argv[2]):
+    while len(argv) >= 3 and argv[1] == "check" and (argv[2] in CHECK_FLAGS or argv[2] == "--max-errors" or argv[2].startswith("--max-errors=")) and not os.path.exists(argv[2]):
         n = 2 if argv[2] == "--max-errors" and len(argv) >= 4 else 1
         lead = lead + argv[2 : 2 + n]
         argv = argv[:2] + argv[2 + n :]
@@ -2531,8 +2934,18 @@ def main() -> None:
     if cmd == "build":
         argv = build_options(argv)
     diagnostics.SRC = argv[2]
+    # (check --json: the report is one JSON object where the program cannot be read too)
+    as_json = cmd == "check" and "--json" in lead + argv[3:]
     if not os.path.exists(diagnostics.SRC):
+        if as_json:
+            unread_report("file not found")
         fail("file not found", 0)
+    if cmd == "check":
+        unread = unreadable(diagnostics.SRC)
+        if unread != "":
+            if as_json:
+                unread_report(unread)
+            fail(unread, 0)
     target = ""
     if cmd == "ir":
         argv, target = ir_options(argv)
@@ -2576,18 +2989,22 @@ def main() -> None:
         # entry at the next function's address. GCC 8's unwinder then misses its handler.
         jitflags = " -profile-guided-section-prefix=false -trap-unreachable"
     limit = CHECK_MAX
-    as_json = False
     if cmd == "check":
         opts = lead + argv[3:]
         extra: list[str] = []
         j = 0
         while j < len(opts):
-            if opts[j] == "--max-errors":
-                j += 1
-                if j == len(opts) or not opts[j].isdigit() or len(opts[j]) > 6 or int(opts[j]) == 0:
-                    print("pystachy check: error: --max-errors takes a number from 1", file=sys.stderr)
+            if opts[j] == "--max-errors" or opts[j].startswith("--max-errors="):
+                # (--max-errors N or --max-errors=N; with neither --semantic, --strict nor --stubs
+                # it changes nothing: a parse ends at its first error)
+                given = opts[j][13:]
+                if opts[j] == "--max-errors":
+                    j += 1
+                    given = opts[j] if j < len(opts) else ""
+                limit = error_limit(given)
+                if limit == 0:
+                    print("pystachy check: error: --max-errors takes a number from 1 to 999999", file=sys.stderr)
                     sys.exit(2)
-                limit = int(opts[j])
             elif opts[j] not in CHECK_FLAGS:
                 extra.append(opts[j])
             j += 1
@@ -2601,7 +3018,6 @@ def main() -> None:
         # (strict_diags). --json prints what a check reports as one JSON object (CheckRun.finish)
         LISTSTUBS[0] = "--stubs" in opts
         STRICT[0] = "--strict" in opts
-        as_json = "--json" in opts
         if not ("--semantic" in opts or LISTSTUBS[0] or STRICT[0]):
             f = open(diagnostics.SRC, "r", encoding=RAW)
             if as_json:
@@ -2668,6 +3084,12 @@ def main() -> None:
     frontend = timing_start()
     check: CheckRun | None = CheckRun(limit, as_json) if cmd == "check" else None
     if check is not None:
+        if as_json:
+            # (a setting that compile_program rejects before its first attempt, as the other
+            # commands report it: here in the report)
+            setting = diagnostics.opt_in_setting(os.getenv("PYSTACHY_OPT_IN", ""))
+            if setting != "":
+                unread_report(setting)
         ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target, check)
     else:  # (as before, for the tools that stand in for compile_program: tools/inspect_compiler.py)
         ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)
