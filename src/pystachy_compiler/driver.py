@@ -376,24 +376,40 @@ def on_header(st: Node, at: int) -> bool:
     return False
 
 
-def find_stmt(block: Node, at: int, site: Site) -> bool:
-    # the innermost statement of block whose lines hold line at, into site; False where there is
-    # none, or two statements of a block hold the line (site.shared)
-    hit = -1
+def block_spans(block: Node, k: int) -> list[int]:
+    # the lines in file k of each statement of block: its first and its last, one pair after
+    # another (a statement with no line there: a last below its first)
+    out: list[int] = []
     for i in range(len(block.kids)):
         st = block.kids[i]
-        span = [at + 1, -1]
-        node_span(st, at // LINES, span)
-        if st.line // LINES == at // LINES and st.line % LINES != 0 and span[1] > st.line:
+        span = [(k + 1) * LINES, -1]
+        node_span(st, k, span)
+        if st.line // LINES == k and st.line % LINES != 0 and span[1] > st.line:
             # (code that the loader adds to a statement, as an enum class's methods, keeps the
             # lines of its own text: the statement ends before the next one begins)
             for j in range(i + 1, len(block.kids)):
                 after = block.kids[j].line
-                if after // LINES == at // LINES and after > st.line:
+                if after // LINES == k and after > st.line:
                     if after <= span[1]:
                         span[1] = after - 1
                     break
-        if span[0] <= at and at <= span[1]:
+        out.append(span[0])
+        out.append(span[1])
+    return out
+
+
+def find_stmt(block: Node, at: int, site: Site, made: dict[str, list[int]], key: str) -> bool:
+    # the innermost statement of block whose lines hold line at, into site; False where there is
+    # none, or two statements of a block hold the line (site.shared). made: the lines of the
+    # blocks searched before (block_spans), each under its key, block's being key: a load's,
+    # in which every statement left out is searched for, and replacing one gives no other
+    # statement its lines
+    if key not in made:
+        made[key] = block_spans(block, at // LINES)
+    spans = made[key]
+    hit = -1
+    for i in range(len(block.kids)):
+        if spans[2 * i] <= at and at <= spans[2 * i + 1]:
             if hit >= 0:
                 site.shared = True
                 return False
@@ -406,8 +422,8 @@ def find_stmt(block: Node, at: int, site: Site) -> bool:
         scope = st.kind == "def" or st.kind == "class" or st.kind == "subclass"
         if scope:
             site.scopes.append(st)
-        for b in blocks:
-            if find_stmt(b, at, site):
+        for j in range(len(blocks)):
+            if find_stmt(blocks[j], at, site, made, f"{key}/{hit}.{j}"):
                 if on_header(st, at):
                     site.header = True
                 return True
@@ -965,6 +981,9 @@ class CheckRun:
         # the compilation that the last error ended, which says what the names of the error's
         # statement are (leave_out): none, or one
         self.then: list[Gen] = []
+        # the lines of the statements of each block searched in the program as loaded
+        # (block_spans), by the block's place in it and the file of the lines: a load's
+        self.spans: dict[str, list[int]] = {}
         self.complete = False
         self.stopped = ""  # why it is not
         self.unwarned = ""  # how the finished program differs from what it might be (lost): no warnings then
@@ -1144,6 +1163,7 @@ class CheckRun:
                 names: dict[str, str] = {}
                 imported(m.body, names)
                 closed_defs(m.body, defined(m), names, self.closed)
+        self.spans = {}
         for i in range(len(self.left)):
             why = leave_out(self, mods, i)
             if why != "":
@@ -1293,9 +1313,10 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
     at = check.left[k]
     site = Site()
     top = mk("block", "", 0, [])
-    for m in mods:
-        if find_stmt(m.body, at, site) or site.shared:
-            top = m.body
+    for i in range(len(mods)):
+        # (a block's statements are measured once a load, not once for each statement left out)
+        if find_stmt(mods[i].body, at, site, check.spans, f"{i}:{at // LINES}") or site.shared:
+            top = mods[i].body
             break
     if site.index < 0 or site.shared:
         return "its line holds no statement, or more than one"

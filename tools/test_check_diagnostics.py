@@ -1446,6 +1446,15 @@ class CheckDiagnostics(unittest.TestCase):
         (self.dir / "p.py").write_text(source)
         self.assertEqual(self.pystachy("ir", "p.py").stderr, run.stderr)
 
+    def test_every_statement_left_out_is_found_again_in_each_compilation(self):
+        # (errors of a module's code and of one function, more than the default limit)
+        source = "def f() -> None:\n" + "".join(f'    a{i}: int = "a"\n' for i in range(4)) + "\n\n"
+        source += "".join(f'v{i}: int = "a"\n' for i in range(24)) + "f()\n"
+        run = self.check(source, "--semantic", "--max-errors", "40", "--json")
+        report = json.loads(run.stdout)
+        self.assertEqual((run.returncode, report["complete"]), (1, True))
+        self.assertEqual(sorted(d["line"] for d in report["diagnostics"]), list(range(2, 6)) + list(range(8, 32)))
+
     def test_other_commands_report_one_error_as_before(self):
         (self.dir / "p.py").write_text(TWO)
         run = self.pystachy("ir", "p.py")

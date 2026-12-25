@@ -524,6 +524,10 @@ is the program's own. Annotating parameters, results and empty containers lets i
 further. A complete report lists one error for each statement: the compiler stops at
 the first, so a statement in error may hold another.
 
+Each error costs one more load and compilation of the whole program, so the time of a
+check grows with the number of errors times the size of the program. The default of 20
+errors and the 60 seconds bound it.
+
 ### What `--strict` covers
 
 `--strict` reads the finished typed IR for two failures that the compiler leaves to run
