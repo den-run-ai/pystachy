@@ -227,7 +227,22 @@ L8:
   ret(int 0)
 }
 
-function @a_field_read_after_a_call(x: Ref, b: Base) -> int {
+; (the calls below: one that stores a field, as its effects say, and one whose effects are not
+; given, which may do so. A call that writes no object, as the runtime's write, keeps a field's
+; fact: a call may store a field only where its effects have wO, #2249)
+function @a_store_to_a_field(x: Ref, b: Base) -> None effects=wO {
+entry:
+  %t1 = field.addr(Ref %a0) : &Base
+  mem.store(&Base %t1, Base %a1)
+  ret
+}
+
+function @a_function_without_a_summary() -> None {
+entry:
+  ret
+}
+
+function @a_field_read_after_a_call_that_writes_no_object(x: Ref, b: Base) -> int {
   %x.1 = slot name=x : Ref
 entry:
   mem.store(&Ref %x.1, Ref %a0)
@@ -241,6 +256,51 @@ L7:
   %t9 = mem.load(&Ref %x.1) : Ref
   %t10 = field.addr(Ref %t9) : &Base
   rt entry=write (str @s.0, int 1) : None
+  %t11 = mem.load(&Base %t10) : Base
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ret(int %t13)
+L8:
+  ret(int 0)
+}
+
+function @a_field_read_after_a_call_that_may_store_it(x: Ref, b: Base) -> int {
+  %x.1 = slot name=x : Ref
+entry:
+  mem.store(&Ref %x.1, Ref %a0)
+  %t2 = mem.load(&Ref %x.1) : Ref
+  %t3 = field.addr(Ref %t2) : &Base
+  %t4 = mem.load(&Base %t3) : Base
+  %t5 = mach.load(%ptr %t4) : int
+  %t6 = num.cmp == (int %t5, int 3) : bool
+  cbr(bool %t6) -> L7, L8
+L7:
+  %t9 = mem.load(&Ref %x.1) : Ref
+  %t10 = field.addr(Ref %t9) : &Base
+  call callee=@a_store_to_a_field (Ref %t9, Base %a1) : None
+  %t11 = mem.load(&Base %t10) : Base
+  ; expected-error {{field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf}}
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ret(int %t13)
+L8:
+  ret(int 0)
+}
+
+function @a_field_read_after_a_call_of_unknown_effects(x: Ref, b: Base) -> int {
+  %x.1 = slot name=x : Ref
+entry:
+  mem.store(&Ref %x.1, Ref %a0)
+  %t2 = mem.load(&Ref %x.1) : Ref
+  %t3 = field.addr(Ref %t2) : &Base
+  %t4 = mem.load(&Base %t3) : Base
+  %t5 = mach.load(%ptr %t4) : int
+  %t6 = num.cmp == (int %t5, int 3) : bool
+  cbr(bool %t6) -> L7, L8
+L7:
+  %t9 = mem.load(&Ref %x.1) : Ref
+  %t10 = field.addr(Ref %t9) : &Base
+  call callee=@a_function_without_a_summary : None
   %t11 = mem.load(&Base %t10) : Base
   ; expected-error {{field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf}}
   %t12 = field.addr index=2 (Leaf %t11) : &int

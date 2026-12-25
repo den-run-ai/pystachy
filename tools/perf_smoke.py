@@ -404,7 +404,10 @@ def main():
                 commands[side] = [sys.executable, str(root / "pystachy.py"), "build", str(root / "pystachy.py"),
                                   "-o", compilers[side]]
                 print(f"Building {side} compiler at {report['revisions'][side]}", flush=True)
-            bootstrap(report, args.json, commands, envs, deadline)
+            # (each compiler compiles itself without the IR check that a compilation runs by default,
+            # as make's bootstrap does: under CPython the check takes 2.5 times as long, past
+            # BOOTSTRAP_TIMEOUT on a runner. The workloads are measured as a user compiles them)
+            bootstrap(report, args.json, commands, {side: dict(envs[side], PYSTACHY_IRCHECK="0") for side in envs}, deadline)
             # Pin to one CPU only after the builds, which take one each; every measurement inherits the pin.
             os.sched_setaffinity(0, {cpus[0]})
             affinity = cpus

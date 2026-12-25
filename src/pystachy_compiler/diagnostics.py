@@ -1,5 +1,6 @@
 """Diagnostics component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
+import os
 import sys
 from src.pystachy_compiler.names import RENAMED, unspec
 
@@ -333,9 +334,86 @@ def fallback_file(line: int) -> str:
     return "" if FILES[k] in FORCEDYN else FILES[k]
 
 
+# PYSTACHY_IRCHECK (ircheck_mode): whether the compiler verifies the typed IR it builds (ircheck.py),
+# and what a finding of the verifier's is. By default one is a warning, never an error: a program
+# that compiles without the verifier compiles with it, to the same code (#409)
+IRCHECK_OFF = 0  # "0", or any value but "1": nothing is verified
+IRCHECK_WARN = 1  # unset or empty: a finding warns, once the IR it is about is the compilation's result
+IRCHECK_ERROR = 2  # "1": a finding is an internal error, which ends the compilation
+# is a verification under way whose findings warn (check_begin): fail() raises CheckFailed, which the
+# check takes as its finding, whatever else an error would do there (a trial's Untried, a Fallback)
+CHECKING = [False]
+# the functions (IFn.f.ll) whose verification found something in the compilation attempt under way,
+# each with what it found first; no later check of the attempt verifies one again.
+# driver.compile_program clears them as each attempt starts, and warns of those of the attempt whose
+# IR it keeps (check_warnings): what a trial or an attempt that it discards found is never reported
+CHECKFAILS: dict[str, str] = {}
+# how many functions check_warnings names, each on a line of its own, before it counts the rest
+CHECKSHOWN = 5
+
+
+class CheckFailed(Exception):
+    # fail() while CHECKING: what it would have reported
+    def __init__(self, error: str):
+        super().__init__(error)
+        self.error = error
+
+
+def ircheck_mode(runtime: bool) -> int:
+    # PYSTACHY_IRCHECK's mode for a program, or for runtime.py (runtime, as `pystachy rt` and the
+    # runtime's build compile it): its IR is the same for every program and release, and
+    # verification (make check-ir) verifies it, so a build verifies it only where the setting is 1
+    setting = os.getenv("PYSTACHY_IRCHECK", "")
+    if setting == "1":
+        return IRCHECK_ERROR
+    return IRCHECK_WARN if setting == "" and not runtime else IRCHECK_OFF
+
+
+def check_begin(name: str) -> bool:
+    # begin a verification of function name's IR whose findings warn (IRCHECK_WARN), unless one of
+    # this attempt found something there already; check_end ends it
+    if name in CHECKFAILS:
+        return False
+    CHECKING[0] = True
+    return True
+
+
+def check_end() -> None:
+    CHECKING[0] = False
+
+
+def check_found(name: str, error: str) -> None:
+    # what a verification of function name's IR found (a CheckFailed's error, or an exception's text):
+    # the function's name and the words every finding begins with are not said twice
+    what = error[16:] if error.startswith("internal error: ") else error
+    lead = "bad IR in " + name + ", "
+    CHECKFAILS[name] = what[len(lead) :] if what.startswith(lead) else what
+
+
+def check_warnings() -> None:
+    # warn of what the verifications of the IR that the compilation keeps found (CHECKFAILS, which it
+    # empties), on stderr: each of the first CHECKSHOWN functions on a line, by its IR's name and
+    # with the finding as the verifier words it (a report quotes both), the first with what to do
+    # about it, then how many more there are. A compilation that warned is not cached (WARNED)
+    n = 0
+    for name in CHECKFAILS:
+        if n == 0:
+            print(f"pystachy: warning: internal check failed in {name} ({CHECKFAILS[name]}); the compiled program may misbehave. Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
+        elif n < CHECKSHOWN:
+            print(f"pystachy: warning: internal check failed in {name} ({CHECKFAILS[name]})", file=sys.stderr)
+        n += 1
+    if n > CHECKSHOWN:
+        print(f"pystachy: warning: internal check failed in {n - CHECKSHOWN} more function{'s' if n - CHECKSHOWN > 1 else ''}", file=sys.stderr)
+    if n > 0:
+        WARNED[0] = True
+        CHECKFAILS.clear()
+
+
 def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) -> None:
     # (cause: the line of the declaration whose error code reports at line, where it uses it: the
     # module that would opt in is the declaration's, where it can, else line's)
+    if CHECKING[0]:
+        raise CheckFailed(msg)
     if TRIAL:
         raise Untried()
     fell = fallback_file(cause) if cause > 0 else ""

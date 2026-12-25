@@ -104,7 +104,10 @@ progs = [f for f in ["pystachy.py"] + sorted(glob.glob("tests/programs/*/*.py") 
 
 
 def program(f):
+    # (signatures alone are read here: without the IR check that a compilation runs by default,
+    # which make check-ir runs over the same programs, unless the caller sets it)
     env = dict(os.environ)
+    env.setdefault("PYSTACHY_IRCHECK", "0")
     with tempfile.TemporaryDirectory(prefix="pystachy-rtabi-") as temporary:
         if os.path.exists(f[:-3] + ".path"):
             env["PYSTACHY_PATH"] = subprocess.check_output(

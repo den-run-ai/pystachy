@@ -870,7 +870,10 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (8, 9))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 10))
+        # (the two functions that the cases about calls call read no object at a narrower class)
+        callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
+        admitted = [a for a in admitted if a not in callees]
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(field.addr|ret) operand 0 reads %\w+ as (\w+) without a proof that its class derives from \2$")
@@ -884,6 +887,16 @@ entry:
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@the_class_word_a_constructor_stores"))
         for problem in problems:
             self.assertRegex(problem, r"reads %\w+ as \w+ without a proof that its class derives from \w+$")
+        # (a call keeps what a test showed of a field only where its effects are known and write
+        # no object: read as a call that may do anything, the runtime's write between the test
+        # and the read forgets it, as every call did before #2249)
+        from src.pystachy_compiler import ircheck
+
+        with patch.object(ircheck, "call_table", return_value={}):
+            unknown = text.verify_errors(source)
+        self.assertEqual(len(unknown), 1)
+        self.assertRegex(unknown[0], r"^@a_field_read_after_a_call_that_writes_no_object: unexpected error in block L7: "
+                                     r"field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf$")
 
     def test_a_union_read_at_a_union_without_its_members_needs_a_test_of_its_tag(self):
         def errors(source, utags):

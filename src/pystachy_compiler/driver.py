@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -318,6 +318,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # compile is compiled from the start once more (diagnostics.Again), now with the field as the
     # stored interface of X (ITERFIELDS, #1404), and that compilation reports what it finds; a
     # program that compiles without it compiles as before.
+    # By default the IR of each attempt is verified (PYSTACHY_IRCHECK, diagnostics.ircheck_mode),
+    # and what the verifier finds is no error, in a trial or out of one: it changes no attempt's
+    # outcome, and is a warning only of the attempt whose IR is the result (check_warnings). An
+    # attempt that is discarded takes its findings with it, and leaves the result cacheable.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
     ITERFIELDS[0] = 0
@@ -353,6 +357,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     around: NormalizedProgram | None = None
     while True:
         attempt = timing_start()
+        CHECKFAILS.clear()  # (what the verifier found in the attempt before is that attempt's)
+        CHECKING[0] = False
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
@@ -399,6 +405,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 raise Untried()
             diagnostics.TRIAL = False
             WRITES.clear()
+            diagnostics.check_warnings()  # (of the IR that is the result: what its verification found)
             return result
         except Fallback as fell:
             # (compiled again from the start, as the first attempt was, with fell.file opted in: not

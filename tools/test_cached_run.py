@@ -15,7 +15,7 @@ from src.pystachy_compiler import cached_run
 ROOT = Path(__file__).resolve().parent.parent
 # The settings a cached program's identity spells exactly (docs/program-cache.md).
 KEYED = ["PYSTACHY_OPT", "PYSTACHY_JIT_INLINE", "PYSTACHY_JIT_OPT", "PYSTACHY_DEBUG_LINES", "PYSTACHY_RUNTIME_C_CACHE",
-         "PYSTACHY_PATH", "PYSTACHY_PROGRAM_CACHE_INPUTS", "PATH", "HOME", "XDG_CONFIG_HOME"]
+         "PYSTACHY_PATH", "PYSTACHY_PROGRAM_CACHE_INPUTS", "PYSTACHY_IRCHECK", "PATH", "HOME", "XDG_CONFIG_HOME"]
 
 
 class DependencyInputsTests(unittest.TestCase):
@@ -118,6 +118,25 @@ class EligibilityTests(unittest.TestCase):
                 self.assertEqual(self.prepare(), ("", "", ""))
         self.lookup.assert_not_called()
         self.inputs.assert_not_called()
+
+    def test_the_ir_check_bypasses_only_as_an_error_and_is_keyed_otherwise(self):
+        # By default the verifier runs on a miss, and a compilation that warned is not stored:
+        # the cache works. PYSTACHY_IRCHECK=0 builds unverified, under an identity of its own, so
+        # that a default launch never hits it; only 1, whose findings are errors, bypasses.
+        default = self.prepare()
+        self.assertEqual(default[2], "/cache/native.exe")
+        seen = {default[1]}
+        for value in ("0", "", "off"):
+            with self.subTest(value=value), patch.dict(os.environ, {"PYSTACHY_IRCHECK": value}):
+                keyed = self.prepare()
+                self.assertEqual(keyed[2], "/cache/native.exe")
+                self.assertNotIn(keyed[1], seen)
+                seen.add(keyed[1])
+        self.lookup.reset_mock()
+        with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1"}):
+            self.assertEqual(self.prepare(), ("", "", ""))
+        self.trace.assert_called_with("bypass compiler diagnostics requested")
+        self.lookup.assert_not_called()
 
     def test_platform_hosted_relative_tools_and_configurations_bypass(self):
         with patch.object(cached_run, "PLATFORM", "darwin"):

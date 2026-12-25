@@ -22,7 +22,8 @@
 # the error of a rejection syntax_*.py whose error is in its own file.
 # Without FILEs, it runs every case, and fails first if a test lies where none is looked for (a
 # program or rejection directly in tests/, from before the corpus's areas: corpus_strays).
-# The compiler checks the IR it builds (PYSTACHY_IRCHECK=1, unless set otherwise).
+# What the compiler's check of the IR it builds finds is an error (PYSTACHY_IRCHECK=1, unless set
+# otherwise: by default it would be a warning, and the case would pass).
 # The cases run in PYSTACHY_JOBS workers at once (default: one per CPU), each taking the next case
 # no other worker has claimed (mkdir is atomic); the report lists them in the same order whatever
 # the number of workers. Worker 0 runs in this shell and is the only one to take the cases about

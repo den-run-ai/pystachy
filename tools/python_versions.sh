@@ -42,11 +42,12 @@ bad=0
 ok() { echo "ok   $NAME: $*"; }
 fail() { bad=$((bad + 1)); echo "FAIL $NAME: $*"; }
 
-# ir: the hosted compiler's output must not depend on the CPython that runs it
+# ir: the hosted compiler's output must not depend on the CPython that runs it (compiled without the
+# IR check that a compilation runs by default, as the bootstrap compiles it: the same IR, in 0.4 of the time)
 for s in "pystachy.py stage1.ll ir" "runtime.py rt1.ll rt"; do
   # shellcheck disable=SC2086
   set -- $s
-  if "$PY" pystachy.py "$3" "$1" -o "$T/$2" && cmp -s "$T/$2" "$REF/$2"; then
+  if PYSTACHY_IRCHECK=0 "$PY" pystachy.py "$3" "$1" -o "$T/$2" && cmp -s "$T/$2" "$REF/$2"; then
     ok "the hosted compiler's IR of $1 is $REF/$2 ($(wc -l < "$T/$2" | tr -d ' ') lines)"
   else
     fail "the hosted compiler's IR of $1 is not $REF/$2"

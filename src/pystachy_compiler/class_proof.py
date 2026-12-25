@@ -19,26 +19,30 @@ private slots carry memory facts, and so does an object's field of a class, keye
 the object was loaded from while it still holds it (UnionState.loaded), else by the object's
 SSA value, so that a test of x.f proves a later read of x.f. An object's class never changes
 once its word is stored, so calls leave the facts of SSA values and private slots alone; a
-call may store any field, and a store to a field may store that field of any object, so they
-forget the field facts they may change. Loads from globals and escaped slots receive the
-static class's domain.
+call may store any field, unless its effects say that it writes no object (no wO: as the
+union proof reads them, UnionProof.calls), and a store to a field may store that field of any
+object, so they forget the field facts they may change. Loads from globals and escaped slots
+receive the static class's domain.
 """
 from __future__ import annotations
 
 from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, truth_read
 from src.pystachy_compiler.ir import Blk, IFn, Ins, slot_register, tmpname
+from src.pystachy_compiler.specs import FXBIT
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
 from src.pystachy_compiler.utils import is_opt, is_union, umembers
 
 
 class ClassProof:
-    def __init__(self, fn: IFn, classes: dict[str, ClassInfo], members: dict[str, list[str]], types: dict[str, str], reads: dict[str, dict[str, bool]], live: dict[str, LiveAt] | None = None, blocks: dict[str, int] | None = None):
+    def __init__(self, fn: IFn, classes: dict[str, ClassInfo], members: dict[str, list[str]], types: dict[str, str], reads: dict[str, dict[str, bool]], live: dict[str, LiveAt] | None = None, blocks: dict[str, int] | None = None, calls: dict[str, dict[str, dict[str, int]]] | None = None):
         # fn's reads (ircheck.class_reads): each value an operand reads at a narrower class, with
         # those classes; types: each value's type where it is defined (ir.value_definitions);
         # members: for each class named here, the classes that may have objects and derive
-        # from it, sorted
+        # from it, sorted; calls: the effects of each call op of fn, by its op, s and x, where
+        # they are known (ircheck.call_table, as the union proof takes them)
         self.fn = fn
+        self.calls: dict[str, dict[str, dict[str, int]]] = {} if calls is None else calls
         self.classes = classes
         self.members = members
         self.types = types
@@ -364,7 +368,12 @@ class ClassProof:
             if v in self.owners:
                 self.forget_fields(s, -1, v)
         if len(self.owners) > 0 and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
-            self.forget_fields(s, -1, "")
+            # (a call may store any field of any object, unless its effects are known and have
+            # no write of an object, wO, which a store through an address that the IR does not
+            # show to be a field's has too: big.cmp between a test of x.f and its read, #2249)
+            effects = self.calls[i.op][i.s][i.x] if i.op in self.calls and i.s in self.calls[i.op] and i.x in self.calls[i.op][i.s] else -1
+            if effects < 0 or effects & FXBIT["wO"] != 0:
+                self.forget_fields(s, -1, "")
         if r in self.words:
             s.copy(self.key(r), self.key(self.words[r]))
         elif (i.op == "mem.load" or i.op == "mach.load") and len(i.a) == 1 and i.a[0].v in self.private and r != "":
