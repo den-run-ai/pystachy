@@ -870,7 +870,8 @@ structured backends read, names blocks of its function. Where its head is the he
 of the flow, its body, step and tests are blocks of that loop and its exit is not. A loop
 whose body always leaves it closes no cycle, and a test before a loop may skip it to its exit.
 [`structure.py`](../src/pystachy_compiler/structure.py) computes the dominators, retreating
-edges and natural loops, and the verifier checks these rules after every pass;
+edges and natural loops, and the verifier checks these rules each time it
+[verifies a function](#validation);
 [`structure.tir`](../tools/fixtures/typed_ir/structure.tir) breaks each of them.
 
 Values are in SSA form. Each `%tN` is the result of one op, each value an operand reads is some
@@ -878,7 +879,7 @@ op's result and each slot it names is its function's. In code that entry reaches
 a value only where its definition has run on every path from entry: earlier in its block, or
 in a block that dominates the op's. An invoke's results are first seen at the start of its
 normal successor, which no other block may branch to, and a phi reads each operand at the end
-of the predecessor its label names. The verifier checks these rules after every pass with the
+of the predecessor its label names. The verifier checks these rules each time it runs, with the
 same dominators (`ircheck.check_definitions`), as the
 [Lean boundary](../tools/lean_boundary/SHAPE.md) proves them of finalized IR;
 [`definitions.tir`](../tools/fixtures/typed_ir/definitions.tir) breaks each of them.
