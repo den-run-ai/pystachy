@@ -8,7 +8,7 @@
 //   --prefix TEXT: TEXT and a newline before each snippet, such as '# pystachy: dynamic-any'
 // Prints a line for each snippet, the count and the snippets in which the compiler's internal
 // check warned; exits 1 where the snippets that do not match are not those of rejected.txt
-// (with an option: where one runs and prints something else).
+// (with an option: where one runs and prints something else), and where that check warned.
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -80,5 +80,5 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const plain = fallback && prefix === "";
   const wrong = rows.some((row) => row.verdict === "differs") || (plain && JSON.stringify(others) !== JSON.stringify(expectedRejections()));
   if (wrong && plain) process.stderr.write(`expected to reject exactly: ${expectedRejections().join(", ") || "none"}\n`);
-  process.exit(wrong ? 1 : 0);
+  process.exit(wrong || found.length > 0 ? 1 : 0); // (a warning of the check is a compiler bug)
 }

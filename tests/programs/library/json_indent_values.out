@@ -1,0 +1,17 @@
+{
+  "city": "Paris",
+  "max": 11,
+  "days": [
+    "Mon",
+    "Tue"
+  ]
+}
+{
+ "city": "Paris",
+ "count": 2,
+ "first": {
+  "day": "Mon",
+  "hi": 9
+ }
+}
+[exit 0]

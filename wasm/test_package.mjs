@@ -257,6 +257,9 @@ test("code mode runs the acceptance snippets as CPython does, but those listed a
     // (a snippet that runs and prints something else is a wrong result, listed or not)
     assert.deepEqual(rows.filter((row) => row.verdict === "differs").map((row) => row.name), []);
     assert.deepEqual(rows.filter((row) => row.verdict !== "match").map((row) => row.name), expectedRejections());
+    // (the compiler's check of the IR it built warns in no snippet: a finding is a compiler bug,
+    // whatever the snippet printed)
+    assert.deepEqual(rows.filter((row) => row.findings > 0).map((row) => row.name), []);
   } finally {
     codeMode.close();
   }

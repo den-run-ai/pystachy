@@ -28,16 +28,16 @@ snippet that the compiler rejects as typed code compiles again with
 [dynamic `Any`](../../docs/dynamic-any.md#falling-back-to-dynamic-any), then with its
 `json.loads()` results as `Any` values: 15 of the 29 compile at once, one after one retry
 and 13 after two. No snippet runs and prints something else: the one that does not match
-is a compile error, named in `rejected.txt`. `run.mjs` also names the snippets in which the
-compiler's [check of its own IR](../../docs/typed-ir.md#validation) warned; such a warning
-is a compiler bug to report, whatever the snippet printed.
+is a compile error, named in `rejected.txt`. The compiler's
+[check of its own IR](../../docs/typed-ir.md#validation) warns in no snippet. Such a warning
+is a compiler bug, whatever the snippet printed: `run.mjs` names the snippets and fails.
 
 ## Running it
 
 `wasm/test_package.mjs` runs the benchmark on the package it builds, in CI's Wasm step,
 which it lengthens by about ten seconds. It fails where a snippet outside `rejected.txt`
-stops matching, where a listed snippet starts to, and where any snippet runs and prints
-other output. By hand, from the repository root:
+stops matching, where a listed snippet starts to, where any snippet runs and prints other
+output, and where the compiler's check warned in one. By hand, from the repository root:
 
 ```sh
 wasm/build.sh runtime-wasm && wasm/build.sh compiler-wasm
