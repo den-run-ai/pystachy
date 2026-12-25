@@ -4,7 +4,7 @@ from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER,
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
-from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, dynamic_program, int_lists, shown, where
+from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, NONEUSES, STRICT, dynamic_program, int_lists, shown, stub_key, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_holds_none, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
@@ -7516,6 +7516,11 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         if eq:
             r = self.rt("pys_eq", "i64", [f"i64 {sa}", f"i64 {sb}", d])
             return self.num_cmp('!=' if op == '==' else '==', Val(r, "int"), Val('0', "int"))
+        if STRICT[0] and (is_opt(a.t) or is_opt(b.t)):
+            # (check --strict: driver.strict_diags; the runtime's comparison raises for an
+            # operand that is None, with the message of the first that may be)
+            first = f"'{op}' not supported between instances of 'NoneType' and '{tname(unopt(b.t))}'" if is_opt(a.t) else f"'{op}' not supported between instances of '{tname(unopt(a.t))}' and 'NoneType'"
+            NONEUSES[stub_key(self.line, "TypeError: ?" + first)] = True
         r = self.rt("pys_cmpop", "i64", [f"i64 {sa}", f"i64 {sb}", d, f"i64 {ORDOP[op]}"])
         return self.num_cmp('!=', Val(r, "int"), Val('0', "int"))
     if eq and self.object_eq(a.t, b.t):
@@ -7916,6 +7921,12 @@ def gen_optcmp(self, op: str, a: Val, b: Val) -> Val:
         for x in ["NoneType", tname(unopt(a.t))]:
             for y in ["NoneType", tname(unopt(b.t))]:
                 ms.append(self.sconst(f"'{op}' not supported between instances of '{x}' and '{y}'"))
+        if STRICT[0]:
+            # (check --strict: driver.strict_diags; the message of the first operand that may be
+            # None, under "?" too, as the raise chooses its message as it runs)
+            first = f"'{op}' not supported between instances of 'NoneType' and '{tname(unopt(b.t))}'" if an != "false" else f"'{op}' not supported between instances of '{tname(unopt(a.t))}' and 'NoneType'"
+            NONEUSES[stub_key(self.line, "TypeError: " + first)] = True
+            NONEUSES[stub_key(self.line, "TypeError: ?" + first)] = True
         mn = self.select(bn, Val(ms[0], "str"), Val(ms[1], "str"))
         mf = self.select(bn, Val(ms[2], "str"), Val(ms[3], "str"))
         self.raise_("TypeError", self.select(an, Val(mn, "str"), Val(mf, "str")))

@@ -3,7 +3,7 @@
 // page or Web Worker, Deno or Node can import it; it needs WebAssembly, fetch for URLs, and crypto.
 // Programs that the direct emitter refuses need the LLVM fallback, which has no Wasm build: compile
 // rejects them with code 3.
-import { checkMemoryLimit, runProgramAsync } from "./link.mjs";
+import { checkMemoryLimit, compilerDiagnostics, runProgramAsync } from "./link.mjs";
 import { checkTools } from "./tools.mjs";
 import { MemoryWasi } from "./wasi.mjs";
 
@@ -94,7 +94,12 @@ export function loadArtifacts({ runtime, compiler, library }) {
 
 // runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
 // modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
-// compile(source) resolves to a WebAssembly.Module; run(module, options) to the exit status,
+// compile(source) resolves to a WebAssembly.Module, and compileWithWarnings(source) to
+// { module, warnings }, where warnings is the compiler's warnings as it compiled, each a line
+// with its newline ("" when none). A compilation that fails rejects with an Error whose message
+// is the compiler's error, whose code is its exit status and whose warnings are those before the
+// error, in the same form (link.mjs's compilerDiagnostics). run(module, options) resolves to the
+// exit status,
 // where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
 // (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
 // string to a string), files (a Map of absolute paths to bytes, which the program reads and
@@ -102,8 +107,8 @@ export function loadArtifacts({ runtime, compiler, library }) {
 // memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
 // the lines section that tracebacks read); compilerStderr: a function given each chunk of bytes
 // the compiler writes to stderr, also when it succeeds (its warnings, and the stage timings that
-// PYSTACHY_TIMING=1 in compilerEnv asks for). warm() compiles and runs a small program, so that
-// the next call skips the first call's costs.
+// PYSTACHY_TIMING=1 in compilerEnv asks for, which warnings leave out). warm() compiles and runs
+// a small program, so that the next call skips the first call's costs.
 // compileMemoryLimit caps the compiler's memory in each compile (default 256 MiB: every compile of
 // the test corpus but two nesting stress tests fits): past it the compile fails with MemoryError
 // rather than grow toward the engine's 4 GiB.
@@ -122,7 +127,7 @@ export function createWebCodeMode({
     return ready;
   };
 
-  async function compile(source) {
+  async function compileWithWarnings(source) {
     if (typeof source !== "string") throw new TypeError("expected Python source text");
     const [, compilerModule, lib] = await prepare();
     const files = new Map();
@@ -137,12 +142,14 @@ export function createWebCodeMode({
       wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),
       memoryLimit: compileMemoryLimit,
     });
+    const { warnings, message } = compilerDiagnostics(decoder.decode(joined(diagnostics)));
     if (status !== 0) {
-      const message = decoder.decode(joined(diagnostics)).trimEnd();
-      throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status });
+      throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status, warnings });
     }
-    return WebAssembly.compile(joined(output));
+    return { module: await WebAssembly.compile(joined(output)), warnings };
   }
+
+  const compile = async (source) => (await compileWithWarnings(source)).module;
 
   async function run(module, {
     args = ["program"], env = {}, stdin = "", stdout = () => {}, stderr = () => {}, tools, files = new Map(), memoryLimit,
@@ -165,7 +172,7 @@ export function createWebCodeMode({
     if (status !== 0) throw new Error(`the code mode warmup exited with ${status}`);
   }
 
-  return { compile, run, warm, codeMode: async (source, options) => run(await compile(source), options) };
+  return { compile, compileWithWarnings, run, warm, codeMode: async (source, options) => run(await compile(source), options) };
 }
 
 // A snippet with a tool call, a class, a typed function, a dict, a comprehension and str methods

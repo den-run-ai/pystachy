@@ -20,7 +20,7 @@ from src.pystachy_compiler.analysis import ID_SEQ, bind_count, bound_in, comp_va
 from src.pystachy_compiler.bigints import held
 from src.pystachy_compiler.builtin_bases import bfamily_unboxed, bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
-from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, static_file
+from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, json_forced, json_typed, static_file
 from src.pystachy_compiler.frames import DMemo, Reduce, Tried
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -5398,7 +5398,8 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         return
     line = self.line
     xn = self.vnode(x)
-    an = self.dyn_call_args(key, args) if key.startswith("call") else [self.vnode(a) for a in args]
+    # (a call's dispatcher, by its shape: "callable" is callable()'s, which passes no arguments)
+    an = self.dyn_call_args(key, args) if key.startswith("call.") or key.startswith("callv.") else [self.vnode(a) for a in args]
     if key == "hintindex":
         fm = self.classes[x.t].methods["__index__"]
         own = 0 if fm.deco != "" else 1
@@ -8433,7 +8434,13 @@ def gen_json_any(self, name: str, args: list[Node], want: str, resultsoft: bool,
         return self.call_fn(self.funcs[q], [], args, want, resultsoft=resultsoft)
     if name == "json$loads" or name == "json$_raw_decode":
         if name == "json$loads" and not holds_dyn(want):
-            return None
+            # (a result that nothing types: a JSONValue, or, where a fallback made this module's
+            # such results Any values, as if it were annotated Any: diagnostics.FORCEJSON)
+            if want != "" or not json_forced(self.line):
+                if want == "" and self.drying == 0:
+                    json_typed(self.line)
+                return None
+            want = DYN
         self.add(Ins("init", "", JSONANY))  # (its module's code, as an import runs it: nothing imports it)
         return self.call_fn(self.funcs[q], [], args, want, resultsoft=resultsoft)
     objkw = [x for x in args if x.kind == "kw" and x.s == "obj"]

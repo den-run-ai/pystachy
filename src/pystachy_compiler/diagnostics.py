@@ -73,6 +73,13 @@ def dynamic_file(k: int) -> bool:
 # of the modules, as FILES spells them, that a compilation opts in to dynamic Any although their
 # source does not (Loader.pragmas), each after an attempt failed in its code (Fallback)
 FORCEDYN: dict[str, bool] = {}
+# The fallback's second level (#1529): FORCEJSON holds the files of the modules compiled with dynamic
+# Any, by their own comment or a fallback's, whose json.loads() results that nothing types are Any
+# values, as if annotated Any (Gen.json_any), each after an attempt failed with them as JSONValues
+# (Fallback.json). JSONTYPED holds the files of such modules in which an attempt of the compilation
+# compiled such a result as a JSONValue: only those may take the second level
+FORCEJSON: dict[str, bool] = {}
+JSONTYPED: dict[str, bool] = {}
 
 # A class body's field annotated Iterable[X] (span: Iterable[int], #1404). 0: the
 # annotation is unsupported, as before. 1: also, but the compilation's program declares such a
@@ -81,6 +88,22 @@ FORCEDYN: dict[str, bool] = {}
 # of X, and so do the Iterable parameters of its class's __init__ (interfaces.py's
 # gen_iter_field_class). A program that compiles without it compiles as before
 ITERFIELDS: list[int] = [0]
+# A bare list, dict, set, frozenset or tuple as an annotation (typing's List, Dict, Set, FrozenSet
+# and Tuple too) in a module that compiles Any as dynamic values (declarations.py's
+# bare_container). 0: unsupported, as before, and nothing asks (outside compile_program's attempts).
+# 1: unsupported, as before; gen_ann makes it 2 at the first one it reads, and records where
+# (BARELINES: the annotation's line and its statement's). 2: the attempt read one, and where the
+# error that it would report is that annotation's own (unsupported, at one of those lines), which
+# neither a module's opt-in nor Again takes, the program is compiled from the start instead
+# (Bare). 3: that compilation, which reports what it finds: such an annotation is the container of
+# Any items, wherever one is read. Any other error is reported by the attempt that finds it, as
+# before, so a program that compiles without the meaning compiles as before, and one that fails
+# for another reason fails with the same error (#409). An annotation is bare as the program
+# writes it: the list of list[int] is none, and the type that typing.cast() reads is none in any
+# of these (BAREOFF), so cast(list, v) keeps v's own type
+BAREANN: list[int] = [0]
+BAREOFF: list[int] = [0]  # (how many reads of a type that is no annotation are under way: typing_cast)
+BARELINES: dict[int, bool] = {}
 
 # PYSTACHY_OPT_IN (docs/dynamic-any.md#opting-in-a-whole-program, #1208): the opt-ins that a
 # compilation gives every module of its program as if its source began with their comments
@@ -139,6 +162,27 @@ STUBS: dict[str, bool] = {}
 
 def stub_key(line: int, msg: str) -> str:
     return f"{line}\t{msg}"
+
+
+def stub_line(key: str) -> int:
+    # the line of a stub_key
+    return int(key[: key.find("\t")])
+
+
+def stub_text(key: str) -> str:
+    # and its message
+    return key[key.find("\t") + 1 :]
+
+
+# pystachy check FILE.py --strict: the run-time failures the compiler keeps where a strict type
+# checker reports an error, recorded while STRICT[0], each as stub_key(line, message): a guard of a
+# value whose type is T | None, used where only a T works (Gen.unwrap: the message is the guard's;
+# "?" and what is known of it where an operator's raise chooses its message as it runs),
+# and the raise that ends a function whose code can end without returning a value (the function's
+# line, and its name). check warns of those the finished program keeps (driver.strict_diags)
+STRICT = [False]
+NONEUSES: dict[str, bool] = {}
+NORETURNS: dict[str, bool] = {}
 
 
 # a comment spelled as a pragma ("# pystachy: WORD") that is not one of them, or that comes after
@@ -297,10 +341,15 @@ CAPTURED: list[Diagnostic] = []
 # (Loader.keeps): an error there is no diagnostic, as driver.compile_program then compiles the
 # program again without them, which reports what it finds
 TRIAL = False
+# a compilation where what the verifier finds is an error (PYSTACHY_IRCHECK=1, which tests and
+# verification set: driver.compile_program): a trial's internal error is reported, not taken as
+# the trial's failure, so that a compiler bug that only a trial reaches fails them rather than
+# being compiled around (#2107)
+STRICT_TRIALS = False
 
 
 class Untried(Exception):
-    # fail() while TRIAL
+    # fail() while TRIAL (but not an internal error while STRICT_TRIALS)
     pass
 
 
@@ -316,13 +365,38 @@ class Again(Exception):
     pass
 
 
+class Bare(Exception):
+    # fail() while BAREANN is 2, of the error that is an unsupported bare container's own, where
+    # neither a module's opt-in nor Again takes it
+    pass
+
+
 class Fallback(Exception):
     # fail() while FALLBACK, in the code of file (as FILES spells it): where and what it would have
-    # reported (FILE:LINE: message)
-    def __init__(self, file: str, error: str):
+    # reported (FILE:LINE: message). json: the module, already compiled with dynamic Any, takes
+    # the second level instead (FORCEJSON)
+    def __init__(self, file: str, error: str, json: bool = False):
         super().__init__(error)
         self.file = file
         self.error = error
+        self.json = json
+
+
+# pystachy check, when it compiles the program or prints JSON (driver.CheckRun): an error is no
+# line on stderr and exit, but a Found, which the check reports, and after which it may compile the
+# program again without the statement that failed
+FINDING = False
+
+
+class Found(Exception):
+    # fail() while FINDING: the file and line it would have named (FILE:LINE), that line in the
+    # numbering of all files' lines (at), and its message as shown
+    def __init__(self, file: str, line: int, at: int, message: str):
+        super().__init__(message)
+        self.file = file
+        self.line = line
+        self.at = at
+        self.message = message
 
 
 def fallback_file(line: int) -> str:
@@ -334,20 +408,102 @@ def fallback_file(line: int) -> str:
     return "" if FILES[k] in FORCEDYN else FILES[k]
 
 
+def json_forced(line: int) -> bool:
+    # is line in a module whose untyped json.loads() results a fallback made Any values (FORCEJSON)
+    k = line // LINES
+    return len(FORCEJSON) > 0 and k < len(FILES) and FILES[k] in FORCEJSON
+
+
+def json_typed(line: int) -> None:
+    # line's module, compiled with dynamic Any, holds a json.loads() result that nothing types,
+    # which the attempt compiled as a JSONValue (not a dry run's, whose code is dropped): a
+    # fallback may make such results Any values (JSONTYPED)
+    k = line // LINES
+    if FALLBACK and k < len(FILES):
+        JSONTYPED[FILES[k]] = True
+
+
+def note_file(note: str) -> int:
+    # the index in FILES of the module whose line a specialization note names last, as where()
+    # spells it (" at FILE:LINE"), which is the main program's for file 0; -1 where it names none.
+    # A file's name may hold another's after " at " (q at y/a.py and y/a.py): a match that
+    # starts inside another's text is that one's, and names no file
+    starts: list[int] = []
+    ends: list[int] = []
+    files: list[int] = []
+    for k in range(len(FILES)):
+        text = " at " + (SRC if k == 0 else FILES[k]) + ":"
+        i = note.find(text)
+        while i >= 0:
+            j = i + len(text)
+            while j < len(note) and note[j] >= "0" and note[j] <= "9":
+                j += 1
+            if j > i + len(text):  # (FILE:LINE, as where() writes it)
+                starts.append(i)
+                ends.append(j)
+                files.append(k)
+            i = note.find(text, i + 1)
+    found = -1
+    at = -1
+    for m in range(len(starts)):
+        inside = len([n for n in range(len(starts)) if starts[n] < starts[m] and starts[m] < ends[n]]) > 0
+        if not inside and starts[m] > at:
+            at = starts[m]
+            found = files[m]
+    return found
+
+
+def fallback_choice(line: int, context: list[str] | None, cause: int) -> str:
+    # what an error at line makes the compilation fall back to, where it would otherwise end it:
+    # after fail() found that neither the module of cause nor that of line can opt in, and that
+    # neither an Again nor a Bare takes it (context: its specialization notes,
+    # outermost first; cause: fail()'s). "" (nothing, so the error is reported), "d" and the
+    # file of a module to opt in to dynamic Any, or "j" and the file of a module whose
+    # json.loads() results become Any values: of the modules of cause and of line, and those
+    # whose calls made the failing code compile, from the nearest call, the first that can opt
+    # in, or that is compiled with dynamic Any and has such results (JSONTYPED) not yet made Any's
+    if not FALLBACK:
+        return ""
+    sites: list[int] = []
+    if cause > 0 and cause % LINES != 0:
+        sites.append(cause // LINES)
+    if line % LINES != 0:
+        sites.append(line // LINES)
+    if context is not None:
+        for i in range(len(context) - 1, -1, -1):
+            k = note_file(context[i])
+            if k >= 0:
+                sites.append(k)
+    for k in sites:
+        if k >= len(FILES) or k in STATICFILES:
+            continue
+        if k not in DYNFILES:
+            if FILES[k] not in FORCEDYN:
+                return "d" + FILES[k]
+        elif FILES[k] in JSONTYPED and FILES[k] not in FORCEJSON:
+            return "j" + FILES[k]
+    return ""
+
+
 # PYSTACHY_IRCHECK (ircheck_mode): whether the compiler verifies the typed IR it builds (ircheck.py),
 # and what a finding of the verifier's is. By default one is a warning, never an error: a program
 # that compiles without the verifier compiles with it, to the same code (#409)
 IRCHECK_OFF = 0  # "0", or any value but "1": nothing is verified
-IRCHECK_WARN = 1  # unset or empty: a finding warns, once the IR it is about is the compilation's result
+IRCHECK_WARN = 1  # unset or empty: a finding warns, once the compilation has its result
 IRCHECK_ERROR = 2  # "1": a finding is an internal error, which ends the compilation
 # is a verification under way whose findings warn (check_begin): fail() raises CheckFailed, which the
 # check takes as its finding, whatever else an error would do there (a trial's Untried, a Fallback)
 CHECKING = [False]
 # the functions (IFn.f.ll) whose verification found something in the compilation attempt under way,
 # each with what it found first; no later check of the attempt verifies one again.
-# driver.compile_program clears them as each attempt starts, and warns of those of the attempt whose
-# IR it keeps (check_warnings): what a trial or an attempt that it discards found is never reported
+# driver.compile_program moves them to CHECKPAST as each attempt starts (check_attempt), and warns
+# of them once it has the compilation's result (check_warnings)
 CHECKFAILS: dict[str, str] = {}
+# those of the compilation's earlier attempts, which the driver discarded (a trial that failed, an
+# attempt that it compiled again): their IR is no part of the result, but the compiler built it
+# for this program, so check_warnings names them too, after the result's own and as what they are.
+# With PYSTACHY_IRCHECK=1 the first of them ends the compilation, in a trial too (STRICT_TRIALS)
+CHECKPAST: dict[str, str] = {}
 # how many functions check_warnings names, each on a line of its own, before it counts the rest
 CHECKSHOWN = 5
 
@@ -382,6 +538,16 @@ def check_end() -> None:
     CHECKING[0] = False
 
 
+def check_attempt() -> None:
+    # a compilation attempt starts: what the verifier found in the one before it, which the driver
+    # discarded, is kept for the compilation's warning (CHECKPAST: each function's first finding)
+    for name in CHECKFAILS:
+        if name not in CHECKPAST:
+            CHECKPAST[name] = CHECKFAILS[name]
+    CHECKFAILS.clear()
+    CHECKING[0] = False
+
+
 def check_found(name: str, error: str) -> None:
     # what a verification of function name's IR found (a CheckFailed's error, or an exception's text):
     # the function's name and the words every finding begins with are not said twice
@@ -391,22 +557,35 @@ def check_found(name: str, error: str) -> None:
 
 
 def check_warnings() -> None:
-    # warn of what the verifications of the IR that the compilation keeps found (CHECKFAILS, which it
-    # empties), on stderr: each of the first CHECKSHOWN functions on a line, by its IR's name and
-    # with the finding as the verifier words it (a report quotes both), the first with what to do
-    # about it, then how many more there are. A compilation that warned is not cached (WARNED)
-    n = 0
+    # warn of what the compilation's verifications found, on stderr: in the IR that is its result
+    # (CHECKFAILS), then in the attempts it discarded (CHECKPAST, said to be so; a function of both
+    # once, as the result has it). Each of the first CHECKSHOWN functions on a line, by its IR's
+    # name and with the finding as the verifier words it (a report quotes both), the first with
+    # what to do about it, then how many more there are. Only a finding in the result's IR says
+    # that the compiled program may misbehave: a discarded attempt's IR is no part of it. Both
+    # are emptied. A compilation that warned is not cached (WARNED)
+    names: list[str] = []
+    found: list[str] = []
+    risk = "; the compiled program may misbehave." if len(CHECKFAILS) > 0 else "."
     for name in CHECKFAILS:
-        if n == 0:
-            print(f"pystachy: warning: internal check failed in {name} ({CHECKFAILS[name]}); the compiled program may misbehave. Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
-        elif n < CHECKSHOWN:
-            print(f"pystachy: warning: internal check failed in {name} ({CHECKFAILS[name]})", file=sys.stderr)
-        n += 1
+        names.append(name)
+        found.append(CHECKFAILS[name])
+    for name in CHECKPAST:
+        if name not in CHECKFAILS:
+            names.append(name)
+            found.append(CHECKPAST[name] + ", in an attempt whose result was discarded")
+    n = len(names)
+    for k in range(min(n, CHECKSHOWN)):
+        if k == 0:
+            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]}){risk} Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
+        else:
+            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]})", file=sys.stderr)
     if n > CHECKSHOWN:
         print(f"pystachy: warning: internal check failed in {n - CHECKSHOWN} more function{'s' if n - CHECKSHOWN > 1 else ''}", file=sys.stderr)
     if n > 0:
         WARNED[0] = True
         CHECKFAILS.clear()
+        CHECKPAST.clear()
 
 
 def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) -> None:
@@ -414,16 +593,29 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
     # module that would opt in is the declaration's, where it can, else line's)
     if CHECKING[0]:
         raise CheckFailed(msg)
-    if TRIAL:
+    if TRIAL and not (STRICT_TRIALS and msg.startswith("internal error")):
         raise Untried()
+    # (as before the other levels existed: the opt-in of the declaration's module, else of line's,
+    # then Again. A program that compiles with the fallback so takes the same attempts)
     fell = fallback_file(cause) if cause > 0 else ""
     fell = fell if fell != "" else fallback_file(line)
     if fell != "":
         raise Fallback(fell, f"{where(line)}: {shown(msg)}")
     if ITERFIELDS[0] == 1:
         raise Again()
+    if BAREANN[0] == 2 and line in BARELINES and msg.startswith("unsupported type annotation"):
+        # (the error of a bare container that the attempt read as unsupported: with or without
+        # the fallback, the program is compiled with the container's meaning before anything
+        # else is tried, so one that compiles so compiles alike with the setting. No other
+        # error begins that compilation: it is reported, or falls back, as it is)
+        raise Bare()
+    more = fallback_choice(line, context, cause)
+    if more != "":
+        raise Fallback(more[1:], f"{where(line)}: {shown(msg)}", more[0] == "j")
     if CAPTURE:
         CAPTURED.append(Diagnostic(msg, line, [] if context is None else context))
+    if FINDING:
+        raise Found(FILES[line // LINES] if line >= LINES else SRC, line % LINES if line >= LINES else line, line, shown(msg))
     print(f"{where(line)}: error: {shown(msg)}", file=sys.stderr)
     sys.exit(1)
 

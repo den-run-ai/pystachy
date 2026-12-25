@@ -76,14 +76,53 @@ value itself instead:
 Run the CPython, JIT and AOT commands again; each prints `285`. You can also call
 `sum_squares(0)` and check that all three return `0`. See
 [unsupported features](language.md#unsupported-features) when a diagnostic names
-a construct your program needs. `pystachy check` checks syntax only.
-`pystachy check FILE.py --semantic` also compiles the program and its imports as
-`ir` does, without LLVM or output, and reports the first error `run` or `build`
-would. Executing the relevant path gives stronger evidence.
-`pystachy check FILE.py --stubs` compiles the same way and lists each place where
-the compiled program raises `NotImplementedError` in place of an operation the
-compiler could not compile, as `FILE:LINE: note:` lines; the program's own `raise`
-statements are not listed.
+a construct your program needs.
+
+## Checking a program
+
+`pystachy check FILE.py` checks syntax only. The options below compile the program
+and its imports as `ir` does, without LLVM or output. Executing the relevant path
+gives stronger evidence than any of them.
+
+| Option | Reports |
+|---|---|
+| `--semantic` | The first error `run` or `build` would report, then the errors of other statements that do not depend on it. |
+| `--strict` | As `--semantic`, and warnings where the compiled program keeps a failure for run time that a strict type checker reports: a use of a value that may be `None`, and a function that can end without returning its value. |
+| `--stubs` | As `--semantic`, and a `FILE:LINE: note:` line for each place where the compiled program raises `NotImplementedError` in place of an operation the compiler could not compile. The program's own `raise` statements are not listed. |
+| `--json` | The same report as one JSON object on standard output. |
+| `--max-errors N` | With one of the three options above, at most `N` errors (20 by default). |
+
+```console
+$ pystachy check two.py --semantic
+two.py:2: error: expected str, got int
+two.py:6: error: expected int, got str
+$ pystachy check two.py --semantic --json
+{"version": 1, "complete": true, "diagnostics": [{"file": "two.py", "line": 2, "severity": "error", "message": "expected str, got int"}, {"file": "two.py", "line": 6, "severity": "error", "message": "expected int, got str"}]}
+```
+
+The first line is the error that `run` and `build` report. The other errors and the
+warnings follow by file and line. The exit status is 1 when the check reports an error,
+or a warning of `--strict`; 2 for a wrong command line; otherwise 0.
+
+A compilation stops at its first error. To find another, the check compiles the
+program again with the statement that failed left out, and goes on only where
+leaving it out cannot change the types that other code reads. Where it cannot go on,
+a last line says why, and `"complete"` is `false` in the JSON report:
+
+```console
+$ pystachy check bag.py --semantic
+bag.py:6: error: unsupported operand type(s) for +: 'int' and 'str'
+pystachy check: note: stopped at the last error: its statement calls append() on a container that no annotation there declares: the call may decide its type; other errors may remain
+```
+
+`--strict` warns of failures the compiled program keeps for run time, so the program
+still compiles. A use of `None` raises there as it does in CPython; a
+[missing return](language/compatibility.md#functions-and-object-identity) raises
+`RuntimeError` where CPython returns `None`.
+
+[The check command](compiler-inspection.md#the-check-command) specifies the JSON report
+and the exit statuses, lists where the check stops, and says which uses `--strict` does
+not cover.
 
 ## Check staged files with pre-commit
 

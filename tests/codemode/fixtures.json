@@ -1,0 +1,9 @@
+{
+  "list_issues": {"*": "[{\"id\": 1, \"title\": \"Crash on empty input\", \"state\": \"open\", \"labels\": [\"bug\", \"p1\"], \"comments\": 4, \"author\": \"ana\", \"created\": \"2026-11-02T10:15:00\"}, {\"id\": 2, \"title\": \"Add dark mode\", \"state\": \"closed\", \"labels\": [\"feature\"], \"comments\": 12, \"author\": \"bo\", \"created\": \"2026-11-05T08:00:00\"}, {\"id\": 3, \"title\": \"Slow startup on ARM\", \"state\": \"open\", \"labels\": [\"perf\", \"p2\"], \"comments\": 7, \"author\": \"ana\", \"created\": \"2026-11-20T17:45:30\"}, {\"id\": 4, \"title\": \"Typo in README\", \"state\": \"open\", \"labels\": [], \"comments\": 0, \"author\": \"cy\", \"created\": \"2026-12-01T09:30:00\"}]"},
+  "get_user": {"ana": "{\"login\": \"ana\", \"name\": \"Ana Ruiz\", \"followers\": 120, \"email\": null, \"score\": 4.5}", "bo": "{\"login\": \"bo\", \"name\": \"Bo Chen\", \"followers\": 15, \"email\": \"bo@example.com\", \"score\": 3.25}", "cy": "{\"login\": \"cy\", \"name\": \"Cy Park\", \"followers\": 3, \"email\": null, \"score\": 2.0}", "*": "{\"error\": \"not found\"}"},
+  "weather": {"*": "{\"city\": \"Paris\", \"current\": {\"temp_c\": 7.5, \"wind_kph\": 18.2, \"condition\": \"Cloudy\"}, \"forecast\": [{\"day\": \"Mon\", \"hi\": 9.0, \"lo\": 3.5}, {\"day\": \"Tue\", \"hi\": 11.5, \"lo\": 5.0}, {\"day\": \"Wed\", \"hi\": 6.0, \"lo\": 1.0}]}"},
+  "search_logs": {"*": "2026-12-01 10:00:01 ERROR db timeout after 30s host=db1\n2026-12-01 10:00:05 INFO retry ok host=db1\n2026-12-01 10:02:11 ERROR db timeout after 45s host=db2\n2026-12-01 10:03:00 WARN slow query 1200ms host=db1\n2026-12-01 10:04:42 ERROR disk full host=fs3"},
+  "page": {"1": "[\"a\", \"b\", \"c\"]", "2": "[\"d\", \"e\"]", "*": "[]"},
+  "sales_csv": {"*": "region,product,units,price\nnorth,widget,10,2.50\nsouth,widget,4,2.50\nnorth,gadget,3,10.00\neast,gadget,7,9.50\nsouth,gizmo,12,1.25"},
+  "broken_json": {"*": "{\"ok\": true, \"items\": [1, 2,"}
+}

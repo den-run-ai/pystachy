@@ -870,7 +870,8 @@ structured backends read, names blocks of its function. Where its head is the he
 of the flow, its body, step and tests are blocks of that loop and its exit is not. A loop
 whose body always leaves it closes no cycle, and a test before a loop may skip it to its exit.
 [`structure.py`](../src/pystachy_compiler/structure.py) computes the dominators, retreating
-edges and natural loops, and the verifier checks these rules after every pass;
+edges and natural loops, and the verifier checks these rules each time it
+[verifies a function](#validation);
 [`structure.tir`](../tools/fixtures/typed_ir/structure.tir) breaks each of them.
 
 Values are in SSA form. Each `%tN` is the result of one op, each value an operand reads is some
@@ -878,7 +879,7 @@ op's result and each slot it names is its function's. In code that entry reaches
 a value only where its definition has run on every path from entry: earlier in its block, or
 in a block that dominates the op's. An invoke's results are first seen at the start of its
 normal successor, which no other block may branch to, and a phi reads each operand at the end
-of the predecessor its label names. The verifier checks these rules after every pass with the
+of the predecessor its label names. The verifier checks these rules each time it runs, with the
 same dominators (`ircheck.check_definitions`), as the
 [Lean boundary](../tools/lean_boundary/SHAPE.md) proves them of finalized IR;
 [`definitions.tir`](../tools/fixtures/typed_ir/definitions.tir) breaks each of them.
@@ -1040,8 +1041,9 @@ rerun `Gen.effects`; exact effect reporting already does so after a rewrite.
 | `nullcheck` | Predecessors, dominators, values and reaching stores | CFG, dominance and instruction-derived proofs |
 
 Where the IR is verified ([`PYSTACHY_IRCHECK`](#validation)), scheduling checks reject lowered exception edges or
-insufficient bounds on those preserved effects, and every changed pass reruns typed-IR verification
-before the next pass. A compilation with `PYSTACHY_IRCHECK=0` adds none of these verification scans.
+insufficient bounds on those preserved effects. With `PYSTACHY_IRCHECK=1` every changed pass also reruns
+typed-IR verification before the next pass; by default the function is verified once, after its last
+pass. A compilation with `PYSTACHY_IRCHECK=0` adds none of these verification scans.
 
 | Option | Implemented behavior |
 |---|---|
@@ -1290,15 +1292,26 @@ decides a fixed tuple's slots while its function is printed.
 ## Validation
 
 The compiler verifies the IR of every program it compiles (`Gen.verify`, the passes' contracts and
-`IRModule.verify_machine`), and `PYSTACHY_IRCHECK` says what a finding is. Unset, it is a warning
-on stderr, one line for each of the first five functions and a count of the rest, once the IR it
-is about is the compilation's result: the program compiles exactly as it does without the check
-(a finding in an attempt that the driver discards is not reported), and a compilation that
-warned is not [cached](program-cache.md). With `PYSTACHY_IRCHECK=1` a finding is an internal
-error, as the rules of this page state it ("with `PYSTACHY_IRCHECK=1` the verifier rejects"), and
-`runtime.py`'s IR is verified too; the tests and `make check-ir` run so. `PYSTACHY_IRCHECK=0`
-verifies nothing: the check takes 1.8 times the compiler's own compilation, which the bootstrap
-therefore runs without it. `tools/test_typed_ir_check_modes.py` holds the three modes to this.
+`IRModule.verify_machine`), and `PYSTACHY_IRCHECK` says what a finding is and how often a
+function is verified.
+
+- Unset, a function is verified as analysis leaves it and, where a pass, exception lowering or
+  `keep_bindings` changed it, once more as it is lowered. A finding is a warning on stderr, one
+  line for each of the first five functions and a count of the rest, once the compilation has
+  its result: the program compiles exactly as it does without the check, and a compilation that
+  warned is not [cached](program-cache.md). A finding in an attempt that the driver discarded
+  (a [trial](internals.md#frontend-and-specialization) that failed) warns too, as one "in an
+  attempt whose result was discarded"; only a finding in the result's own IR says that the
+  compiled program may misbehave. Bad IR that one pass makes and a later stage removes again
+  is not seen.
+- With `PYSTACHY_IRCHECK=1` a finding is an internal error, as the rules of this page state it
+  ("with `PYSTACHY_IRCHECK=1` the verifier rejects"). A function is verified again after each
+  pass and stage that changed it, so the error comes where the bad IR was made, in a trial too,
+  and `runtime.py`'s IR is verified as well. The tests and `make check-ir` run so.
+- `PYSTACHY_IRCHECK=0` verifies nothing: the check takes 1.8 times the compiler's own
+  compilation, which the bootstrap therefore runs without it.
+
+`tools/test_typed_ir_check_modes.py` holds the three modes to this.
 
 - `make check-ir` verifies generated IR, among its checks each operand's type against its
   value's [definition](#operation-reference) and each op's [source line](#locations), and checks

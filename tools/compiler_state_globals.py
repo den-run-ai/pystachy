@@ -16,7 +16,7 @@ PREFIX = "src.pystachy_compiler."
 # a container or a post-import writer requires an explicit ownership decision.
 LOOKUP = set("""
 analysis.BINDERS analysis.READS_ONLY_FNS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
-builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO
+builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO builtins.STORED_DICTS
 ctypes_schema.SCALARS ctypes_schema.MARKERS
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
 containers.SEARCH_SCALARS specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BITEM builtin_bases.BSTORE
@@ -26,6 +26,7 @@ cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
 declarations.LATEHOOKS diagnostics.PRAGMAS
 cache_toolchain.SYSTEM_INPUTS
 diagnostics.OPTINS driver.COMPILER_SOURCES driver.CPUID driver.LLJIT_LLVM driver.RTPARTS
+driver.CHECK_FLAGS driver.CHECK_FILLS driver.CHECK_SETTERS driver.CHECK_OPEN driver.CHECK_PLAIN driver.CHECK_ENDS driver.CHECK_CTORS driver.CHECK_COMPARES
 dynamic.XCMP dynamic.XOPS dynamic.XREFLECT dynamic.BINOPS dynamic.UNOPS dynamic.CMPOPS
 dynamic.BINDUNDERS dynamic.BUILTIN dynamic.BUILTIN_BOXES dynamic.NUMBER_SLOTS dynamic.CALLABLE_BUILTIN_CLASSES dynamic.KEEPS_NO_OPERAND dynamic.ROUNDINGS dynamic.RUNTIME_ATTR_EXTRA dynamic.RUNTIME_ATTR_TYPES dynamic_proof.BUILTIN_KINDS dynamic_proof.BUILTIN_PAYLOADS
 dynamic_proof.BOX_TAGS expressions.ORDERS expressions.CMPDUNDERS expressions.MATCHKINDS
@@ -88,14 +89,23 @@ RESET = {
 RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
     "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
+    "diagnostics.FORCEJSON": "the fallback's second level: files whose untyped json.loads() results are Any values; compile_program clears them as it starts and adds one per JSON Fallback, kept across the attempts that follow",
+    "diagnostics.JSONTYPED": "files where the attempt under way compiled an untyped json.loads() result as a JSONValue (what the JSON fallback may change), outside dry runs; compile_program clears them as each attempt starts, json_typed() adds one while FALLBACK is set",
+    "diagnostics.BAREANN": "whether a bare container annotation of a module that compiles Any as dynamic values is the container of Any items: compile_program sets it for each attempt, 3 for those of the compilation that a Bare began, and clears it after each and before a backend runs; gen_ann makes 1 a 2 at the first one that an attempt reads",
+    "diagnostics.BAREOFF": "how many reads of a type that is no annotation (typing.cast()'s) are under way, where a bare container keeps BAREANN as it is: typing_cast adds one and takes it back, compile_program zeroes it as each attempt starts",
+    "diagnostics.BARELINES": "the lines of the bare container annotations that the attempt read as unsupported, and of their statements, by which fail() tells the error that begins the compilation with their meaning (Bare): compile_program clears them as each attempt starts, gen_ann adds them",
     "diagnostics.ITERFIELDS": "whether a class body's Iterable field is a stored interface (#1404): compile_program sets it for each attempt, 2 for those of the second compilation that an Again began, and clears it after each",
     "diagnostics.LISTSTUBS": "whether check --stubs asked for the stubs: main sets it before compiling, for the whole command",
     "diagnostics.STUBS": "check --stubs' record of the compiler's NotImplementedError raises: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and stub_lines lists only those the finished IR keeps",
+    "diagnostics.STRICT": "whether check --strict asked for its warnings: main sets it before compiling, for the whole command",
+    "diagnostics.NONEUSES": "check --strict's record of the guards of values that may be None: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and strict_diags lists only those the finished IR keeps",
+    "diagnostics.NORETURNS": "check --strict's record of the functions that can end without their value: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and strict_diags lists only those the finished IR keeps",
     "diagnostics.PRAGMAWARNED": "the places of the pragma warnings printed: compile_program clears them as it starts, kept across the attempts and loads that follow so each warns once",
     "diagnostics.WARNED": "whether the compilation warned, so the driver does not cache its run: compile_program clears it as it starts",
     "diagnostics.OPTIN": "PYSTACHY_OPT_IN's opt-ins (#1208): compile_program sets them from the setting as it starts, kept across its attempts",
-    "diagnostics.CHECKING": "whether a verification whose findings warn is under way (PYSTACHY_IRCHECK's default): check_begin sets it and check_end clears it around each one, and compile_program clears it as each attempt starts",
-    "diagnostics.CHECKFAILS": "what the default verification found in the attempt under way, by function: compile_program clears it as each attempt starts, so a discarded attempt's findings go with it, and check_warnings reports and clears those of the attempt it keeps",
+    "diagnostics.CHECKING": "whether a verification whose findings warn is under way (PYSTACHY_IRCHECK's default): check_begin sets it and check_end clears it around each one, and check_attempt clears it as each attempt starts",
+    "diagnostics.CHECKFAILS": "what the default verification found in the attempt under way, by function: compile_program clears it as it starts, check_attempt moves it to CHECKPAST as each attempt starts, and check_warnings reports and clears it with the result",
+    "diagnostics.CHECKPAST": "what the default verification found in the compilation's discarded attempts, by function: compile_program clears it as it starts, check_attempt adds the attempt before, and check_warnings reports and clears it with the result",
     # CLI cache-attempt state survives inference retries. Only start begins a new
     # attempt; loader resets must not discard dependencies or an invalid snapshot.
     "program_cache.ACTIVE": "start enables tracking; stop disables it without discarding the attempt's snapshots",
@@ -143,14 +153,23 @@ WRITERS = {
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
     "diagnostics.FORCEDYN": {"driver.compile_program"},
+    "diagnostics.FORCEJSON": {"driver.compile_program"},
+    "diagnostics.JSONTYPED": {"driver.compile_program", "diagnostics.json_typed"},
+    "diagnostics.BAREANN": {"driver.compile_program", "declarations.gen_ann"},
+    "diagnostics.BAREOFF": {"driver.compile_program", "builtins.typing_cast"},
+    "diagnostics.BARELINES": {"driver.compile_program", "declarations.gen_ann"},
     "diagnostics.ITERFIELDS": {"driver.compile_program"},
     "diagnostics.LISTSTUBS": {"driver.main"},
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
+    "diagnostics.STRICT": {"driver.main"},
+    "diagnostics.NONEUSES": {"driver.compile_program", "emission.gen_unwrap", "expressions.gen_cmp3", "expressions.gen_optcmp", "statements.gen_none_operands"},
+    "diagnostics.NORETURNS": {"driver.compile_program", "functions.gen_function_body"},
     "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
     "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings", "diagnostics.check_warnings"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},
-    "diagnostics.CHECKING": {"diagnostics.check_begin", "diagnostics.check_end", "driver.compile_program"},
-    "diagnostics.CHECKFAILS": {"diagnostics.check_found", "diagnostics.check_warnings", "driver.compile_program"},
+    "diagnostics.CHECKING": {"diagnostics.check_begin", "diagnostics.check_end", "diagnostics.check_attempt"},
+    "diagnostics.CHECKFAILS": {"diagnostics.check_found", "diagnostics.check_attempt", "diagnostics.check_warnings", "driver.compile_program"},
+    "diagnostics.CHECKPAST": {"diagnostics.check_attempt", "diagnostics.check_warnings", "driver.compile_program"},
     "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},

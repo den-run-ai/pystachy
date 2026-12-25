@@ -48,7 +48,7 @@ function replyBuffer() {
     ? new SharedArrayBuffer(65536, { maxByteLength: MAX_REPLY }) : new SharedArrayBuffer(MAX_REPLY);
 }
 
-// createWebCodeMode's compile, run and codeMode, each on a worker. run also takes
+// createWebCodeMode's compile, compileWithWarnings, run and codeMode, each on a worker. run also takes
 // executionTimeoutMs, a positive integer: expiry during instantiation, execution or a tool call,
 // a pending promise's too, rejects with ERR_SCRIPT_EXECUTION_TIMEOUT and ends that worker.
 // stdout and stderr receive their chunks on this thread, in order and before run resolves, and
@@ -138,7 +138,11 @@ export function createWorkerCodeMode({
           Promise.resolve(value).then((settled) => answer(m.tool, settled), (error) => reply(FAILED, String(error?.message ?? error)));
           return;
         }
-        if (m.error !== undefined) finish(reject, Object.assign(new Error(m.error.message), m.error.code === undefined ? {} : { code: m.error.code }), true);
+        if (m.error !== undefined) {
+          const { message, ...rest } = m.error; // (code, and a failed compilation's warnings)
+          for (const key of Object.keys(rest)) if (rest[key] === undefined) delete rest[key];
+          finish(reject, Object.assign(new Error(message), rest), true);
+        }
         else finish(resolve, m.result, true);
       };
       worker.onerror = (event) => {
@@ -158,6 +162,11 @@ export function createWorkerCodeMode({
   async function compile(source) {
     if (typeof source !== "string") throw new TypeError("expected Python source text");
     return request({ compile: source });
+  }
+
+  async function compileWithWarnings(source) {
+    if (typeof source !== "string") throw new TypeError("expected Python source text");
+    return request({ compile: source, warnings: true });
   }
 
   async function run(module, options = {}) {
@@ -186,7 +195,7 @@ export function createWorkerCodeMode({
   }
 
   return {
-    compile, run, warm,
+    compile, compileWithWarnings, run, warm,
     codeMode: async (source, options) => run(await compile(source), options),
     close() {
       for (const { worker } of idle.splice(0)) worker.terminate();
@@ -219,7 +228,9 @@ function serve(port) {
       return;
     }
     try {
-      if (m.compile !== undefined) return postMessage({ result: await mode.compile(m.compile) });
+      if (m.compile !== undefined) {
+        return postMessage({ result: m.warnings === true ? await mode.compileWithWarnings(m.compile) : await mode.compile(m.compile) });
+      }
       if (m.warm !== undefined) return postMessage({ result: await mode.warm() });
       const tools = m.names === undefined ? undefined : new Map(m.names.map((name) => [name, (payload) => call(name, payload)]));
       const status = await mode.run(m.run, {
@@ -229,7 +240,7 @@ function serve(port) {
       });
       postMessage({ result: { status, files: m.files } });
     } catch (error) {
-      postMessage({ error: { message: String(error?.message ?? error), code: error?.code } });
+      postMessage({ error: { message: String(error?.message ?? error), code: error?.code, warnings: error?.warnings } });
     }
   };
 }

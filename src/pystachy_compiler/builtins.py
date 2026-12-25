@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from src.pystachy_compiler.builtin_bases import BITER, bfamily
 from src.pystachy_compiler.utils import clsof, is_union, umembers
-from src.pystachy_compiler.diagnostics import int_lists
+from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
 from src.pystachy_compiler.frames import IterArg, Reduce
@@ -1594,6 +1594,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # hex(o) is hex(o.__index__())
         index = self.index_of(v, "TypeError: " + NONEARG[name])
         return self.format_(index if index.t == BIG else self.as_int(index), mk("str", "#" + ("x" if name == "hex" else name[0]), self.line, []))
+    if name == "dict" and len(vals) == 1 and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"] and t in self.classes and "keys" in self.classes[t].methods and "__getitem__" in self.classes[t].methods:
+        how = dict_mapping(self, v)
+        if how == "stored":
+            return dict_stored(self, v, want, resultsoft)
+        if how != "":
+            return dict_keyed(self, v, how, want, resultsoft)
     if name == "dict" and t in self.classes and ("keys" in self.classes[t].methods or "__iter__" in self.classes[t].methods):
         # (CPython copies a mapping by its keys() and __getitem__, else the pairs it iterates over)
         self.err(f"dict() of an object ('{tname(t)}') is not supported: make the dict with a comprehension ({{k: v for k, v in x.items()}})")
@@ -1784,6 +1790,85 @@ def dynamic_minmax_default(self, name: str, o: Val, key: Val, default: Val) -> V
     self.incoming(ph, result.v, keyed)
     self.incoming(ph, plain.v, unkeyed)
     return Val(self.phi(ph), "dyn")
+
+# collections' classes that are dicts to CPython and iterate as a dict does, which keep their items
+# in the field _data here (they derive from no dict: lib/collections/__init__.py)
+STORED_DICTS = ["collections$Counter", "collections$defaultdict"]
+
+def dict_stored_root(self, t: str) -> str:
+    # the class of STORED_DICTS that class t is a specialization of, or derives from; "" for any other
+    c = t
+    while c in self.classes:
+        ci = self.classes[c]
+        if (ci.origin if ci.origin != "" else c) in STORED_DICTS and lib_source(ci.node.line, self.libdir, "collections/__init__.py"):
+            return c
+        c = ci.base
+    return ""
+
+def dict_mapping(self, v: Val) -> str:
+    # How dict(o) copies object v, whose class has keys() and __getitem__, as CPython's
+    # dict_merge does:
+    # "stored": the items it holds, calling no method of it, where it is a dict that keeps dict's own
+    # iteration (STORED_DICTS, and the classes derived from them that define no __iter__);
+    # else each key of o.keys() with o[key], the keys being (PyMapping_Keys)
+    # "list": those of the list that keys() returns, as it is while the items are read;
+    # "keys": those of a tuple, set, dict, str, generator or builtin's iterator, or of an object K
+    # whose __iter__() gives a list's iterator or a generator, in a new list made before the
+    # first o[key] (PySequence_List(PyObject_GetIter(K)), which calls no other method of K);
+    # "": not supported, an error as before: a dict some class of which defines __iter__ (CPython
+    # copies that one by its keys(), and the others by their items); a keys() whose result's
+    # type is not known here, may be None or is none of these (CPython calls __iter__() of an
+    # iterator object twice, and asks it for its length); and an object K where o may be of
+    # another class than its type's (K may be None: CPython's TypeError names o's own class)
+    t = v.t
+    root = dict_stored_root(self, t)
+    if root != "":
+        ci = self.classes[t]
+        if "_data" not in ci.ftypes or not is_dict(ci.ftypes["_data"]):
+            return ""
+        for c in self.refl_concrete(t):
+            if c not in self.classes or self.declarer(c, "__iter__") != self.declarer(root, "__iter__"):
+                return ""
+        return "stored"
+    kt = self.dry(mk("call", "", self.line, [mk("attr", "keys", self.line, [self.vnode(v)])]))
+    if is_list(kt):
+        return "list"
+    if is_gen(kt) or is_dict(kt) or is_set(kt) or is_tuple(kt) or is_vtuple(kt) or kt == "str":
+        return "keys"
+    if kt in self.classes and kt not in self.nts and "__iter__" in self.classes[kt].methods and self.refl_concrete(t) == [t] and self.refl_concrete(kt) == [kt]:
+        if self.classes[kt].methods["__iter__"].iters or lib_source(self.classes[kt].node.line, self.libdir, "_pystachy_iterators.py"):
+            return "keys"  # (or a builtin's iterator, which iter() made: a class of the library here)
+        made = mk("call", "", self.line, [mk("attr", "__iter__", self.line, [mk("call", "", self.line, [mk("attr", "keys", self.line, [self.vnode(v)])])])])
+        return "keys" if is_gen(self.dry(made)) else ""
+    return ""
+
+def dict_stored(self, v: Val, want: str, resultsoft: bool) -> Val:
+    # dict(o) of an object whose class is a dict to CPython (dict_mapping's "stored"): a new dict
+    # of the items o holds, or none where its __init__ has not run (dict.__new__ made the dict
+    # empty); for None, CPython's TypeError
+    self.notnone(v, "TypeError: 'NoneType' object is not iterable")
+    ci = self.classes[v.t]
+    ft = ci.ftypes["_data"]
+    held = mk("attr", "_data", self.line, [self.vnode(v)])
+    if "_data" in ci.fflag:
+        has = Val(self.mem_load(Val(self.fgep(v, ci.fflag["_data"]), "&bool")).v, "bool")
+        held = mk("ifexp", "", self.line, [self.vnode(has), held, mk("dict", "", self.line, [])])
+    data = self.expr(held, ft)
+    made = Val(self.rt("pys_dict_from", "ptr", [f"ptr {data.v}"], self.key_fx(targs(ft)[0])), ft)
+    return self.dyn_fresh_items(made) if want == "dyn" and not resultsoft else made
+
+def dict_keyed(self, v: Val, how: str, want: str, resultsoft: bool) -> Val:
+    # dict(o) of a mapping object (dict_mapping's "list" and "keys"): o.keys() first, then o[key]
+    # for each of its keys, in a new dict; for None, CPython's TypeError
+    self.notnone(v, "TypeError: 'NoneType' object is not iterable")
+    keys = self.expr(mk("call", "", self.line, [mk("attr", "keys", self.line, [self.vnode(v)])]), "")
+    mkey = mk("name", "__key", self.line, [])
+    if how == "keys":
+        # (a comprehension the compiler makes iterates its iterable once)
+        self.notnone(keys, f"TypeError: {tname(v.t)}.keys() returned a non-iterable (type NoneType)")
+        keys = self.expr(mk("listcomp", "", self.line, [mkey, made_var("__key", self.line), self.vnode(keys)]), "")
+    mitem = mk("tuple", "", self.line, [mkey, mk("index", "", self.line, [self.vnode(v), mkey])])
+    return self.expr(mk("dictcomp", "", self.line, [mk("listcomp", "", self.line, [mitem, made_var("__key", self.line), self.vnode(keys)])]), "" if resultsoft else want)
 
 def gen_vnode(self, v: Val) -> Node:
     # a node whose value is v, computed already: an argument of a call the compiler makes (the
@@ -3109,17 +3194,23 @@ def typing_cast(self, args: list[Node], want: str, resultsoft: bool) -> Val:
     # union, any value as Any. Otherwise the result has v's own type, as the value has
     if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
         self.err("typing.cast() takes a type and a value by position: cast(T, v)")
-    why = cast_form(self, args[0], False, [])
-    if why != "":
-        self.err(why)
-    cast_reads(self, args[0])
     form = args[0]
     t = ""
-    if form.kind == "str":
-        t = "!" if len(form.kids) != 1 else ""
-        form = form.kids[0] if len(form.kids) == 1 else form
-    if t == "" and not cast_object(form):
-        t = self.ann(form)
+    # (T is no annotation: a bare container in it is unsupported in every compilation, and so
+    # types nothing: v keeps its own type, diagnostics.BAREANN)
+    BAREOFF[0] += 1
+    try:
+        why = cast_form(self, args[0], False, [])
+        if why != "":
+            self.err(why)
+        cast_reads(self, args[0])
+        if form.kind == "str":
+            t = "!" if len(form.kids) != 1 else ""
+            form = form.kids[0] if len(form.kids) == 1 else form
+        if t == "" and not cast_object(form):
+            t = self.ann(form)
+    finally:
+        BAREOFF[0] -= 1
     if t.startswith("!") or t == "None":
         t = ""
     open_ = args[1].kind in ["list", "dict", "set", "tuple", "listcomp", "dictcomp", "setcomp", "call"]

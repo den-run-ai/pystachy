@@ -136,6 +136,16 @@ test("compilerStderr receives what the compiler writes, also when it succeeds", 
   assert.deepEqual(await captured(mode, "print(1)\n"), { status: 0, out: "1\n", err: "" });
   const stages = chunks.join("").split("\n").filter((line) => line.startsWith("pystachy-timing\t")).map((line) => line.split("\t")[1]);
   for (const stage of ["program.wasm.code", "program.wasm", "program.attempt"]) assert.ok(stages.includes(stage), stages.join(" "));
+  // warnings and an error's message are the compiler's lines of those kinds: not its timing
+  // records, which only compilerStderr sees, and a failed compilation's warnings are its error's
+  assert.equal((await mode.compileWithWarnings("print(1)\n")).warnings, "");
+  const misplaced = "x = 1\n# pystachy: dynamic-any\nprint(x)\n";
+  const warned = await mode.compileWithWarnings(misplaced);
+  assert.match(warned.warnings, /^<codemode>\.py:2: warning: '# pystachy: dynamic-any' has no effect here: [^\n]*\n$/);
+  await assert.rejects(mode.compileWithWarnings(misplaced + "print(unknown_name)\n"),
+    { code: 1, message: "<codemode>.py:4: error: name 'unknown_name' is not defined", warnings: warned.warnings });
+  await assert.rejects(mode.compile("print(unknown_name)\n"),
+    { code: 1, message: "<codemode>.py:1: error: name 'unknown_name' is not defined", warnings: "" });
   assert.throws(() => createWebCodeMode({ runtime, compiler, library, compilerStderr: "log" }), TypeError);
 });
 

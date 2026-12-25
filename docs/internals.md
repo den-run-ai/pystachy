@@ -194,6 +194,14 @@ syntax, so it may still reach code that never compiles (a loop over `()`); the a
 it are a trial, and if one fails, or turns a failure into a declined `Any` adapter, a
 narrowing or class boxes, the program is compiled from the start without its admissions,
 which that compilation reports as before.
+A trial is meant to end where it fails as the program would: an error it reports. It also ends on
+an internal error (a message that begins `internal error`, such as the IR verifier's) or an
+exception of the compiler's, and the program then compiles without the trial, so a compiler bug
+that only a trial reaches is compiled around. With `PYSTACHY_IRCHECK=1`, which tests and
+verification set, those two end the compilation instead, as they would without the trial
+(`diagnostics.STRICT_TRIALS`); only the trial's own failure (`diagnostics.Untried`) still ends
+the trial. By default what the IR verifier found in a discarded attempt is part of the
+compilation's [warning](typed-ir.md#validation) (`diagnostics.CHECKPAST`).
 A class body's `Iterable[X]` field takes the opposite order. The first
 compilation rejects the annotation as before. An error that it would report, once no trial
 or fallback takes it, starts a second compilation from the start instead (`diagnostics.Again`),
@@ -1186,9 +1194,9 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_PROFILE_USE=FILE` | Make `build` optimize with the indexed profile `FILE`; not together with `PYSTACHY_PROFILE_GENERATE` |
 | `PYSTACHY_DEBUG_LINES=0\|1` | Deterministic Python file, function and instruction line metadata in LLVM IR, which executables keep as DWARF line tables; no local variable descriptions. Unset, `build` and cached `run` give the program's functions line tables, which [tracebacks](#errors-and-cleanup) read, and `ir`, JIT code and `runtime.py` have none; `1` gives all of them line tables; `0` gives none. `build -g` sets `1` for one build. Part of the runtime and program cache keys. See [source attribution](../bench/source_attribution/README.md) for JIT and profiler limits. |
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
-| `PYSTACHY_IRCHECK=0\|1` | The compiler [verifies the typed IR](typed-ir.md#validation) of a program before lowering and after transforming passes. Unset, what the verifier finds is a warning on stderr: the program compiles as it does without the check, and is not cached. `1` makes a finding an internal error and verifies `runtime.py` too; `0`, or any other value, turns the check off |
+| `PYSTACHY_IRCHECK=0\|1` | The compiler [verifies the typed IR](typed-ir.md#validation) of a program: unset, each function after analysis and once more as it is lowered where a later stage changed it. What the verifier finds is then a warning on stderr: the program compiles as it does without the check, and is not cached. `1` verifies after each pass that changed a function, makes a finding an internal error, reports an internal error or compiler exception that a [trial](#frontend-and-specialization) meets instead of compiling without the trial, and verifies `runtime.py` too; `0`, or any other value, turns the check off |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
-| `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), with a warning; bypasses the program cache |
+| `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), then with its untyped `json.loads()` results as `Any` values, each with a warning; bypasses the program cache |
 | `PYSTACHY_OPT_IN` | Opt every module of the program in, as if its source began with the comments: `dynamic-any`, `python-int` or both, comma-separated, adding `lib` for Pystachy's own `lib/` modules; see [opting in a whole program](dynamic-any.md#opting-in-a-whole-program). Bypasses the program cache |
 | `PYSTACHY_OPT` | Disable named optimizations with `-name`, comma-separated, or all with `-all`; see [IR passes](typed-ir.md#optimizations) |
 | `PYSTACHY_JIT_INLINE=N` | IR-line threshold for JIT user-function inlining, including the recursion entry helper; `0` disables it (the scalar recursion helpers remain inlined) |

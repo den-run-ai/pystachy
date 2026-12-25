@@ -3,8 +3,11 @@
 Unset or empty, the compiler verifies the typed IR it builds and a finding changes nothing but
 stderr: the compilation succeeds with the LLVM IR it has unverified (`0`), warns once for each
 function, and counts as one that warned, which the driver does not cache. `1` makes a finding an
-internal error, as before the default. A finding of an attempt that the driver discards (a
-trial's) is never reported. runtime.py is verified only where the setting is `1`.
+internal error, as before the default. By default a function is verified after analysis and, where
+a later stage changed it, once more as that leaves it; `1` verifies after each stage that changed
+it. A finding of an attempt that the driver discards (a trial's) warns too, as one of an attempt
+whose result was discarded; with `1` it ends the compilation, where it was compiled around.
+runtime.py is verified only where the setting is `1`.
 
 Each case compiles in a fresh CPython-hosted interpreter, where a wrapper of the verifier's entry
 points reports a finding in the functions a case names: the verifier accepts all the IR that the
@@ -20,9 +23,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ADVICE = ("; the compiled program may misbehave. Please report it at "
+REPORT = (" Please report it at "
           "https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, "
           "PYSTACHY_IRCHECK=0 turns the check off.")
+ADVICE = "; the compiled program may misbehave." + REPORT
 WORKER = r'''
 import hashlib
 import json
@@ -35,6 +39,8 @@ from src.pystachy_compiler.ir_module import IRModule
 path, spec = sys.argv[2], json.loads(sys.argv[3])
 targets = spec.get("functions", [])
 calls = {name: 0 for name in targets}
+# (each watched function's verifications, by the stage that ran them: PipelineState.active)
+seen = {name: [] for name in spec.get("watch", [])}
 state = {"failed_trial": False, "found_in_trial": False, "verified": 0}
 
 
@@ -55,7 +61,14 @@ verify, pass_check, verify_machine, program = Gen.verify, optimizations.gen_pass
 
 def checked_verify(gen, fn, eh):
     state["verified"] += 1
-    if spec.get("site") == "verify":
+    stage = gen.pipeline.active
+    if fn.f.ll in seen:
+        seen[fn.f.ll].append(stage)
+    # (at: the verifications that find the fault. "optimize": those of the passes' own results
+    # alone; "after-analysis": every one after the first, of a fault that a later stage leaves)
+    at = spec.get("at", "")
+    if spec.get("site") == "verify" and (at == "" or (at == "optimize" and stage == "optimize")
+                                         or (at == "after-analysis" and stage != "analyze")):
         inject(gen, fn, "injected finding")
     return verify(gen, fn, eh)
 
@@ -92,8 +105,38 @@ if spec.get("runtime"):
 else:
     ir = driver.compile_program(path, source, driver.program_dirs(path, sys.argv[1]), "")
 print(json.dumps({"ir": hashlib.sha256(ir.encode(diagnostics.RAW)).hexdigest(), "warned": diagnostics.WARNED[0],
-                  "calls": calls, "left": len(diagnostics.CHECKFAILS), "checking": diagnostics.CHECKING[0], **state}))
+                  "calls": calls, "seen": seen, "left": len(diagnostics.CHECKFAILS) + len(diagnostics.CHECKPAST),
+                  "checking": diagnostics.CHECKING[0], **state}))
 '''
+# tally: two passes change it; guarded: no pass does, and eh_ir rewrites it; plain: neither
+STAGES = """\
+def tally(xs: list[int], seen: dict[int, int]) -> int:
+    n = 0
+    for i in range(len(xs)):
+        if xs[i] in seen:
+            seen[xs[i]] += 1
+        else:
+            seen[xs[i]] = 1
+        n += xs[i]
+    return n
+
+
+def guarded(xs: list[int], k: int) -> int:
+    n = 0
+    try:
+        for i in range(len(xs)):
+            n += xs[i]
+        return n + xs[k]
+    except IndexError:
+        return -1
+
+
+def plain(x: int) -> int:
+    return x + 1
+
+
+print(tally([1, 2, 2], {}), guarded([1, 2], 5), plain(1))
+"""
 SEVEN = "".join(f"def f{n}(x: int) -> int:\n    return x + {n}\n\n\n" for n in range(7)) \
     + "print(" + ", ".join(f"f{n}(1)" for n in range(7)) + ")\n"
 
@@ -151,6 +194,43 @@ class IRCheckModes(unittest.TestCase):
                 expected = (f"internal error: bad IR in @f.f3, {what}" if site != "pass" else f"internal error: {what}")
                 self.assertEqual(error.stderr, f"{path}:0: error: {expected}\n")
 
+    def test_by_default_a_changed_function_is_verified_once_more_as_it_ends(self):
+        path = self.source(STAGES)
+        names = ["@f.tally", "@f.guarded", "@f.plain"]
+        off = self.compile(path, "0", watch=names)
+        default = self.compile(path, None, watch=names)
+        checked = self.compile(path, "1", watch=names)
+        for compiled in (off, default, checked):
+            self.assertEqual((compiled.status, compiled.stderr, compiled.ir), (0, "", off.ir))
+        # (after analysis, and once as finalizing leaves it where a pass or eh_ir changed it;
+        # with 1 after each pass that changed it, so that a finding names the pass)
+        self.assertEqual(default.record["seen"], {"@f.tally": ["analyze", "finalize"],
+                                                  "@f.guarded": ["analyze", "finalize"], "@f.plain": ["analyze"]})
+        self.assertEqual(checked.record["seen"], {"@f.tally": ["analyze", "optimize", "optimize"],
+                                                  "@f.guarded": ["analyze", "finalize"], "@f.plain": ["analyze"]})
+        self.assertEqual(off.record["seen"], {name: [] for name in names})
+        # A fault that a stage after analysis leaves in the IR: the default's last verification
+        # finds it, in the IR that is lowered; with 1 it is an error where the stage made it.
+        for name in ("@f.tally", "@f.guarded"):
+            with self.subTest(left_by_a_later_stage=name):
+                default = self.compile(path, None, site="verify", at="after-analysis", functions=[name])
+                self.assertEqual(default.status, 0, default.stderr)
+                self.assertEqual(default.stderr, "pystachy: warning: internal check failed in "
+                                 f"{name} (block entry: injected finding){ADVICE}\n")
+                self.assertEqual((default.ir, default.record["warned"], default.record["calls"]), (off.ir, True, {name: 1}))
+                error = self.compile(path, "1", site="verify", at="after-analysis", functions=[name])
+                self.assertEqual(error.status, 1)
+                self.assertEqual(error.stderr, f"{path}:0: error: internal error: bad IR in {name}, block entry: injected finding\n")
+        # What the default no longer sees: a fault that only the result of one pass shows and a
+        # later pass or stage removes again (here tally's IR between its passes). The IR that is
+        # lowered verifies, so the default says nothing; 1 reports it after the pass that made it.
+        default = self.compile(path, None, site="verify", at="optimize", functions=["@f.tally"])
+        self.assertEqual((default.status, default.stderr, default.ir), (0, "", off.ir))
+        self.assertEqual((default.record["warned"], default.record["calls"]), (False, {"@f.tally": 0}))
+        error = self.compile(path, "1", site="verify", at="optimize", functions=["@f.tally"])
+        self.assertEqual(error.status, 1)
+        self.assertEqual(error.stderr, f"{path}:0: error: internal error: bad IR in @f.tally, block entry: injected finding\n")
+
     def test_no_finding_is_silent_and_cacheable_in_every_mode(self):
         path = self.source(SEVEN)
         results = [self.compile(path, mode) for mode in ("0", None, "", "1")]
@@ -194,7 +274,7 @@ class IRCheckModes(unittest.TestCase):
                 self.assertNotEqual(error.status, 0)
                 self.assertIn("KeyError: 'injected'", error.stderr)
 
-    def test_a_discarded_trial_takes_its_findings_with_it(self):
+    def test_a_discarded_trial_s_finding_warns_as_one(self):
         # (optional_subclass_call.py's one attempt is a trial, which keeps optional imports' except
         # clauses: driver.compile_program. Here it fails once its IR is built and verified, so the
         # driver compiles the program again without it)
@@ -205,8 +285,32 @@ class IRCheckModes(unittest.TestCase):
         self.assertEqual(default.status, 0, default.stderr)
         self.assertTrue(default.record["found_in_trial"], "the trial's verification found nothing")
         self.assertEqual(default.record["calls"], {"@f.need": 1})
-        # (no warning of IR that was thrown away, and the result is one the driver may cache)
-        self.assertEqual((default.stderr, default.record["warned"], default.ir), ("", False, off.ir))
+        # (the compiler built bad IR for this program, though none of the result: the warning says
+        # so, and not that the compiled program may misbehave; the program compiles as it does
+        # unverified, and the driver does not cache it)
+        self.assertEqual(default.stderr, "pystachy: warning: internal check failed in @f.need (block entry: "
+                         f"injected finding, in an attempt whose result was discarded).{REPORT}\n")
+        self.assertEqual((default.record["warned"], default.ir, default.record["left"]), (True, off.ir, 0))
+        # (no finding in a trial that fails: nothing to warn of)
+        clean = self.compile(program, None, then="fail-trial")
+        self.assertEqual((clean.status, clean.stderr, clean.record["warned"], clean.ir), (0, "", False, off.ir))
+
+    def test_an_error_setting_reports_a_trial_s_finding(self):
+        # With PYSTACHY_IRCHECK=1 a finding inside a trial ends the compilation (#2107,
+        # diagnostics.STRICT_TRIALS): it was the trial's failure, so the program compiled without
+        # the trial and the tests never saw the finding.
+        program = ROOT / "tests/programs/optional/optional_subclass_call.py"
+        for site, what in (("verify", "bad IR in @f.need, block entry: injected finding"),
+                           ("pass", "charslots requires an injected contract in @f.need"),
+                           ("machine", "bad IR in @f.need, block entry: injected machine finding")):
+            with self.subTest(site=site):
+                error = self.compile(program, "1", site=site, functions=["@f.need"], when="trial")
+                self.assertEqual(error.status, 1)
+                self.assertEqual(error.stderr, f"{program}:0: error: internal error: {what}\n")
+        # (an exception of the verifier's in a trial is the compiler's too)
+        raised = self.compile(program, "1", site="verify", functions=["@f.need"], when="trial", how="exception")
+        self.assertNotEqual(raised.status, 0)
+        self.assertIn("KeyError: 'injected'", raised.stderr)
 
     def test_a_finding_in_the_ir_that_is_kept_warns_once(self):
         program = ROOT / "tests/programs/optional/optional_subclass_call.py"

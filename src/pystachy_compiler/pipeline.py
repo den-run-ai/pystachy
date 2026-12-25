@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import sys
 from src.pystachy_compiler.callbacks import specialize_callbacks
-from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, check_found, fail, ircheck_mode
+from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, IRCHECK_WARN, check_found, fail, ircheck_mode
 from src.pystachy_compiler.interfaces import Iface
 from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, OPERANDS, one_nums_intact, operands_intact
 from src.pystachy_compiler.ircheck import gen_checked
@@ -40,6 +40,11 @@ class PipelineState:
         # diagnostics.ircheck_mode's, an error or a warning for what the verifier finds)
         self.checks = False
         self.checkmode = IRCHECK_OFF
+        # where a finding warns (IRCHECK_WARN, the default): the functions, by their IR's names,
+        # that a pass, eh_ir or keep_bindings changed after analysis verified them. Finalizing
+        # verifies each of them once more, as it then is for lowering; where a finding is an
+        # error, each change is verified as it is made instead (gen_finalize_program)
+        self.changed: dict[str, bool] = {}
         self.dump = False
 
     def begin(self, name: str) -> None:
@@ -196,7 +201,11 @@ def gen_optimize_program(self) -> None:
         changed = False
         for fn in self.fns:
             if self.optimize(fn, on) > 0:
-                changed = True  # optimize verifies each changed pass when checks are enabled
+                # (optimize verifies each changed pass where a finding is an error; by default
+                # the function is verified again once, as finalizing leaves it)
+                changed = True
+                if self.pipeline.checkmode == IRCHECK_WARN:
+                    self.pipeline.changed[fn.f.ll] = True
             safepoint()  # (the passes' tables for one function go before the next one's are made)
         if changed and dump:
             self.effects()  # (what the passes left: tests/ir/*.fx pin them)
@@ -212,18 +221,33 @@ def gen_finalize_program(self) -> None:
     mode = self.pipeline.checkmode
     dump = self.pipeline.dump
     started = timing_start()
+    # What verifies the IR that the stages after analysis make (PYSTACHY_IRCHECK). Where a finding
+    # is an error (1), each change is verified as it is made: after each pass that changed a
+    # function (optimize), after eh_ir and after keep_bindings, so that a test names the stage
+    # that broke it. By default, where a finding only warns, a function that any of them changed
+    # is verified once, as it is when all of them are done (PipelineState.changed): the same
+    # verification as the last of those, of the IR that is lowered, at a fraction of their cost.
+    # What that leaves unseen is a fault of one stage's result that a later stage removes again.
     for fn in self.fns if self.eh else self.fns[:0]:
         if len(fn.tries) > 0:
             self.eh_ir(fn)
-            if chk:
+            if mode == IRCHECK_ERROR:
                 gen_checked(self, fn, True, mode)
+            elif mode == IRCHECK_WARN:
+                self.pipeline.changed[fn.f.ll] = True
             safepoint()
     # (then each local that may hold an object whose lifetime the program observes is kept until
     # its function returns, as CPython's frame holds it: the optimized IR's last use need not be.
     # After eh_ir, whose labels its loads' numbers would otherwise shift)
     for fn in self.keep_bindings():
-        if chk:
+        if mode == IRCHECK_ERROR:
             gen_checked(self, fn, self.eh and len(fn.tries) > 0, mode)
+        elif mode == IRCHECK_WARN:
+            self.pipeline.changed[fn.f.ll] = True
+    if mode == IRCHECK_WARN:
+        for fn in self.fns:
+            if fn.f.ll in self.pipeline.changed:
+                gen_checked(self, fn, self.eh and len(fn.tries) > 0, mode)
     if dump:
         for fn in self.fns:
             print(f"{fn.f.ll}: {fxs(fn.fx)}".rstrip(), file=sys.stderr)
