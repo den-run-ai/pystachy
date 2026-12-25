@@ -101,7 +101,12 @@ class Structure:
             for k in range(1, len(self.rpo)):
                 j = self.rpo[k]
                 new = -1
-                for x in range(self.pfrom[j], self.pfrom[j + 1]):
+                # (the last predecessor first: a block that many blocks leave to, a loop's exit
+                # after its breaks or the raise block its checks share, has them at growing depths
+                # of the dominator tree in the order of their positions. From the deepest, each
+                # intersection climbs a step or two; from the shallowest, each climbs its whole
+                # chain, a quadratic walk. The dominators found are the same in either order)
+                for x in range(self.pfrom[j + 1] - 1, self.pfrom[j] - 1, -1):
                     p = self.preds[x]
                     if self.idom[p] == -1:
                         continue
@@ -119,19 +124,39 @@ class Structure:
                 if new != self.idom[j]:
                     self.idom[j] = new
                     changed = True
+        # Each reached block's place in a preorder walk of the dominator tree (pre) and the
+        # number of blocks it dominates, itself too (size): a dominates b where b's place is
+        # one of the size[a] places from a's on, which dominates() tests without climbing b's
+        # chain of dominators (a walk as long as the function for each of the verifier's
+        # questions). A block's immediate dominator comes before it in rpo, so the sizes add up
+        # from the last block and the places are given out from the first.
+        self.size: list[int] = [0] * n
+        self.pre: list[int] = [-1] * n
+        for k in range(len(self.rpo) - 1, -1, -1):
+            j = self.rpo[k]
+            self.size[j] += 1
+            if k > 0:
+                self.size[self.idom[j]] += self.size[j]
+        free = [0] * n  # (the next place among those of a block's subtree that no child has)
+        for k in range(len(self.rpo)):
+            j = self.rpo[k]
+            if k > 0:
+                d = self.idom[j]
+                self.pre[j] = free[d]
+                free[d] += self.size[j]
+            else:
+                self.pre[j] = 0
+            free[j] = self.pre[j] + 1
 
     def reached(self, j: int) -> bool:
         return self.idom[j] != -1
 
     def dominates(self, a: int, b: int) -> bool:
-        # does block a dominate block b (each dominates itself); nothing dominates an unreached b
-        if self.idom[b] == -1:
+        # does block a dominate block b (each dominates itself); nothing dominates an unreached
+        # b, and an unreached a dominates no reached block
+        if self.idom[b] == -1 or self.idom[a] == -1:
             return False
-        while a != b:
-            if b == 0:
-                return False
-            b = self.idom[b]
-        return True
+        return self.pre[a] <= self.pre[b] and self.pre[b] < self.pre[a] + self.size[a]
 
     def irreducible(self) -> list[list[int]]:
         # the retreating edges whose target does not dominate their source: each closes a cycle
