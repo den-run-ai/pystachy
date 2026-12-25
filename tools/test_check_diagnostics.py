@@ -1089,11 +1089,28 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         before = self.pystachy("check", "--max-errors", "2", "--semantic", "p.py")
         self.assertEqual((before.returncode, before.stderr), (1, run.stderr))
-        for bad in (["--max-errors"], ["--max-errors", "0"], ["--max-errors", "many"]):
+        # (as many errors as the limit: the check has not compiled the program without the last)
+        self.assertEqual(self.check(TWO, "--semantic", "--max-errors", "2").stderr.splitlines()[2:], other)
+        joined = self.check(ORDER, "--semantic", "--max-errors=2")
+        self.assertEqual((joined.returncode, joined.stderr), (1, run.stderr))
+        before = self.pystachy("check", "--max-errors=2", "--semantic", "p.py")
+        self.assertEqual((before.returncode, before.stderr), (1, run.stderr))
+        # (a digit that is no ASCII digit, and a number past six digits, are no numbers here)
+        for bad in (["--max-errors"], ["--max-errors", "0"], ["--max-errors", "many"], ["--max-errors", "\u00b2"], ["--max-errors", "1234567"],
+                    ["--max-errors="], ["--max-errors=0"], ["--max-errors=-1"]):
             with self.subTest(bad=bad):
                 run = self.check(TWO, "--semantic", *bad)
                 self.assertEqual((run.returncode, run.stdout), (2, ""))
-                self.assertEqual(run.stderr, "pystachy check: error: --max-errors takes a number from 1\n")
+                self.assertEqual(run.stderr, "pystachy check: error: --max-errors takes a number from 1 to 999999\n")
+
+    def test_max_errors_changes_nothing_in_a_parse(self):
+        # (without --semantic, --strict or --stubs the check only parses, and ends at its first error)
+        for options in (["--max-errors", "1"], ["--max-errors=1"]):
+            with self.subTest(options=options):
+                run = self.check(TWO, *options)
+                self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        run = self.check(TWO, "--max-errors", "none")
+        self.assertEqual((run.returncode, run.stdout), (2, ""))
 
     def test_json_holds_the_same_report(self):
         run = self.check(ORDER, "--semantic", "--json")
@@ -1290,6 +1307,50 @@ class CheckDiagnostics(unittest.TestCase):
         listed, other = self.errors(run)
         self.assertEqual(listed, ["6: expected float, got str", "7: unsupported operand type(s) for +: 'float' and 'str'"])
         self.assertEqual(other, [])
+
+    def test_json_reports_a_program_that_cannot_be_read(self):
+        (self.dir / "d.py").mkdir()
+        for name, why in (("nosuch.py", "file not found"), ("d.py", "is a directory, not a file")):
+            for options in (["--json"], ["--semantic", "--json"], ["--strict", "--json", "--max-errors", "3"]):
+                with self.subTest(name=name, options=options):
+                    run = self.pystachy("check", name, *options)
+                    self.assertEqual((run.returncode, run.stderr), (1, ""))
+                    self.assertEqual(json.loads(run.stdout), {"version": 1, "complete": False, "stopped": "stopped before the program was read",
+                                                              "diagnostics": [{"file": name, "line": 0, "severity": "error", "message": why}]})
+            for options in ([], ["--semantic"]):
+                with self.subTest(name=name, options=options):
+                    run = self.pystachy("check", name, *options)
+                    self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", f"{name}:0: error: {why}\n"))
+
+    @unittest.skipIf(os.geteuid() == 0, "the administrator reads every file")
+    def test_json_reports_a_file_without_read_permission(self):
+        (self.dir / "p.py").write_text(TWO)
+        (self.dir / "p.py").chmod(0)
+        run = self.pystachy("check", "p.py", "--semantic", "--json")
+        self.assertEqual((run.returncode, run.stderr), (1, ""))
+        self.assertEqual(json.loads(run.stdout)["diagnostics"], [{"file": "p.py", "line": 0, "severity": "error", "message": "cannot be read"}])
+        run = self.pystachy("check", "p.py")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", "p.py:0: error: cannot be read\n"))
+
+    def test_json_reports_a_wrong_setting(self):
+        self.env["PYSTACHY_OPT_IN"] = "bogus"
+        why = "PYSTACHY_OPT_IN: 'bogus' is not dynamic-any, python-int or lib (comma-separated)"
+        run = self.check(TWO, "--semantic", "--json")
+        self.assertEqual((run.returncode, run.stderr), (1, ""))
+        self.assertEqual(json.loads(run.stdout)["diagnostics"], [{"file": "p.py", "line": 0, "severity": "error", "message": why}])
+        run = self.check(TWO, "--semantic")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", f"p.py:0: error: {why}\n"))
+
+    def test_json_of_a_file_name_that_is_no_utf8_is_utf8(self):
+        name = os.fsdecode(b"bad\xff\xc3\xa9.py")
+        (self.dir / name).write_text(TWO)
+        command = [COMPILER] if COMPILER else [sys.executable, "-B", str(ROOT / "pystachy.py")]
+        run = subprocess.run(command + ["check", name, "--semantic", "--json"], cwd=self.dir, env=self.env, capture_output=True, timeout=600)
+        self.assertEqual(run.returncode, 1)
+        report = json.loads(run.stdout.decode("utf-8"))
+        # (the byte that is no UTF-8 is the lone surrogate that Python reads it as: PEP 383)
+        self.assertEqual([os.fsencode(d["file"]) for d in report["diagnostics"]], [os.fsencode(name)] * 2)
+        self.assertIn(b"bad\\udcff\\u00e9.py", run.stdout)
 
     def test_strict_sees_a_break_in_the_else_of_an_inner_loop(self):
         run = self.check(BROKEN, "--strict")

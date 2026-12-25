@@ -9,7 +9,7 @@ from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
 from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, ITERFIELDS, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
-from src.pystachy_compiler.lexer import Lexer, host_text
+from src.pystachy_compiler.lexer import Lexer, host_text, utf8len
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
 from src.pystachy_compiler.lower_module import OBJHOOKS, OBJHOOKS_MAIN, address_runtime_ir, jit_alloc, unprofiled_generators
 from src.pystachy_compiler.module import Mod
@@ -1222,24 +1222,65 @@ class CheckRun:
             sys.exit(1)
 
 
+def json_char(c: str) -> str:
+    # an ASCII character, or one that is written as it is, in a JSON string
+    o = ord(c)
+    if c == '"' or c == "\\":
+        return "\\" + c
+    if c == "\n":
+        return "\\n"
+    if c == "\t":
+        return "\\t"
+    if c == "\r":
+        return "\\r"
+    if o < 32 or o == 127:
+        return "\\u00" + "0123456789abcdef"[o // 16] + "0123456789abcdef"[o % 16]
+    return c
+
+
+def json_escape(o: int) -> str:
+    # \uXXXX for o, a number below 65536
+    h = "0123456789abcdef"
+    return "\\u" + h[o // 4096] + h[o // 256 % 16] + h[o // 16 % 16] + h[o % 16]
+
+
 def json_text(s: str) -> str:
     # s as a JSON string; the bytes of a character outside ASCII are written as they are (the
-    # source's, UTF-8)
+    # source's, UTF-8). A file's name may hold bytes that are no UTF-8: such a string is
+    # written in ASCII, each character outside it as its \uXXXX escape (two for one past
+    # U+FFFF), and each byte that is part of none as \udcXX, the lone surrogate that Python
+    # reads such a byte of a file's name as (surrogateescape), so that the report stays UTF-8
+    raw = host_text(s)  # (a character per byte)
+    i = 0
+    while i < len(raw):
+        k = utf8len(raw, i)
+        if k <= 0:
+            break
+        i += k
     out: list[str] = ['"']
-    for c in s:
-        o = ord(c)
-        if c == '"' or c == "\\":
-            out.append("\\" + c)
-        elif c == "\n":
-            out.append("\\n")
-        elif c == "\t":
-            out.append("\\t")
-        elif c == "\r":
-            out.append("\\r")
-        elif o < 32 or o == 127:
-            out.append("\\u00" + "0123456789abcdef"[o // 16] + "0123456789abcdef"[o % 16])
+    if i == len(raw):
+        for c in s:
+            out.append(json_char(c))
+        out.append('"')
+        return "".join(out)
+    i = 0
+    while i < len(raw):
+        k = utf8len(raw, i)
+        o = ord(raw[i])
+        if k == 1:
+            out.append(json_char(raw[i]))
+        elif k <= 0:
+            out.append(json_escape(56320 + o))
+            k = 1
         else:
-            out.append(c)
+            o = o % (32 if k == 2 else 16 if k == 3 else 8)
+            for j in range(1, k):
+                o = o * 64 + ord(raw[i + j]) % 64
+            if o >= 65536:
+                out.append(json_escape(55296 + (o - 65536) // 1024) + json_escape(56320 + (o - 65536) % 1024))
+            else:
+                out.append(json_escape(o))
+        i += k
     out.append('"')
     return "".join(out)
 
@@ -2721,6 +2762,39 @@ def stub_lines(g: Gen) -> list[str]:
     return [d.text() for d in stub_diags(g)]
 
 
+def unreadable(path: str) -> str:
+    # why check cannot read the file path, which exists, as an error's message; "" if it can
+    if os.path.isdir(path):
+        return "is a directory, not a file"
+    try:
+        f = open(path, "r", encoding=RAW)
+        f.close()
+    except OSError:
+        return "cannot be read"
+    return ""
+
+
+def unread_report(why: str) -> None:
+    # check --json of a program that no compilation begins on (its file is missing or cannot be
+    # read, or a setting is wrong): the report of that one error, as the text report's
+    # FILE:0: error: WHY, and exit status 1
+    report = CheckRun(1, True)
+    report.report(Found(diagnostics.SRC, 0, 0, why))
+    report.stop("stopped before the program was read")
+    report.finish("")
+
+
+def error_limit(s: str) -> int:
+    # the value of check's --max-errors: a number from 1, of at most six ASCII digits, or 0 for
+    # anything else (str.isdigit() takes digits that int() does not, as a superscript two)
+    if len(s) == 0 or len(s) > 6:
+        return 0
+    for c in s:
+        if c < "0" or c > "9":
+            return 0
+    return int(s)
+
+
 def ignored_arguments(cmd: str, args: list[str]) -> None:
     # arguments that a compiling command does not use: a warning, not an error, since those command
     # lines worked before (#409)
@@ -2778,7 +2852,7 @@ def main() -> None:
     # that one was checked)
     # (and check's other options before the file, as after it)
     lead: list[str] = []
-    while len(argv) >= 3 and argv[1] == "check" and (argv[2] in CHECK_FLAGS or argv[2] == "--max-errors") and not os.path.exists(argv[2]):
+    while len(argv) >= 3 and argv[1] == "check" and (argv[2] in CHECK_FLAGS or argv[2] == "--max-errors" or argv[2].startswith("--max-errors=")) and not os.path.exists(argv[2]):
         n = 2 if argv[2] == "--max-errors" and len(argv) >= 4 else 1
         lead = lead + argv[2 : 2 + n]
         argv = argv[:2] + argv[2 + n :]
@@ -2797,8 +2871,18 @@ def main() -> None:
     if cmd == "build":
         argv = build_options(argv)
     diagnostics.SRC = argv[2]
+    # (check --json: the report is one JSON object where the program cannot be read too)
+    as_json = cmd == "check" and "--json" in lead + argv[3:]
     if not os.path.exists(diagnostics.SRC):
+        if as_json:
+            unread_report("file not found")
         fail("file not found", 0)
+    if cmd == "check":
+        unread = unreadable(diagnostics.SRC)
+        if unread != "":
+            if as_json:
+                unread_report(unread)
+            fail(unread, 0)
     target = ""
     if cmd == "ir":
         argv, target = ir_options(argv)
@@ -2842,18 +2926,22 @@ def main() -> None:
         # entry at the next function's address. GCC 8's unwinder then misses its handler.
         jitflags = " -profile-guided-section-prefix=false -trap-unreachable"
     limit = CHECK_MAX
-    as_json = False
     if cmd == "check":
         opts = lead + argv[3:]
         extra: list[str] = []
         j = 0
         while j < len(opts):
-            if opts[j] == "--max-errors":
-                j += 1
-                if j == len(opts) or not opts[j].isdigit() or len(opts[j]) > 6 or int(opts[j]) == 0:
-                    print("pystachy check: error: --max-errors takes a number from 1", file=sys.stderr)
+            if opts[j] == "--max-errors" or opts[j].startswith("--max-errors="):
+                # (--max-errors N or --max-errors=N; with neither --semantic, --strict nor --stubs
+                # it changes nothing: a parse ends at its first error)
+                given = opts[j][13:]
+                if opts[j] == "--max-errors":
+                    j += 1
+                    given = opts[j] if j < len(opts) else ""
+                limit = error_limit(given)
+                if limit == 0:
+                    print("pystachy check: error: --max-errors takes a number from 1 to 999999", file=sys.stderr)
                     sys.exit(2)
-                limit = int(opts[j])
             elif opts[j] not in CHECK_FLAGS:
                 extra.append(opts[j])
             j += 1
@@ -2867,7 +2955,6 @@ def main() -> None:
         # (strict_diags). --json prints what a check reports as one JSON object (CheckRun.finish)
         LISTSTUBS[0] = "--stubs" in opts
         STRICT[0] = "--strict" in opts
-        as_json = "--json" in opts
         if not ("--semantic" in opts or LISTSTUBS[0] or STRICT[0]):
             f = open(diagnostics.SRC, "r", encoding=RAW)
             if as_json:
@@ -2934,6 +3021,12 @@ def main() -> None:
     frontend = timing_start()
     check: CheckRun | None = CheckRun(limit, as_json) if cmd == "check" else None
     if check is not None:
+        if as_json:
+            # (a setting that compile_program rejects before its first attempt, as the other
+            # commands report it: here in the report)
+            setting = diagnostics.opt_in_setting(os.getenv("PYSTACHY_OPT_IN", ""))
+            if setting != "":
+                unread_report(setting)
         ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target, check)
     else:  # (as before, for the tools that stand in for compile_program: tools/inspect_compiler.py)
         ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)

@@ -387,7 +387,9 @@ follow by file and line: the program's file first, then the files it imports, in
 order it loads them. An error precedes a warning of the same line.
 
 `--json` prints the same report, in the same order, as one line on standard output.
-Notes come last.
+Notes come last. The line is valid UTF-8: a byte of a file name that is not UTF-8 is
+written as the escape of the lone surrogate that Python reads it as (`\udcff` for the
+byte `0xff`).
 
 ```json
 {"version": 1, "complete": false, "stopped": "stopped at 1 error (--max-errors)", "diagnostics": [{"file": "two.py", "line": 2, "severity": "error", "message": "expected str, got int"}]}
@@ -398,13 +400,22 @@ Notes come last.
 | `version` | `1` |
 | `complete` | `true` when the program compiled without the statements in error, the check kept nothing back, and the program still compiles all the code it might with those statements |
 | `stopped` | Why the check is incomplete; present only when `complete` is `false`. The text report ends with the same reason, as `pystachy check: note: REASON; other errors may remain` |
-| `diagnostics` | An array of objects with `file` (as the compiler names it), `line` (from 1), `severity` (`error`, `warning` or `note`) and `message` |
+| `diagnostics` | An array of objects with `file` (as the compiler names it), `line` (from 1; 0 for an error about the file itself or a setting), `severity` (`error`, `warning` or `note`) and `message` |
+
+A file that is missing, is a directory or cannot be read gives a report too, and so does
+a wrong `PYSTACHY_OPT_IN` where the check compiles. It holds one error at line 0, with
+`"complete": false` and `"stopped": "stopped before the program was read"`. A wrong
+command line gives no JSON: its message is text on standard error, with exit status 2.
 
 | Exit status | Meaning |
 |---|---|
 | `0` | No error and no warning. Notes do not count |
 | `1` | An error, or a warning of `--strict` |
 | `2` | A wrong command line, such as `--max-errors 0` |
+
+`--max-errors N` and `--max-errors=N` take a number from 1 to 999999. The option
+changes nothing without `--semantic`, `--strict` or `--stubs`: a parse ends at its first
+error.
 
 `tools/test_check_diagnostics.py` pins the order, the JSON fields and the exit statuses.
 
