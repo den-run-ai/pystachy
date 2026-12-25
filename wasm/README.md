@@ -214,8 +214,9 @@ runs start with an empty environment and no directory mounts. Stdio defaults to 
 descriptors. The command-line runner exposes the host filesystem and environment.
 
 For repeated source, compile once and pass the returned module to a runner. The
-compiler reports `backend` (`"direct"` or `"llvm"`) and `refusal` (the direct
-emitter's diagnostic on fallback, otherwise `null`). The caller controls the
+compiler reports `backend` (`"direct"` or `"llvm"`), `refusal` (the direct
+emitter's diagnostic on fallback, otherwise `null`) and `warnings` (what the compilation
+that succeeded wrote to stderr, otherwise `""`). The caller controls the
 module's lifetime. Each execution supplies its own tools and starts with fresh
 guest state.
 
@@ -293,6 +294,21 @@ threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thre
 `web.mjs`. `execute` resolves to the program's status and output as text, and a compile error
 to its diagnostics, so an agent can retry. The hosts below remain for callers that want
 their own loading, callbacks or a single thread.
+
+`createCodeMode` compiles with `PYSTACHY_DYNAMIC_ANY_FALLBACK=1`, so a snippet that the
+compiler rejects compiles again with [dynamic `Any`](../docs/dynamic-any.md#falling-back-to-dynamic-any),
+then with its `json.loads()` results as `Any` values. The retries run inside one compile:
+each loads and parses the snippet again, and only a rejected snippet pays for them. A
+successful retry adds `warnings` to `execute`'s result, and `compileWithWarnings(source)`
+resolves to `{ module, warnings }`. `warnings` is everything the compiler wrote to stderr as
+it succeeded, so it also holds what the [typed IR check](../docs/typed-ir.md#validation)
+found (`pystachy: warning: internal check failed in ...`); code mode keeps that check on.
+`createCodeMode({ dynamicAnyFallback: false })`, or a
+`PYSTACHY_DYNAMIC_ANY_FALLBACK` of its own in `compilerEnv`, turns the default off;
+`createWebCodeMode` and `createWorkerCodeMode` take the setting only from `compilerEnv`.
+The [acceptance benchmark](../tests/codemode/README.md) measures how many snippets, written
+as an agent writes them, compile and print what CPython prints; `wasm/test_package.mjs`
+runs it.
 
 Measured locally on Linux x86-64 with Node 22.23: the package is 12.7 MB, 2.8 MB as npm's
 tarball and about 2.1 MB over HTTP with brotli. Once warm, a snippet that calls a tool compiled

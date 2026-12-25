@@ -1,0 +1,2 @@
+3
+db timeout after 30s host=db1 | db timeout after 45s host=db2 | disk full host=fs3

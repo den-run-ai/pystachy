@@ -1,0 +1,9 @@
+{
+  "city": "Paris",
+  "max": 11.5,
+  "days": [
+    "Mon",
+    "Tue",
+    "Wed"
+  ]
+}

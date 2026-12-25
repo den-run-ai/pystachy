@@ -31,6 +31,21 @@ codeMode.close();
 compile resolves too, with the compiler's diagnostics in `stderr` and a nonzero status, so an
 agent can correct its code and try again.
 
+Pystachy compiles typed code, and snippets often hold values no one type describes: a dict
+with mixed values, a JSON document read without checks, a `Counter()` with no item type. A
+snippet that the compiler rejects is therefore compiled again with
+[dynamic `Any`](https://github.com/den-run-ai/pystachy/blob/main/docs/dynamic-any.md#falling-back-to-dynamic-any),
+and then with its `json.loads()` results as `Any` values. A snippet that compiles as typed
+code compiles exactly as before. When a retry succeeds, the result also has `warnings`, text
+that names each retry and the error behind it; when none does, `stderr` holds those warnings
+and then the last error. `createCodeMode({ dynamicAnyFallback: false })` reports the first
+error instead.
+
+`warnings` holds everything the compiler wrote to stderr as it succeeded. The compiler also
+checks the code it generates, and reports what that check finds there as
+`pystachy: warning: internal check failed in ...`: the program still runs, but may misbehave,
+so treat that warning as a compiler bug to report.
+
 Programs run on worker threads where shared memory allows: always in Node, and in a
 browser on a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`). There a tool may return a promise, a run can have

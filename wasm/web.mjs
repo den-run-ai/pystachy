@@ -94,7 +94,9 @@ export function loadArtifacts({ runtime, compiler, library }) {
 
 // runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
 // modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
-// compile(source) resolves to a WebAssembly.Module; run(module, options) to the exit status,
+// compile(source) resolves to a WebAssembly.Module, and compileWithWarnings(source) to
+// { module, warnings }, where warnings is the text the compiler wrote to stderr as it compiled
+// (its warnings; "" when none); run(module, options) to the exit status,
 // where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
 // (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
 // string to a string), files (a Map of absolute paths to bytes, which the program reads and
@@ -122,7 +124,7 @@ export function createWebCodeMode({
     return ready;
   };
 
-  async function compile(source) {
+  async function compileWithWarnings(source) {
     if (typeof source !== "string") throw new TypeError("expected Python source text");
     const [, compilerModule, lib] = await prepare();
     const files = new Map();
@@ -141,8 +143,10 @@ export function createWebCodeMode({
       const message = decoder.decode(joined(diagnostics)).trimEnd();
       throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status });
     }
-    return WebAssembly.compile(joined(output));
+    return { module: await WebAssembly.compile(joined(output)), warnings: decoder.decode(joined(diagnostics)) };
   }
+
+  const compile = async (source) => (await compileWithWarnings(source)).module;
 
   async function run(module, {
     args = ["program"], env = {}, stdin = "", stdout = () => {}, stderr = () => {}, tools, files = new Map(), memoryLimit,
@@ -165,7 +169,7 @@ export function createWebCodeMode({
     if (status !== 0) throw new Error(`the code mode warmup exited with ${status}`);
   }
 
-  return { compile, run, warm, codeMode: async (source, options) => run(await compile(source), options) };
+  return { compile, compileWithWarnings, run, warm, codeMode: async (source, options) => run(await compile(source), options) };
 }
 
 // A snippet with a tool call, a class, a typed function, a dict, a comprehension and str methods

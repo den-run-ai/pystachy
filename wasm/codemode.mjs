@@ -92,7 +92,9 @@ export function createCompiler({ compiler, cwd = process.cwd(), fallback = true 
       result = await invoke(linker, ["link"], result.output, cwd);
     }
     const module = await WebAssembly.compile(checked(result));
-    return { module, backend: refusal === null ? "direct" : "llvm", refusal };
+    // (warnings: what the compilation that succeeded wrote to stderr, the frontend's or after a
+    // refusal the linker's: the typed IR check's findings and a fallback's retries; "" when none)
+    return { module, backend: refusal === null ? "direct" : "llvm", refusal, warnings: result.message };
   };
 }
 

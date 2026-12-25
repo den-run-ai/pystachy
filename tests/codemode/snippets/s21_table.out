@@ -1,0 +1,5 @@
+ID  STATE   TITLE
+1   open    Crash on empty input
+2   closed  Add dark mode
+3   open    Slow startup on ARM
+4   open    Typo in README

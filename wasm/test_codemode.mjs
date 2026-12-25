@@ -138,6 +138,20 @@ print(os.environ[name])
   assert.equal((await createCompiler({ fallback: false })("# pystachy: dynamic-any\n" + stateful)).backend, "direct");
 });
 
+test("a compilation that succeeds reports what it warned of", async () => {
+  const compile = createCompiler();
+  assert.equal((await compile(source)).warnings, "");
+  // (a display of values that no one type holds compiles on a second attempt, with a warning)
+  process.env.PYSTACHY_DYNAMIC_ANY_FALLBACK = "1";
+  try {
+    const fell = await compile('doc = {"name": "x", "tags": ["a", "b"], "size": 3}\nprint(doc)\n');
+    assert.match(fell.warnings, /^pystachy: warning: retrying with \S+ compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' \(/);
+    assert.ok(!fell.warnings.endsWith("\n"));
+  } finally {
+    delete process.env.PYSTACHY_DYNAMIC_ANY_FALLBACK;
+  }
+});
+
 test("Python's recursion limit, not the host's stack, ends deep recursion on both routes", async t => {
   const program = `import sys
 from codemode import call

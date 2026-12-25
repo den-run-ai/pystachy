@@ -1,0 +1,1 @@
+{"lines": 5, "errors": ["2026-12-01 10:00:01 ERROR db timeout after 30s host=db1", "2026-12-01 10:02:11 ERROR db timeout after 45s host=db2", "2026-12-01 10:04:42 ERROR disk full host=fs3"], "ok": false, "ratio": 0.6}

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { extname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { expectedRejections, runSnippets } from "../tests/codemode/run.mjs";
 import { HOSTS, checkPackage, distTag, packageVersion, stripped, writePackage } from "./package.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -64,9 +65,13 @@ for (const workers of [true, false]) {
       const answer = () => "closed\nopen\nopen";
       const tools = new Map([["issues", workers ? async () => answer() : answer]]);
       assert.deepEqual(await codeMode.execute(issues, { tools }), { status: 0, stdout: "open 2\n", stderr: "" });
-      // a compile error resolves, with the compiler's diagnostics
-      assert.deepEqual(await codeMode.execute("print(unknown_name)\n"),
-        { status: 1, stdout: "", stderr: "<codemode>.py:1: error: name 'unknown_name' is not defined\n" });
+      // a compile error resolves, with the compiler's diagnostics: the fallback's warning, which
+      // names the first error, then the error of the attempt with dynamic Any
+      assert.deepEqual(await codeMode.execute("print(unknown_name)\n"), {
+        status: 1, stdout: "",
+        stderr: "pystachy: warning: retrying with <codemode>.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any'"
+          + " (<codemode>.py:1: name 'unknown_name' is not defined)\n<codemode>.py:1: error: name 'unknown_name' is not defined\n",
+      });
       // an uncaught exception, stdin, and multibyte output split across writes
       assert.deepEqual(await codeMode.execute('import sys\nprint(sys.stdin.readline().strip() + "é" * 3000)\nraise KeyError("k")\n', { stdin: "in\n" }), {
         status: 1, stdout: `in${"é".repeat(3000)}\n`,
@@ -88,6 +93,130 @@ for (const workers of [true, false]) {
     }
   });
 }
+
+// Snippets that the compiler rejects as typed code: a display of values that no one type holds,
+// and a JSON document's values in a set
+const mixed = 'doc = {"name": "x", "tags": ["a", "b"], "size": 3}\nfor k in doc:\n    print(k, doc[k])\n';
+const loaded = 'import json\nissues = json.loads(\'[{"n": 2}, {"n": 1}, {"n": 2}]\')\nprint(sorted({issue["n"] for issue in issues}))\n';
+
+test("createCodeMode falls back to dynamic Any, with warnings, unless told not to", async () => {
+  const warned = (text) => text.split("\n").filter((line) => line.startsWith("pystachy: warning: retrying with ")).length;
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers });
+    const strict = createCodeMode({ workers, dynamicAnyFallback: false });
+    const named = createCodeMode({ workers, compilerEnv: { PYSTACHY_DYNAMIC_ANY_FALLBACK: "0" } });
+    try {
+      const fell = await codeMode.execute(mixed);
+      assert.deepEqual({ ...fell, warnings: undefined }, { status: 0, stdout: "name x\ntags ['a', 'b']\nsize 3\n", stderr: "", warnings: undefined });
+      assert.equal(warned(fell.warnings), 1);
+      assert.match(fell.warnings, /^pystachy: warning: retrying with <codemode>\.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' \(<codemode>\.py:1: /);
+      // the second level: the module's json.loads() results as Any values
+      const json = await codeMode.execute(loaded);
+      assert.deepEqual({ ...json, warnings: undefined }, { status: 0, stdout: "[1, 2]\n", stderr: "", warnings: undefined });
+      assert.equal(warned(json.warnings), 2);
+      assert.match(json.warnings, /retrying with the json\.loads\(\) results of <codemode>\.py held as Any values, as if each were annotated Any/);
+      const both = await codeMode.compileWithWarnings(mixed);
+      assert.ok(both.module instanceof WebAssembly.Module);
+      assert.equal(both.warnings, fell.warnings);
+      assert.deepEqual(await codeMode.compileWithWarnings('print("ok")\n').then((got) => got.warnings), "");
+      // without the fallback, the first error
+      for (const mode of [strict, named]) {
+        const refused = await mode.execute(mixed);
+        assert.equal(refused.status, 1);
+        assert.equal(refused.warnings, undefined);
+        assert.match(refused.stderr, /^<codemode>\.py:1: error: expected str, got list\[str\]/);
+        assert.deepEqual(await mode.execute("print(unknown_name)\n"),
+          { status: 1, stdout: "", stderr: "<codemode>.py:1: error: name 'unknown_name' is not defined\n" });
+        assert.equal((await mode.execute(loaded)).status, 1);
+      }
+    } finally {
+      codeMode.close();
+      strict.close();
+      named.close();
+    }
+  }
+  assert.throws(() => createCodeMode({ dynamicAnyFallback: "yes" }), TypeError);
+});
+
+// A WASI command that writes each [fd, bytes] and returns, with the export that lets a host cap
+// its memory: one data segment holds its iovecs and then what they point to
+function wasiWriter(writes) {
+  const uleb = (n) => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; };
+  const name = (text) => [...uleb(text.length), ...new TextEncoder().encode(text)];
+  const section = (id, body) => [id, ...uleb(body.length), ...body];
+  const base = 8, table = 8 * writes.length;
+  const data = new Uint8Array(table + writes.reduce((n, [, bytes]) => n + bytes.length, 0));
+  const view = new DataView(data.buffer);
+  const start = [0];  // (no locals; then fd_write(fd, iovec, 1, nwritten at 0) for each, dropped)
+  let at = table;
+  writes.forEach(([fd, bytes], k) => {
+    view.setUint32(8 * k, base + at, true);
+    view.setUint32(8 * k + 4, bytes.length, true);
+    data.set(bytes, at);
+    at += bytes.length;
+    start.push(0x41, fd, 0x41, ...uleb(base + 8 * k), 0x41, 1, 0x41, 0, 0x10, 0, 0x1a);
+  });
+  start.push(0x0b);
+  assert.ok(writes.every(([fd]) => fd < 64) && base + table < 64);  // (one-byte constants)
+  return new Uint8Array([
+    0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    ...section(1, [3, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0, 0x60, 1, 0x7f, 0]),
+    ...section(2, [1, ...name("wasi_snapshot_preview1"), ...name("fd_write"), 0, 0]),
+    ...section(3, [2, 1, 2]),
+    ...section(5, [1, 0, ...uleb(Math.ceil((base + data.length) / 65536) + 1)]),
+    ...section(7, [3, ...name("memory"), 2, 0, ...name("_start"), 0, 1, ...name("pys_wasi_memory_cap"), 0, 2]),
+    ...section(10, [2, ...uleb(start.length), ...start, 2, 0, 0x0b]),
+    ...section(11, [1, 0, 0x41, base, 0x0b, ...uleb(data.length), ...data]),
+  ]);
+}
+
+// The compiler verifies the typed IR it builds, and what the check finds is a warning on stderr
+// of a compilation that succeeds (PYSTACHY_IRCHECK). A stand-in compiler writes such a warning
+// and a program: the hosts return it as they return any other warning, where the caller sees it
+test("execute returns what the compiler's internal check warned of", async () => {
+  const text = (string) => new TextEncoder().encode(string);
+  const finding = "pystachy: warning: internal check failed in @main.init (block L2: rt dict.set operand 2 needs *int, got *str); "
+    + "the compiled program may misbehave. Please report it at https://github.com/den-run-ai/pystachy/issues. "
+    + "PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.\n";
+  const program = wasiWriter([[1, text("ok\n")]]);
+  const compiler = wasiWriter([[1, program], [2, text(finding)]]);
+  assert.ok(WebAssembly.validate(program) && WebAssembly.validate(compiler));
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers, compiler });
+    try {
+      assert.deepEqual(await codeMode.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "", warnings: finding });
+      const both = await codeMode.compileWithWarnings('print("ok")\n');
+      assert.ok(both.module instanceof WebAssembly.Module);
+      assert.equal(both.warnings, finding);
+    } finally {
+      codeMode.close();
+    }
+  }
+  // (the package's compiler checks by default, and a snippet that it finds nothing in has no
+  // warnings, with the check or without it)
+  for (const compilerEnv of [{}, { PYSTACHY_IRCHECK: "0" }]) {
+    const codeMode = createCodeMode({ compilerEnv });
+    try {
+      assert.deepEqual(await codeMode.execute('print(sum(range(4)))\n'), { status: 0, stdout: "6\n", stderr: "" });
+    } finally {
+      codeMode.close();
+    }
+  }
+});
+
+// The acceptance benchmark (tests/codemode/README.md): programs as agents write them, unchanged
+test("code mode runs the acceptance snippets as CPython does, but those listed as rejected", async () => {
+  const codeMode = createCodeMode();
+  try {
+    const rows = await runSnippets(codeMode);
+    assert.ok(rows.length >= 30);
+    // (a snippet that runs and prints something else is a wrong result, listed or not)
+    assert.deepEqual(rows.filter((row) => row.verdict === "differs").map((row) => row.name), []);
+    assert.deepEqual(rows.filter((row) => row.verdict !== "match").map((row) => row.name), expectedRejections());
+  } finally {
+    codeMode.close();
+  }
+});
 
 test("warm does the first call's work ahead of time, and reports its failures", async () => {
   for (const workers of [true, false]) {
