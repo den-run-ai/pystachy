@@ -3473,6 +3473,51 @@ def special_builtin(t: str, m: str) -> bool:
     return m == "__bool__" and t in ["int", "bool", "float", BIG]
 
 
+def none_answer(self, m: str, t: str) -> Val:
+    # what None's special method m returns, as a t: what the builtin that m names gives of None
+    # (repr(None), str(None), hash(None), bool(None)), a constant
+    return self.coerce(self.builtin(m[2:-2], [mk("None", "", self.line, [])], ""), t)
+
+
+def gen_none_special(self, o: Val, m: str, args: list[Node], want: str, resultsoft: bool, quiet: bool, special: bool) -> Val:
+    # o.m() of a builtin value o that may be None (an int | None, a list[int] | None), where m is
+    # a special method that special_builtin admits of the value o holds and that None defines
+    # too: __repr__, __str__, __hash__ or __bool__. None answers as CPython's does (none_answer);
+    # a value's call is the one compiled where o cannot be None, in a block that only a value
+    # reaches. Not __len__, which None lacks: that call, like any other method's, raises
+    # CPython's AttributeError for None (Gen.method), which a Val of no type asks for here
+    if len(args) != 0 or m not in ["__repr__", "__str__", "__hash__", "__bool__"] or not special_builtin(unopt(o.t), m):
+        return Val("", "")
+    none = self.label()
+    some = self.label()
+    end = self.label()
+    self.cbr(self.ptr_cmp("==", o, Val("null", "None")).v, none, some)
+    self.place(some)
+    r = self.method(self.deref(o), m, args, want, resultsoft, quiet, special)
+    e1 = "" if self.term else self.cur
+    self.br(end)
+    self.place(none)
+    nv = none_answer(self, m, r.t)
+    e2 = self.cur
+    self.br(end)
+    self.place(end)
+    if e1 == "":
+        return none_answer(self, m, r.t)  # (the value's call never returns: only None's answer reaches here)
+    if r.v == o.v:
+        # (the call gives the value itself, as a str's __str__() does: the test selects it here, as
+        # str() of a str | None does. A phi would read o as a value from a block that reads it
+        # nowhere else: where nothing uses the phi, the IR check's proof keeps no fact there
+        # that o is not None, union_proof.py's check_phis)
+        return Val(self.select(self.ptr_cmp("==", o, Val("null", "None")).v, none_answer(self, m, r.t), r), r.t)
+    ph = Ins("phi", r.t, "")
+    self.incoming(ph, r.v, e1)
+    self.incoming(ph, nv.v, e2)
+    result = Val(self.phi(ph), r.t)
+    if not self.idhere() or not numeric_identity(r.t):
+        return result
+    return self.numeric_phi(result, [r, nv], [e1, e2])  # (a hash's int: its identity, as a conditional's arms join it)
+
+
 def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> Val:
     # (first: s.split(...)[0], which index() asks for: only the first part, a str)
     # o.m(x) as a statement, whose value is dropped: the call that statements.py compiles as the
