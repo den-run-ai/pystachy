@@ -13,8 +13,7 @@ remains parse-only; it is not the inspection tool's compilation oracle.
 `pystachy check --semantic` compiles as `ir` does and reports the errors of
 independent statements, as text or with `--json`, without this tool's specialization
 notes or snapshots. Its `--strict` and `--stubs` options add warnings and notes read
-from the finished typed IR. [Checking a program](getting-started.md#checking-a-program)
-describes them.
+from the finished typed IR. [The check command](#the-check-command) is its reference.
 
 ## Quick start
 
@@ -367,6 +366,131 @@ Invalid invocations and output-publication failures may leave no report. For a
 published report, inspect its outcome before consuming artifacts. A provenance
 failure can retain LLVM or typed snapshots for debugging, but their stages are
 marked `partial` and `verification.completed` is false.
+
+## The check command
+
+`pystachy check FILE.py` parses the file. With `--semantic`, `--strict` or `--stubs` it
+also compiles the program and its imports as `ir` does, and reports what it finds
+without LLVM or output. [Checking a program](getting-started.md#checking-a-program)
+introduces the options. The check verifies the typed IR as the other commands do
+([`PYSTACHY_IRCHECK`](internals.md#environment-variables)). A finding of that verifier,
+like the compiler's other warnings, stays a `pystachy: warning:` line on standard error
+in both report formats, and changes neither the report nor the exit status.
+
+### Report and exit status
+
+A text report writes `FILE:LINE: SEVERITY: MESSAGE` lines to standard error, with the
+severity `error` or `warning`. The notes of `--stubs` go to standard output, and only
+for a program without errors. The first line is the first error the compiler finds,
+which is the one `run`, `build` and `ir` report. The other errors and the warnings
+follow by file and line: the program's file first, then the files it imports, in the
+order it loads them. An error precedes a warning of the same line.
+
+`--json` prints the same report, in the same order, as one line on standard output.
+Notes come last.
+
+```json
+{"version": 1, "complete": false, "stopped": "stopped at 1 error (--max-errors)", "diagnostics": [{"file": "two.py", "line": 2, "severity": "error", "message": "expected str, got int"}]}
+```
+
+| Field | Value |
+|---|---|
+| `version` | `1` |
+| `complete` | `true` when the program, without the statements left out, compiled, and the check kept nothing back |
+| `stopped` | Why the check is incomplete; present only when `complete` is `false`. The text report ends with the same reason, as `pystachy check: note: REASON; other errors may remain` |
+| `diagnostics` | An array of objects with `file` (as the compiler names it), `line` (from 1), `severity` (`error`, `warning` or `note`) and `message` |
+
+| Exit status | Meaning |
+|---|---|
+| `0` | No error and no warning. Notes do not count |
+| `1` | An error, or a warning of `--strict` |
+| `2` | A wrong command line, such as `--max-errors 0` |
+
+`tools/test_check_diagnostics.py` pins the order, the JSON fields and the exit statuses.
+
+### Where the check stops
+
+A compilation ends at its first error. To find the next one, the check compiles the
+program again from the start with the failed statement left out. Inference is
+whole-program, so a statement is left out only where that cannot change a type that
+other code reads:
+
+| Statement | What replaces it |
+|---|---|
+| An expression statement | `pass`, or `assert False` for a call of `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort` |
+| `return` or `raise` in a function whose result annotation declares a type | `assert False`, which ends the block as the statement did |
+| `NAME: T = VALUE`, where `T` declares the type | `NAME: T = NAME`, which keeps the declaration |
+
+The check stops at the error, after reporting it, in every other case:
+
+- The error is in the program's syntax, imports or declarations, or is found after the
+  program's code compiled.
+- Its statement binds a name without an annotation (`x = ...`, `for`, `with`, `import`),
+  is the header of a compound statement, shares its line with another statement, or is
+  in a class body.
+- Its statement is in `__init__`, `__new__`, `__post_init__`, `__init_subclass__` or
+  `__set_name__`, or names one of them or `super`. Class declarations read that code.
+- Its function is compiled for each call's argument types, because a parameter has no
+  annotation or the function returns a value without a result annotation.
+- It is a `return` or `raise` in module code, or in a function with no result annotation
+  or one that leaves the type to the values: a quoted annotation, or one that names `Any`,
+  `object`, `Self`, `Iterator`, `Iterable` or `Generator`. An annotated assignment with
+  such an annotation, or with `Final`, `ClassVar` or `TypeAlias`, stops the check too.
+- Its statement holds a `yield`, `await`, `:=` or `lambda`, or names a function nested
+  in the same function.
+- Its statement calls `append`, `add`, `extend`, `update`, `insert`, `setdefault` or a
+  similar method on a container that no subscripted annotation declares, or calls
+  `setattr`, `exec`, `eval`, `globals`, `locals` or `vars`. Such a call can give a
+  container or an object its type.
+- `--max-errors` errors are reported, four times as many are found, or 60 seconds pass.
+- `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` is set: the fallback compiles the program again in
+  its own way.
+
+A later error is found but **not reported** when it may come of a statement left out,
+and the reason names its line:
+
+- A function, a template's instance or a class that a left-out statement had compiled
+  is no longer compiled, or a special method such as `__eq__` that stores to a field is
+  no longer used.
+- The code now in error had compiled before a statement was left out.
+- The error follows a declaration left without its value in the same function, where
+  the value could have narrowed the name: `x: str | None = f()` narrows `x` to `str`.
+  The check goes on to other functions and is incomplete.
+
+These rules are conservative: the check stops wherever it cannot show that a later error
+is the program's own. Annotating parameters, results and empty containers lets it go
+further.
+
+### What `--strict` covers
+
+`--strict` reads the finished typed IR for two failures that the compiler leaves to run
+time and a strict type checker reports before:
+
+| Warning | Compiled behavior |
+|---|---|
+| `a value that may be None is used here` | A guard raises CPython's `AttributeError` or `TypeError` when the value is `None`. The warning covers attribute and method uses, subscripts, calls of builtins and operators on values typed `T \| None` |
+| `NAME() can end without returning a value` | The function raises `RuntimeError` where CPython returns `None` ([compatibility](language/compatibility.md#functions-and-object-identity)) |
+
+The warnings are incomplete in these ways:
+
+- A value of a class type can hold `None` whether or not its annotation says so, and its
+  uses are not listed.
+- The compiler narrows locals, parameters and fields after an `is not None` test, but not
+  module-level variables, so it guards their tested uses too. The check therefore skips
+  every statement that reads a module-level variable, tested or not.
+- A function is not listed when its shape shows that its end cannot be reached, although
+  the compiler ends it with the `RuntimeError`: a `while True:` loop without `break`, a
+  `match` with a `case _:` whose cases all return, or a loop without `break` whose `else`
+  returns. A function that ends by calling one of the program's functions that never
+  returns still warns.
+- Code the compiler never compiles gives no warning: a function that nothing calls in an
+  imported module, or a function with an unannotated parameter that nothing calls.
+  Pystachy's own `lib/` is not listed.
+- When the check stops at an error, or a left-out statement was the only use of a
+  function, no warnings are reported and the report is incomplete.
+
+A warning sets exit status 1, so that a commit hook or CI step can require a clean
+report.
 
 ## Boundaries and follow-up
 

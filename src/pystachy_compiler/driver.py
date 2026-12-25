@@ -275,7 +275,7 @@ def attempt_gen(facts: Facts, dirs: list[str], ext: str) -> Gen:
     return g
 
 
-# pystachy check (docs/getting-started.md#checking-a-program): how many errors a check reports
+# pystachy check (docs/compiler-inspection.md#the-check-command): how many errors a check reports
 # before it stops (--max-errors), how many times that it may find, those it does not report
 # included, and the seconds after which it compiles the program no more
 CHECK_MAX = 20
@@ -306,10 +306,13 @@ OUT_SELF = 2
 
 
 class Diag:
-    # one line of a check's report: FILE:LINE: SEVERITY: MESSAGE (an error, a warning or a note)
-    def __init__(self, file: str, line: int, severity: str, message: str):
+    # one line of a check's report: FILE:LINE: SEVERITY: MESSAGE (an error, a warning or a note);
+    # at is its line in the numbering of all files' lines, by which a report is ordered: the
+    # program's file first, then the files it imports as it loads them, each by line
+    def __init__(self, file: str, line: int, at: int, severity: str, message: str):
         self.file = file
         self.line = line
+        self.at = at
         self.severity = severity
         self.message = message
 
@@ -540,6 +543,23 @@ def on_demand(g: Gen, f: FnInfo, lazy: bool) -> bool:
     return f.generic or (lazy and f.ll not in g.compiled and f.ll not in g.called)
 
 
+def in_turn(g: Gen) -> dict[str, bool]:
+    # the functions and methods that g compiles in their turn whether or not anything calls
+    # them (Gen.discover_code): the program's own that are no templates, but the methods of the
+    # classes whose methods are compiled once called (lazy_class)
+    out: dict[str, bool] = {}
+    for f in g.funcs.values():
+        if f.mod == "" and not f.generic and not f.extern and f.ll not in g.lazy:
+            out[f.ll] = True
+    for ci in g.classes.values():
+        if lazy_class(g, ci.name):
+            continue
+        for m in ci.methods.values():
+            if m.cls == ci.name and not m.generic and m.ll not in g.lazy:
+                out[m.ll] = True
+    return out
+
+
 def lazy_class(g: Gen, name: str) -> bool:
     # are the methods of class name compiled only once called (Gen.discover_code)
     ci = g.classes[name]
@@ -637,6 +657,7 @@ class CheckRun:
         self.names: dict[str, bool] = {}  # the names in them, and their attributes' and strings'
         self.attrs: dict[str, bool] = {}
         self.before: dict[str, bool] = {}  # the functions compiled or called when the last error was found
+        self.waiting: dict[str, bool] = {}  # those of them called then, and not compiled yet
         self.insts: dict[str, bool] = {}  # and the templates' functions and classes made (instance_keys)
         self.done: dict[str, bool] = {}  # the functions that a compilation has completed
         self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
@@ -650,7 +671,7 @@ class CheckRun:
         self.shown = True
         self.warnings: list[Diag] = []  # --strict's, of the finished program
         self.globals: dict[int, bool] = {}  # the lines that read a module's variable (global_reads)
-        self.endless: dict[int, bool] = {}  # the lines of the functions that end in a loop without end (endless_defs)
+        self.closed: dict[int, bool] = {}  # the lines of the functions whose code cannot run to its end (closed_defs)
         self.notes: list[Diag] = []  # --stubs'
 
     def stop(self, why: str) -> bool:
@@ -664,10 +685,10 @@ class CheckRun:
         return self.stop(f"stopped at an error at {self.last}, which is not reported: {why}")
 
     def report(self, e: Found) -> None:
-        d = Diag(e.file, e.line, "error", e.message)
+        d = Diag(e.file, e.line, e.at, "error", e.message)
         self.diags.append(d)
-        if not self.json:
-            print(d.text(), file=sys.stderr)  # (as diagnostics.fail prints it)
+        if not self.json and len(self.diags) == 1:
+            print(d.text(), file=sys.stderr)  # (the first, where and as diagnostics.fail prints it: the others at the end, in order)
 
     def hidden(self, at: int) -> bool:
         # is line at in a function whose later errors are not reported
@@ -681,9 +702,17 @@ class CheckRun:
         # that it might with them; "" if nothing
         if len(self.left) == 0:
             return ""
+        turns: dict[str, bool] = {}
+        told = False
         for ll in self.before:
             if ll not in g.compiled and ll not in g.called:
-                return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
+                # (one that only a statement left out called: nothing is lost if it had not
+                # compiled then, and compiles in its turn, called or not)
+                if not told:
+                    turns = in_turn(g)
+                    told = True
+                if ll not in self.waiting or ll not in turns:
+                    return f"{ll[3:]}()" if ll.startswith("@f.") else ll[1:]
         made = instance_keys(g)
         for key in self.insts:
             if key not in made:
@@ -733,7 +762,7 @@ class CheckRun:
         elif self.unreported == "":
             self.unreported = where
         if len(self.diags) >= self.limit:
-            return self.stop(f"stopped at {self.limit} errors (--max-errors)")
+            return self.stop(f"stopped at {self.limit} error{'s' if self.limit > 1 else ''} (--max-errors)")
         if self.found >= self.limit * CHECK_FOUND:
             return self.stop(f"stopped at {self.found} errors found, {len(self.diags)} of them reported")
         if time.time() - self.started > CHECK_SECONDS:
@@ -747,10 +776,13 @@ class CheckRun:
         if g.curfn.inst or g.curfn.infer or g.curfn.generic:
             return self.stop_here("it is in a function compiled for one call's argument types (a parameter or the result has no annotation)")
         self.before = {}
+        self.waiting = {}
         for ll in g.compiled:
             self.before[ll] = True
         for ll in g.called:
             self.before[ll] = True
+            if ll not in g.compiled:
+                self.waiting[ll] = True
         self.insts = instance_keys(g)
         self.curfn = g.curfn.node.line
         self.curmod = g.curfn.name == "<module>"
@@ -767,9 +799,9 @@ class CheckRun:
         # last one, which no load has replaced yet, only if it can be left out (else False)
         if STRICT[0]:
             self.globals = global_reads(mods)
-            self.endless = {}
+            self.closed = {}
             for m in mods:
-                endless_defs(m.body, self.endless)
+                closed_defs(m.body, self.closed)
         for i in range(len(self.left)):
             why = leave_out(self, mods, i)
             if why != "":
@@ -796,14 +828,27 @@ class CheckRun:
             self.stopped = f"the warnings are not reported: without the statements left out, nothing has compiled {self.unwarned}, which may decide types that other code reads"
         self.complete = self.stopped == ""
 
+    def ordered(self) -> list[Diag]:
+        # the errors and warnings as the report lists them: the first error found first, which is
+        # the one that the other commands report, then the rest by file and line (Diag.at), an
+        # error before a warning of its line, and those of one line as found
+        rest: list[Diag] = []
+        for d in self.diags[1:]:
+            rest.append(d)
+        for d in self.warnings:
+            rest.append(d)
+        keys = sorted([(rest[i].at, 0 if rest[i].severity == "error" else 1, i) for i in range(len(rest))])
+        out: list[Diag] = []
+        if len(self.diags) > 0:
+            out.append(self.diags[0])
+        for key in keys:
+            out.append(rest[key[2]])
+        return out
+
     def finish(self, listed: str) -> None:
         # the end of the check: its report, and exit status 1 if it reports an error or a warning
+        listing = self.ordered()
         if self.json:
-            listing: list[Diag] = []
-            for d in self.diags:
-                listing.append(d)
-            for d in self.warnings:
-                listing.append(d)
             for d in self.notes:
                 if len(self.diags) == 0:
                     listing.append(d)
@@ -817,7 +862,8 @@ class CheckRun:
         else:
             if len(self.diags) == 0:
                 print(listed, end="")
-            for d in self.warnings:
+            printed = 1 if len(self.diags) > 0 else 0  # (the first error is printed where it is found)
+            for d in listing[printed:]:
                 print(d.text(), file=sys.stderr)
             if not self.complete:
                 print(f"pystachy check: note: {self.stopped}; other errors may remain", file=sys.stderr)
@@ -1023,26 +1069,66 @@ def breaks(n: Node) -> bool:
     return False
 
 
-def endless_defs(n: Node, out: dict[int, bool]) -> None:
-    # the lines of the def statements in n whose code ends with a while True loop that no break
-    # leaves, into out. Such a function cannot end without returning, but the compiler, which
-    # does not prove that, ends it with the raise all the same: check --strict does not warn of it
-    if n.kind == "def" and len(n.kids) >= 3 and len(n.kids[2].kids) > 0:
-        last = n.kids[2].kids[len(n.kids[2].kids) - 1]
-        if last.kind == "while" and len(last.kids) >= 2 and (last.kids[0].kind == "True" or (last.kids[0].kind == "int" and last.kids[0].s == "1")):
-            left = False
-            for kid in last.kids[1:]:
-                left = left or breaks(kid)
-            if not left:
-                out[n.line] = True
+def always(e: Node) -> bool:
+    # is test e the constant True (also what a match statement's case _: is, as loaded) or 1
+    return e.kind == "True" or (e.kind == "int" and e.s == "1")
+
+
+def closes(st: Node) -> bool:
+    # does statement st never let the code after it run, as its shape alone shows: a return or a
+    # raise, a call that ends the program (sys.exit(), os._exit(), os.abort(), exit(), quit()), a
+    # while True loop that no break leaves, an if whose branches all close (a match statement
+    # with a case _: is one, as loaded), or a loop that no break leaves and whose else closes.
+    # A with or a try statement is taken to close nothing: a context manager or a handler may
+    # take the exception of a raise, or of a return's value, and go on
+    k = st.kind
+    if k == "return" or k == "raise":
+        return True
+    if k == "expr" and len(st.kids) == 1 and st.kids[0].kind == "call" and len(st.kids[0].kids) > 0:
+        f = st.kids[0].kids[0]
+        if f.kind == "name" and (f.s == "exit" or f.s == "quit"):
+            return True
+        if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name":
+            return (f.kids[0].s == "sys" and f.s == "exit") or (f.kids[0].s == "os" and (f.s == "_exit" or f.s == "abort"))
+        return False
+    if k == "if" and len(st.kids) >= 2:
+        if always(st.kids[0]):
+            return closed(st.kids[1])
+        return len(st.kids) >= 3 and closed(st.kids[1]) and closed(st.kids[2])
+    if k == "while" or k == "for":
+        body = 1 if k == "while" else 2
+        if len(st.kids) <= body or breaks(st.kids[body]):
+            return False
+        if k == "while" and always(st.kids[0]):
+            return True
+        return len(st.kids) > body + 1 and st.kids[body + 1].s == "else" and closed(st.kids[body + 1])
+    return False
+
+
+def closed(block: Node) -> bool:
+    # does one of block's statements never let the code after it run (closes)
+    if block.kind != "block":
+        return False
+    for st in block.kids:
+        if closes(st):
+            return True
+    return False
+
+
+def closed_defs(n: Node, out: dict[int, bool]) -> None:
+    # the lines of the def statements in n whose code cannot run to its end (closed), into out.
+    # The compiler does not prove that of every such function, and ends one with the raise for
+    # a missing return all the same: check --strict does not warn of it
+    if n.kind == "def" and len(n.kids) >= 3 and closed(n.kids[2]):
+        out[n.line] = True
     for kid in n.kids:
-        endless_defs(kid, out)
+        closed_defs(kid, out)
 
 
 def site_diag(line: int, severity: str, message: str) -> Diag:
     if line >= LINES:
-        return Diag(diagnostics.FILES[line // LINES], line % LINES, severity, message)
-    return Diag(diagnostics.SRC, line, severity, message)
+        return Diag(diagnostics.FILES[line // LINES], line % LINES, line, severity, message)
+    return Diag(diagnostics.SRC, line, line, severity, message)
 
 
 def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
@@ -1052,8 +1138,8 @@ def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
     # and a function whose code can end without returning the value its annotation declares
     # (NORETURNS); by file and line, once each, outside the functions whose later errors are not
     # reported (CheckRun.hidden). A use in a statement that reads a module's variable is not
-    # listed: the compiler guards it after a test too (global_reads); nor is a function that ends
-    # in a while True loop without a break (endless_defs)
+    # listed: the compiler guards it after a test too (global_reads); nor is a function whose
+    # code cannot run to its end (closed_defs)
     at: dict[int, list[str]] = {}
     for fn in g.fns:
         cold: dict[str, bool] = {}
@@ -1075,7 +1161,7 @@ def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
                         msg = f"a value that may be None is used here: at run time, None raises {kind}; test it with 'is not None' first"
                 elif i.op == "raise" and i.s == "RuntimeError" and len(i.a) > 1 and i.a[1].v.startswith("@s."):
                     name = short(fn.f.name)
-                    if g.strvals[int(i.a[1].v[3:])] == f"{name}() ended without returning a value" and diagnostics.stub_key(fn.f.node.line, name) in NORETURNS and fn.f.node.line not in check.endless:
+                    if g.strvals[int(i.a[1].v[3:])] == f"{name}() ended without returning a value" and diagnostics.stub_key(fn.f.node.line, name) in NORETURNS and fn.f.node.line not in check.closed:
                         line = fn.f.node.line
                         msg = f"{name}() can end without returning a value, which its annotation does not allow: at run time, that raises RuntimeError; end it with a return or a raise"
                 if line == 0 or check.hidden(line) or (i.op != "raise" or i.s == "TypeError") and line in check.globals:

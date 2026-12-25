@@ -1,5 +1,6 @@
 """pystachy check FILE.py --semantic: the errors of independent statements in one run, --json and
---strict (docs/getting-started.md#checking-a-program).
+--strict; the report's order, its JSON shape and the exit statuses
+(docs/compiler-inspection.md#the-check-command).
 
 The default suite runs the hosted compiler and needs no LLVM. PYSTACHY_TEST_COMPILER selects a
 native executable.
@@ -11,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from test_stub_listing import STUB
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = os.environ.get("PYSTACHY_TEST_COMPILER", "")
@@ -29,8 +32,9 @@ def b(s: str) -> int:
 print(a(1), b("x"))
 """
 
-# Module code is compiled first, then the functions: errors come in that order. d() has two, in a
-# declaration, which stays one, and in a call on the list that another declaration types
+# Module code is compiled first, then the functions: its error at line 16 is the first found, and
+# the one that the other commands report. d() has two, in a declaration, which stays one, and in
+# a call on the list that another declaration types
 ORDER = """\
 def a(n: int) -> str:
     return n
@@ -199,8 +203,8 @@ print(tested([1]), untested([1]))
 """
 
 
-# find() cannot end without returning, though the compiler ends it with the raise all the same;
-# leaves() can, through its break
+# find(), kind() and count() cannot end without returning, though the compiler ends each with
+# the raise all the same; leaves() can, through its break
 ENDLESS = """\
 def find(xs: list[int], k: int) -> int:
     i = 0
@@ -218,8 +222,44 @@ def leaves(xs: list[int], k: int) -> int:
         i += 1
 
 
-print(find([1, 2], 2), leaves([1], 1))
+def kind(n: int) -> str:
+    match n:
+        case 0:
+            return "zero"
+        case _:
+            return "other"
+
+
+def count(n: int) -> int:
+    while n > 0:
+        n -= 1
+    else:
+        return n
+
+
+print(find([1, 2], 2), leaves([1], 1), kind(1), count(2))
 """
+
+
+# The first error found is the module's, at the last line; sign() can end without a return
+MIXED = """\
+def sign(n: int) -> int:
+    if n > 0:
+        return 1
+
+
+def a(n: int) -> str:
+    return n
+
+
+def b(s: str) -> int:
+    return s
+
+
+print(sign(1), a(1), b("x") + "y")
+"""
+
+CLEAN = "def twice(n: int) -> int:\n    return 2 * n\n\n\nprint(twice(2))\n"
 
 
 class CheckDiagnostics(unittest.TestCase):
@@ -264,16 +304,26 @@ class CheckDiagnostics(unittest.TestCase):
                 self.assertEqual(check.returncode, 1)
                 self.assertTrue(check.stderr.startswith(ir.stderr), check.stderr)
 
-    def test_errors_come_in_the_order_compiled_and_declarations_stay(self):
+    def test_the_first_error_found_comes_first_and_the_rest_by_line(self):
         run = self.check(ORDER, "--semantic")
         listed, other = self.errors(run)
         self.assertEqual(listed, ["16: expected int, got str",
-                                  "20: unsupported call len(int)",
                                   "2: expected str, got int",
                                   "6: unsupported operand type(s) for +: 'int' and 'str'",
                                   "10: expected int, got str",
-                                  "12: expected int, got str"])
+                                  "12: expected int, got str",
+                                  "20: unsupported call len(int)"])
         self.assertEqual((run.returncode, run.stdout, other), (1, "", []))
+
+    def test_warnings_take_their_lines_among_the_errors(self):
+        run = self.check(MIXED, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertEqual([line.split(": ", 2)[:2] for line in run.stderr.splitlines()],
+                         [["p.py:14", "error"], ["p.py:1", "warning"], ["p.py:7", "error"], ["p.py:11", "error"]])
+        report = json.loads(self.check(MIXED, "--strict", "--json").stdout)
+        self.assertEqual([(d["line"], d["severity"]) for d in report["diagnostics"]],
+                         [(14, "error"), (1, "warning"), (7, "error"), (11, "error")])
+        self.assertEqual(report["complete"], True)
 
     def test_no_error_is_invented_from_a_statement_left_out(self):
         run = self.check(TEMPLATE, "--semantic")
@@ -326,17 +376,53 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(sorted(report), ["complete", "diagnostics", "version"])
         self.assertEqual((report["version"], report["complete"]), (1, True))
         self.assertEqual([(d["file"], d["line"], d["severity"]) for d in report["diagnostics"]],
-                         [("p.py", n, "error") for n in (16, 20, 2, 6, 10, 12)])
-        self.assertEqual(report["diagnostics"][2]["message"], "expected str, got int")
+                         [("p.py", n, "error") for n in (16, 2, 6, 10, 12, 20)])
+        self.assertEqual(report["diagnostics"][1]["message"], "expected str, got int")
         self.assertEqual({key for d in report["diagnostics"] for key in d}, {"file", "line", "severity", "message"})
         text, _ = self.errors(self.check(ORDER, "--semantic"))
         self.assertEqual([f"{d['line']}: {d['message']}" for d in report["diagnostics"]], text)
+
+    def test_json_has_one_shape(self):
+        # {"version": 1, "complete": bool, "stopped": str (only when not complete),
+        #  "diagnostics": [{"file": str, "line": int, "severity": "error" | "warning" | "note", "message": str}]}
+        seen = set()
+        for source, options, complete in ((CLEAN, ["--semantic"], True), (TWO, ["--semantic"], True), (FILL, ["--semantic"], False),
+                                          (MIXED, ["--strict"], True), (STUB, ["--stubs"], True), ("x = (1\n", [], False)):
+            with self.subTest(options=options, source=source.splitlines()[:2]):
+                run = self.check(source, "--json", *options)
+                self.assertEqual(run.stderr, "")
+                self.assertEqual(run.stdout.count("\n"), 1)
+                report = json.loads(run.stdout)
+                self.assertEqual(list(report), ["version", "complete", "diagnostics"] if complete else ["version", "complete", "stopped", "diagnostics"])
+                self.assertIs(type(report["version"]), int)
+                self.assertEqual(report["version"], 1)
+                self.assertIs(report["complete"], complete)
+                if not complete:
+                    self.assertIs(type(report["stopped"]), str)
+                    self.assertNotEqual(report["stopped"], "")
+                for d in report["diagnostics"]:
+                    self.assertEqual(list(d), ["file", "line", "severity", "message"])
+                    self.assertEqual([type(d[key]) for key in d], [str, int, str, str])
+                    self.assertGreaterEqual(d["line"], 1)
+                    seen.add(d["severity"])
+        self.assertEqual(seen, {"error", "warning", "note"})
+
+    def test_exit_statuses(self):
+        # 0: nothing reported (notes are no findings); 1: an error, or a warning of --strict; 2: a wrong command line
+        for source, options, status in ((CLEAN, [], 0), (CLEAN, ["--semantic"], 0), (CLEAN, ["--strict"], 0), (CLEAN, ["--json"], 0),
+                                        (CLEAN, ["--strict", "--json"], 0), (STUB, ["--stubs"], 0), (STUB, ["--stubs", "--json"], 0),
+                                        (NO_RETURN, ["--semantic"], 0), (NO_RETURN, ["--strict"], 1), (NO_RETURN, ["--strict", "--json"], 1),
+                                        (TWO, [], 0), (TWO, ["--semantic"], 1), (TWO, ["--semantic", "--json"], 1), (TWO, ["--strict"], 1),
+                                        (FILL, ["--semantic"], 1), ("x = (1\n", [], 1), ("x = (1\n", ["--json"], 1),
+                                        (CLEAN, ["--semantic", "--max-errors", "none"], 2), (CLEAN, ["--json", "--max-errors", "0"], 2)):
+            with self.subTest(options=options, source=source.splitlines()[:2]):
+                self.assertEqual(self.check(source, *options).returncode, status)
 
     def test_json_says_when_the_check_is_incomplete(self):
         run = self.check(ORDER, "--json", "--semantic", "--max-errors", "1")
         report = json.loads(run.stdout)
         self.assertEqual((run.returncode, run.stderr, report["complete"]), (1, "", False))
-        self.assertEqual(report["stopped"], "stopped at 1 errors (--max-errors)")
+        self.assertEqual(report["stopped"], "stopped at 1 error (--max-errors)")
         self.assertEqual(len(report["diagnostics"]), 1)
         report = json.loads(self.check(TEMPLATE, "--semantic", "--json").stdout)
         self.assertEqual((report["complete"], [d["line"] for d in report["diagnostics"]]), (False, [9]))
@@ -384,7 +470,7 @@ class CheckDiagnostics(unittest.TestCase):
                 self.assertEqual([f"{d['file']}:{d['line']}: {d['severity']}: {d['message']}\n" for d in report["diagnostics"]], [warning])
 
     def test_strict_is_silent_for_tested_values_and_complete_functions(self):
-        for source in (NONE_TESTED, "def twice(n: int) -> int:\n    return 2 * n\n\n\nprint(twice(2))\n"):
+        for source in (NONE_TESTED, CLEAN):
             with self.subTest(source=source.splitlines()[0]):
                 run = self.check(source, "--strict")
                 self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
@@ -395,7 +481,7 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(run.stderr, "p.py:13: warning: a value that may be None is used here: at run time, None raises TypeError: "
                                      "unsupported operand type(s) for +: 'NoneType' and 'int'; test it with 'is not None' first\n")
 
-    def test_strict_does_not_list_a_function_that_ends_in_an_endless_loop(self):
+    def test_strict_does_not_list_a_function_whose_shape_cannot_reach_its_end(self):
         run = self.check(ENDLESS, "--strict")
         self.assertEqual((run.returncode, run.stdout), (1, ""))
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
