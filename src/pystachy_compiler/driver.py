@@ -2241,7 +2241,10 @@ def main() -> None:
     PROGRAM[0] = cmd == "build" or pcroot != ""
     frontend = timing_start()
     check: CheckRun | None = CheckRun(limit, as_json) if cmd == "check" else None
-    ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target, check)
+    if check is not None:
+        ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target, check)
+    else:  # (as before, for the tools that stand in for compile_program: tools/inspect_compiler.py)
+        ir = compile_program(diagnostics.SRC, f.read(), dirs, ext, None, target)
     timing_end("program.frontend", frontend)
     f.close()
     if check is not None:  # (--semantic: what ir would emit is valid; no LLVM, no output but its report)
