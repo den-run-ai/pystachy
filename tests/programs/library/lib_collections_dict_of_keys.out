@@ -1,0 +1,27 @@
+yield a
+yield b
+getitem a
+getitem b
+{'a': 3, 'b': 3}
+{'a': 3, 'b': 4, 'aa': 4, 'bb': 4}
+{'a': 2}
+{'a': 2}
+{'a': 3, 'b': 4} {'x': 3, 'y': 4} {'only': 3} {'a': 3, 'b': 4}
+iter asked
+getitem p
+getitem q
+{'p': 2, 'q': 2}
+first
+second
+getitem g1
+getitem g2
+{'g1': 4, 'g2': 4}
+TypeError Maybe.keys() returned a non-iterable (type NoneType)
+iter
+getitem 0
+getitem 1
+getitem 2
+{0: 0, 1: 1, 2: 4}
+{'x': 3, 'y': 4}
+TypeError 'NoneType' object is not iterable
+[exit 0]

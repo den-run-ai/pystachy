@@ -1,7 +1,7 @@
 # dict(m) of a mapping object, collections' defaultdict, Counter and OrderedDict (which derive
-# from no dict here) and a class with keys() and __getitem__: CPython copies it by its keys()
-# and __getitem__, into a new dict that shares the values. An object with __iter__ alone stays
-# rejected (tests/errors/library/lib_collections_dict_of.py).
+# from no dict here) and a class with keys() and __getitem__: CPython copies a Counter or a
+# defaultdict by its items and the others by keys() and __getitem__ (lib_collections_dict_of_stored.py,
+# _keys.py). An object with __iter__ alone stays rejected (tests/errors/library/lib_collections_dict_of.py).
 from collections import Counter, OrderedDict, defaultdict
 from typing import Iterator
 
