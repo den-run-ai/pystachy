@@ -129,9 +129,9 @@ default rejection 398
 319460 tests/deviations/lib_warnings_location.py
 334281 tests/deviations/lib_warnings_message_type.py
 8196 tests/deviations/lib_weakref_all.py
-670 tests/deviations/math_fsum_generator.py
 451 tests/deviations/math_prod.py
 566 tests/deviations/math_varargs_overflow.py
+670 tests/deviations/min_generator_objects.py
 451 tests/deviations/module_doc_unbound.py
 581 tests/deviations/none_left_reflected.py
 483 tests/deviations/overflow.py

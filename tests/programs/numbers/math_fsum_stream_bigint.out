@@ -1,0 +1,12 @@
+1.1794386992128045e+21 1.1794386992128045e+21
+6e+20 1.0
+10.0 1.152921504606847e+18
+before the huge item
+OverflowError int too large to convert to float
+before the huge item
+OverflowError int too large to convert to float
+before the huge item
+OverflowError int too large to convert to float
+after the huge item
+[2]
+[exit 0]

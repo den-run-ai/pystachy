@@ -937,8 +937,15 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         args = args + base
     if name == "math.isclose":
         return self.isclose(args)
-    if name == "math.fsum" and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"] and dyn_iterable(self, args[0]):
-        return self.dyn_stream(name, args[0], None)
+    if name == "math.fsum" and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"]:
+        items = fsum_items(self, args[0])
+        if items == "dyn":
+            return self.dyn_stream(name, args[0], None)
+        if items == "number":
+            # a generator expression's numbers, and a generator's (gen_stream gives the expression
+            # of its items): each added as it comes (reduce), as CPython's math_fsum adds it, so
+            # that an intermediate overflow stops the iteration at the item that causes it (#2256)
+            return self.reduce(name, args, "")
     if name == "math.prod":
         # prod(iterable, /, *, start=1): start is sum()'s second argument
         npos = len([a for a in args if a.kind != "kw"])
@@ -1045,6 +1052,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             # any(f) reads one line: lines are never empty
             first = self.rt("pys_file_readline", "ptr", [f"ptr {v0.v}"])
             return self.num_cmp('!=', Val(self.mload('int', first), "int"), Val('0', "int"))
+        if name == "math.fsum" and len(kws) == 0 and self.iter_object(v0.t):
+            # (an iterator object's numbers too, as those of the generator expression over it)
+            item = made_var("__item", self.line)
+            g = mk("listcomp", "gen", self.line, [item, item, self.vnode(v0)])
+            if fsum_items(self, g) == "number":
+                return self.reduce(name, [g], "")
         kv = [kvals[j] for j in range(len(kws)) if kws[j].s == "key" and kvals[j].t != "None"]
         if (self.iter_object(v0.t) or v0.t == "dyn" or (v0.t == RANGEC and len(kv) == 0)) and (name == "any" or name == "all" or name == "sum" or name == "min" or name == "max") and not (len(kv) > 0 and name != "sum" and v0.t != "dyn" and self.classes[v0.t].methods["__iter__"].gen):
             # an object whose __iter__ returns an iterator object, or a range object: its items as
@@ -4110,6 +4123,22 @@ def math_real(self, v: Val) -> Val:
             blocks.append(self.cur)
             self.br(end)
     return self.refl_phi(arms, blocks, end, "a math function's argument")
+
+def fsum_items(self, a: Node) -> str:
+    # how math.fsum() takes the items of its argument a as they come, by one dry() of it (a second
+    # would double the work of each level of nested calls): "dyn" for Any values (dyn_iterable),
+    # "number" for the ints, bools or floats of a generator expression, typed as the list
+    # comprehension of its parts (which makes no generator; reduce_item makes a float of each),
+    # else "". The numbers of a union, which a list of them converts by their tags, and items that
+    # fsum() rejects keep their list
+    lazy = a.kind == "listcomp" and a.s == "gen"
+    dynamic = self.dyn_policy(a.line) and not self.iterator_call(a)
+    if not lazy and not dynamic:
+        return ""
+    t = self.dry(mk("listcomp", "", a.line, a.kids) if lazy else a)
+    if dynamic and dyn_items(t):
+        return "dyn"
+    return "number" if lazy and is_list(t) and elem(t) in ["float", "int", "bool"] else ""
 
 def dyn_items(t: str) -> bool:
     # are the items of a value of type t Any values: an Any iterable's, or a list's, a tuple's or a

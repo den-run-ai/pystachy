@@ -1,0 +1,59 @@
+call OverflowError intermediate overflow in fsum
+call closed
+call OverflowError intermediate overflow in fsum
+variable OverflowError intermediate overflow in fsum
+still open
+variable closed
+variable OverflowError intermediate overflow in fsum
+after the overflow
+variable left [1.0, 2.0]
+expression OverflowError intermediate overflow in fsum
+item 1e+308
+item 1e+308
+expression OverflowError intermediate overflow in fsum
+item -1e+308
+item -1e+308
+map OverflowError intermediate overflow in fsum
+7
+int 0
+int 1
+int 2
+3.0
+int 0
+int 1
+int 2
+int 3
+3.0
+int 0
+int 1
+1.0
+ValueError no item 2
+finally
+objects OverflowError intermediate overflow in fsum 0
+Steps 1
+Steps 2
+objects OverflowError intermediate overflow in fsum 2
+Steps 3
+Steps 4
+the rest 1e+308 5
+Steps 1
+Steps 2
+Steps 3
+Steps 4
+1.5e+308
+the rest 0.0 6
+10.0 2.0 1.0
+6.0 2.0
+1.0 inf
+True
+item inf
+item -inf
+item 3.0
+ValueError -inf + inf in fsum
+1.5 1.5 0.0
+list OverflowError intermediate overflow in fsum
+1.0 6.0 4.0 6.0
+module OverflowError intermediate overflow in fsum
+after the overflow
+1.0 2.0 -1.0
+[exit 0]

@@ -89,9 +89,9 @@ default rejection 3
 6921 tests/deviations/lib_warnings_location.py
 7491 tests/deviations/lib_warnings_message_type.py
 1386 tests/deviations/lib_weakref_all.py
-1027 tests/deviations/math_fsum_generator.py
 406 tests/deviations/math_prod.py
 457 tests/deviations/math_varargs_overflow.py
+1027 tests/deviations/min_generator_objects.py
 408 tests/deviations/module_doc_unbound.py
 428 tests/deviations/none_left_reflected.py
 320 tests/deviations/overflow.py
