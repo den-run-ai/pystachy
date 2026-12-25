@@ -8,7 +8,7 @@
 # print and assert; loops over random multisets assert without printing. Counter(a=3, b=2, c=1)
 # and dict(a=3, ...) (keyword constructors, rejected: "Counter.__init__() got an unexpected
 # keyword argument 'a'", #516) are displays, Counter({'a': 3, ...}); dict(c) of a Counter
-# (rejected: "dict() of an object ('Counter') is not supported") is compared with the dict as
+# (rejected when this port was written; tests/programs/library/lib_collections_dict_of.py) is compared with the dict as
 # it is (c == {...}); dict((elem, n) for ...) is dict([...]) of a list comprehension. Where
 # upstream compares counters with ==, test_comparisons asserts each of test_eq to test_gt;
 # test_inplace_operations compares `c += q` (and -=, |=, &=) with `c + q`, and

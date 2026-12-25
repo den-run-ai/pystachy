@@ -763,17 +763,33 @@ def _escape_chars(out: list[str], s: str, ensure_ascii: bool) -> None:
     out.append('"')
 
 
+def _indentation(indent: int | str | None) -> str:
+    # what one level of indent= puts before an item: the str itself, or that many spaces
+    if indent is None:
+        return ""
+    if isinstance(indent, str):
+        return indent
+    return " " * indent
+
+
 class _Encoder:
     def __init__(self, ensure_ascii: bool, allow_nan: bool, sort_keys: bool,
-                 item_separator: str, key_separator: str) -> None:
+                 item_separator: str, key_separator: str, pretty: bool = False, indent: str = "") -> None:
         self.ascii = ensure_ascii
         self.nan = allow_nan
         self.sort_keys = sort_keys
         self.item_separator = item_separator
         self.key_separator = key_separator
+        self.pretty = pretty  # (indent= was given: each item of a container on a line of its own)
+        self.indent = indent
         self.out: list[str] = []
         self.lists: list[list[JSONValue]] = []
         self.dicts: list[dict[str, JSONValue]] = []
+
+    def line(self, depth: int) -> str:
+        # the line break before an item depth containers deep, or before the bracket that closes
+        # a container depth deep
+        return "\n" + self.indent * depth
 
     def write(self, value: JSONValue, depth: int) -> None:
         if value is None:
@@ -800,11 +816,22 @@ class _Encoder:
             self.lists.append(value)
             self.out.append("[")
             first = True
-            for item in value:
-                if not first:
-                    self.out.append(self.item_separator)
-                first = False
-                self.write(item, depth + 1)
+            if self.pretty and len(value) > 0:
+                # (CPython's indent=: an empty container stays [] or {})
+                between = self.item_separator + self.line(depth + 1)
+                self.out.append(self.line(depth + 1))
+                for item in value:
+                    if not first:
+                        self.out.append(between)
+                    first = False
+                    self.write(item, depth + 1)
+                self.out.append(self.line(depth))
+            else:
+                for item in value:
+                    if not first:
+                        self.out.append(self.item_separator)
+                    first = False
+                    self.write(item, depth + 1)
             self.out.append("]")
             self.lists.pop()
         elif isinstance(value, dict):
@@ -817,25 +844,40 @@ class _Encoder:
             self.out.append("{")
             keys = sorted(value) if self.sort_keys else list(value)
             first = True
-            for key in keys:
-                if not first:
-                    self.out.append(self.item_separator)
-                first = False
-                _quote(self.out, key, self.ascii)
-                self.out.append(self.key_separator)
-                self.write(value[key], depth + 1)
+            if self.pretty and len(keys) > 0:
+                between = self.item_separator + self.line(depth + 1)
+                self.out.append(self.line(depth + 1))
+                for key in keys:
+                    if not first:
+                        self.out.append(between)
+                    first = False
+                    _quote(self.out, key, self.ascii)
+                    self.out.append(self.key_separator)
+                    self.write(value[key], depth + 1)
+                self.out.append(self.line(depth))
+            else:
+                for key in keys:
+                    if not first:
+                        self.out.append(self.item_separator)
+                    first = False
+                    _quote(self.out, key, self.ascii)
+                    self.out.append(self.key_separator)
+                    self.write(value[key], depth + 1)
             self.out.append("}")
             self.dicts.pop()
 
 
 def dumps(obj: JSONValue, *, ensure_ascii: bool = True, allow_nan: bool = True,
-          sort_keys: bool = False, separators: tuple[str, str] | None = None) -> str:
+          sort_keys: bool = False, separators: tuple[str, str] | None = None,
+          indent: int | str | None = None) -> str:
     """Encode recursive JSON values; mutable container identity is preserved."""
     item_separator = ", "
     key_separator = ": "
     if separators is not None:
         item_separator = separators[0]
         key_separator = separators[1]
-    encoder = _Encoder(ensure_ascii, allow_nan, sort_keys, item_separator, key_separator)
+    elif indent is not None:
+        item_separator = ","  # (CPython's: a line break follows each item)
+    encoder = _Encoder(ensure_ascii, allow_nan, sort_keys, item_separator, key_separator, indent is not None, _indentation(indent))
     encoder.write(obj, 0)
     return "".join(encoder.out)

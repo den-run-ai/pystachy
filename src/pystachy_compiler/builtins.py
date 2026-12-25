@@ -1594,6 +1594,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # hex(o) is hex(o.__index__())
         index = self.index_of(v, "TypeError: " + NONEARG[name])
         return self.format_(index if index.t == BIG else self.as_int(index), mk("str", "#" + ("x" if name == "hex" else name[0]), self.line, []))
+    if name == "dict" and len(vals) == 1 and len(args) == 1 and args[0].kind not in ["kw", "starred", "dstar"] and t in self.classes and "keys" in self.classes[t].methods and "__getitem__" in self.classes[t].methods:
+        # dict(o) of a mapping object, as CPython copies it: each key of o.keys() with o[key]
+        # (collections' defaultdict, Counter and OrderedDict, which derive from no dict here)
+        mkey = mk("name", "__key", self.line, [])
+        mitem = mk("tuple", "", self.line, [mkey, mk("index", "", self.line, [self.vnode(v), mkey])])
+        mkeys = mk("call", "", self.line, [mk("attr", "keys", self.line, [self.vnode(v)])])
+        return self.expr(mk("dictcomp", "", self.line, [mk("listcomp", "", self.line, [mitem, made_var("__key", self.line), mkeys])]), "" if resultsoft else want)
     if name == "dict" and t in self.classes and ("keys" in self.classes[t].methods or "__iter__" in self.classes[t].methods):
         # (CPython copies a mapping by its keys() and __getitem__, else the pairs it iterates over)
         self.err(f"dict() of an object ('{tname(t)}') is not supported: make the dict with a comprehension ({{k: v for k, v in x.items()}})")

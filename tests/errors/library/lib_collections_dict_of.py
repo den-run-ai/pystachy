@@ -1,7 +1,12 @@
-# error: dict() of an object ('defaultdict') is not supported: make the dict with a comprehension ({k: v for k, v in x.items()})
-# CPython's dict(m) copies a mapping object by its keys() and __getitem__
-from collections import defaultdict
+# error: dict() of an object ('Pairs') is not supported: make the dict with a comprehension ({k: v for k, v in x.items()})
+# CPython's dict(x) of an object without keys() takes the pairs it iterates over; a mapping
+# object, with keys() and __getitem__, is copied (tests/programs/library/lib_collections_dict_of.py)
+from typing import Iterator
 
-d: defaultdict[str, int] = defaultdict(int)
-d["a"] += 1
-print(dict(d))
+
+class Pairs:
+    def __iter__(self) -> Iterator[tuple[str, int]]:
+        return iter([("a", 1)])
+
+
+print(dict(Pairs()))

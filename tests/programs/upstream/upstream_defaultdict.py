@@ -11,7 +11,7 @@
 # defaultdict(list, foo=1, bar=2)), test_basic_no_factory is its default_factory None part and
 # test_repr_no_factory test_repr's; test_union's i holds strs ("1", "2") as s does. A mapping
 # compared with a dict display or printed as a dict is compared with == (dict() of a defaultdict
-# is rejected: "dict() of an object ('defaultdict') is not supported"), and dict(s) is
+# was rejected when this port was written; tests/programs/library/lib_collections_dict_of.py), and dict(s) is
 # {k: v for k, v in s.items()}.
 # EXCLUDED upstream cases:
 # - default_factory reads and writes (d1.default_factory = list, del d2.default_factory: a
