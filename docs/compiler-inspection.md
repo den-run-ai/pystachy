@@ -396,7 +396,7 @@ Notes come last.
 | Field | Value |
 |---|---|
 | `version` | `1` |
-| `complete` | `true` when the program, without the statements left out, compiled, and the check kept nothing back |
+| `complete` | `true` when the program compiled without the statements in error, the check kept nothing back, and the program still compiles all the code it might with those statements |
 | `stopped` | Why the check is incomplete; present only when `complete` is `false`. The text report ends with the same reason, as `pystachy check: note: REASON; other errors may remain` |
 | `diagnostics` | An array of objects with `file` (as the compiler names it), `line` (from 1), `severity` (`error`, `warning` or `note`) and `message` |
 
@@ -468,9 +468,15 @@ and the reason names its line:
 - The code now in error had compiled before a statement was left out, or is the
   statement left out.
 
+A report is also incomplete when the program compiles without the statements in error
+but no longer compiles code that they may have reached: a function or method compiled
+for each call's types, a method of a class that only they name, or a special method
+that an operator there may call. The check has not looked for the errors of that code.
+
 These rules are conservative: the check stops wherever it cannot show that a later error
 is the program's own. Annotating parameters, results and empty containers lets it go
-further.
+further. A complete report lists one error for each statement: the compiler stops at
+the first, so a statement in error may hold another.
 
 ### What `--strict` covers
 

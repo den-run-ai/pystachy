@@ -652,11 +652,31 @@ def left_methods(g: Gen) -> dict[str, str]:
     return out
 
 
-def left_stores(g: Gen) -> str:
+def calls_left(g: Gen, body: Node, methods: dict[str, str]) -> bool:
+    # does body call, by its name, a function or method that g's program, as compiled so far,
+    # has left out (on_demand; methods: left_methods), whose code may store in its turn
+    pending = [body]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x.kind == "call" and len(x.kids) > 0:
+            f = x.kids[0]
+            if f.kind == "name" and f.s in g.funcs and on_demand(g, g.funcs[f.s], g.funcs[f.s].mod != ""):
+                return True
+            if f.kind == "attr" and check_base(f.s) in methods:
+                return True
+        for kid in x.kids:
+            pending.append(kid)
+    return False
+
+
+def left_stores(g: Gen, every: bool) -> str:
     # a special method (__eq__, __str__, ...) of a class outside Pystachy's lib/ that g's
-    # program, as compiled so far, has left out entirely, and whose own code may give a field, a
-    # global or a container its type (stores): an operator of a statement left out might have
-    # been its only use; "" if none
+    # program, as compiled so far, has left out entirely: an operator of a statement left out
+    # might have been its only use. Every such method (its errors are not looked for), or only
+    # one whose code may give a field, a global or a container its type (stores), itself or by
+    # a function that is left out too; "" if none
+    methods: dict[str, str] = {}
+    told = False
     for ci in g.classes.values():
         line = ci.node.line
         if line >= LINES and diagnostics.FILES[line // LINES].startswith(g.libdir + "/"):
@@ -665,7 +685,12 @@ def left_stores(g: Gen) -> str:
         for m in ci.methods.values():
             base = check_base(m.name)
             if m.cls == ci.name and is_dunder(base) and base != "__init__" and on_demand(g, m, lazy) and len(m.insts) == 0:
-                if len(m.node.kids) < 3 or stores(m.node.kids[2]):
+                if every or len(m.node.kids) < 3 or stores(m.node.kids[2]):
+                    return f"{short(ci.name)}.{base}()"
+                if not told:
+                    methods = left_methods(g)
+                    told = True
+                if calls_left(g, m.node.kids[2], methods):
                     return f"{short(ci.name)}.{base}()"
     return ""
 
@@ -725,6 +750,7 @@ class CheckRun:
         self.frefs: dict[str, str] = {}
         self.insts: dict[str, bool] = {}  # and the templates' functions and classes made (instance_keys)
         self.joins: dict[str, bool] = {}  # the types whose places hold more than they name, as the program was then (joining)
+        self.operated = False  # does a statement left out hold more than names: an operator or a call, which may call a special method
         self.done: dict[str, bool] = {}  # the functions that a compilation has completed
         self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
         self.curfn = 0  # the line of the function being compiled then, and whether it was a module's code
@@ -797,14 +823,19 @@ class CheckRun:
             if name in g.classes:
                 if name in g.tmpl:
                     return f"class {short(name)}"
+                # (a special method, which an operator of the statement may call; and each of
+                # the methods of a class of the program, which code that takes an object made
+                # there may be alone to call: Pystachy's lib/ leaves most of its own uncalled)
+                line = g.classes[name].node.line
+                own = line < LINES or not diagnostics.FILES[line // LINES].startswith(g.libdir + "/")
                 for m in g.classes[name].methods.values():
-                    if is_dunder(check_base(m.name)) and on_demand(g, m, lazy_class(g, name)):
+                    if (is_dunder(check_base(m.name)) or (own and m.cls == name)) and on_demand(g, m, lazy_class(g, name)):
                         return f"{short(name)}.{check_base(m.name)}()"
         methods = left_methods(g)
         for a in self.attrs:
             if a in methods:
                 return methods[a]
-        return left_stores(g)
+        return left_stores(g, False)
 
     def earlier(self, g: Gen, at: int) -> bool:
         # is an error at line at, which ended an attempt of g's without the statements left out,
@@ -899,11 +930,18 @@ class CheckRun:
             if gone == "":
                 self.warnings = strict_diags(g, self)
 
-    def passed(self) -> None:
-        # the program, without the statements left out, compiles: the check is complete unless it
-        # kept the warnings to itself
+    def passed(self, g: Gen) -> None:
+        # g's program, without the statements left out, compiles: the check is complete unless
+        # it kept the warnings to itself, or the program no longer compiles code that it might
+        # with those statements (lost), whose errors nothing has looked for
         if self.stopped == "" and self.unwarned != "":
             self.stopped = f"the warnings are not reported: without the statements left out, {self.unwarned}"
+        if self.stopped == "":
+            gone = self.lost(g)
+            if gone != "":
+                self.stopped = f"without the statements left out, {gone}"
+            elif self.operated and left_stores(g, True) != "":
+                self.stopped = f"without the statements left out, nothing has compiled {left_stores(g, True)}, which an operator there may call"
         self.complete = self.stopped == ""
 
     def ordered(self) -> list[Diag]:
@@ -1031,11 +1069,14 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
         inner: dict[str, bool] = nested_defs(defs[0]) if scoped else {}
         names: dict[str, bool] = {}
         attrs: dict[str, bool] = {}
+        operated = False
         pending = [st]
         while len(pending) > 0:
             x = pending.pop()
             if x.kind == "yield" or x.kind == "await" or x.kind == "walrus" or x.kind == "lambda" or x.kind == "block":
                 return f"its statement holds a {x.kind}"
+            if x is not st and x.kind != "name":
+                operated = True
             if x.kind == "name":
                 names[x.s] = True
                 if x.s in inner:
@@ -1105,6 +1146,7 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
             check.names[name] = True
         for a in attrs:
             check.attrs[a] = True
+        check.operated = check.operated or operated
         check.how[k] = how
     if check.how[k] == OUT_SELF:
         put_kid(st, 2, mk("name", st.kids[0].s, st.line, []))
@@ -1444,7 +1486,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.TRIAL = False
             WRITES.clear()
             if check is not None:
-                check.passed()
+                check.passed(g)
             diagnostics.check_warnings()  # (of the IR that is the result: what its verification found)
             return result
         except Found as found:

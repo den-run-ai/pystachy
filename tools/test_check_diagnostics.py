@@ -202,6 +202,47 @@ def b(n: int) -> str:
 print(a("x"), b(1), Color.RED)
 """
 
+# Words.items() is compiled for the calls that reach it, and the statement that fails before it
+# makes a Words is the only one that does: the error in items() is not found
+UNMADE = """\
+from typing import Iterator, Protocol
+
+
+class Source(Protocol):
+    def items(self, k: int) -> Iterator[str]: ...
+
+
+class Words:
+    def __init__(self) -> None:
+        self.words = ["x", "yy"]
+
+    def items(self, k: int) -> Iterator[str]:
+        return iter(self.words[:k] + 1)
+
+
+def take(s: Source) -> list[str]:
+    return list(s.items(2))
+
+
+print(len(5), take(Words()))
+"""
+
+# Only the comparison that the statement in error would have made calls Equal.__eq__()
+UNCOMPARED = """\
+class Equal:
+    def __eq__(self, other: object) -> bool:
+        return len(5) == 1
+
+
+def same(n: int) -> bool:
+    e = Equal()
+    print(len(n), n == e)
+    return True
+
+
+print(same(1))
+"""
+
 # An assignment that no annotation declares gives x its type: the check ends there
 ASSIGN = """\
 def a(n: int) -> int:
@@ -381,7 +422,7 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, ASSIGN, MIXED):
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, ASSIGN, MIXED):
             with self.subTest(source=source.splitlines()[:3]):
                 check = self.check(source, "--semantic")
                 ir = self.pystachy("ir", "p.py")
@@ -479,6 +520,26 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(listed, ["9: expected int, got str"])
         self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement returns in a function annotated int, "
                                  "where the value returned may decide more of the type than the annotation does; other errors may remain"])
+
+    def test_code_that_only_a_statement_left_out_reaches_makes_the_report_incomplete(self):
+        run = self.check(UNMADE, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["20: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: without the statements left out, nothing has compiled Words.items(), "
+                                 "which may decide types that other code reads; other errors may remain"])
+        report = json.loads(self.check(UNMADE, "--semantic", "--json").stdout)
+        self.assertFalse(report["complete"])
+        self.assertEqual([d["line"] for d in report["diagnostics"]], [20])
+        # (the error that the report does not hold)
+        (self.dir / "p.py").write_text(UNMADE.replace("len(5), ", ""))
+        self.assertIn("p.py:13: error: ", self.pystachy("ir", "p.py").stderr)
+        run = self.check(UNCOMPARED, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["8: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: without the statements left out, nothing has compiled Equal.__eq__(), "
+                                 "which an operator there may call; other errors may remain"])
+        (self.dir / "p.py").write_text(UNCOMPARED.replace("len(n), ", ""))
+        self.assertIn("p.py:3: error: unsupported call len(int)", self.pystachy("ir", "p.py").stderr)
 
     def test_a_declaration_of_builtin_types_is_left_without_its_value(self):
         run = self.check(JOINED.replace("x: float", "x: int").replace("len(range(x))", "x"), "--semantic")
