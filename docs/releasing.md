@@ -88,9 +88,9 @@ tarball's hash and submit it with provenance.
   minutes for npm to serve the new version.
 
 A prerelease uses its stage's dist-tag (`alpha`, `beta`, `rc`) without advancing `latest`.
-Check `npm dist-tag ls pystachy` before installation. Before the first stable npm release,
-`latest` can still name the initial prerelease. Use `pystachy@alpha` or an explicit version to
-select a prerelease. A published version cannot be replaced.
+Check `npm dist-tag ls pystachy` before installation. Use `pystachy@alpha` or an explicit
+version to select a prerelease. A published version cannot be replaced, and a version that
+is staged and not yet approved blocks its direct publication.
 
 ## Release stages
 
