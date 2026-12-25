@@ -776,13 +776,29 @@ def gen_bind(self, c: str, ts: list[str], given: dict[str, str]) -> dict[str, st
             # (a private class, such as functools' cache wrapper, is not one a program names)
             hint = "" if short(c).startswith("_") else f"; or name them where the object goes (q: {short(c)}[{ints}] = {short(c)}(...)) or in the call ({short(c)}[{ints}](...))"
             detail = why if why != "" else self.match(a, ts[i - 1], dict(tv), tvs)
-            self.err(f"{short(c)}() cannot bind its type variables from the argument for '{ps[i].s}', a {typestr(ts[i - 1])}: {detail}{hint}")
+            msg = f"{short(c)}() cannot bind its type variables from the argument for '{ps[i].s}', a {typestr(ts[i - 1])}: {detail}{hint}"
+            if self.dyn_policy(self.line) and self.err_ends(msg):
+                # (in a module that compiles Any as dyn, the type variables that the Callable
+                # would bind are Any, as below: defaultdict(int) is a defaultdict[Any, Any])
+                for x in tvs:
+                    if x not in tv and x not in given and self.names_tv(a, [x]):
+                        tv[x] = "dyn"
+                continue
+            self.err(msg)
     for x in tvs:
         if x not in tv and x in given:
             tv[x] = given[x]
         if x not in tv:
             ints = ", ".join([typestr(tv[y]) if y in tv else typestr(given[y]) if y in given else "int" for y in tvs])  # (C[str, int]: the types bound, int for the others)
-            self.err(f"{short(c)}() does not bind its type variable '{short(x)}': no argument's type gives it; name it where the object goes (q: {short(c)}[{ints}] = {short(c)}(...), a field or a parameter annotated so) or in the call ({short(c)}[{ints}](...))")
+            msg = f"{short(c)}() does not bind its type variable '{short(x)}': no argument's type gives it; name it where the object goes (q: {short(c)}[{ints}] = {short(c)}(...), a field or a parameter annotated so) or in the call ({short(c)}[{ints}](...))"
+            if self.dyn_policy(self.line) and self.err_ends(msg):
+                # In a module that compiles Any as dyn, a type variable that nothing binds is
+                # Any, as a type checker takes C() where nothing names C[T]: only where this error
+                # would end the compilation (err_ends), so that what compiled without it compiles
+                # as it did
+                tv[x] = "dyn"
+            else:
+                self.err(msg)
     return tv
 
 def gen_want_tvars(self, c: str, want: str) -> dict[str, str]:

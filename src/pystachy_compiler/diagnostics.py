@@ -73,6 +73,13 @@ def dynamic_file(k: int) -> bool:
 # of the modules, as FILES spells them, that a compilation opts in to dynamic Any although their
 # source does not (Loader.pragmas), each after an attempt failed in its code (Fallback)
 FORCEDYN: dict[str, bool] = {}
+# The fallback's second level (#1529): FORCEJSON holds the files of the modules compiled with dynamic
+# Any, by their own comment or a fallback's, whose json.loads() results that nothing types are Any
+# values, as if annotated Any (Gen.json_any), each after an attempt failed with them as JSONValues
+# (Fallback.json). JSONTYPED holds the files of such modules in which an attempt of the compilation
+# compiled such a result as a JSONValue: only those may take the second level
+FORCEJSON: dict[str, bool] = {}
+JSONTYPED: dict[str, bool] = {}
 
 # A class body's field annotated Iterable[X] (span: Iterable[int], #1404). 0: the
 # annotation is unsupported, as before. 1: also, but the compilation's program declares such a
@@ -81,6 +88,16 @@ FORCEDYN: dict[str, bool] = {}
 # of X, and so do the Iterable parameters of its class's __init__ (interfaces.py's
 # gen_iter_field_class). A program that compiles without it compiles as before
 ITERFIELDS: list[int] = [0]
+# A bare list, dict, set, frozenset or tuple as an annotation (typing's List, Dict, Set, FrozenSet
+# and Tuple too) in a module that compiles Any as dynamic values (declarations.py's
+# bare_container). 0: unsupported, as before, and nothing asks (outside compile_program's attempts).
+# 1: unsupported, as before; gen_ann makes it 2 at the first one it reads. 2: the attempt read
+# one, and an error that it would report, which no fallback's module opt-in takes, compiles the
+# program from the start instead (Bare). 3: that compilation, which reports what it finds: such an
+# annotation is the container of Any items, wherever one is read. A program that compiles without
+# it compiles as before (#409): typing.cast(list, v), which reads its type for what v leaves open,
+# keeps v's own type there
+BAREANN: list[int] = [0]
 
 # PYSTACHY_OPT_IN (docs/dynamic-any.md#opting-in-a-whole-program, #1208): the opt-ins that a
 # compilation gives every module of its program as if its source began with their comments
@@ -316,13 +333,20 @@ class Again(Exception):
     pass
 
 
+class Bare(Exception):
+    # fail() while BAREANN is 2, where neither a fallback's opt-in nor Again takes the error
+    pass
+
+
 class Fallback(Exception):
     # fail() while FALLBACK, in the code of file (as FILES spells it): where and what it would have
-    # reported (FILE:LINE: message)
-    def __init__(self, file: str, error: str):
+    # reported (FILE:LINE: message). json: the module, already compiled with dynamic Any, takes
+    # the second level instead (FORCEJSON)
+    def __init__(self, file: str, error: str, json: bool = False):
         super().__init__(error)
         self.file = file
         self.error = error
+        self.json = json
 
 
 def fallback_file(line: int) -> str:
@@ -332,6 +356,69 @@ def fallback_file(line: int) -> str:
     if not FALLBACK or line % LINES == 0 or k >= len(FILES) or k in DYNFILES or k in STATICFILES:
         return ""
     return "" if FILES[k] in FORCEDYN else FILES[k]
+
+
+def json_forced(line: int) -> bool:
+    # is line in a module whose untyped json.loads() results a fallback made Any values (FORCEJSON)
+    k = line // LINES
+    return len(FORCEJSON) > 0 and k < len(FILES) and FILES[k] in FORCEJSON
+
+
+def json_typed(line: int) -> None:
+    # line's module, compiled with dynamic Any, holds a json.loads() result that nothing types,
+    # compiled as a JSONValue: a fallback may make such results Any values (JSONTYPED)
+    k = line // LINES
+    if FALLBACK and k < len(FILES):
+        JSONTYPED[FILES[k]] = True
+
+
+def note_file(note: str) -> int:
+    # the index in FILES of the module whose line a specialization note names last, as where()
+    # spells it (" at FILE:LINE"), which is the main program's for file 0; -1 where it names none
+    found = -1
+    at = -1
+    for k in range(len(FILES)):
+        i = note.rfind(" at " + (SRC if k == 0 else FILES[k]) + ":")
+        if i > at:
+            at = i
+            found = k
+    return found
+
+
+def fallback_choice(line: int, context: list[str] | None, cause: int) -> str:
+    # what an error at line makes the compilation fall back to, where it would otherwise end it
+    # (context: its specialization notes, outermost first; cause: fail()'s): "" (nothing, so the
+    # error is reported), "d" and the file of a module to opt in to dynamic Any, or "j" and the
+    # file of a module whose json.loads() results become Any values.
+    # First, as before the other levels existed: the module of cause, else of line, where it can
+    # opt in. Then the modules of cause and of line, and those whose calls made the failing code
+    # compile, from the nearest call: the first that can opt in, or that is compiled with dynamic
+    # Any and has such results (JSONTYPED) not yet made Any's
+    if not FALLBACK:
+        return ""
+    fell = fallback_file(cause) if cause > 0 else ""
+    fell = fell if fell != "" else fallback_file(line)
+    if fell != "":
+        return "d" + fell
+    sites: list[int] = []
+    if cause > 0 and cause % LINES != 0:
+        sites.append(cause // LINES)
+    if line % LINES != 0:
+        sites.append(line // LINES)
+    if context is not None:
+        for i in range(len(context) - 1, -1, -1):
+            k = note_file(context[i])
+            if k >= 0:
+                sites.append(k)
+    for k in sites:
+        if k >= len(FILES) or k in STATICFILES:
+            continue
+        if k not in DYNFILES:
+            if FILES[k] not in FORCEDYN:
+                return "d" + FILES[k]
+        elif FILES[k] in JSONTYPED and FILES[k] not in FORCEJSON:
+            return "j" + FILES[k]
+    return ""
 
 
 # PYSTACHY_IRCHECK (ircheck_mode): whether the compiler verifies the typed IR it builds (ircheck.py),
@@ -416,12 +503,15 @@ def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) 
         raise CheckFailed(msg)
     if TRIAL:
         raise Untried()
-    fell = fallback_file(cause) if cause > 0 else ""
-    fell = fell if fell != "" else fallback_file(line)
-    if fell != "":
-        raise Fallback(fell, f"{where(line)}: {shown(msg)}")
+    fell = fallback_choice(line, context, cause)
+    if fell != "" and (fell[0] == "d" or BAREANN[0] != 2):
+        # (a module's opt-in first, as before the other levels existed; its json.loads() results
+        # become Any values only once its bare containers have their meaning, below)
+        raise Fallback(fell[1:], f"{where(line)}: {shown(msg)}", fell[0] == "j")
     if ITERFIELDS[0] == 1:
         raise Again()
+    if BAREANN[0] == 2:
+        raise Bare()
     if CAPTURE:
         CAPTURED.append(Diagnostic(msg, line, [] if context is None else context))
     print(f"{where(line)}: error: {shown(msg)}", file=sys.stderr)

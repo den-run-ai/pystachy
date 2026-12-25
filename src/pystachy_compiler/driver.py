@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, ITERFIELDS, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import BAREANN, CHECKFAILS, CHECKING, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LISTSTUBS, MAXNEST, PRAGMAWARNED, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -157,6 +157,9 @@ class Facts:
         # (the second compilation of a program that declares an Iterable field in a class body:
         # each attempt of it takes the field as a stored interface, diagnostics.ITERFIELDS, #1404)
         self.iterfields = False
+        # (the compilation of a program that read a bare container as an annotation and did not
+        # compile: each attempt of it takes one as the container of Any items, diagnostics.BAREANN)
+        self.bareann = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -312,7 +315,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # With PYSTACHY_DYNAMIC_ANY_FALLBACK=1, an error in the code of a module that does not opt in to
     # dynamic Any (and is not static) makes the program compile from the start with that module opted
     # in, once per module, and a warning names it with the error (diagnostics.Fallback, #1529); a
-    # program that compiles without it compiles as before.
+    # program that compiles without it compiles as before. An error that no module's opt-in takes,
+    # where a module compiled with dynamic Any holds json.loads() results that nothing types, makes
+    # the program compile from the start with those results Any values, once per module, with a
+    # warning too (diagnostics.FORCEJSON); and where the failing code is a template's, the modules
+    # whose calls made it compile take either level after its own (diagnostics.fallback_choice).
     # A class body's field annotated Iterable[X] is unsupported, and an error only
     # where the program uses an imported module's class. A program that declares one and does not
     # compile is compiled from the start once more (diagnostics.Again), now with the field as the
@@ -324,7 +331,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # attempt that is discarded takes its findings with it, and leaves the result cacheable.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
     FORCEDYN.clear()
+    FORCEJSON.clear()
+    JSONTYPED.clear()
     ITERFIELDS[0] = 0
+    BAREANN[0] = 0
+    bare = False  # (an attempt read a bare container as an annotation: diagnostics.BAREANN)
     declares = False  # (the program as loaded declares such a field)
     STUBS.clear()
     PRAGMAWARNED.clear()  # (each misplaced or misspelt pragma warns once a compilation)
@@ -363,6 +374,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
         g.normal = around
         try:
             ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
+            BAREANN[0] = 3 if facts.bareann else 0
             if reload:
                 loaded = timing_start()
                 kept = len(facts.keeps)
@@ -378,6 +390,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 restore_tables(tables)
             if declares and not facts.iterfields:
                 ITERFIELDS[0] = 1
+            if not facts.bareann:
+                BAREANN[0] = 2 if bare else 1  # (2: an attempt before this one read one)
             WRITING[0] = True
             diagnostics.FALLBACK = fallback  # (the program's code; not its load, nor a backend's)
             # Alternate backends take the finalized IR before LLVM consumes its
@@ -412,12 +426,18 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             # a round from mark A)
             around = None
             WRITES.clear()
-            FORCEDYN[fell.file] = True
             # (printed before the retry, which may still fail: the error it reports then follows)
-            print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            if fell.json:
+                FORCEJSON[fell.file] = True
+                print(f"pystachy: warning: retrying with the json.loads() results of {fell.file} held as Any values, as if each were annotated Any ({fell.error})", file=sys.stderr)
+            else:
+                FORCEDYN[fell.file] = True
+                print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             second = facts.iterfields
+            third = facts.bareann
             facts = Facts()
             facts.iterfields = second
+            facts.bareann = third
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -430,8 +450,24 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             if len(FORCEDYN) > 0:
                 print("pystachy: warning: retrying from the start, without those modules compiled with dynamic Any, with the Iterable fields that classes declare as stored interfaces", file=sys.stderr)
             FORCEDYN.clear()
+            FORCEJSON.clear()
+            JSONTYPED.clear()
             facts = Facts()
             facts.iterfields = True
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
+        except Bare:
+            # (compiled again from the start, as after a Fallback, whose modules stay opted in:
+            # the bare containers that annotations name are those of Any items now. No warning:
+            # it is what the annotation says)
+            around = None
+            WRITES.clear()
+            second = facts.iterfields
+            facts = Facts()
+            facts.iterfields = second
+            facts.bareann = True
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -474,6 +510,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             WRITING[0] = False  # (also where an error ends the compilation: no other one logs)
             diagnostics.FALLBACK = False
             ITERFIELDS[0] = 0
+            bare = bare or BAREANN[0] == 2
+            BAREANN[0] = 0
             timing_end("program.attempt", attempt)
         # (as parsing and lowering found them: the next pass numbers lambdas and
         # lists C libraries as the first did, or reuses the load and its count of lambdas;

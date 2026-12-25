@@ -5,7 +5,7 @@ from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_valu
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import BAREANN, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -391,7 +391,54 @@ def gen_ann(self, n: Node) -> str:
         return "!a bare Final needs a value to give its type (x: Final = v, a constant in a class body); write Final[T]"
     if self.pathlike(n):
         return "!" + PATHLIKE
+    if BAREANN[0] == 3:
+        bare = bare_container(self, n)
+        if bare != "":
+            return bare
+    elif BAREANN[0] == 1 and bare_base(self, n) != "":
+        BAREANN[0] = 2  # (unsupported, as before: an error compiles the program again with it, Bare)
     return "!unsupported type annotation"
+
+def bare_base(self, n: Node) -> str:
+    # the container that annotation n names bare, in a module that compiles Any as dyn: list, dict,
+    # set, frozenset or tuple, by its builtin name where the program binds no other, or by typing's
+    # (List, Dict, Set, FrozenSet, Tuple); "" for any other annotation, and in other modules, where
+    # nothing holds a value whose type is not known. It reads names only, and makes no type
+    if not self.dyn_policy(n.line):
+        return ""
+    base = ""
+    abc = False  # (collections.abc's Set is no builtin set: gen_ann_base)
+    if n.kind == "name" and n.s in ["list", "dict", "set", "frozenset", "tuple"]:
+        base = "" if self.bound(n.s) else n.s
+    elif n.kind == "name":
+        base = self.typing_name(n.s)
+        abc = self.imported(n.s).startswith("collections.abc.")
+    elif n.kind == "attr":
+        base = self.typing_attr(n)
+        path = ""
+        m = n
+        while m.kind == "attr":
+            path = "." + m.s + path
+            m = m.kids[0]
+        abc = m.kind != "name" or self.imported(m.s + path).startswith("collections.abc.")
+    if base in ["List", "Dict", "Set", "FrozenSet", "Tuple"]:
+        return "" if abc else base.lower()
+    return base if base in ["list", "dict", "set", "frozenset", "tuple"] else ""
+
+def bare_container(self, n: Node) -> str:
+    # A bare container as an annotation (bare_base), in a compilation that gives it typing's
+    # meaning (diagnostics.BAREANN): the container of Any items (list[Any], dict[Any, Any],
+    # set[Any], frozenset[Any], tuple[Any, ...]); "" for any other annotation
+    base = bare_base(self, n)
+    if base == "list":
+        return self.ctype("list", ["dyn"])
+    if base == "dict" and self.key_problem("dyn") == "":
+        return self.ctype("dict", ["dyn", "dyn"])
+    if (base == "set" or base == "frozenset") and self.elem_problem("dyn") == "":
+        return self.ctype(base, ["dyn"])
+    if base == "tuple":
+        return self.ctype("vtuple", ["dyn"])
+    return ""
 
 def text_stream_type(self) -> str:
     # open() has a native file handle; io.StringIO is a fixed-layout class.

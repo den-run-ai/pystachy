@@ -88,6 +88,9 @@ RESET = {
 RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
     "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
+    "diagnostics.FORCEJSON": "the fallback's second level: files whose untyped json.loads() results are Any values; compile_program clears them as it starts and adds one per JSON Fallback, kept across the attempts that follow",
+    "diagnostics.JSONTYPED": "files where the attempt compiled an untyped json.loads() result as a JSONValue (what the JSON fallback may change); compile_program clears them as it starts, json_typed() adds one while FALLBACK is set",
+    "diagnostics.BAREANN": "whether a bare container annotation of a module that compiles Any as dynamic values is the container of Any items: compile_program sets it for each attempt, 3 for those of the compilation that a Bare began, and clears it after each; gen_ann makes 1 a 2 at the first one that an attempt reads",
     "diagnostics.ITERFIELDS": "whether a class body's Iterable field is a stored interface (#1404): compile_program sets it for each attempt, 2 for those of the second compilation that an Again began, and clears it after each",
     "diagnostics.LISTSTUBS": "whether check --stubs asked for the stubs: main sets it before compiling, for the whole command",
     "diagnostics.STUBS": "check --stubs' record of the compiler's NotImplementedError raises: compile_program clears it as it starts; entries of attempts or bodies taken back stay, and stub_lines lists only those the finished IR keeps",
@@ -143,6 +146,9 @@ WRITERS = {
     # pre-request clear is outside this source inventory; see docs/testing.md.
     "diagnostics.CAPTURED": {"diagnostics.fail"},
     "diagnostics.FORCEDYN": {"driver.compile_program"},
+    "diagnostics.FORCEJSON": {"driver.compile_program"},
+    "diagnostics.JSONTYPED": {"driver.compile_program", "diagnostics.json_typed"},
+    "diagnostics.BAREANN": {"driver.compile_program", "declarations.gen_ann"},
     "diagnostics.ITERFIELDS": {"driver.compile_program"},
     "diagnostics.LISTSTUBS": {"driver.main"},
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},

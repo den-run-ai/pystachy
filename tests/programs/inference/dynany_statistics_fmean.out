@@ -1,0 +1,15 @@
+6.75 1.8125 6.310344827586207
+1.8125 1.8333333333333333 4.0
+5.5 1.5 4 [4.0, 5.5, 10.75]
+0.5 0.5
+1.5
+StatisticsError fmean requires at least one data point
+TypeError must be real number, not str
+TypeError must be real number, not NoneType
+TypeError must be real number, not list
+6.75
+1.75
+TypeError must be real number, not str
+TypeError must be real number, not NoneType
+TypeError must be real number, not list
+[exit 0]
