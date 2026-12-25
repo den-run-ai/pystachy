@@ -513,21 +513,34 @@ time and a strict type checker reports before:
 
 | Warning | Compiled behavior |
 |---|---|
-| `a value that may be None is used here` | A guard raises CPython's `AttributeError` or `TypeError` when the value is `None`. The warning covers attribute and method uses, subscripts, calls of builtins and operators on values typed `T \| None` |
+| `a value that may be None is used here` | A guard raises CPython's `AttributeError` or `TypeError` when the value is `None`. The warning covers attribute and method uses, subscripts, calls of builtins and operators on values typed `T \| None`, the ordering comparisons `<`, `<=`, `>` and `>=` among them |
 | `NAME() can end without returning a value` | The function raises `RuntimeError` where CPython returns `None` ([compatibility](language/compatibility.md#functions-and-object-identity)) |
 
 The warnings are incomplete in these ways:
 
 - A value of a class type can hold `None` whether or not its annotation says so, and its
   uses are not listed.
+- A variable annotated with a union that names a class and no `None` (`V | int`) is
+  such a value too: the check skips every statement that reads it. With `None` in the
+  union (`V | int | None`), its uses are listed.
 - The compiler narrows locals, parameters and fields after an `is not None` test, but not
   module-level variables, so it guards their tested uses too. The check therefore skips
-  every statement that reads a module-level variable, tested or not.
+  every statement that reads a module-level variable, tested or not. It skips the
+  statements that read a local which a nested function rebinds (`nonlocal`), or which a
+  generator expression binds with `:=`, for the same reason.
+- The warnings follow the compiler's narrowing, so a use that cannot fail is listed
+  where the compiler guards it all the same. A field is narrowed by a test, not by an
+  assignment: after `if n.label is None: n.label = "x"`, `len(n.label)` is guarded and
+  listed. Read the field into a local, test and assign that, and use it.
+- A format specification applied to a value that may be `None` (`f"{s:>5}"`) is not
+  listed: the runtime library raises its `TypeError`, not a guard.
 - A function is not listed when its shape shows that its end cannot be reached, although
   the compiler ends it with the `RuntimeError`: a `while True:` loop without `break`, a
-  `match` with a `case _:` whose cases all return, or a loop without `break` whose `else`
-  returns. A function that ends by calling one of the program's functions that never
-  returns still warns.
+  `match` whose last case is `case _:` or a capture pattern and whose cases all return,
+  a loop without `break` whose `else` returns, or a last statement that calls
+  `assert_never`, `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort` under the name
+  that the module's imports give it. A function that ends by calling one of the
+  program's functions that never returns still warns.
 - Code the compiler never compiles gives no warning: a function that nothing calls in an
   imported module, or a function with an unannotated parameter that nothing calls.
   Pystachy's own `lib/` is not listed.

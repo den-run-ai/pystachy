@@ -642,6 +642,213 @@ print(b == [1])
 print(len(5), b == None)
 """
 
+# The else of the for loop leaves the while loop around it: outer() can end without returning
+BROKEN = """\
+def outer(xs: list[int]) -> int:
+    while True:
+        for x in xs:
+            if x > 3:
+                return x
+        else:
+            break
+
+
+print(outer([4]))
+"""
+
+# Neither function can end without returning: assert_never() always raises, and the last case
+# takes every value
+CLOSED = """\
+from typing import assert_never
+
+
+def kind(x: int | str) -> int:
+    if isinstance(x, int):
+        return 1
+    elif isinstance(x, str):
+        return 2
+    else:
+        assert_never(x)
+
+
+def pick(v: int) -> int:
+    match v:
+        case 1:
+            return 10
+        case other:
+            return other
+
+
+print(kind(1), pick(2))
+"""
+
+# Each function ends in a call that never returns, under a name that an import statement
+# gives it: of the module, of the function, or of a module that the program imports
+ENDS_BY_IMPORT = """\
+import sys as system
+import typing as t
+from sys import exit as leave
+from typing import assert_never as never
+
+import ends
+
+
+def a(x: int) -> int:
+    if x > 0:
+        return 1
+    system.exit(2)
+
+
+def b(x: int) -> int:
+    if x > 0:
+        return 1
+    leave(2)
+
+
+def c(x: int | str) -> int:
+    if isinstance(x, int):
+        return 1
+    elif isinstance(x, str):
+        return 2
+    else:
+        never(x)
+
+
+def d(x: int | str) -> int:
+    if isinstance(x, int):
+        return 1
+    elif isinstance(x, str):
+        return 2
+    else:
+        t.assert_never(x)
+
+
+def e(x: int) -> int:
+    import sys
+    if x > 0:
+        return 1
+    sys.exit(2)
+
+
+print(a(1), b(1), c(1), d(1), e(1), ends.kind(1))
+"""
+
+ENDS = """\
+from typing import assert_never
+
+
+def kind(x: int | str) -> int:
+    if isinstance(x, int):
+        return 1
+    elif isinstance(x, str):
+        return 2
+    else:
+        assert_never(x)
+"""
+
+# exit() is the function's own, and returns: last() can end without returning
+OWN_EXIT = """\
+def last(x: int) -> int:
+    def exit(n: int) -> None:
+        print(n)
+
+    if x > 0:
+        return 1
+    exit(2)
+
+
+print(last(1))
+"""
+
+# quit() is the program's own, and returns: tail() can end without returning
+OWN_QUIT = """\
+def quit(why: str) -> None:
+    print(why)
+
+
+def tail(n: int) -> int:
+    if n > 0:
+        return n
+    quit("none")
+
+
+print(tail(1))
+"""
+
+ORDERING = """\
+def below(s: int | None) -> bool:
+    return s < 3
+
+
+def after(s: str | None) -> bool:
+    return "a" <= s
+
+
+def tested(s: int | None) -> bool:
+    return s is not None and s >= 3
+
+
+print(below(1), after("b"), tested(4))
+"""
+
+# The compiler guards each use, which cannot fail: see() and the generator expression assign
+# best and y as functions of their own, so no test narrows them; and k may be None only as
+# every object of a class may be, which its annotation does not say
+UNTOLD = """\
+class V:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+
+def counter(xs: list[int]) -> int:
+    best: int | None = None
+
+    def see(v: int) -> None:
+        nonlocal best
+        if best is None or v > best:
+            best = v
+
+    for x in xs:
+        see(x)
+    if best is not None:
+        return best * 2
+    return -1
+
+
+def last(xs: list[int]) -> int:
+    y: int | None = None
+    for _ in ((y := x) for x in xs):
+        pass
+    if y is not None:
+        return y * 2
+    return -1
+
+
+def power(base: int, k: "V | int") -> int:
+    if isinstance(k, V):
+        return base ** k.n
+    return base ** k
+
+
+print(counter([1, 2]), last([3]), power(2, 3), power(2, V(2)))
+"""
+
+# The compiler narrows a field after a test, not after an assignment: it guards len()
+FIELD = """\
+class Node:
+    def __init__(self) -> None:
+        self.label: str | None = None
+
+
+def size(n: Node) -> int:
+    if n.label is None:
+        n.label = "x"
+    return len(n.label)
+
+
+print(size(Node()))
+"""
+
 class CheckDiagnostics(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="pystachy-check-")
@@ -1084,12 +1291,58 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(listed, ["6: expected float, got str", "7: unsupported operand type(s) for +: 'float' and 'str'"])
         self.assertEqual(other, [])
 
+    def test_strict_sees_a_break_in_the_else_of_an_inner_loop(self):
+        run = self.check(BROKEN, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertEqual(run.stderr, "p.py:1: warning: outer() can end without returning a value, which its annotation does not "
+                                     "allow: at run time, that raises RuntimeError; end it with a return or a raise\n")
+
+    def test_strict_does_not_list_a_function_that_assert_never_or_a_capture_closes(self):
+        run = self.check(CLOSED, "--strict")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+
+    def test_strict_lists_a_function_that_ends_in_the_programs_own_quit(self):
+        run = self.check(OWN_QUIT, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertTrue(run.stderr.startswith("p.py:5: warning: tail() can end without returning a value"), run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        run = self.check(OWN_EXIT, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertTrue(run.stderr.startswith("p.py:1: warning: last() can end without returning a value"), run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+
+    def test_strict_knows_a_call_that_never_returns_by_the_name_an_import_gives_it(self):
+        (self.dir / "ends.py").write_text(ENDS)
+        run = self.check(ENDS_BY_IMPORT, "--strict")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+
     def test_a_call_that_ends_the_program_under_a_functions_own_import_ends_its_block(self):
         source = REAL_ENDS.replace("def a(x: int | None) -> int:\n", "def a(x: int | None) -> int:\n    import sys\n")
         run = self.check(source, "--semantic")
         listed, other = self.errors(run)
         self.assertEqual(listed, [f"{line}: sys.exit() takes at most 1 argument (2 given)" for line in (13, 19, 25, 31)])
         self.assertEqual(other, [])
+
+    def test_strict_lists_an_ordering_of_a_value_that_may_be_none(self):
+        run = self.check(ORDERING, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        warning = "p.py:{}: warning: a value that may be None is used here: at run time, None raises TypeError: {}; test it with 'is not None' first\n"
+        self.assertEqual(run.stderr, warning.format(2, "'<' not supported between instances of 'NoneType' and 'int'")
+                         + warning.format(6, "'<=' not supported between instances of 'str' and 'NoneType'"))
+
+    def test_strict_lists_no_use_that_the_annotation_or_a_test_rules_out(self):
+        run = self.check(UNTOLD, "--strict")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        # (the same union with None in its annotation: the use after isinstance() may be of None)
+        run = self.check(UNTOLD.replace('"V | int"', "V | int | None"), "--strict")
+        self.assertEqual((run.returncode, len(run.stderr.splitlines())), (1, 1), run.stderr)
+        self.assertTrue(run.stderr.startswith("p.py:33: warning: a value that may be None is used here"), run.stderr)
+
+    def test_strict_follows_the_compilers_narrowing_of_a_field(self):
+        run = self.check(FIELD, "--strict")
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertEqual(run.stderr, "p.py:9: warning: a value that may be None is used here: at run time, None raises TypeError: "
+                                     "object of type 'NoneType' has no len(); test it with 'is not None' first\n")
 
     def test_other_commands_report_one_error_as_before(self):
         (self.dir / "p.py").write_text(TWO)

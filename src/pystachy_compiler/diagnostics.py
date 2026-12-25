@@ -141,9 +141,20 @@ def stub_key(line: int, msg: str) -> str:
     return f"{line}\t{msg}"
 
 
+def stub_line(key: str) -> int:
+    # the line of a stub_key
+    return int(key[: key.find("\t")])
+
+
+def stub_text(key: str) -> str:
+    # and its message
+    return key[key.find("\t") + 1 :]
+
+
 # pystachy check FILE.py --strict: the run-time failures the compiler keeps where a strict type
 # checker reports an error, recorded while STRICT[0], each as stub_key(line, message): a guard of a
-# value whose type is T | None, used where only a T works (Gen.unwrap: the message is the guard's),
+# value whose type is T | None, used where only a T works (Gen.unwrap: the message is the guard's;
+# "?" and what is known of it where an operator's raise chooses its message as it runs),
 # and the raise that ends a function whose code can end without returning a value (the function's
 # line, and its name). check warns of those the finished program keeps (driver.strict_diags)
 STRICT = [False]
