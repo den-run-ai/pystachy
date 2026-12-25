@@ -1402,9 +1402,14 @@ can still need an explicit `list[Any]` destination.
 
 - `math.fsum()`, `math.prod()`, `math.dist()` and `math.isclose()` take `Any` values as CPython's
   do: `fsum()`'s and `prod()`'s items as they come (a generator's next item only after the last
-  was converted or multiplied), coordinates and numbers made floats as `PyFloat_AsDouble()`
-  makes them (`__float__`, else `__index__`; no `str` is parsed), and `prod()`'s product by
-  `*` from its start (`tests/programs/inference/dynany_math_iterables.py`).
+  was converted or multiplied, and an `fsum()` overflow raised at the item that causes it),
+  coordinates and numbers made floats as `PyFloat_AsDouble()` makes them (`__float__`, else
+  `__index__`; no `str` is parsed), and `prod()`'s product by `*` from its start
+  (`tests/programs/inference/dynany_math_iterables.py`). A module that does not opt in, such as
+  lib's `statistics`, takes an opted-in caller's `Any` items the same way, a promoting-int start
+  whole (`tests/programs/inference/dynany_reduce_typed_module.py`,
+  `tests/programs/inference/dynany_reduce_typed_overflow.py`,
+  `tests/programs/inference/dynany_reduce_typed_wide_start.py`).
 
 - `send()` through `Any` of a value other than `None` to a generator whose send type is `None`
   raises `TypeError` where a generator function of its type uses a yield's value or yields from
