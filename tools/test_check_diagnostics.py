@@ -280,6 +280,22 @@ def outer() -> int:
 print(outer())
 """
 
+# The loop over names is compiled once for each name of the display, which getattr() needs
+DISPLAY = """\
+class Point:
+    def __init__(self) -> None:
+        self.x = 1
+        self.y = 2
+
+
+p = Point()
+names: list[int] = ["x", "y"]
+total = 0
+for name in names:
+    total += getattr(p, name)
+print(total)
+"""
+
 # collections.abc.Set[str] is a set[str] until a statement gives one a frozenset: a pass that
 # finds one compiles the program again with each a set or a frozenset, and k == frozenset() so
 ABSTRACT = """\
@@ -495,7 +511,8 @@ class CheckDiagnostics(unittest.TestCase):
                                      "p.py:6: error: expected int, got str\n")
 
     def test_the_first_error_is_the_one_other_commands_report(self):
-        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, HELD, WRAPPED, UNCALLED, ABSTRACT, FAMILY,
+        for source in (TWO, ORDER, TEMPLATE, FILL, USE, GLOBAL_USE, NARROWED, JOINED, JOINED_RETURN, UNMADE, UNCOMPARED, HELD, WRAPPED, UNCALLED, DISPLAY, ABSTRACT,
+                       FAMILY,
                        ASSIGN,
                        MIXED):
             with self.subTest(source=source.splitlines()[:3]):
@@ -644,6 +661,18 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(([d["line"] for d in report["diagnostics"]], report["complete"]), ([3, 4], True))
         report = json.loads(self.check(UNCALLED.replace("    unused = lambda: 1\n", ""), "--semantic", "--json").stdout)
         self.assertEqual(([d["line"] for d in report["diagnostics"]], report["complete"]), ([2, 3], True))
+
+    def test_a_declaration_with_a_display_ends_the_check(self):
+        run = self.check(DISPLAY, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["8: expected int, got str"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement declares 'names' with a display, "
+                                 "which other code may be compiled from; other errors may remain"])
+        # (the loop compiles with the display, and not with a value that is none)
+        (self.dir / "p.py").write_text(DISPLAY.replace("list[int]", "list[str]"))
+        self.assertEqual(self.pystachy("ir", "p.py").stderr, "")
+        (self.dir / "p.py").write_text(DISPLAY.replace("names: list[int] = [\"x\", \"y\"]", "names: list[str] = sorted([\"x\", \"y\"])"))
+        self.assertIn("p.py:11: error: getattr() of a name only the run time knows", self.pystachy("ir", "p.py").stderr)
 
     def test_what_a_pass_decided_for_a_statement_left_out_keeps_later_errors_back(self):
         run = self.check(ABSTRACT, "--semantic")

@@ -794,7 +794,8 @@ class CheckRun:
     #   template (a template's function is compiled for one call's types);
     # - the value of a declaration or of a return left out cannot decide more than the
     #   annotation does: T is made of builtin types only, so that no value narrows the name
-    #   (T | None to T), and neither it nor the function's annotation names a type whose places
+    #   (T | None to T), the value is no display, which the compiler reads where it compiles
+    #   the name's other uses, and neither T nor the function's annotation names a type whose places
     #   hold what they are given as it is (joining): an int for a float, an enum's member for an
     #   int or str; and no class of the program derives from list or dict, whose objects one
     #   store gives every container of that type to hold (error);
@@ -1159,6 +1160,11 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                 # (T | None to T, a float that holds an int: the code after it reads what the
                 # value made of the name)
                 return f"its statement declares '{st.kids[0].s}', whose value may decide more of its type than the annotation does"
+            if st.kids[2].kind in ["list", "tuple", "dict", "set", "listcomp", "dictcomp", "setcomp"]:
+                # (the compiler reads a display where it compiles other code: a loop over a
+                # variable that one statement binds to a display of str literals is compiled
+                # once for each, reflection.py's refl_bound_once, and known_list reads one too)
+                return f"its statement declares '{st.kids[0].s}' with a display, which other code may be compiled from"
             how = OUT_SELF
         elif st.kind != "expr":
             if not scoped or open_ann(fn.kids[1]):

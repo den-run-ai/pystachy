@@ -442,6 +442,9 @@ The check stops at the error, after reporting it, in every other case:
   is](language/typing.md). Those are `float`, which holds an `int`; `int` and `str` in a
   program with an `IntEnum`, `IntFlag` or `StrEnum` class; and type aliases. A `return`
   in a function whose result annotation names one of those stops the check too.
+- It is `NAME: T = VALUE` where the value is a display or a comprehension
+  (`names: list[str] = ["x", "y"]`). The compiler reads a display where it compiles the
+  name's other uses: a loop over such a list of names is compiled once for each.
 - A class of the program derives from `list` or `dict`. One store of such an object
   makes every container of that type hold both, so any statement may decide how other
   code compiles.
