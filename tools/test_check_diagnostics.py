@@ -476,6 +476,171 @@ print(sign(1), a(1), b("x") + "y")
 
 CLEAN = "def twice(n: int) -> int:\n    return 2 * n\n\n\nprint(twice(2))\n"
 
+# abort() and quit() are the program's own, and return: the code after each call in error is
+# compiled as after any other call, where x may still be None
+OWN_ENDS = """\
+class Conn:
+    def abort(self, why: str) -> None:
+        print(why)
+
+
+def quit(why: str) -> None:
+    print(why)
+
+
+def g(v: int) -> int:
+    return v
+
+
+def f(c: Conn, x: int | None) -> int:
+    if x is None:
+        c.abort(1)
+    return g(x)
+
+
+def h(x: int | None) -> int:
+    if x is None:
+        quit(1)
+    return g(x)
+
+
+print(f(Conn(), 2), h(2))
+"""
+
+# Each call in error ends the program, under the names that the imports give sys.exit(): the
+# code after it is compiled as after the call, where x is no longer None
+REAL_ENDS = """\
+import sys
+import sys as system
+from sys import exit as leave
+
+
+def g(v: int) -> int:
+    return v
+
+
+def a(x: int | None) -> int:
+    if x is None:
+        sys.exit(1, 2)
+    return g(x)
+
+
+def b(x: int | None) -> int:
+    if x is None:
+        system.exit(1, 2)
+    return g(x)
+
+
+def c(x: int | None) -> int:
+    if x is None:
+        leave(1, 2)
+    return g(x)
+
+
+def d(x: int | None) -> int:
+    if x is None:
+        exit(1, 2)
+    return g(x)
+
+
+print(a(1), b(1), c(1), d(1))
+"""
+
+# describe() is compiled again for an int and total() for a tuple, each by the call in error
+# alone: describe(2) does not compile ('int' has no method 'hex')
+OWN_INSTANCE = """\
+from typing import Sequence
+
+
+def describe(x: float) -> str:
+    return x.hex()
+
+
+def total(xs: Sequence[int]) -> int:
+    ys = xs + [1]
+    return len(ys)
+
+
+print(describe(1.5), total([1, 2]))
+print(describe(2, 3))
+print(total((1, 2), 5))
+"""
+
+# P(1) compiles P.__init__() for an int, which makes the field an int | float: show() compiles
+# with it, and without it line 8 is an error ('float' has no method 'bit_length')
+OWN_FIELD = """\
+class P:
+    def __init__(self, x: float) -> None:
+        self.x = x
+
+
+def show(p: P) -> None:
+    if isinstance(p.x, int):
+        print(p.x.bit_length())
+    else:
+        print(p.x.hex())
+
+
+show(P(1, 2))
+show(P(2.5))
+"""
+
+# The arguments of the calls in error are floats and strs as the statements have them: neither
+# call compiles scale() again
+PLAIN_ARGS = """\
+def scale(x: float, k: float) -> float:
+    return x * k
+
+
+a: float = 3.0
+print(scale(a, "2"))
+print(scale(a, 2.0) + "x")
+"""
+
+# code() takes a member of Color as it is, and P.double() is called through its class
+OTHER_INSTANCES = """\
+from enum import IntEnum
+
+
+class Color(IntEnum):
+    RED = 1
+
+
+class P:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def double(self) -> int:
+        return self.n * 2
+
+
+def code(n: int) -> int:
+    return n + 1
+
+
+print(code(2), P(1).double())
+CALL
+"""
+
+# Box.__eq__() is compiled again for None, which no call but the one in error compares with:
+# so compiled, it does not pass its parameter to size()
+NONE_COMPARED = """\
+def size(v: list[int]) -> int:
+    return len(v)
+
+
+class Box:
+    def __init__(self, xs: list[int]) -> None:
+        self.xs = xs
+
+    def __eq__(self, other: list[int]) -> bool:
+        return size(other) == len(self.xs)
+
+
+b = Box([1])
+print(b == [1])
+print(len(5), b == None)
+"""
 
 class CheckDiagnostics(unittest.TestCase):
     def setUp(self):
@@ -847,6 +1012,84 @@ class CheckDiagnostics(unittest.TestCase):
         self.assertEqual(run.stderr.splitlines()[:2], ["p.py:2: error: expected str, got int", "p.py:6: error: expected int, got str"])
         self.assertEqual(len(run.stderr.splitlines()), 3, run.stderr)
         self.assertTrue(run.stderr.splitlines()[2].startswith("p.py:17: warning: a value that may be None is used here"), run.stderr)
+
+    def test_a_function_of_the_program_named_as_one_that_ends_it_ends_nothing(self):
+        run = self.check(OWN_ENDS, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["16: expected str, got int",
+                                  "17: argument 1 of g() may be None (int | None); test it with 'is not None' first",
+                                  "22: expected str, got int",
+                                  "23: argument 1 of g() may be None (int | None); test it with 'is not None' first"])
+        self.assertEqual(other, [])
+        # (the errors after the calls are the program's: it has them once the calls compile)
+        (self.dir / "p.py").write_text(OWN_ENDS.replace("abort(1)", 'abort("1")').replace("quit(1)", 'quit("1")'))
+        self.assertTrue(self.pystachy("ir", "p.py").stderr.startswith("p.py:17: error: argument 1 of g() may be None"))
+        # (--strict: the use after the call is of a value that may be None)
+        run = self.check(OWN_ENDS.replace("g(x)", "x + 1"), "--strict")
+        self.assertEqual([line.split(": ", 2)[:2] for line in run.stderr.splitlines()],
+                         [["p.py:16", "error"], ["p.py:17", "warning"], ["p.py:22", "error"], ["p.py:23", "warning"]])
+
+    def test_a_call_that_ends_the_program_ends_its_block_under_any_name(self):
+        run = self.check(REAL_ENDS, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, [f"{line}: sys.exit() takes at most 1 argument (2 given)" for line in (12, 18, 24, 30)])
+        self.assertEqual(other, [])
+
+    def test_a_call_that_may_compile_its_own_instance_ends_the_check(self):
+        why = "pystachy check: note: stopped at the last error: its statement calls {}, which is compiled again for each call that gives {}, as this one may; other errors may remain"
+        run = self.check(OWN_INSTANCE, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["14: describe() takes 1 positional argument but 2 were given"])
+        self.assertEqual(other, [why.format("describe()", "a parameter annotated float an int")])
+        self.assertEqual(json.loads(self.check(OWN_INSTANCE, "--semantic", "--json").stdout)["complete"], False)
+        # (what a complete report would have missed: the call compiles describe() for an int)
+        (self.dir / "p.py").write_text(OWN_INSTANCE.replace("describe(2, 3)", "describe(2)").replace("(1, 2), 5", "[1, 2]"))
+        self.assertTrue(self.pystachy("ir", "p.py").stderr.startswith("p.py:5: error: 'int' has no method 'hex'"))
+        run = self.check(OWN_INSTANCE.replace("print(describe(2, 3))\n", ""), "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["14: total() takes 1 positional argument but 2 were given"])
+        self.assertEqual(other, [why.format("total()", "a parameter annotated Sequence a tuple")])
+        run = self.check(OWN_FIELD, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["13: P.__init__() takes 2 positional arguments but 3 were given"])
+        self.assertEqual(other, [why.format("P.__init__()", "a parameter annotated float an int")])
+        # (the error at line 8 that only the program without the call has)
+        (self.dir / "p.py").write_text(OWN_FIELD.replace("P(1, 2)", "P(1)"))
+        self.assertEqual(self.pystachy("check", "p.py", "--semantic").returncode, 0)
+        (self.dir / "p.py").write_text(OWN_FIELD.replace("show(P(1, 2))\n", ""))
+        self.assertTrue(self.pystachy("ir", "p.py").stderr.startswith("p.py:8: error: 'float' has no method 'bit_length'"))
+
+    def test_other_calls_that_compile_an_instance_end_the_check(self):
+        for call, text in (('print(code(Color.RED, "x"))', "its statement calls code(), which is compiled again for each call that gives a parameter annotated int or str an enum's member, as this one may"),
+                           ('print(P.double(P(1), 2))', "its statement calls P.double() through its class, for which it is compiled again")):
+            with self.subTest(call=call):
+                run = self.check(OTHER_INSTANCES.replace("CALL", call + "\nprint(len(5))"), "--semantic")
+                listed, other = self.errors(run)
+                self.assertEqual(len(listed), 1, run.stderr)
+                self.assertTrue(listed[0].startswith("21: "), listed)
+                self.assertEqual(other, [f"pystachy check: note: stopped at the last error: {text}; other errors may remain"])
+
+    def test_a_comparison_that_may_compile_a_method_for_none_ends_the_check(self):
+        run = self.check(NONE_COMPARED, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["15: unsupported call len(int)"])
+        self.assertEqual(other, ["pystachy check: note: stopped at the last error: its statement may compare a value with None, "
+                                 "for which Box.__eq__() is compiled again; other errors may remain"])
+        (self.dir / "p.py").write_text(NONE_COMPARED.replace("len(5), ", ""))
+        self.assertTrue(self.pystachy("ir", "p.py").stderr.startswith("p.py:10: error: argument 1 of size() may be None"))
+
+    def test_arguments_of_the_annotated_types_compile_no_instance(self):
+        run = self.check(PLAIN_ARGS, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, ["6: expected float, got str", "7: unsupported operand type(s) for +: 'float' and 'str'"])
+        self.assertEqual(other, [])
+
+    def test_a_call_that_ends_the_program_under_a_functions_own_import_ends_its_block(self):
+        source = REAL_ENDS.replace("def a(x: int | None) -> int:\n", "def a(x: int | None) -> int:\n    import sys\n")
+        run = self.check(source, "--semantic")
+        listed, other = self.errors(run)
+        self.assertEqual(listed, [f"{line}: sys.exit() takes at most 1 argument (2 given)" for line in (13, 19, 25, 31)])
+        self.assertEqual(other, [])
 
     def test_other_commands_report_one_error_as_before(self):
         (self.dir / "p.py").write_text(TWO)

@@ -417,7 +417,7 @@ other code reads:
 
 | Statement | What replaces it |
 |---|---|
-| An expression statement | `pass`, or `assert False` for a call of `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort` |
+| An expression statement | `pass`, or `assert False` for a call that ends the program: `exit`, `quit`, `sys.exit`, `os._exit` or `os.abort`, under the names that the program's imports give them. A function or method of the program with such a name is a call like any other |
 | `return` or `raise` in a function whose result annotation declares a type | `assert False`, which ends the block as the statement did |
 | `NAME: T = VALUE`, where `T` is made of builtin types only (`int`, `list[str]`) | `NAME: T = NAME`, which keeps the declaration |
 
@@ -445,6 +445,18 @@ The check stops at the error, after reporting it, in every other case:
 - It is `NAME: T = VALUE` where the value is a display or a comprehension
   (`names: list[str] = ["x", "y"]`). The compiler reads a display where it compiles the
   name's other uses: a loop over such a list of names is compiled once for each.
+- Its statement calls a function that the compiler [compiles again for the call's
+  arguments](language/typing.md#int-arguments-for-float-parameters), though every
+  parameter is annotated. Those are a function with a parameter annotated `float`,
+  which takes an `int` as it is; one annotated `int` or `str`, in a program with an
+  `IntEnum`, `IntFlag` or `StrEnum` class; one annotated `Sequence[T]`, which takes a
+  tuple; a method called through its class (`C.method(obj)`); and a generator function
+  of lists of `Any`. The arguments are read as written. The check goes on where each
+  is a literal or a variable of type `float` or `str`, or of type `int` or `bool` for
+  a function with no `float` parameter: such a call compiles nothing more.
+- Its statement holds an operator or a call, and a class of the program has a
+  comparison method (`__eq__`, `__lt__` and the others) whose parameter is annotated a
+  `list` or a `dict`. That method is compiled again for a comparison with `None`.
 - A class of the program derives from `list` or `dict`. One store of such an object
   makes every container of that type hold both, so any statement may decide how other
   code compiles.

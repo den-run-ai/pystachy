@@ -20,7 +20,7 @@ from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, Node, mk, put_kid, undo_writes, undo_writes_to
-from src.pystachy_compiler.utils import optimizations, timing_end, timing_start
+from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_list, optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
     from _pystachy_cache import ignored_signals as native_ignored_signals  # type: ignore[import-not-found]
@@ -295,8 +295,12 @@ CHECK_CTORS: list[str] = ["__init__", "__new__", "__post_init__", "__init_subcla
 # the types whose names alone make an annotation plain: a value assigned to a name so declared
 # has the declared type, and narrows nothing (plain_ann)
 CHECK_PLAIN: list[str] = ["int", "float", "str", "bool", "bytes", "complex", "list", "dict", "set", "frozenset", "tuple"]
-# the functions that end the program (analysis.may_end): a statement that calls one ends its block
-CHECK_ENDS: list[str] = ["exit", "quit", "_exit", "abort"]
+# the functions that end the program, as the compiler names them (builtins.py; exit() and quit()
+# are sys.exit): a statement that calls one ends its block (ends_program)
+CHECK_ENDS: list[str] = ["sys.exit", "os._exit", "os.abort"]
+# the comparison methods: one whose parameter is annotated a list or a dict is compiled again
+# for a comparison with None (none_compared)
+CHECK_COMPARES: list[str] = ["__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__"]
 # what leave_out puts in a statement's place: a pass statement; assert False, which ends its
 # block as a return or a raise does; or, for NAME: T = VALUE, the name itself as its value,
 # which keeps the declaration (NAME: T = NAME)
@@ -422,6 +426,25 @@ def check_base(name: str) -> str:
     # a method's own name, without its module and class, and a specialization's as its class's
     s = short(name)
     return s[s.rfind(".") + 1 :]
+
+
+def ends_program(g: Gen, f: Node, bound: dict[str, bool]) -> bool:
+    # does a call of f end the program (CHECK_ENDS), as g, the compilation that failed in its
+    # statement, reads the name (calls.py's gen_call, builtins.py's gen_dotted): exit() and
+    # quit() where the program defines no function, class or variable of that name, and
+    # sys.exit(), os._exit() and os.abort() under the names that its imports give them (import
+    # sys as system, from os import _exit). A method or a function of the program that is
+    # named so ends nothing. bound: the names that the functions around the call bind
+    if f.kind == "name":
+        if f.s in bound or f.s in g.gtypes or f.s in g.funcs:
+            return False
+        if f.s in g.aliases:
+            return g.aliases[f.s] in CHECK_ENDS
+        return (f.s == "exit" or f.s == "quit") and f.s not in g.classes and f.s not in g.mvars
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name":
+        module = f.kids[0].s
+        return module not in bound and module not in g.gtypes and module in g.aliases and f"{g.aliases[module]}.{f.s}" in CHECK_ENDS
+    return False
 
 
 def open_ann(a: Node) -> bool:
@@ -580,6 +603,98 @@ def on_demand(g: Gen, f: FnInfo, lazy: bool) -> bool:
     # compiled only once called (lazy: an imported module's are, and some classes'), that
     # nothing has called
     return f.generic or (lazy and f.ll not in g.compiled and f.ll not in g.called)
+
+
+def per_call(f: FnInfo, joins: dict[str, bool]) -> str:
+    # which arguments compile f again for one call, though f is no template (calls.py's call_fn),
+    # as letters: f, an int or a bool for a parameter annotated float, which holds it as it is;
+    # m, an enum's member for one annotated int or str, in a program with such an enum (joins:
+    # joining); s, a tuple, or a list of a subclass's objects, for one annotated Sequence[T]
+    # (ann_param, seq_parameter); g, any, of a generator function of lists of Any, whose call's
+    # place decides what it yields (fresh_yield_context). "" where none does. (A list or a dict
+    # annotation takes the object of a subclass of the program's so too, bparameter: the check
+    # leaves no statement out of such a program, CheckRun.error)
+    if len(f.node.kids) < 3 or f.extern or f.export or f.pyexport or f.prop or f.acc != "" or f.deco != "":
+        return ""
+    if f.gen:
+        return "g" if is_gen(f.ret) and gelem(f.ret) == "list[dyn]" else ""
+    special = f.cls != "" and is_dunder(f.name) and not (f.name == "__init__" and f.node.kids[0].kind != "noann")
+    out = ""
+    for j in range(len(f.ptypes)):
+        if j == f.vararg or j == f.kwarg:
+            continue
+        t = f.ptypes[j]
+        if f.params[j] in f.seqs:
+            out += "s"
+        elif f.clo < 0 and not special and (t == "float" or ((t == "int" or t == "str") and t in joins)):
+            out += "f" if t == "float" else "m"
+    return out
+
+
+def text_type(g: Gen, e: Node, local: dict[str, bool]) -> str:
+    # the type of expression e in a statement that g failed in, where its text alone gives it: a
+    # literal's, or a variable's as g has it (local: the names that the statement's function
+    # binds); "" otherwise
+    if e.kind == "int" or e.kind == "float" or e.kind == "str":
+        return e.kind
+    if e.kind == "True" or e.kind == "False":
+        return "bool"
+    if e.kind == "name":
+        if e.s in local:
+            return g.ltype.get(e.s, "")
+        return g.gtypes.get(e.s, "")
+    return ""
+
+
+def own_instance(g: Gen, x: Node, local: dict[str, bool], joins: dict[str, bool]) -> str:
+    # the function that call x, in a statement that g failed in, may be alone to compile for
+    # its arguments, though it is no template (per_call), with why; "" if there is none. The
+    # arguments are taken as the statement has them: one whose text gives it a type that no
+    # such parameter takes as it is (text_type: a float or a str; an int where none is
+    # annotated float) compiles nothing more, wherever it is passed. A method called through
+    # its class is compiled for that call too (call_fn's nullable_self)
+    f = x.kids[0]
+    found: list[FnInfo] = []
+    if f.kind == "name" and f.s not in local:
+        if f.s in g.funcs:
+            found.append(g.funcs[f.s])
+        elif f.s in g.classes:
+            for m in g.classes[f.s].methods.values():
+                if m.name in CHECK_CTORS:
+                    found.append(m)
+    elif f.kind == "attr":
+        if len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in g.classes and f.kids[0].s not in local:
+            ms = g.classes[f.kids[0].s].methods
+            if f.s in ms and ms[f.s].deco == "" and len(ms[f.s].node.kids) >= 3:
+                return f"{short(f.kids[0].s)}.{f.s}() through its class, for which it is compiled again"
+        for ci in g.classes.values():
+            if f.s in ci.methods and ci.methods[f.s].cls == ci.name:
+                found.append(ci.methods[f.s])
+    for fn in found:
+        kinds = per_call(fn, joins)
+        if kinds == "":
+            continue
+        name = f"{short(fn.cls)}.{fn.name}()" if fn.cls != "" else f"{short(fn.name)}()"
+        if "g" in kinds:
+            return f"{name}, a generator of lists of Any, which is compiled again for what a call's place takes"
+        for a in x.kids[1:]:
+            t = text_type(g, a.kids[0] if a.kind == "kw" and len(a.kids) > 0 else a, local)
+            if not (t == "float" or t == "str" or ((t == "int" or t == "bool") and "f" not in kinds)):
+                what = "a parameter annotated float an int" if "f" in kinds else "a parameter annotated Sequence a tuple" if "s" in kinds else "a parameter annotated int or str an enum's member"
+                return f"{name}, which is compiled again for each call that gives {what}, as this one may"
+    return ""
+
+
+def none_compared(g: Gen) -> str:
+    # the comparison method of g's program that is compiled again for an operand that is or may
+    # be None, as Class.method(): one of a parameter annotated a list or a dict
+    # (builtin_bases.py's bparameter). An operator reaches it, or a search of a container, with
+    # no call that names it. "" if there is none
+    for ci in g.classes.values():
+        for m in ci.methods.values():
+            if m.cls == ci.name and m.name in CHECK_COMPARES and len(m.ptypes) > 1 and (is_list(m.ptypes[1]) or is_dict(m.ptypes[1])) and len(m.node.kids) >= 3:
+                return f"{short(ci.name)}.{m.name}()"
+    return ""
 
 
 def open_locals(g: Gen) -> dict[str, bool]:
@@ -850,6 +965,9 @@ class CheckRun:
         self.fnmax: dict[str, int] = {}  # the last line of a statement left out, by its function
         self.curfn = 0  # the line of the function being compiled then, and whether it was a module's code
         self.curmod = False
+        # the compilation that the last error ended, which says what the names of the error's
+        # statement are (leave_out): none, or one
+        self.then: list[Gen] = []
         self.complete = False
         self.stopped = ""  # why it is not
         self.unwarned = ""  # how the finished program differs from what it might be (lost): no warnings then
@@ -1011,6 +1129,7 @@ class CheckRun:
             self.done[fn.f.ll] = True
         if g.curfn.ll not in self.fnmax or self.fnmax[g.curfn.ll] < e.at:
             self.fnmax[g.curfn.ll] = e.at
+        self.then = [g]
         self.left.append(e.at)
         self.how.append(OUT_PASS)
         return True
@@ -1139,6 +1258,7 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
         return "its line holds no statement, or more than one"
     st = site.block.kids[site.index]
     if k >= check.verified:
+        then = check.then[0]
         defs = [s for s in site.scopes if s.kind == "def"]
         scoped = len(site.scopes) > 0
         if site.header:
@@ -1171,8 +1291,6 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                 return "its statement returns or raises in code whose annotation does not declare what it returns"
             if st.kind == "return" and joined(fn.kids[1], check.joins) != "":
                 return f"its statement returns in a function annotated {joined(fn.kids[1], check.joins)}, where the value returned may decide more of the type than the annotation does"
-            how = OUT_END
-        elif st.kids[0].kind == "call" and len(st.kids[0].kids) > 0 and check_base(st.kids[0].kids[0].s) in CHECK_ENDS:
             how = OUT_END
         owner = ""  # (a method's object: its first parameter)
         cls = top
@@ -1208,6 +1326,9 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                     return f"its statement names {check_base(x.s)}(), which the declaration of a class may read"
             if x.kind == "call" and len(x.kids) > 0:
                 f = x.kids[0]
+                alone = own_instance(then, x, local, check.joins)
+                if alone != "":
+                    return f"its statement calls {alone}"
                 if f.kind == "attr" and f.s in CHECK_FILLS and len(f.kids) > 0:
                     r = f.kids[0]
                     known = False
@@ -1223,6 +1344,10 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
                     return f"its statement calls {check_base(f.s)}(), which may give an object a field"
             for kid in x.kids:
                 pending.append(kid)
+        if operated:
+            compared = none_compared(then)
+            if compared != "":
+                return f"its statement may compare a value with None, for which {compared} is compiled again"
         if scoped:
             span = [at + 1, -1]
             node_span(defs[0], at // LINES, span)
@@ -1237,6 +1362,21 @@ def leave_out(check: CheckRun, mods: list[Mod], k: int) -> str:
             binds(defs[i].kids[2].kids, outer, False)
             for p in defs[i].kids[0].kids:
                 outer[p.s] = True
+        if st.kind == "expr" and st.kids[0].kind == "call" and len(st.kids[0].kids) > 0:
+            # (the names that the functions around the statement bind, but for those of their
+            # import statements, which name the module or the function as the program's do)
+            here: dict[str, str] = {}
+            for d in defs:
+                imported(d.kids[2], here)
+            around: dict[str, bool] = {}
+            for name in local:
+                if name not in here:
+                    around[name] = True
+            for name in outer:
+                if name not in here:
+                    around[name] = True
+            if ends_program(then, st.kids[0].kids[0], around):
+                how = OUT_END  # (the code after it is compiled as after the call: what it tested stays so)
         for name in names:
             if name in check.empties:
                 return f"its statement names '{name}', a container made empty with no annotation: the statement may decide its type"
@@ -1406,6 +1546,18 @@ def closed_defs(n: Node, out: dict[int, bool]) -> None:
         out[n.line] = True
     for kid in n.kids:
         closed_defs(kid, out)
+
+
+def imported(n: Node, out: dict[str, str]) -> None:
+    # what the import statements in n bind each name to, as loaded, into out: a module ("sys",
+    # for import sys and for import sys as system) or a module's name ("sys.exit", for from sys
+    # import exit as leave)
+    if n.kind == "import":
+        for alias in n.kids:
+            if alias.kind == "alias" and len(alias.kids) > 0 and alias.kids[0].kind == "str":
+                out[alias.s] = alias.kids[0].s
+    for kid in n.kids:
+        imported(kid, out)
 
 
 def site_diag(line: int, severity: str, message: str) -> Diag:
