@@ -415,10 +415,12 @@ def check_warnings() -> None:
     # (CHECKFAILS), then in the attempts it discarded (CHECKPAST, said to be so; a function of both
     # once, as the result has it). Each of the first CHECKSHOWN functions on a line, by its IR's
     # name and with the finding as the verifier words it (a report quotes both), the first with
-    # what to do about it, then how many more there are. Both are emptied. A compilation that
-    # warned is not cached (WARNED)
+    # what to do about it, then how many more there are. Only a finding in the result's IR says
+    # that the compiled program may misbehave: a discarded attempt's IR is no part of it. Both
+    # are emptied. A compilation that warned is not cached (WARNED)
     names: list[str] = []
     found: list[str] = []
+    risk = "; the compiled program may misbehave." if len(CHECKFAILS) > 0 else "."
     for name in CHECKFAILS:
         names.append(name)
         found.append(CHECKFAILS[name])
@@ -429,7 +431,7 @@ def check_warnings() -> None:
     n = len(names)
     for k in range(min(n, CHECKSHOWN)):
         if k == 0:
-            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]}); the compiled program may misbehave. Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
+            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]}){risk} Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
         else:
             print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]})", file=sys.stderr)
     if n > CHECKSHOWN:

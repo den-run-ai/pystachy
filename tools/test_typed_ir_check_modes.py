@@ -23,9 +23,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ADVICE = ("; the compiled program may misbehave. Please report it at "
+REPORT = (" Please report it at "
           "https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, "
           "PYSTACHY_IRCHECK=0 turns the check off.")
+ADVICE = "; the compiled program may misbehave." + REPORT
 WORKER = r'''
 import hashlib
 import json
@@ -285,9 +286,10 @@ class IRCheckModes(unittest.TestCase):
         self.assertTrue(default.record["found_in_trial"], "the trial's verification found nothing")
         self.assertEqual(default.record["calls"], {"@f.need": 1})
         # (the compiler built bad IR for this program, though none of the result: the warning says
-        # so, the program compiles as it does unverified, and the driver does not cache it)
+        # so, and not that the compiled program may misbehave; the program compiles as it does
+        # unverified, and the driver does not cache it)
         self.assertEqual(default.stderr, "pystachy: warning: internal check failed in @f.need (block entry: "
-                         f"injected finding, in an attempt whose result was discarded){ADVICE}\n")
+                         f"injected finding, in an attempt whose result was discarded).{REPORT}\n")
         self.assertEqual((default.record["warned"], default.ir, default.record["left"]), (True, off.ir, 0))
         # (no finding in a trial that fails: nothing to warn of)
         clean = self.compile(program, None, then="fail-trial")
