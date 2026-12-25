@@ -1303,8 +1303,8 @@ function is verified.
   IR that one pass makes and a later stage removes again.
 - With `PYSTACHY_IRCHECK=1` a finding is an internal error, as the rules of this page state it
   ("with `PYSTACHY_IRCHECK=1` the verifier rejects"). A function is verified again after each
-  pass and stage that changed it, so the error comes where the bad IR was made, and
-  `runtime.py`'s IR is verified as well. The tests and `make check-ir` run so.
+  pass and stage that changed it, so the error comes where the bad IR was made, in a trial too,
+  and `runtime.py`'s IR is verified as well. The tests and `make check-ir` run so.
 - `PYSTACHY_IRCHECK=0` verifies nothing: the check takes 1.8 times the compiler's own
   compilation, which the bootstrap therefore runs without it.
 

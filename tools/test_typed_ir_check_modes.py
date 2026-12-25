@@ -5,8 +5,9 @@ stderr: the compilation succeeds with the LLVM IR it has unverified (`0`), warns
 function, and counts as one that warned, which the driver does not cache. `1` makes a finding an
 internal error, as before the default. By default a function is verified after analysis and, where
 a later stage changed it, once more as that leaves it; `1` verifies after each stage that changed
-it. A finding of an attempt that the driver discards (a trial's) is never reported. runtime.py is
-verified only where the setting is `1`.
+it. A finding of an attempt that the driver discards (a trial's) is never reported by default;
+with `1` it ends the compilation, where it was compiled around. runtime.py is verified only where
+the setting is `1`.
 
 Each case compiles in a fresh CPython-hosted interpreter, where a wrapper of the verifier's entry
 points reports a finding in the functions a case names: the verifier accepts all the IR that the
@@ -285,6 +286,23 @@ class IRCheckModes(unittest.TestCase):
         self.assertEqual(default.record["calls"], {"@f.need": 1})
         # (no warning of IR that was thrown away, and the result is one the driver may cache)
         self.assertEqual((default.stderr, default.record["warned"], default.ir), ("", False, off.ir))
+
+    def test_an_error_setting_reports_a_trial_s_finding(self):
+        # With PYSTACHY_IRCHECK=1 a finding inside a trial ends the compilation (#2107,
+        # diagnostics.STRICT_TRIALS): it was the trial's failure, so the program compiled without
+        # the trial and the tests never saw the finding.
+        program = ROOT / "tests/programs/optional/optional_subclass_call.py"
+        for site, what in (("verify", "bad IR in @f.need, block entry: injected finding"),
+                           ("pass", "charslots requires an injected contract in @f.need"),
+                           ("machine", "bad IR in @f.need, block entry: injected machine finding")):
+            with self.subTest(site=site):
+                error = self.compile(program, "1", site=site, functions=["@f.need"], when="trial")
+                self.assertEqual(error.status, 1)
+                self.assertEqual(error.stderr, f"{program}:0: error: internal error: {what}\n")
+        # (an exception of the verifier's in a trial is the compiler's too)
+        raised = self.compile(program, "1", site="verify", functions=["@f.need"], when="trial", how="exception")
+        self.assertNotEqual(raised.status, 0)
+        self.assertIn("KeyError: 'injected'", raised.stderr)
 
     def test_a_finding_in_the_ir_that_is_kept_warns_once(self):
         program = ROOT / "tests/programs/optional/optional_subclass_call.py"

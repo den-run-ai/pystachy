@@ -322,7 +322,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # and what the verifier finds is no error, in a trial or out of one: it changes no attempt's
     # outcome, and is a warning only of the attempt whose IR is the result (check_warnings). An
     # attempt that is discarded takes its findings with it, and leaves the result cacheable.
+    # With PYSTACHY_IRCHECK=1, where a finding is an error, a trial's internal error (the verifier's
+    # among them), or an exception that is not its own failure (Untried), ends the compilation as
+    # it would without the trial (diagnostics.STRICT_TRIALS, #2107): otherwise a compiler bug that
+    # only a trial reaches would be compiled around, as it still is without that setting.
     fallback = os.getenv("PYSTACHY_DYNAMIC_ANY_FALLBACK", "") == "1"
+    diagnostics.STRICT_TRIALS = os.getenv("PYSTACHY_IRCHECK", "") == "1"
     FORCEDYN.clear()
     ITERFIELDS[0] = 0
     declares = False  # (the program as loaded declares such a field)
@@ -454,10 +459,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     admit_trial = True
                     diagnostics.TRIAL = True
                 around = g.normal  # (None where normalizing raised it, or took no mark)
-        except Exception:
+        except Exception as failed:
             around = None
             WRITES.clear()
-            if not diagnostics.TRIAL:
+            if not diagnostics.TRIAL or (diagnostics.STRICT_TRIALS and not isinstance(failed, Untried)):
                 raise
             reload = True
             admit_trial = admit_trial or g.admitted_here
