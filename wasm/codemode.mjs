@@ -7,6 +7,7 @@ import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compilerDiagnostics } from "./link.mjs";
 import { createFileRunner, createRunner } from "./run.mjs";
 
 const home = fileURLToPath(new URL("../", import.meta.url));
@@ -66,17 +67,17 @@ function wasmInvoker(path) {
   };
 }
 
-function checked(result) {
-  if (result.code === 0) return result.output;
-  const error = new Error(result.message || `Wasm compilation exited with ${result.signal ?? result.code}`);
-  error.code = result.code;
-  throw error;
-}
-
 // On a direct refusal the native frontend may write the retained LLVM IR on stdout. Only then
 // launch the WASI linker. With fallback disabled code 3 exposes the reason to the caller.
 // A compiler path ending in .wasm runs in this process; by default, the native frontend, or else
 // the Wasm one where only that is built.
+// The compiler resolves to { module, backend, refusal, warnings }. warnings: what the frontend
+// warned of, on either route (the typed IR check's findings and a dynamic Any fallback's
+// retries), each a line with its newline, then what the linker wrote to stderr after a refusal;
+// "" when none. refusal: the direct emitter's reason, without those warnings, or null. A
+// compilation that fails rejects with an Error whose message is the error, whose code is the
+// exit status and whose warnings are those before it (link.mjs's compilerDiagnostics, as the
+// package's hosts report them).
 export function createCompiler({ compiler, cwd = process.cwd(), fallback = true } = {}) {
   // (the Wasm frontend takes its directory from PWD, which wasi_stubs.c follows only when absolute)
   cwd = resolve(cwd);
@@ -85,16 +86,20 @@ export function createCompiler({ compiler, cwd = process.cwd(), fallback = true 
     : (args, input, at) => invoke(compiler, args, input, at);
   return async source => {
     if (typeof source !== "string") throw new TypeError("expected Python source text");
-    let result = await frontend(fallback ? ["-", "-", "-"] : ["-", "-"], source, cwd);
-    let refusal = null;
-    if (fallback && result.code === 3) {
-      refusal = result.message;
-      result = await invoke(linker, ["link"], result.output, cwd);
+    const first = await frontend(fallback ? ["-", "-", "-"] : ["-", "-"], source, cwd);
+    const said = compilerDiagnostics(first.message);
+    let result = first, refusal = null, { warnings, message } = said;
+    if (fallback && first.code === 3) {
+      refusal = said.message;
+      result = await invoke(linker, ["link"], first.output, cwd);
+      message = result.message;
+      if (result.code === 0 && message !== "") warnings += `${message}\n`;
     }
-    const module = await WebAssembly.compile(checked(result));
-    // (warnings: what the compilation that succeeded wrote to stderr, the frontend's or after a
-    // refusal the linker's: the typed IR check's findings and a fallback's retries; "" when none)
-    return { module, backend: refusal === null ? "direct" : "llvm", refusal, warnings: result.message };
+    if (result.code !== 0) {
+      throw Object.assign(new Error(message || `Wasm compilation exited with ${result.signal ?? result.code}`), { code: result.code, warnings });
+    }
+    const module = await WebAssembly.compile(result.output);
+    return { module, backend: refusal === null ? "direct" : "llvm", refusal, warnings };
   };
 }
 

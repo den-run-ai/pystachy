@@ -87,6 +87,22 @@ function traceImports(program, getMemory) {
   };
 }
 
+// What a compiler wrote to stderr, as text, in whole lines. warnings: the lines that warn
+// ("pystachy: warning: ..." or "FILE:LINE: warning: ..."), each with its newline, "" when none.
+// message: the other lines (an error), without a final newline. Neither holds the records that
+// PYSTACHY_TIMING=1 asks for ("pystachy-timing\t..."): every host of code mode reports a
+// compilation's warnings and its error with this.
+export function compilerDiagnostics(text) {
+  const warnings = [], others = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith("pystachy-timing\t")) continue;
+    const at = line.indexOf(": warning: "), error = line.indexOf(": error: ");
+    const warns = at >= 0 && (error < 0 || at < error) && /^(?:pystachy(?: [^:]*)?|.*:\d+)$/.test(line.slice(0, at));
+    (warns ? warnings : others).push(line);
+  }
+  return { warnings: warnings.map((line) => `${line}\n`).join(""), message: others.join("\n").trimEnd() };
+}
+
 // (Node's code for an option out of its range: run.mjs's guest threads pass on a code, not a class)
 const outOfRange = (message) => Object.assign(new RangeError(message), { code: "ERR_OUT_OF_RANGE" });
 

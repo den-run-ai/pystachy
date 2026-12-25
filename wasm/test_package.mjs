@@ -119,6 +119,23 @@ test("createCodeMode falls back to dynamic Any, with warnings, unless told not t
       assert.ok(both.module instanceof WebAssembly.Module);
       assert.equal(both.warnings, fell.warnings);
       assert.deepEqual(await codeMode.compileWithWarnings('print("ok")\n').then((got) => got.warnings), "");
+      // warnings are whole lines, each a warning; a compile that fails after its retries has
+      // the error alone in stderr and the retries in warnings, however the snippet is compiled
+      for (const text of [fell.warnings, json.warnings]) assert.equal(warned(text), text.split("\n").length - 1);
+      const failed = await codeMode.execute(mixed + "print(unknown_name)\n");
+      assert.deepEqual({ ...failed, warnings: undefined },
+        { status: 1, stdout: "", stderr: "<codemode>.py:4: error: name 'unknown_name' is not defined\n", warnings: undefined });
+      assert.equal(warned(failed.warnings), 1);
+      assert.equal(failed.warnings.split("\n").length, 2);
+      for (const compile of [codeMode.compile, codeMode.compileWithWarnings, (source) => codeMode.codeMode(source)]) {
+        await assert.rejects(compile(mixed + "print(unknown_name)\n"),
+          { code: 1, message: "<codemode>.py:4: error: name 'unknown_name' is not defined", warnings: failed.warnings });
+      }
+      await assert.rejects(codeMode.compileWithWarnings("print(unknown_name)\n"), (error) => {
+        assert.equal(error.message, "<codemode>.py:1: error: name 'unknown_name' is not defined");
+        assert.equal(warned(error.warnings), 1);  // (the retry that the fallback made first)
+        return true;
+      });
       // without the fallback, the first error
       for (const mode of [strict, named]) {
         const refused = await mode.execute(mixed);
@@ -128,6 +145,32 @@ test("createCodeMode falls back to dynamic Any, with warnings, unless told not t
         assert.deepEqual(await mode.execute("print(unknown_name)\n"),
           { status: 1, stdout: "", stderr: "<codemode>.py:1: error: name 'unknown_name' is not defined\n" });
         assert.equal((await mode.execute(loaded)).status, 1);
+        await assert.rejects(mode.compileWithWarnings("print(unknown_name)\n"),
+          { code: 1, message: "<codemode>.py:1: error: name 'unknown_name' is not defined", warnings: "" });
+      }
+      // a PYSTACHY_DYNAMIC_ANY_FALLBACK in compilerEnv decides before the option, either way
+      for (const [options, falls] of [
+        [{ dynamicAnyFallback: false, compilerEnv: { PYSTACHY_DYNAMIC_ANY_FALLBACK: "1" } }, true],
+        [{ dynamicAnyFallback: true, compilerEnv: { PYSTACHY_DYNAMIC_ANY_FALLBACK: "0" } }, false],
+        [{ dynamicAnyFallback: true, compilerEnv: { PYSTACHY_DYNAMIC_ANY_FALLBACK: "" } }, false],
+      ]) {
+        const mode = createCodeMode({ workers, ...options });
+        try {
+          const got = await mode.execute(mixed);
+          assert.equal(got.status, falls ? 0 : 1, JSON.stringify(options));
+          assert.equal(got.warnings, falls ? fell.warnings : undefined);
+        } finally {
+          mode.close();
+        }
+      }
+      // PYSTACHY_TIMING=1's records are no warnings, and no part of an error
+      const timed = createCodeMode({ workers, compilerEnv: { PYSTACHY_TIMING: "1" } });
+      try {
+        assert.deepEqual(await timed.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "" });
+        assert.equal((await timed.execute(mixed)).warnings, fell.warnings);
+        assert.deepEqual(await timed.execute(mixed + "print(unknown_name)\n"), failed);
+      } finally {
+        timed.close();
       }
     } finally {
       codeMode.close();

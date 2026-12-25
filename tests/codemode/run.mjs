@@ -42,7 +42,7 @@ export async function runSnippets(codeMode, { prefix = "" } = {}) {
     const start = performance.now();
     const result = await codeMode.execute(source, { tools, memoryLimit: 256 << 20 });
     const ms = Math.round(performance.now() - start);
-    const lines = (result.status === 0 ? result.warnings ?? "" : result.stderr).split("\n");
+    const lines = (result.warnings ?? "").split("\n"); // (a compile that fails has its retries there too)
     rows.push({
       name, ms, status: result.status,
       verdict: result.status !== 0 ? "fails" : result.stdout === expected ? "match" : "differs",

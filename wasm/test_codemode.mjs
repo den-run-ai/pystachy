@@ -138,18 +138,59 @@ print(os.environ[name])
   assert.equal((await createCompiler({ fallback: false })("# pystachy: dynamic-any\n" + stateful)).backend, "direct");
 });
 
-test("a compilation that succeeds reports what it warned of", async () => {
+test("a compilation reports what it warned of on either route, apart from its error", async () => {
   const compile = createCompiler();
   assert.equal((await compile(source)).warnings, "");
   // (a display of values that no one type holds compiles on a second attempt, with a warning)
+  const mixed = 'doc = {"name": "x", "tags": ["a", "b"], "size": 3}\nprint(doc)\n';
+  const retry = /^pystachy: warning: retrying with \S+ compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' \(.*\)\n$/;
   process.env.PYSTACHY_DYNAMIC_ANY_FALLBACK = "1";
   try {
-    const fell = await compile('doc = {"name": "x", "tags": ["a", "b"], "size": 3}\nprint(doc)\n');
-    assert.match(fell.warnings, /^pystachy: warning: retrying with \S+ compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' \(/);
-    assert.ok(!fell.warnings.endsWith("\n"));
+    const fell = await compile(mixed);
+    assert.equal(fell.backend, "direct");
+    assert.match(fell.warnings, retry);
+    // through LLVM the frontend's warnings are the same, and the refusal is the emitter's reason alone
+    const linked = await viaLLVM(() => compile(mixed));
+    assert.equal(linked.backend, "llvm");
+    assert.equal(linked.warnings, fell.warnings);
+    assert.match(linked.refusal, /^tir_wasm: refused: WASM_DIRECT=0/);
+    assert.doesNotMatch(linked.refusal, /warning:/);
+    // a compilation that fails after a retry: the error is the message, the retry a warning
+    const failing = compile(mixed + "print(unknown_name)\n");
+    await assert.rejects(failing, (error) => {
+      assert.equal(error.code, 1);
+      assert.match(error.message, /^\S+:3: error: name 'unknown_name' is not defined$/);
+      assert.match(error.warnings, retry);
+      return true;
+    });
+    // with the fallback to LLVM off, a refusal is an error, and what the frontend warned of its warnings
+    await assert.rejects(viaLLVM(() => createCompiler({ fallback: false })(mixed)), (error) => {
+      assert.equal(error.code, 3);
+      assert.match(error.message, /^tir_wasm: refused: WASM_DIRECT=0/);
+      assert.equal(error.warnings, fell.warnings);
+      return true;
+    });
+    // PYSTACHY_TIMING=1's records are no warnings, and no part of an error or a refusal
+    process.env.PYSTACHY_TIMING = "1";
+    try {
+      assert.equal((await compile(source)).warnings, "");
+      assert.equal((await compile(mixed)).warnings, fell.warnings);
+      const timed = await viaLLVM(() => compile(mixed));
+      assert.equal(timed.warnings, fell.warnings);
+      assert.doesNotMatch(timed.refusal, /pystachy-timing/);
+      await assert.rejects(compile("print(unknown_name)\n"), (error) => {
+        assert.equal(error.code, 1);
+        assert.match(error.message, /^\S+:1: error: name 'unknown_name' is not defined$/);
+        assert.match(error.warnings, retry);
+        return true;
+      });
+    } finally {
+      delete process.env.PYSTACHY_TIMING;
+    }
   } finally {
     delete process.env.PYSTACHY_DYNAMIC_ANY_FALLBACK;
   }
+  await assert.rejects(compile("print(unknown_name)\n"), { code: 1, warnings: "", message: /^\S+:1: error: name 'unknown_name' is not defined$/ });
 });
 
 test("Python's recursion limit, not the host's stack, ends deep recursion on both routes", async t => {

@@ -36,15 +36,20 @@ with mixed values, a JSON document read without checks, a `Counter()` with no it
 snippet that the compiler rejects is therefore compiled again with
 [dynamic `Any`](https://github.com/den-run-ai/pystachy/blob/main/docs/dynamic-any.md#falling-back-to-dynamic-any),
 and then with its `json.loads()` results as `Any` values. A snippet that compiles as typed
-code compiles exactly as before. When a retry succeeds, the result also has `warnings`, text
-that names each retry and the error behind it; when none does, `stderr` holds those warnings
-and then the last error. `createCodeMode({ dynamicAnyFallback: false })` reports the first
-error instead.
+code compiles exactly as before. A snippet that was retried has `warnings` in its result: one
+line for each retry, with the error behind it. When no retry compiles the snippet either,
+`stderr` holds the last error alone and `warnings` the retries.
+`createCodeMode({ dynamicAnyFallback: false })` reports the first error instead. A
+`PYSTACHY_DYNAMIC_ANY_FALLBACK` in `compilerEnv` takes precedence over that option either way
+(`"1"` falls back; any other value does not).
 
-`warnings` holds everything the compiler wrote to stderr as it succeeded. The compiler also
-checks the code it generates, and reports what that check finds there as
+`warnings` holds the compiler's warnings, one per line, and is absent when there are none. The
+compiler also checks the code it generates, and reports what that check finds there as
 `pystachy: warning: internal check failed in ...`: the program still runs, but may misbehave,
-so treat that warning as a compiler bug to report.
+so treat that warning as a compiler bug to report. `compileWithWarnings(source)` resolves to
+`{ module, warnings }`; `compile` and `codeMode` resolve to the module and the exit status
+alone. When a compilation fails they reject with an error whose `message` is the compiler's
+error, whose `code` is its exit status and whose `warnings` are the lines before the error.
 
 Programs run on worker threads where shared memory allows: always in Node, and in a
 browser on a cross-origin isolated page (`Cross-Origin-Opener-Policy: same-origin` and

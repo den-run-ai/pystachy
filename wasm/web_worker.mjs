@@ -138,7 +138,11 @@ export function createWorkerCodeMode({
           Promise.resolve(value).then((settled) => answer(m.tool, settled), (error) => reply(FAILED, String(error?.message ?? error)));
           return;
         }
-        if (m.error !== undefined) finish(reject, Object.assign(new Error(m.error.message), m.error.code === undefined ? {} : { code: m.error.code }), true);
+        if (m.error !== undefined) {
+          const { message, ...rest } = m.error; // (code, and a failed compilation's warnings)
+          for (const key of Object.keys(rest)) if (rest[key] === undefined) delete rest[key];
+          finish(reject, Object.assign(new Error(message), rest), true);
+        }
         else finish(resolve, m.result, true);
       };
       worker.onerror = (event) => {
@@ -236,7 +240,7 @@ function serve(port) {
       });
       postMessage({ result: { status, files: m.files } });
     } catch (error) {
-      postMessage({ error: { message: String(error?.message ?? error), code: error?.code } });
+      postMessage({ error: { message: String(error?.message ?? error), code: error?.code, warnings: error?.warnings } });
     }
   };
 }

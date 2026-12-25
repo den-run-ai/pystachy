@@ -215,8 +215,10 @@ descriptors. The command-line runner exposes the host filesystem and environment
 
 For repeated source, compile once and pass the returned module to a runner. The
 compiler reports `backend` (`"direct"` or `"llvm"`), `refusal` (the direct
-emitter's diagnostic on fallback, otherwise `null`) and `warnings` (what the compilation
-that succeeded wrote to stderr, otherwise `""`). The caller controls the
+emitter's diagnostic on fallback, otherwise `null`) and `warnings` (the compiler's warnings
+on either route, one per line, otherwise `""`). A compilation that fails rejects with an
+error whose `message` is the compiler's error and whose `warnings` are those that came
+before it. The caller controls the
 module's lifetime. Each execution supplies its own tools and starts with fresh
 guest state.
 
@@ -298,13 +300,25 @@ their own loading, callbacks or a single thread.
 `createCodeMode` compiles with `PYSTACHY_DYNAMIC_ANY_FALLBACK=1`, so a snippet that the
 compiler rejects compiles again with [dynamic `Any`](../docs/dynamic-any.md#falling-back-to-dynamic-any),
 then with its `json.loads()` results as `Any` values. The retries run inside one compile:
-each loads and parses the snippet again, and only a rejected snippet pays for them. A
-successful retry adds `warnings` to `execute`'s result, and `compileWithWarnings(source)`
-resolves to `{ module, warnings }`. `warnings` is everything the compiler wrote to stderr as
-it succeeded, so it also holds what the [typed IR check](../docs/typed-ir.md#validation)
-found (`pystachy: warning: internal check failed in ...`); code mode keeps that check on.
-`createCodeMode({ dynamicAnyFallback: false })`, or a
-`PYSTACHY_DYNAMIC_ANY_FALLBACK` of its own in `compilerEnv`, turns the default off;
+each loads and parses the snippet again, and only a rejected snippet pays for them.
+
+Every host reports a compilation's warnings the same way. `warnings` is the compiler's
+warning lines, each with its newline and `""` when there are none: a retry's
+(`pystachy: warning: retrying with ...`), a misplaced pragma's and what the
+[typed IR check](../docs/typed-ir.md#validation) found
+(`pystachy: warning: internal check failed in ...`); code mode keeps that check on. The
+records that `PYSTACHY_TIMING=1` asks for are not warnings: only `createWebCodeMode`'s
+`compilerStderr` receives them. `compileWithWarnings(source)` resolves to
+`{ module, warnings }`, and `execute`'s result has `warnings` when there are any. A
+compilation that fails keeps the two apart as well: `execute` resolves with the error in
+`stderr` and the retries before it in `warnings`, and `compile`, `compileWithWarnings` and
+`codeMode` reject with an error whose `message` is the compiler's error and whose
+`warnings` are those lines. `compile` resolves to the module and `codeMode` to the exit
+status, so neither reports the warnings of a compilation that succeeds.
+
+`createCodeMode({ dynamicAnyFallback: false })` turns the fallback off. A
+`PYSTACHY_DYNAMIC_ANY_FALLBACK` in `compilerEnv` takes precedence over that option either
+way: `"1"` falls back, and any other value does not.
 `createWebCodeMode` and `createWorkerCodeMode` take the setting only from `compilerEnv`.
 The [acceptance benchmark](../tests/codemode/README.md) measures how many snippets, written
 as an agent writes them, compile and print what CPython prints; `wasm/test_package.mjs`
