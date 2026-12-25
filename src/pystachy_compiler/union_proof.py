@@ -1214,6 +1214,10 @@ class UnionProof:
                 transport = (op == "phi" or op == "select" or op == "slot.pack" or op == "slot.unpack" or op == "mem.load" or op == "mach.load" or op == "cast") or (op == "rt" and ((i.s == "ubox" and j == 1) or (i.s == "box" and j == 0)))
                 if not transport:
                     t = self.runtime_type(i, operand.t, j + 1) if op == "rt" else operand.t
+                    if op == "tuple.store" and j == 1 and t.startswith("*"):
+                        # (a fixed tuple's item slot is its item's packed slot, *T, which Gen.verify
+                        # holds the operand to: the payload of a member T is one, #1360)
+                        t = t[1:]
                     if op == "gen.yield" and j == 0 and is_gen(self.fn.f.ret):
                         # (the word a suspension yields is its value as the generator's element
                         # type, gen_slots, which its consumer's slot.unpack reads)
