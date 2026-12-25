@@ -201,7 +201,7 @@ class bytearray:
     def __add__(self, other) -> "bytearray":
         if isinstance(other, bytearray):
             return _added(self, other)
-        tail = _concat(other)
+        tail = _concat(self, other)
         r = bytearray()
         _reserve(r, self._n + len(tail))
         __pys_ba_copy(r._b, 0, self._b, 0, self._n)
@@ -216,7 +216,7 @@ class bytearray:
         if isinstance(other, bytearray):
             _extend(self, other)
             return self
-        _append(self, _concat(other))
+        _append(self, _concat(self, other))
         return self
 
     def __mul__(self, count: int) -> "bytearray":
@@ -575,13 +575,13 @@ def _sub(x) -> bytes:
     return _like(x)
 
 
-def _concat(x) -> bytes:
-    # the operand of + and +=
+def _concat(b: bytearray, x) -> bytes:
+    # the operand of b's + and +=, or CPython's TypeError, which names x's class and b's
     if isinstance(x, bytes):
         return x
     if isinstance(x, bytearray):
         return _bytes(x, 0, x._n)
-    raise TypeError(f"can't concat {type(x).__name__} to bytearray")
+    raise TypeError(f"can't concat {type(x).__name__} to {type(b).__name__}")
 
 
 def _ordered(x, op: str) -> bytes:

@@ -4543,6 +4543,12 @@ def gen_dyn_body(self, key: str) -> None:
             # *= too, before the bytearray repeats by its count: bytearray_arm)
             for s in [x for x in self.dynclasses if x != c and not self.derives(x, c) and r in self.classes[x].methods]:
                 self.dyn_reflected(f, s, r, o, ps[1], "true")
+        if arith and dunder == "__add__" and bytearray_yields(self, c, key.startswith("iop")):
+            # (nor has it a number method for +: a right operand's __radd__ runs first, before the
+            # bytearray concatenates or raises its TypeError. A strict subclass's own was tried above
+            # for +; += tried none, as the class has __iadd__)
+            for s in [x for x in self.dynclasses if x != c and r in self.classes[x].methods and (key.startswith("iop") or not self.derives(x, c))]:
+                self.dyn_reflected(f, s, r, o, ps[1], "true")
         self.dyn_arm(f, key, dunder, self.dyn_payload(o, c), ps[1:])
         if not self.term:
             self.br(rest)
@@ -5586,6 +5592,21 @@ def bytearray_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val
         an = [self.vnode(bytearray_count(self, args[0]))]
         method = "__imul__" if key.startswith("iop") else "__mul__"
     self.dyn_return(f, self.expr(mk("call", "", self.line, [mk("attr", method, self.line, [self.vnode(x)])] + an), ""))
+
+
+def bytearray_yields(self, c: str, inplace: bool) -> bool:
+    # does + (+= where inplace) of an object of class c on the left ask the right operand's
+    # __radd__ before c's own method: a bytearray's does, as CPython's bytearray concatenates by
+    # its sequence slots and has no number slot for + or +=, which binary_op1 asks first. So does +
+    # of a subclass that defines neither __add__ nor __radd__ (either gives its class the number
+    # slot, whose __add__, bytearray's, raises for another operand rather than declines). A
+    # subclass's += does not: its class takes bytearray's __iadd__ as its number slot
+    if c == BYTEARRAYC:
+        return True
+    if inplace or BYTEARRAYC not in self.classes or not self.derives(c, BYTEARRAYC):
+        return False
+    ms = self.classes[c].methods
+    return "__radd__" not in ms and ms["__add__"] is self.classes[BYTEARRAYC].methods["__add__"]
 
 
 NUMBER_SLOTS = ["__index__", "__int__", "__float__"]

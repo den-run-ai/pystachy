@@ -1008,7 +1008,11 @@ because its `__getitem__` would need a slice object, which Pystachy does not hav
 bytearray's slice is a new bytearray of those bytes, its bounds converted as CPython converts
 them (`tests/programs/strings/bytearray_any_slice.py`). A bytearray's `+` and `+=` take another
 bytearray, typed or held in `Any`, and a typed `bytes`, and raise CPython's `TypeError` for
-other operands (`tests/programs/strings/bytearray_any_concat.py`). Its `join` and `extend` of an
+other operands (`tests/programs/strings/bytearray_any_concat.py`). An operand whose class
+defines `__radd__` is asked first, as CPython asks it: a bytearray has no number method for
+`+`. A subclass of bytearray gives way for `+` but not for `+=`. A typed bytearray's `+=` keeps
+a bytearray result and raises `TypeError` for another, where CPython rebinds the name
+(`tests/programs/strings/bytearray_any_concat_reflected.py`). Its `join` and `extend` of an
 `Any` value give CPython's results and its errors, which name the item's or value's type
 (`tests/programs/strings/bytearray_any_join_extend.py`); `extend` acquires an iterator once and
 takes each item by the index protocol, as CPython does
