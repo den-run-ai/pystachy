@@ -65,12 +65,13 @@ for (const workers of [true, false]) {
       const answer = () => "closed\nopen\nopen";
       const tools = new Map([["issues", workers ? async () => answer() : answer]]);
       assert.deepEqual(await codeMode.execute(issues, { tools }), { status: 0, stdout: "open 2\n", stderr: "" });
-      // a compile error resolves, with the compiler's diagnostics: the fallback's warning, which
-      // names the first error, then the error of the attempt with dynamic Any
+      // a compile error resolves, with the error of the attempt with dynamic Any as stderr and
+      // what the compiler warned of before it, the fallback's retry that names the first error,
+      // as warnings
       assert.deepEqual(await codeMode.execute("print(unknown_name)\n"), {
-        status: 1, stdout: "",
-        stderr: "pystachy: warning: retrying with <codemode>.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any'"
-          + " (<codemode>.py:1: name 'unknown_name' is not defined)\n<codemode>.py:1: error: name 'unknown_name' is not defined\n",
+        status: 1, stdout: "", stderr: "<codemode>.py:1: error: name 'unknown_name' is not defined\n",
+        warnings: "pystachy: warning: retrying with <codemode>.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any'"
+          + " (<codemode>.py:1: name 'unknown_name' is not defined)\n",
       });
       // an uncaught exception, stdin, and multibyte output split across writes
       assert.deepEqual(await codeMode.execute('import sys\nprint(sys.stdin.readline().strip() + "é" * 3000)\nraise KeyError("k")\n', { stdin: "in\n" }), {
