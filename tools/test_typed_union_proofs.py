@@ -1630,6 +1630,45 @@ class UnionProofTests(unittest.TestCase):
                                else "ubox needs matching tag and payload provenance")
                     self.assertIn(message, errors.getvalue())
 
+    def test_optional_int_box_supplies_its_int_under_a_none_guard(self):
+        # An int | None's box holds the int at offset zero, and Gen.ubox boxes that word into a
+        # union as it is (#2255). Only the box's declaration and a None test on the way supply
+        # the int payload: no other owner's word, no other offset, tag or branch does. (A str's
+        # first word is its length: test_length_box_requires_owner_and_integer_tag.)
+        U3 = "opt[" + U + "]"
+        cases = [("opt[int]", "int", "!=", False, False, "")]
+        cases += [("opt[int]", "int", "!=", False, True, "")]
+        cases += [("opt[int]", "int", "", False, False, "mach.load needs a nonnull proof")]
+        cases += [("opt[int]", "int", "==", False, False, "mach.load needs a nonnull proof")]
+        cases += [("opt[int]", "float", "!=", False, False, "ubox needs matching tag and payload provenance")]
+        cases += [("opt[int]", "int", "!=", True, False, "ubox needs matching tag and payload provenance")]
+        cases += [(owner, "int", "!=", False, False, "ubox needs matching tag and payload provenance")
+                  for owner in ("opt[float]", "opt[bool]", U3, "opt[list[int]]")]
+        for owner, tag, guard, offset, loaded, message in cases:
+            with self.subTest(owner=owner, tag=tag, guard=guard, offset=offset, loaded=loaded):
+                c = Case("optional_int_box", ["&" + owner if loaded else owner])
+                c.g.runtime("pys_ubox")
+                value = c.op("mem.load", owner, a=[("%a0", "&" + owner)]) if loaded else "%a0"
+                if guard:
+                    condition = c.op("ptr.cmp", "bool", guard, [(value, owner), ("null", "None")])
+                    c.op("cbr", a=[(condition, "bool")], b=["read", "exit"])
+                    c.block("read")
+                addr = c.op("mach.addr", "%ptr", "int", [(value, "%ptr"), ("1", "int")]) if offset else value
+                word = c.op("mach.load", "int", a=[(addr, "%ptr")])
+                c.op("rt", "%ptr", "ubox", [(str(c.g.utags[tag]), "int"), (word, "*int")])
+                c.ret()
+                if guard:
+                    c.block("exit")
+                    c.ret()
+                errors = StringIO()
+                with redirect_stderr(errors):
+                    if message == "":
+                        c.g.verify(c.fn, False)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            c.g.verify(c.fn, False)
+                        self.assertIn(message, errors.getvalue())
+
     def test_yielded_payload_is_read_as_the_generator_element_type(self):
         # (gen_slots passes an int member's payload register itself, as the %slot word yielded)
         for element, member in (("int", "int"), ("float", "int"), ("int", "float")):

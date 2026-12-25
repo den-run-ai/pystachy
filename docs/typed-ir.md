@@ -681,7 +681,9 @@ provably disjoint fresh storage retain facts across unrelated writes.
 
 Standalone tag reads and box construction also require these proofs. An integer
 machine load whose defined source is a union is checked as a tag read, including its
-nonnull requirement; one from a `tuple[T, ...] | None` reads its length word, no tag. A
+nonnull requirement; one from a `tuple[T, ...] | None` reads its length word, no tag. One
+from an `int | None` reads the box's int, which a box built from it may hold as its `int`
+member: the optional's declaration and the None test give the payload its type. A
 `select` whose values are each `None` or a box built in the function, whatever its type, has
 those boxes' members and `None`, whatever is known of its condition: a later read still needs
 its own None test (an object that may be `None` is boxed this way, in a `select` of the
