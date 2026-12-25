@@ -1,0 +1,14 @@
+True 7
+Adder True
+Plain False
+function True
+builtin_function_or_method True
+int False
+str False
+NoneType False
+type True
+type True
+list False
+dict False
+callable not callable callable not callable
+[exit 0]

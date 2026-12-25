@@ -5398,7 +5398,8 @@ def gen_dyn_arm(self, f: FnInfo, key: str, dunder: str, x: Val, args: list[Val])
         return
     line = self.line
     xn = self.vnode(x)
-    an = self.dyn_call_args(key, args) if key.startswith("call") else [self.vnode(a) for a in args]
+    # (a call's dispatcher, by its shape: "callable" is callable()'s, which passes no arguments)
+    an = self.dyn_call_args(key, args) if key.startswith("call.") or key.startswith("callv.") else [self.vnode(a) for a in args]
     if key == "hintindex":
         fm = self.classes[x.t].methods["__index__"]
         own = 0 if fm.deco != "" else 1
