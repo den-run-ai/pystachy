@@ -1,0 +1,23 @@
+True True
+False True
+False False
+TypeError: 'in <string>' requires string as left operand, not int
+TypeError: 'in <string>' requires string as left operand, not NoneType
+TypeError: 'in <string>' requires string as left operand, not float
+TypeError: 'in <string>' requires string as left operand, not list
+TypeError: 'in <string>' requires string as left operand, not tuple
+TypeError: 'in <string>' requires string as left operand, not dict
+TypeError: 'in <string>' requires string as left operand, not set
+TypeError: 'in <string>' requires string as left operand, not Thing
+TypeError: 'in <string>' requires string as left operand, not bool
+True False False False
+False True False True
+True True False False
+Anything.__contains__ 2.5
+True
+Anything.__contains__ 0.5
+True
+Anything.__contains__ -1.0
+True
+False True True True True True
+[exit 0]

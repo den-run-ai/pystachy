@@ -1,0 +1,35 @@
+Listed.__iter__
+True
+Listed.__iter__
+Never.__eq__ a
+True
+Listed.__iter__
+Never.__eq__ a
+Never.__eq__ b
+False
+Listed.__iter__
+Never.__eq__ a
+Never.__eq__ b
+True
+Checked.__contains__ a
+Checked.__contains__ c
+Checked.__contains__ b
+False True True
+Listed.__iter__
+['a', 'b']
+yield 1
+Same.__eq__ 1
+yield 2
+Same.__eq__ 2
+True
+yield 1
+Same.__eq__ 1
+yield 2
+Same.__eq__ 2
+yield 3
+Same.__eq__ 3
+False
+yield 1
+Same.__eq__ 1
+False
+[exit 0]

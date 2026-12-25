@@ -7282,6 +7282,12 @@ def gen_cmp3(self, op: str, a: Val, b: Val, scan: bool = True) -> Val:
         # x in o: o.__contains__(x), true as its result is; else x is among what o's __iter__
         # steps through
         if "__contains__" not in self.classes[b.t].methods:
+            if self.is_iface(b.t):
+                # (a value of an interface: its object is asked first, whose class may have a
+                # test of its own, a str's or a __contains__: interfaces.py)
+                im = self.iface_member(op, a, b)
+                if im.t != "":
+                    return im
             b = self.obj_iterator(b, "TypeError: argument of type 'NoneType' is not iterable", f"argument of type '{tname(b.t)}' is not iterable")
             if not is_list(b.t) and not is_gen(b.t):
                 return self.iter_in(op, a, b)
