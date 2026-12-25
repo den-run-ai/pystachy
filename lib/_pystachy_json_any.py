@@ -13,7 +13,7 @@ Integer tokens beyond int64 promote through a separate helper; scanner indices s
 """
 from typing import Any
 
-from json import _ARRAY_TOKEN, _OBJECT_TOKEN, _Parser, _STRING_TOKEN, _quote
+from json import _ARRAY_TOKEN, _OBJECT_TOKEN, _Parser, _STRING_TOKEN, _indentation, _quote
 from _pystachy_json_int import _integer
 
 
@@ -89,7 +89,10 @@ def _floatstr(value: float, allow_nan: bool) -> str:
 
 class _Writer:
     def __init__(self, skipkeys: bool, ensure_ascii: bool, check_circular: bool, allow_nan: bool,
-                 sort_keys: bool, item_separator: str, key_separator: str, default: Any) -> None:
+                 sort_keys: bool, item_separator: str, key_separator: str, default: Any,
+                 pretty: bool = False, indent: str = "") -> None:
+        self.pretty = pretty  # (indent= was given: each item of a container on a line of its own)
+        self.indent = indent
         self.skipkeys = skipkeys
         self.ascii = ensure_ascii
         self.circular = check_circular
@@ -111,6 +114,11 @@ class _Writer:
         if depth >= 2000:  # (json's bound on nesting: _Parser.value())
             raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
         self.open.append(value)
+
+    def line(self, depth: int) -> str:
+        # the line break before an item depth containers deep, or before the bracket that closes
+        # a container depth deep
+        return "\n" + self.indent * depth
 
     def supported_key(self, k: Any) -> bool:
         return k is None or isinstance(k, (str, int, float))
@@ -155,11 +163,22 @@ class _Writer:
             self.enter(value, depth)
             out.append("[")
             first = True
-            for item in value:
-                if not first:
-                    out.append(self.item_separator)
-                first = False
-                self.write(item, depth + 1)
+            if self.pretty and len(value) > 0:
+                # (CPython's indent=: a container that is empty when its writing starts stays [])
+                between = self.item_separator + self.line(depth + 1)
+                out.append(self.line(depth + 1))
+                for item in value:
+                    if not first:
+                        out.append(between)
+                    first = False
+                    self.write(item, depth + 1)
+                out.append(self.line(depth))
+            else:
+                for item in value:
+                    if not first:
+                        out.append(self.item_separator)
+                    first = False
+                    self.write(item, depth + 1)
             out.append("]")
             self.open.pop()
         elif isinstance(value, dict):
@@ -204,6 +223,8 @@ class _Writer:
                         # either. Any live unsupported key is still to reject (or skip).
                         seen = {x: True for x in keys if self.supported_key(x)}
                         keys.extend([x for x in value if not self.skips(x) and (not self.supported_key(x) or x not in seen)])
+            if self.pretty and not first:
+                out.append(self.line(depth))  # (a dict that wrote no entry stays {}, as CPython's does)
             out.append("}")
             self.open.pop()
         elif self.default is not None:
@@ -238,6 +259,8 @@ class _Writer:
         s = self.key(k)
         if not first:
             out.append(self.item_separator)
+        if self.pretty:
+            out.append(self.line(depth + 1))
         _quote(out, s, self.ascii)
         out.append(self.key_separator)
         self.write(v, depth + 1)
@@ -246,14 +269,17 @@ class _Writer:
 
 def dumps(obj: Any, *, skipkeys: bool = False, ensure_ascii: bool = True, check_circular: bool = True,
           allow_nan: bool = True, separators: tuple[str, str] | None = None, default: Any = None,
-          sort_keys: bool = False) -> str:
-    """Encode Any values, as CPython's json.dumps() without indent and cls."""
+          sort_keys: bool = False, indent: int | str | None = None) -> str:
+    """Encode Any values, as CPython's json.dumps() without cls."""
     item_separator = ", "
     key_separator = ": "
     if separators is not None:
         item_separator = separators[0]
         key_separator = separators[1]
-    w = _Writer(skipkeys, ensure_ascii, check_circular, allow_nan, sort_keys, item_separator, key_separator, default)
+    elif indent is not None:
+        item_separator = ","  # (CPython's: a line break follows each item)
+    w = _Writer(skipkeys, ensure_ascii, check_circular, allow_nan, sort_keys, item_separator, key_separator, default,
+                indent is not None, _indentation(indent))
     w.write(obj, 0)
     return "".join(w.out)
 

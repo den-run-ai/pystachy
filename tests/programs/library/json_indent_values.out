@@ -1,0 +1,23 @@
+{
+  "city": "Paris",
+  "max": 11,
+  "first": {
+    "day": "Mon",
+    "hi": 9
+  }
+}
+{
+ "city": "Paris",
+ "days": [
+  {
+   "day": "Mon",
+   "hi": 9
+  },
+  {
+   "day": "Tue",
+   "hi": 11
+  }
+ ],
+ "none": null
+}
+[exit 0]

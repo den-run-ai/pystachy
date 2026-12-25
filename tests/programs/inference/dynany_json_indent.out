@@ -1,0 +1,268 @@
+two 251 23
+{
+  "name": "caf\u00e9",
+  "tags": [
+    "a",
+    "b"
+  ],
+  "empty": [],
+  "none": {},
+  "deep": {
+    "xs": [
+      1,
+      [
+        2,
+        [],
+        {}
+      ],
+      {
+        "k": null
+      }
+    ],
+    "ok": true,
+    "ratio": 0.5
+  }
+}
+sorted 351 23
+{
+    "deep": {
+        "ok": true,
+        "ratio": 0.5,
+        "xs": [
+            1,
+            [
+                2,
+                [],
+                {}
+            ],
+            {
+                "k": null
+            }
+        ]
+    },
+    "empty": [],
+    "name": "caf\u00e9",
+    "none": {},
+    "tags": [
+        "a",
+        "b"
+    ]
+}
+zero 151 23
+{
+"name": "caf\u00e9",
+"tags": [
+"a",
+"b"
+],
+"empty": [],
+"none": {},
+"deep": {
+"xs": [
+1,
+[
+2,
+[],
+{}
+],
+{
+"k": null
+}
+],
+"ok": true,
+"ratio": 0.5
+}
+}
+negative 151 23
+{
+"name": "caf\u00e9",
+"tags": [
+"a",
+"b"
+],
+"empty": [],
+"none": {},
+"deep": {
+"xs": [
+1,
+[
+2,
+[],
+{}
+],
+{
+"k": null
+}
+],
+"ok": true,
+"ratio": 0.5
+}
+}
+tab 196 23
+{
+	"name": "café",
+	"tags": [
+		"a",
+		"b"
+	],
+	"empty": [],
+	"none": {},
+	"deep": {
+		"xs": [
+			1,
+			[
+				2,
+				[],
+				{}
+			],
+			{
+				"k": null
+			}
+		],
+		"ok": true,
+		"ratio": 0.5
+	}
+}
+separators 221 23
+{
+ "name" = "caf\u00e9" ,
+ "tags" = [
+  "a" ,
+  "b"
+ ] ,
+ "empty" = [] ,
+ "none" = {} ,
+ "deep" = {
+  "xs" = [
+   1 ,
+   [
+    2 ,
+    [] ,
+    {}
+   ] ,
+   {
+    "k" = null
+   }
+  ] ,
+  "ok" = true ,
+  "ratio" = 0.5
+ }
+}
+none 139 0
+{"name": "caf\u00e9", "tags": ["a", "b"], "empty": [], "none": {}, "deep": {"xs": [1, [2, [], {}], {"k": null}], "ok": true, "ratio": 0.5}}
+display 180 17
+{
+  "lines": 3,
+  "errors": [
+    "a",
+    "b"
+  ],
+  "ok": false,
+  "ratio": 0.6,
+  "pair": [
+    1,
+    "two"
+  ],
+  "nothing": null,
+  "nested": {
+    "e": [],
+    "t": []
+  }
+}
+display sorted 180 17
+{
+  "errors": [
+    "a",
+    "b"
+  ],
+  "lines": 3,
+  "nested": {
+    "e": [],
+    "t": []
+  },
+  "nothing": null,
+  "ok": false,
+  "pair": [
+    1,
+    "two"
+  ],
+  "ratio": 0.6
+}
+keys 80 8
+{
+  "1": "bool",
+  "2.5": "float",
+  "null": "none",
+  "s": [
+    1,
+    2
+  ]
+}
+skip 25 4
+{
+  "kept": [
+    1
+  ]
+}
+skip all 2 0
+{}
+skip all nested 29 5
+[
+  {},
+  {
+    "a": {}
+  }
+]
+default 159 20
+{
+  "p": {
+    "x": 1,
+    "y": [
+      2
+    ]
+  },
+  "s": [
+    1,
+    2,
+    3
+  ],
+  "ps": [
+    {
+      "x": 3,
+      "y": [
+        4
+      ]
+    }
+  ]
+}
+default top 27 5
+{
+ "x": 5,
+ "y": [
+  6
+ ]
+}
+'[]'
+'{}'
+'[]'
+'[\n  []\n]'
+'[\n  {}\n]'
+'[\n  []\n]'
+'{\n  "a": []\n}'
+'null'
+'1.5'
+'"x"'
+'[\n  1\n]'
+'{\n  "a": 1\n}'
+'[\n  [\n    [\n      []\n    ]\n  ]\n]'
+'[\n  [\n    1,\n    2\n  ],\n  [\n    3\n  ],\n  []\n]'
+'[\n  1,\n  {\n    "a": [\n      true\n    ]\n  }\n]'
+'[\n>1,\n>{\n>>"a": [\n>>>true\n>>]\n>}\n]'
+'[\n1,\n{\n"a": [\ntrue\n]\n}\n]'
+'[\n1,\n{\n"a": [\ntrue\n]\n}\n]'
+'[1, {"a": [true]}]'
+TypeError Object of type set is not JSON serializable
+TypeError keys must be str, int, float, bool or None, not tuple
+ValueError Circular reference detected
+True
+[exit 0]

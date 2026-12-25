@@ -118,7 +118,7 @@ them compare equal. See [numeric deviations](language/compatibility.md#numbers).
 |---|---|
 | `loads(s: str)` | Scalars, mixed arrays, nested objects; string keys; whitespace; last duplicate key wins |
 | `dumps(obj: JSONValue)` | Scalars and recursive lists/dicts; insertion-order objects; shared aliases; cycle detection |
-| Encoder keywords | `ensure_ascii=True`, `allow_nan=True`, `sort_keys=False`, `separators=None` or a two-string tuple |
+| Encoder keywords | `ensure_ascii=True`, `allow_nan=True`, `sort_keys=False`, `separators=None` or a two-string tuple, `indent=None`, an int or a str (CPython's layout: with `indent` and no `separators`, items end with `,` and no space; empty containers stay `[]` and `{}`) |
 | `JSONDecoder()` | Default `decode(s)` and `raw_decode(s, idx=0)`; the latter returns a value and character end offset, without skipping leading whitespace or rejecting trailing text |
 | `JSONDecodeError` | `ValueError` subclass with `msg`, `doc`, `pos`, `lineno`, `colno` and formatted error text |
 
@@ -156,7 +156,7 @@ Deliberate limits:
   `ValueError: Circular reference detected`.
 - Input is `str`; bytes/bytearray input, `load()`/`dump()`, configured `JSONDecoder` constructors,
   `JSONEncoder`, hooks, custom conversion functions, `default`, `skipkeys`,
-  `check_circular`, `strict` and indentation are not implemented.
+  `check_circular` and `strict` are not implemented.
 - Object keys must be strings; tuple serialization and arbitrary user objects
   are outside the `JSONValue` representation. Unsupported APIs/types are normally
   compilation errors, not CPython's runtime errors.

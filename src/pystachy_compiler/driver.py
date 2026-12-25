@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, ITERFIELDS, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -158,6 +158,9 @@ class Facts:
         # (the second compilation of a program that declares an Iterable field in a class body:
         # each attempt of it takes the field as a stored interface, diagnostics.ITERFIELDS, #1404)
         self.iterfields = False
+        # (the compilation of a program that an unsupported bare container's error ended: each
+        # attempt of it takes one as the container of Any items, diagnostics.BAREANN)
+        self.bareann = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -1502,7 +1505,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # With PYSTACHY_DYNAMIC_ANY_FALLBACK=1, an error in the code of a module that does not opt in to
     # dynamic Any (and is not static) makes the program compile from the start with that module opted
     # in, once per module, and a warning names it with the error (diagnostics.Fallback, #1529); a
-    # program that compiles without it compiles as before.
+    # program that compiles without it compiles as before. An error that no module's opt-in takes,
+    # where a module compiled with dynamic Any holds json.loads() results that nothing types, makes
+    # the program compile from the start with those results Any values, once per module, with a
+    # warning too (diagnostics.FORCEJSON); and where the failing code is a template's, the modules
+    # whose calls made it compile take either level after its own (diagnostics.fallback_choice).
     # A class body's field annotated Iterable[X] is unsupported, and an error only
     # where the program uses an imported module's class. A program that declares one and does not
     # compile is compiled from the start once more (diagnostics.Again), now with the field as the
@@ -1527,7 +1534,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     CHECKFAILS.clear()  # (what the verifier found is this compilation's: an earlier one may have ended in an error)
     CHECKPAST.clear()
     FORCEDYN.clear()
+    FORCEJSON.clear()
+    JSONTYPED.clear()
     ITERFIELDS[0] = 0
+    BAREANN[0] = 0
     declares = False  # (the program as loaded declares such a field)
     STUBS.clear()
     NONEUSES.clear()
@@ -1564,11 +1574,15 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     while True:
         attempt = timing_start()
         diagnostics.check_attempt()  # (what the verifier found in the attempt before is kept for the warning)
+        JSONTYPED.clear()  # (and the json.loads() results that it compiled as JSONValues)
+        BARELINES.clear()  # (and the bare containers that it read: a load numbers the lines again)
+        BAREOFF[0] = 0
         g = attempt_gen(facts, dirs, ext)
         g.normal = around
         try:
             diagnostics.FINDING = check is not None
             ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
+            BAREANN[0] = 3 if facts.bareann else 0
             if reload:
                 loaded = timing_start()
                 kept = len(facts.keeps)
@@ -1586,6 +1600,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 restore_tables(tables)
             if declares and not facts.iterfields:
                 ITERFIELDS[0] = 1
+            if not facts.bareann:
+                BAREANN[0] = 1  # (gen_ann makes it 2 where the attempt reads a bare container)
             WRITING[0] = True
             diagnostics.FALLBACK = fallback  # (the program's code; not its load, nor a backend's)
             # Alternate backends take the finalized IR before LLVM consumes its
@@ -1609,6 +1625,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             else:
                 g.typed_program(mods)
                 diagnostics.FALLBACK = False
+                # (nor is a backend's error one that the bare containers' meaning answers)
+                BAREANN[0] = 0
                 try:
                     result = backend(g)
                 finally:
@@ -1633,6 +1651,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             if check is None or not check.error(g, found):
                 ended = True
             FORCEDYN.clear()
+            FORCEJSON.clear()
             facts = Facts()
             reload = True
             handlers_trial = False
@@ -1643,12 +1662,18 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             # a round from mark A)
             around = None
             WRITES.clear()
-            FORCEDYN[fell.file] = True
             # (printed before the retry, which may still fail: the error it reports then follows)
-            print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            if fell.json:
+                FORCEJSON[fell.file] = True
+                print(f"pystachy: warning: retrying with the json.loads() results of {fell.file} held as Any values, as if each were annotated Any ({fell.error})", file=sys.stderr)
+            else:
+                FORCEDYN[fell.file] = True
+                print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
             second = facts.iterfields
+            third = facts.bareann
             facts = Facts()
             facts.iterfields = second
+            facts.bareann = third
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -1661,8 +1686,24 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             if len(FORCEDYN) > 0:
                 print("pystachy: warning: retrying from the start, without those modules compiled with dynamic Any, with the Iterable fields that classes declare as stored interfaces", file=sys.stderr)
             FORCEDYN.clear()
+            FORCEJSON.clear()
             facts = Facts()
             facts.iterfields = True
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
+        except Bare:
+            # (compiled again from the start, as after a Fallback, whose modules stay opted in:
+            # the bare containers that annotations name are those of Any items now. No warning:
+            # it is what the annotation says, and the error that this attempt ended with was
+            # that such an annotation is unsupported)
+            around = None
+            WRITES.clear()
+            second = facts.iterfields
+            facts = Facts()
+            facts.iterfields = second
+            facts.bareann = True
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -1706,6 +1747,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.FALLBACK = False
             diagnostics.FINDING = False
             ITERFIELDS[0] = 0
+            BAREANN[0] = 0
             timing_end("program.attempt", attempt)
         if ended:
             rewind_globals(lambdas, libs, linkdl)

@@ -1,0 +1,4 @@
+# The snippets of tests/codemode/snippets that code mode does not compile yet, each with its cause.
+# wasm/test_package.mjs fails where another snippet stops matching CPython, and where one of these
+# starts to: remove its line then.
+s17_statistics  # statistics.mean() (and stdev(), variance()) is not ported: lib/statistics.py's _sum() needs exact rational sums

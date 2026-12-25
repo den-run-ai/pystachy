@@ -122,7 +122,22 @@ began with the comment, and prints a warning naming the module and the error:
 pystachy: warning: retrying with helper.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any' (helper.py:3: expected str, got list[str] (...))
 ```
 
-Each module falls back at most once, so the compiler stops at the first error it cannot
+An error that no module's opt-in takes has two more levels, each tried only where the
+compiler would otherwise report the error:
+
+- **JSON results.** A module compiled with dynamic `Any`, by its comment or by the fallback,
+  still decodes an unannotated `json.loads()` result as a typed `JSONValue`. Where such a
+  module is rejected, the program compiles again with those results held as `Any` values, as
+  if each were annotated `Any` ([JSON values](#json-values)), and the warning says so.
+- **Callers.** Where the rejected code is a template's, such as a library function compiled
+  for one call's argument types, the modules whose calls made it compile take either level,
+  after the template's own module.
+
+```text
+pystachy: warning: retrying with the json.loads() results of snippet.py held as Any values, as if each were annotated Any (snippet.py:7: set elements must be ...)
+```
+
+Each module falls back at most once per level, so the compiler stops at the first error it cannot
 fix this way and reports it after the warnings. The retry begins only after a rejection:
 a program that compiles without the setting compiles to the same code with it. A module
 that falls back compiles as it would with the comment, including its
@@ -130,8 +145,9 @@ that falls back compiles as it would with the comment, including its
 while loading a module, such as syntax errors, do not fall back. The setting is not a
 default: [enabling dynamic `Any` by default](https://github.com/den-run-ai/pystachy/issues/108)
 remains a separate decision. Runs with the setting bypass the
-[program cache](program-cache.md), so every run reports its fallbacks. Coverage:
-`tools/test_dynany_fallback.py`.
+[program cache](program-cache.md), so every run reports its fallbacks. The
+[code mode package](../wasm/README.md#deploying-code-mode) compiles snippets with the
+setting unless told not to. Coverage: `tools/test_dynany_fallback.py`.
 
 ## Opting in a whole program
 
@@ -192,6 +208,24 @@ locals, module variables, fields and container items. Examples include `list[Any
 `Optional[Any]` and any other union containing `Any` collapse to `Any`, which can
 already hold `None`. `Annotated[Any, ...]` also selects dynamic storage
 (`tests/programs/inference/dynany_annotated.py`).
+
+A bare `list`, `dict`, `set`, `frozenset` or `tuple` annotation, or typing's `List`, `Dict`,
+`Set`, `FrozenSet` or `Tuple`, is the container of `Any` items in an opt-in module:
+`list[Any]`, `dict[Any, Any]`, `set[Any]`, `frozenset[Any]` and `tuple[Any, ...]`. A list
+of typed items, such as an inferred `list[int]`, is still no `list[Any]`
+([the contract](#the-typeddynamic-contract)). Other modules reject a bare container
+annotation, as before (`tests/programs/inference/dynany_bare_containers.py`,
+`tests/errors/language/annotation_bare_container.py`,
+`tests/errors/inference/dynany_bare_typed_argument.py`).
+
+The compiler gives a bare container this meaning only in a program that it would otherwise
+reject for that annotation: at its `unsupported type annotation` error, it compiles the
+program once more from the start, with no warning, and reports what that compilation finds.
+A program that compiles without the meaning is unchanged, and any other error is reported
+as before, with no second compilation. An annotation is bare as the program writes it: the
+`list` of `list[int]` is not one, and neither is the type that `typing.cast()` reads, so
+`typing.cast(list, v)` keeps `v`'s own type in both compilations, as `cast()` of any type
+the compiler cannot read does (`tools/test_dynany_fallback.py`).
 
 Concrete annotations and unannotated code retain their static types, layouts and
 templates. Boxing happens when a concrete value flows into dynamic storage, or
@@ -380,6 +414,12 @@ Coverage: `dynany_native_int_list.py`, `dynany_native_int_list_callbacks.py`,
 `lib_copy_native_any_promote.py`.
 
 ### Class templates and generics
+
+A constructor call whose arguments bind none of a generic class's type variables, such as
+`Counter()`, `defaultdict(int)`, `defaultdict(list)`, `deque()` or `OrderedDict()`, binds
+them to `Any` in an opt-in module, where another module needs the type named
+(`q: Counter[str] = Counter()`). A type variable that an argument does bind keeps that type
+(`tests/programs/inference/dynany_unbound_typevars.py`).
 
 `isinstance(value, Box)` accepts every specialization of the class template
 `Box`, and every object of a class derived from one, as typed code does. This
@@ -870,6 +910,10 @@ so a `list[int] | None` holding `None` reports `NoneType`. Coverage:
 `tests/programs/inference/dynany_type_is_function.py`.
 
 ### Numeric reductions
+
+`math.fsum()` takes a list or tuple of `Any` items in typed code too, so
+`statistics.fmean()` accepts the numbers of a decoded document
+(`tests/programs/inference/dynany_statistics_fmean.py`).
 
 `sum()` of dynamic items uses CPython 3.13's compensated float phase, including
 cancellation-sensitive inputs, mixed ints/floats and nonfinite values. Lists and

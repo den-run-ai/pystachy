@@ -1,0 +1,265 @@
+two 251 23
+{
+  "name": "caf\u00e9",
+  "tags": [
+    "a",
+    "b"
+  ],
+  "empty": [],
+  "none": {},
+  "deep": {
+    "xs": [
+      1,
+      [
+        2,
+        [],
+        {}
+      ],
+      {
+        "k": null
+      }
+    ],
+    "ok": true,
+    "ratio": 0.5
+  }
+}
+four 351 23
+{
+    "deep": {
+        "ok": true,
+        "ratio": 0.5,
+        "xs": [
+            1,
+            [
+                2,
+                [],
+                {}
+            ],
+            {
+                "k": null
+            }
+        ]
+    },
+    "empty": [],
+    "name": "caf\u00e9",
+    "none": {},
+    "tags": [
+        "a",
+        "b"
+    ]
+}
+zero 151 23
+{
+"name": "caf\u00e9",
+"tags": [
+"a",
+"b"
+],
+"empty": [],
+"none": {},
+"deep": {
+"xs": [
+1,
+[
+2,
+[],
+{}
+],
+{
+"k": null
+}
+],
+"ok": true,
+"ratio": 0.5
+}
+}
+negative 151 23
+{
+"name": "caf\u00e9",
+"tags": [
+"a",
+"b"
+],
+"empty": [],
+"none": {},
+"deep": {
+"xs": [
+1,
+[
+2,
+[],
+{}
+],
+{
+"k": null
+}
+],
+"ok": true,
+"ratio": 0.5
+}
+}
+tab 201 23
+{
+	"name": "caf\u00e9",
+	"tags": [
+		"a",
+		"b"
+	],
+	"empty": [],
+	"none": {},
+	"deep": {
+		"xs": [
+			1,
+			[
+				2,
+				[],
+				{}
+			],
+			{
+				"k": null
+			}
+		],
+		"ok": true,
+		"ratio": 0.5
+	}
+}
+text 246 23
+{
+--"name": "café",
+--"tags": [
+----"a",
+----"b"
+--],
+--"empty": [],
+--"none": {},
+--"deep": {
+----"xs": [
+------1,
+------[
+--------2,
+--------[],
+--------{}
+------],
+------{
+--------"k": null
+------}
+----],
+----"ok": true,
+----"ratio": 0.5
+--}
+}
+empty text 151 23
+{
+"name": "caf\u00e9",
+"tags": [
+"a",
+"b"
+],
+"empty": [],
+"none": {},
+"deep": {
+"xs": [
+1,
+[
+2,
+[],
+{}
+],
+{
+"k": null
+}
+],
+"ok": true,
+"ratio": 0.5
+}
+}
+separators 221 23
+{
+ "name" = "caf\u00e9" ,
+ "tags" = [
+  "a" ,
+  "b"
+ ] ,
+ "empty" = [] ,
+ "none" = {} ,
+ "deep" = {
+  "xs" = [
+   1 ,
+   [
+    2 ,
+    [] ,
+    {}
+   ] ,
+   {
+    "k" = null
+   }
+  ] ,
+  "ok" = true ,
+  "ratio" = 0.5
+ }
+}
+compact separators 242 23
+{
+  "name":"caf\u00e9",
+  "tags":[
+    "a",
+    "b"
+  ],
+  "empty":[],
+  "none":{},
+  "deep":{
+    "xs":[
+      1,
+      [
+        2,
+        [],
+        {}
+      ],
+      {
+        "k":null
+      }
+    ],
+    "ok":true,
+    "ratio":0.5
+  }
+}
+none 139 0
+{"name": "caf\u00e9", "tags": ["a", "b"], "empty": [], "none": {}, "deep": {"xs": [1, [2, [], {}], {"k": null}], "ok": true, "ratio": 0.5}}
+none separators 119 0
+{"name":"caf\u00e9","tags":["a","b"],"empty":[],"none":{},"deep":{"xs":[1,[2,[],{}],{"k":null}],"ok":true,"ratio":0.5}}
+'[]' True
+'{}' True
+'[\n  []\n]' True
+'[\n  {}\n]' True
+'{\n  "a": []\n}' True
+'{\n  "a": {}\n}' True
+'null' True
+'1.5' True
+'"x"' True
+'[\n  1\n]' True
+'{\n  "a": 1\n}' True
+'[\n  [\n    [\n      []\n    ]\n  ]\n]' True
+'[\n  [\n    1,\n    2\n  ],\n  [\n    3\n  ],\n  []\n]' True
+'{\n  "a": {\n    "b": {\n      "c": {}\n    }\n  }\n}' True
+'{\n"k": [\n1,\n{\n"z": []\n}\n]\n}'
+'{\n "k": [\n  1,\n  {\n   "z": []\n  }\n ]\n}'
+'{\n   "k": [\n      1,\n      {\n         "z": []\n      }\n   ]\n}'
+'[\n  1,\n  {\n    "a": [\n      true\n    ]\n  }\n]'
+'[\n>1,\n>{\n>>"a": [\n>>>true\n>>]\n>}\n]'
+'[\n1,\n{\n"a": [\ntrue\n]\n}\n]'
+'[\n1,\n{\n"a": [\ntrue\n]\n}\n]'
+[
+ {
+  "id": 1
+ },
+ {
+  "id": 2
+ },
+ {
+  "id": 1
+ }
+]
+"\u00e9\ud83d\ude00" [
+  "é"
+]
+[exit 0]

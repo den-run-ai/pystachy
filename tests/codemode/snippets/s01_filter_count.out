@@ -1,0 +1,4 @@
+3 open of 4
+#1: Crash on empty input
+#3: Slow startup on ARM
+#4: Typo in README
