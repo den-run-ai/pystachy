@@ -1021,7 +1021,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (10, 7))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 9))
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(rt operand 0|phi operand from \w+) reads %\w+ as str without a proof that it is not None$")
@@ -1033,6 +1033,34 @@ L4:
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@a_reload_of_a_stored_str"))
         for problem in problems:
             self.assertRegex(problem, r"reads %\w+ as str without a proof that it is not None$")
+
+    def test_a_constant_stored_in_a_loop_is_not_none_on_its_back_edge(self):
+        # A constant's symbol is never None (UnionProof.box). Its fact stays in the proof's states
+        # past the blocks that name it, so the join of a loop's entry edge, which has no such
+        # fact, with its back edge leaves every tag for it, None too: the proof must say what the
+        # symbol is again where the loop stores it, not read the joined fact (the warning of
+        # `for x in xs: if x is None: x = "a"`). Without the store, and where a value that may be
+        # None is stored after it, the read stays an error.
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        source = self.OPTIONAL.read_text()
+        functions = {r["symbol"]: e for r, e in zip(text.parse_functions(source), text.expectations(source), strict=True)}
+        self.assertEqual(functions["@a_loop_that_stores_a_constant_where_its_local_is_none"], [])
+        for name in ("@a_loop_that_stores_nothing_where_its_local_is_none", "@a_loop_that_stores_an_optional_where_its_local_is_none"):
+            self.assertEqual([e["message"] for e in functions[name]], ["rt operand 0 reads %t12 as str without a proof that it is not None"])
+        self.assertEqual(text.verify_errors(source), [])
+        # (the rule as it was, which took a fact that a join had left for the constant: the loop's
+        # read is reported, and nothing else changes)
+        box = UnionProof.box
+
+        def joined(proof, s, v):
+            k = "U:" + v
+            return k if v.startswith("@") and k in s.d else box(proof, s, v)
+
+        with patch.object(UnionProof, "box", joined):
+            self.assertEqual(text.verify_errors(source), [
+                "@a_loop_that_stores_a_constant_where_its_local_is_none: unexpected error in block L11: "
+                "rt operand 0 reads %t12 as str without a proof that it is not None"])
 
     def test_private_optional_certificate_agrees_with_general_proof(self):
         from src.pystachy_compiler import ircheck
