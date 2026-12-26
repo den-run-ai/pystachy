@@ -28,7 +28,7 @@ def arithmetic(x: int | str) -> float:
     y: int | float = 0.5
     if isinstance(x, int):
         y = x
-    return y * 2
+    return y * 2.0
 
 
 def wider(x: int | float | str) -> None:

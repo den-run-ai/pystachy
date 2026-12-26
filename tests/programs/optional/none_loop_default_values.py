@@ -21,9 +21,9 @@ def pairs(ps: list[tuple[int, str] | None]) -> None:
         print(x)
 
 
-def or_pair(ps: list[tuple[int, str] | None]) -> None:
+def or_pair(ps: list[tuple[float, str] | None]) -> None:
     for x in ps:
-        x = x or (7, "d")
+        x = x or (7.5, "d")
         print(x[1], len(x))
 
 
@@ -61,7 +61,7 @@ def looked_up(ps: list[str | None]) -> None:
 
 some_bytes([b"b", None])
 pairs([(1, "a"), None])
-or_pair([None, (2, "b")])
+or_pair([None, (2.5, "b")])
 field_default(["b", None])
 two_phase([None, "b", None, "c"])
 looked_up(["b", None])
