@@ -40,7 +40,9 @@ export function workersAvailable() {
 // the program's output as text, and where the compiler warned as it compiled, warnings: its
 // warnings, each a line with its newline (web.mjs). A compile error resolves too, with a nonzero
 // status (3: a construct the direct emitter does not support yet), the error as stderr and the
-// warnings before it, a fallback's retries, as warnings. Options are run's:
+// warnings before it, a fallback's retries, as warnings. So does a compiled program that the
+// engine refuses, as too large for it where a function's code is past the engine's limit, with
+// status 1 and an error that says so. Options are run's:
 // args, env, stdin, tools (a Map of names to functions from a string to a string), files,
 // memoryLimit and, on worker threads, executionTimeoutMs, whose expiry rejects with
 // ERR_SCRIPT_EXECUTION_TIMEOUT. compile, compileWithWarnings, run and codeMode are the hosts'

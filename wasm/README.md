@@ -294,7 +294,12 @@ const { status, stdout, stderr } = await codeMode.execute(source, {
 in Node, and on a cross-origin isolated page, with `web_worker.mjs`, whose Node
 threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thread with
 `web.mjs`. `execute` resolves to the program's status and output as text, and a compile error
-to its diagnostics, so an agent can retry. The hosts below remain for callers that want
+to its diagnostics, so an agent can retry. A compiled program that the JavaScript engine refuses
+is a compile error too, with status 1: engines compile no function of more than 7,654,321 bytes
+of code, and a long list or dict display's code can be longer. The error then says that the
+program is too large and names the ways around it (`json.loads()` from a string, a tool, the
+`files` map), ending with the engine's own message; `compile`, `compileWithWarnings` and
+`codeMode` reject with it and code 1. The hosts below remain for callers that want
 their own loading, callbacks or a single thread.
 
 `createCodeMode` compiles with `PYSTACHY_DYNAMIC_ANY_FALLBACK=1`, so a snippet that the

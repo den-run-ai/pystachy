@@ -68,6 +68,12 @@ Each compile's memory is capped at 256 MiB, or `createCodeMode({ compileMemoryLi
 past it the compile resolves with status 1 and `MemoryError`, and later calls are unaffected. A
 compile that imports `json` takes about 30 MiB, and one that imports `logging` about 160 MiB.
 
+A compiled program can be too large for the JavaScript engine, which compiles no function of
+more than 7,654,321 bytes of code: a very long list or dict literal is the usual cause. `execute`
+then resolves with status 1 and an error in `stderr` that says so, and later calls are
+unaffected. Load such data with `json.loads()` from a string, or pass it in through a tool or
+the `files` map.
+
 Each run starts with fresh memory, an empty environment and no files except the `files` map it
 is given. Serve `.wasm` files as `application/wasm` so browsers compile them while they download.
 `SHA256SUMS` lists each file's checksum.

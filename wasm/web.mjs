@@ -92,13 +92,67 @@ export function loadArtifacts({ runtime, compiler, library }) {
   ]);
 }
 
+// The JavaScript API's limit on one function's code, in bytes: no engine compiles a longer one.
+const MAX_FUNCTION_SIZE = 7654321;
+
+// The length in bytes of the longest function body in a module's bytes: 0 where they hold no
+// code section, or are no module.
+function longestFunction(bytes) {
+  let at = 8, longest = 0;
+  const leb = () => {
+    for (let value = 0, shift = 0; shift < 35 && at < bytes.length; shift += 7) {
+      const byte = bytes[at++];
+      value += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) return value;
+    }
+    throw new Error("invalid integer in a Wasm module");
+  };
+  try {
+    while (at < bytes.length) {
+      const id = bytes[at++], size = leb();
+      if (id !== 10) {
+        at += size;
+        continue;
+      }
+      for (let count = leb(); count > 0; count--) {
+        const length = leb();
+        longest = Math.max(longest, length);
+        at += length;
+      }
+      break;
+    }
+  } catch {
+    // (bytes that are no module hold no function: the engine's message is the whole report)
+  }
+  return longest;
+}
+
+// The module that the compiler wrote as bytes, compiled by the engine. An engine that refuses it
+// is a compilation that fails: this rejects with an Error whose code is 1, whose warnings are
+// the compilation's and whose message, in the compiler's form, says that the program is too
+// large, where it holds a function longer than MAX_FUNCTION_SIZE (a long list or dict display
+// compiles to one), or else that the engine did not accept it, and ends with the engine's own
+// message.
+async function compiled(bytes, warnings) {
+  try {
+    return await WebAssembly.compile(bytes);
+  } catch (error) {
+    const message = longestFunction(bytes) > MAX_FUNCTION_SIZE
+      ? "the compiled program is too large for the WebAssembly engine. A very long list or dict literal is the usual cause: "
+        + "load the data with json.loads() from a string, or pass it in through a tool or the files map"
+      : "the WebAssembly engine did not accept the compiled program. Please report it at https://github.com/den-run-ai/pystachy/issues";
+    throw Object.assign(new Error(`pystachy: error: ${message} (the engine's message: ${error?.message ?? error})`), { code: 1, warnings });
+  }
+}
+
 // runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
 // modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
 // compile(source) resolves to a WebAssembly.Module, and compileWithWarnings(source) to
 // { module, warnings }, where warnings is the compiler's warnings as it compiled, each a line
 // with its newline ("" when none). A compilation that fails rejects with an Error whose message
 // is the compiler's error, whose code is its exit status and whose warnings are those before the
-// error, in the same form (link.mjs's compilerDiagnostics). run(module, options) resolves to the
+// error, in the same form (link.mjs's compilerDiagnostics); so does one whose module the engine
+// refuses, with code 1 (compiled, above). run(module, options) resolves to the
 // exit status,
 // where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
 // (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
@@ -146,7 +200,7 @@ export function createWebCodeMode({
     if (status !== 0) {
       throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status, warnings });
     }
-    return { module: await WebAssembly.compile(joined(output)), warnings };
+    return { module: await compiled(joined(output), warnings), warnings };
   }
 
   const compile = async (source) => (await compileWithWarnings(source)).module;
