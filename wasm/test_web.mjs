@@ -134,6 +134,9 @@ test("web compilation reports errors and refusals", async () => {
   assert.deepEqual(await captured(mode, "# pystachy: python-int\nprint(2 ** 100)\n"), { status: 0, out: "1267650600228229401496703205376\n", err: "" });
   await assert.rejects(mode.compile(new TextEncoder().encode("print(1)")), TypeError);
   await assert.rejects(mode.run(await mode.compile("print(1)\n"), { files: {} }), TypeError);
+  // (a file's contents are bytes: a string would trap the program at its first read)
+  await assert.rejects(mode.codeMode('print(open("/in.txt").read())\n', { files: new Map([["/in.txt", "text"]]) }),
+    { name: "TypeError", message: "files: the contents of /in.txt must be a Uint8Array (for text, new TextEncoder().encode(text))" });
 });
 
 test("compilerStderr receives what the compiler writes, also when it succeeds", async () => {
@@ -310,6 +313,9 @@ test("worker code mode runs guests on Node's worker threads", async () => {
     await assert.rejects(mode.codeMode('print("x")\n', { stdout: boom }), /^Error: boom$/);
     await assert.rejects(mode.codeMode('import sys\nsys.stderr.write("x")\n', { stderr: boom }), /^Error: boom$/);
     assert.deepEqual(await captured(mode, lookup, { tools: new Map([["lookup", () => "after"]]) }), { status: 0, out: "after\n", err: "" });
+    // a file's contents are bytes: a string is refused on this thread, before a worker has the run
+    await assert.rejects(mode.codeMode('print(open("/in.txt").read())\n', { files: new Map([["/in.txt", "text"]]) }),
+      { name: "TypeError", message: "files: the contents of /in.txt must be a Uint8Array (for text, new TextEncoder().encode(text))" });
     // a reply that starts with U+FEFF keeps it; a program given as bytes or a file: URL
     assert.deepEqual(await captured(mode, 'from codemode import call\nprint(len(call("bom", "")))\n', { tools: new Map([["bom", () => "\ufeffx"]]) }),
       { status: 0, out: "2\n", err: "" });

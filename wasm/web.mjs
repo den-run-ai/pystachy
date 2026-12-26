@@ -145,6 +145,18 @@ async function compiled(bytes, warnings) {
   }
 }
 
+// run's files: a Map whose values are each a file's bytes as a Uint8Array, which wasi.mjs reads
+// and replaces as such. Any other value, such as a string, is refused when the call is made: it
+// would trap the program at its first read.
+export function checkFiles(files) {
+  if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
+  for (const [path, bytes] of files) {
+    if (!(bytes instanceof Uint8Array)) {
+      throw new TypeError(`files: the contents of ${String(path)} must be a Uint8Array (for text, new TextEncoder().encode(text))`);
+    }
+  }
+}
+
 // runtime and compiler: runtime.wasm and wasm_from_source.wasm, as URLs, bytes or compiled
 // modules; library: lib/'s files, a Map of relative paths to bytes, a bundle's bytes or its URL.
 // compile(source) resolves to a WebAssembly.Module, and compileWithWarnings(source) to
@@ -156,8 +168,9 @@ async function compiled(bytes, warnings) {
 // exit status,
 // where options are args (with argv[0]), env, stdin (a string or bytes), stdout and stderr
 // (functions given each chunk of bytes written), tools (a Map of synchronous functions from a
-// string to a string), files (a Map of absolute paths to bytes, which the program reads and
-// may change) and memoryLimit (a cap on the program's memory in bytes). Each call has fresh
+// string to a string), files (a Map of absolute paths to bytes, each a Uint8Array, which the
+// program reads and may change: checkFiles, above) and memoryLimit (a cap on the program's
+// memory in bytes). Each call has fresh
 // memory, and no files but those. compilerEnv: variables for the compiler (WASM_LINES=0 omits
 // the lines section that tracebacks read); compilerStderr: a function given each chunk of bytes
 // the compiler writes to stderr, also when it succeeds (its warnings, and the stage timings that
@@ -218,7 +231,7 @@ export function createWebCodeMode({
   } = {}) {
     checkTools(tools);
     checkMemoryLimit(memoryLimit);
-    if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
+    checkFiles(files);
     const [runtimeModule] = await prepare();
     const wasi = new MemoryWasi({ args, env, files, stdin: typeof stdin === "string" ? encoder.encode(stdin) : stdin, stdout, stderr });
     return runProgramAsync(await load(module), runtimeModule, {

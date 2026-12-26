@@ -6,7 +6,7 @@
 // (Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp).
 // The same file is the workers' script.
 import { checkMemoryLimit, nodeWorkerOptions } from "./link.mjs";
-import { COMPILE_MEMORY_LIMIT, createWebCodeMode, load, loadArtifacts } from "./web.mjs";
+import { COMPILE_MEMORY_LIMIT, checkFiles, createWebCodeMode, load, loadArtifacts } from "./web.mjs";
 
 const encoder = new TextEncoder();
 // (ignoreBOM: a reply that starts with U+FEFF keeps it, as tools.mjs does)
@@ -172,7 +172,7 @@ export function createWorkerCodeMode({
   async function run(module, options = {}) {
     const { tools, stdout, stderr, files = new Map(), executionTimeoutMs, ...rest } = options;
     if (tools !== undefined && !(tools instanceof Map)) throw new TypeError("tools must be a Map of named functions");
-    if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
+    checkFiles(files);
     if (executionTimeoutMs !== undefined && !(Number.isSafeInteger(executionTimeoutMs) && executionTimeoutMs > 0)) {
       throw Object.assign(new RangeError("executionTimeoutMs must be a positive integer"), { code: "ERR_OUT_OF_RANGE" });
     }

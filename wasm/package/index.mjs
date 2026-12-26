@@ -1,7 +1,7 @@
 // Pystachy code mode: compile Python snippets to WebAssembly and run them with host tools, from
 // this package's files alone, in Node 22 or later or a browser. No native compiler, LLVM or
 // repository checkout is needed (wasm/README.md, "Deploying code mode").
-import { createWebCodeMode } from "./web.mjs";
+import { checkFiles, createWebCodeMode } from "./web.mjs";
 import { createWorkerCodeMode } from "./web_worker.mjs";
 
 export { createWebCodeMode, createWorkerCodeMode };
@@ -44,12 +44,13 @@ export function workersAvailable() {
 // warnings before it, a fallback's retries, as warnings. So does a compiled program that the
 // engine refuses, as too large for it where a function's code is past the engine's limit, with
 // status 1 and an error that says so. Options are run's:
-// args, env, stdin, tools (a Map of names to functions from a string to a string), files,
-// memoryLimit and, on worker threads, executionTimeoutMs, whose expiry rejects with
-// ERR_SCRIPT_EXECUTION_TIMEOUT. compile, compileWithWarnings, run and codeMode are the hosts'
-// own (web.mjs): compile resolves to the module alone and codeMode to the exit status alone, so
-// neither reports a compilation's warnings; a compilation that fails rejects there with an Error
-// that has them (warnings) beside its code.
+// args, env, stdin, tools (a Map of names to functions from a string to a string), files (a Map
+// of absolute paths to Uint8Arrays, each a file's bytes: another value, such as a string, rejects
+// with a TypeError that names its path), memoryLimit and, on worker threads, executionTimeoutMs,
+// whose expiry rejects with ERR_SCRIPT_EXECUTION_TIMEOUT. compile, compileWithWarnings, run and
+// codeMode are the hosts' own (web.mjs): compile resolves to the module alone and codeMode to the
+// exit status alone, so neither reports a compilation's warnings; a compilation that fails
+// rejects there with an Error that has them (warnings) beside its code.
 // warm(count) does the first call's work ahead of time (loading, a worker's start and V8's
 // first compile of the compiler's and runtime's functions) by compiling and running a small
 // program on count workers (default 1; one thread without them). close() ends idle workers.
@@ -74,6 +75,8 @@ export function createCodeMode({
 
   async function execute(source, { stdout, stderr, ...options } = {}) {
     if (stdout !== undefined || stderr !== undefined) throw new TypeError("execute returns stdout and stderr: use run for callbacks");
+    // (run checks files too: here before the compile, since they are the caller's, whatever the snippet)
+    if (options.files !== undefined) checkFiles(options.files);
     let module, warnings;
     try {
       ({ module, warnings } = await host.compileWithWarnings(source));

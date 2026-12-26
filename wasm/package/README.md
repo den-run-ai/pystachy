@@ -78,8 +78,11 @@ unaffected. Load such data with `json.loads()` from a string, or pass it in thro
 the `files` map.
 
 Each run starts with fresh memory, an empty environment and no files except the `files` map it
-is given. Serve `.wasm` files as `application/wasm` so browsers compile them while they download.
-`SHA256SUMS` lists each file's checksum.
+is given: a `Map` of absolute paths to `Uint8Array`s, each a file's bytes
+(`new TextEncoder().encode(text)` for text). The program reads them and may change them, and
+the map holds its changes when the run ends. A value of another type, such as a string, rejects
+the call with a `TypeError` that names its path. Serve `.wasm` files as `application/wasm` so
+browsers compile them while they download. `SHA256SUMS` lists each file's checksum.
 
 Pystachy compiles a typed subset of Python: see its
 [language guide](https://github.com/den-run-ai/pystachy/blob/main/docs/language.md). Opt-in

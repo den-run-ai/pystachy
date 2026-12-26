@@ -95,6 +95,36 @@ for (const workers of [true, false]) {
   });
 }
 
+// files maps absolute paths to bytes, each a Uint8Array. A string, which trapped the program at
+// its first read ("wasm trap: data.subarray is not a function"), is refused when the call is made
+test("a files value that is not a Uint8Array rejects with a TypeError that names its path", async () => {
+  const reads = 'with open("/data/in.txt") as f:\n    print(f.read().strip())\nwith open("/data/out.txt", "w") as f:\n    f.write("written")\n';
+  const text = (string) => new TextEncoder().encode(string);
+  const refused = {
+    name: "TypeError", message: "files: the contents of /data/in.txt must be a Uint8Array (for text, new TextEncoder().encode(text))",
+  };
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers });
+    try {
+      const files = new Map([["/data/in.txt", text("hello\n")]]);
+      assert.deepEqual(await codeMode.execute(reads, { files }), { status: 0, stdout: "hello\n", stderr: "" });
+      assert.deepEqual([...files], [["/data/in.txt", text("hello\n")], ["/data/out.txt", text("written")]]);
+      const module = await codeMode.compile(reads);
+      for (const value of ["hello\n", text("hello\n").buffer, [104, 105], undefined]) {
+        const bad = () => new Map([["/data/ok.txt", text("ok")], ["/data/in.txt", value]]);
+        await assert.rejects(codeMode.execute(reads, { files: bad() }), refused);
+        await assert.rejects(codeMode.run(module, { files: bad() }), refused);
+        await assert.rejects(codeMode.codeMode(reads, { files: bad() }), refused);
+      }
+      // (before any compile: a snippet that does not compile makes no difference)
+      await assert.rejects(codeMode.execute("print(unknown_name)\n", { files: new Map([["/data/in.txt", "hello\n"]]) }), refused);
+      await assert.rejects(codeMode.execute(reads, { files: {} }), { name: "TypeError", message: "files must be a Map of absolute paths to bytes" });
+    } finally {
+      codeMode.close();
+    }
+  }
+});
+
 // Snippets that the compiler rejects as typed code: a display of values that no one type holds,
 // and a JSON document's values in a set
 const mixed = 'doc = {"name": "x", "tags": ["a", "b"], "size": 3}\nfor k in doc:\n    print(k, doc[k])\n';
