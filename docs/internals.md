@@ -691,7 +691,9 @@ channels keep their prior layout.
 
 A generator expression that no consumer takes directly becomes an anonymous generator
 function, called with its first iterable (evaluated where it is written) and the values of
-the enclosing function's variables it reads. Programs without `yield` and without such
+the enclosing function's variables it reads. A parameter that the function binds again after
+the expression is kept in a cell instead, which the generator's closure reads as it runs, as
+for a variable that a `:=` in the expression assigns. Programs without `yield` and without such
 generator expressions emit the same typed IR and LLVM IR as before.
 
 <a id="whole-program-optimization"></a>

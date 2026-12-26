@@ -383,7 +383,9 @@ A generator expression that no consumer takes directly, such as one stored in a 
 returned, is an anonymous generator: its first iterable is evaluated where it is written and
 the rest as it runs. Globals are read when it runs. Variables of the enclosing function that it
 reads must not be bound again (and must be assigned) where it is written: it reads their values
-then.
+then. A parameter may be bound once more, outside a loop. Where that binding does not come
+before the expression, the generator reads the parameter when it runs, as in CPython, if the
+parameter's type is known where the expression is written and no test has narrowed it there.
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`

@@ -567,6 +567,8 @@ See [generator semantics](semantics.md#generators).
   one where a list is required. A dict comprehension works.
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound or rebound. These require late binding.
+  A parameter may be rebound once, outside a loop: where that is not before the expression,
+  the generator [reads the parameter when it runs](semantics.md#generators).
   A `:=` in one may bind a local that the function also reads only if the function assigns
   that local first.
 
