@@ -65,8 +65,11 @@ compiling and running a small program. `warm(n)` readies `n` workers for `n` cal
 Imports still cost compile time on every call: `import json` adds about 50 ms.
 
 Each compile's memory is capped at 256 MiB, or `createCodeMode({ compileMemoryLimit })` bytes:
-past it the compile resolves with status 1 and `MemoryError`, and later calls are unaffected. A
-compile that imports `json` takes about 30 MiB, and one that imports `logging` about 160 MiB.
+past it the compile resolves with status 1 and an error in `stderr` that says the compiler ran
+out of memory and names that option, and later calls are unaffected. A program that outgrows
+its own `memoryLimit` ends with `MemoryError` alone. A compile that imports `json` takes about
+30 MiB, and one that imports `logging` about 160 MiB; long list and dict literals take far more
+than the same data read with `json.loads()`.
 
 A compiled program can be too large for the JavaScript engine, which compiles no function of
 more than 7,654,321 bytes of code: a very long list or dict literal is the usual cause. `execute`

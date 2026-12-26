@@ -340,7 +340,10 @@ later call by about a second; after it the first call took 15–20 ms. After `wa
 at once took 6–11 ms rather than 35–50 ms, the cost of starting a second worker. Imports cost
 compile time on every call: once warm, a snippet importing `json` compiled in about 50 ms and
 one importing `re` in about 560 ms. Each compile's memory is capped at `compileMemoryLimit`
-(256 MiB by default). In a process that compiles once, V8's optimizing compiler takes more
+(256 MiB by default). A compiler past it writes `MemoryError` alone, as a program past its
+`memoryLimit` does, so the host reports that compile's failure (status 1) in its own words: that
+the compiler ran out of memory, which option raises its limit and what needs less memory.
+In a process that compiles once, V8's optimizing compiler takes more
 memory than the compile itself: `node --liftoff-only` lowered such a process's peak for
 `import json` from about 290 to 135 MiB, but made large compiles in a warm host slower (one that
 imports `logging` took 4.6 s rather than 2.9 s).

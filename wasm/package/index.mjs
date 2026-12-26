@@ -28,7 +28,8 @@ export function workersAvailable() {
 // (executionTimeoutMs) and a page keeps running; on this thread tools must answer synchronously.
 // runtime, compiler and library replace the package's artifacts; compilerEnv sets the compiler's
 // variables (WASM_LINES=0: no line table, so a traceback shows only the line that raised);
-// compileMemoryLimit caps each compile's memory in bytes (default 256 MiB: past it, MemoryError).
+// compileMemoryLimit caps each compile's memory in bytes (default 256 MiB: past it the compile
+// fails with an error that says the compiler ran out of memory, where a program's is MemoryError).
 // dynamicAnyFallback (default true): a snippet that the compiler rejects is compiled again with
 // dynamic Any, then with its json.loads() results as Any values, each with a warning
 // (PYSTACHY_DYNAMIC_ANY_FALLBACK=1, docs/dynamic-any.md); a snippet that compiles without it

@@ -362,15 +362,25 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   }
 });
 
-test("a compile past compileMemoryLimit fails with MemoryError, and the host carries on", async () => {
+// The compiler that runs out of memory writes what a program that does writes, MemoryError alone:
+// the host, which runs the two apart, says which it was
+test("a compile past compileMemoryLimit says that the compiler ran out of memory, and the host carries on", async () => {
+  const outOfMemory = "pystachy: error: the compiler ran out of memory compiling the snippet: its limit is 67108864 bytes, "
+    + "which the host's compileMemoryLimit option raises. A shorter snippet needs less memory, and so does data that json.loads() reads "
+    + "from a string in place of a long list or dict literal (the compiler's message: MemoryError)";
+  // (logging's compile keeps more than 64 MiB live)
+  const logging = 'import logging\nlogging.getLogger("x").warning("w")\n';
   for (const workers of [true, false]) {
     const codeMode = createCodeMode({ workers, compileMemoryLimit: 64 << 20 });
     try {
-      // (logging's compile keeps more than 64 MiB live)
-      const failed = await codeMode.execute('import logging\nlogging.getLogger("x").warning("w")\n');
-      assert.equal(failed.status, 1);
-      assert.match(failed.stderr, /MemoryError/);
+      assert.deepEqual(await codeMode.execute(logging), { status: 1, stdout: "", stderr: `${outOfMemory}\n` });
+      for (const compile of [codeMode.compile, codeMode.compileWithWarnings, (source) => codeMode.codeMode(source)]) {
+        await assert.rejects(compile(logging), { code: 1, message: outOfMemory, warnings: "" });
+      }
       assert.deepEqual(await codeMode.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "" });
+      // a program that outgrows its own limit still ends with MemoryError and nothing else
+      assert.deepEqual(await codeMode.execute("xs = [i for i in range(20_000_000)]\n", { memoryLimit: 64 << 20 }),
+        { status: 1, stdout: "", stderr: "MemoryError\n" });
     } finally {
       codeMode.close();
     }

@@ -85,6 +85,14 @@ test("a memory limit ends a web program that outgrows it", async () => {
   assert.deepEqual(await captured(mode, big, { memoryLimit: 64 << 20 }), { status: 1, out: "", err: "MemoryError\n" });
   assert.deepEqual(await captured(mode, 'print("fits")', { memoryLimit: 32 << 20 }), { status: 0, out: "fits\n", err: "" });
   await assert.rejects(captured(mode, 'print("fits")', { memoryLimit: 1 << 20 }), { code: "ERR_OUT_OF_RANGE" });
+  // the compiler's memory has its own limit and its own report: the MemoryError alone that the
+  // compiler writes past it would read as the program's (logging's compile keeps more than 64 MiB live)
+  const small = createWebCodeMode({ runtime, compiler, library, compileMemoryLimit: 64 << 20 });
+  await assert.rejects(small.compile('import logging\nlogging.getLogger("x").warning("w")\n'), {
+    code: 1, warnings: "",
+    message: /^pystachy: error: the compiler ran out of memory compiling the snippet: its limit is 67108864 bytes, which the host's compileMemoryLimit /,
+  });
+  assert.deepEqual(await captured(small, 'print("fits")'), { status: 0, out: "fits\n", err: "" });
 });
 
 test("in-memory files are distinct inodes that outlive their names", async () => {

@@ -164,8 +164,10 @@ async function compiled(bytes, warnings) {
 // PYSTACHY_TIMING=1 in compilerEnv asks for, which warnings leave out). warm() compiles and runs
 // a small program, so that the next call skips the first call's costs.
 // compileMemoryLimit caps the compiler's memory in each compile (default 256 MiB: every compile of
-// the test corpus but two nesting stress tests fits): past it the compile fails with MemoryError
-// rather than grow toward the engine's 4 GiB.
+// the test corpus but two nesting stress tests fits): past it the compile fails with code 1
+// rather than grow toward the engine's 4 GiB. Its error says that the compiler ran out of memory
+// and names this option: what the compiler itself writes then is the runtime's bare MemoryError,
+// which a program that outgrows its memoryLimit writes too.
 export const COMPILE_MEMORY_LIMIT = 256 * 2 ** 20;
 export function createWebCodeMode({
   runtime, compiler, library, compilerEnv = {}, compilerStderr, compileMemoryLimit = COMPILE_MEMORY_LIMIT,
@@ -180,6 +182,9 @@ export function createWebCodeMode({
     });
     return ready;
   };
+  const outOfMemory = `pystachy: error: the compiler ran out of memory compiling the snippet: its limit is ${compileMemoryLimit} bytes, `
+    + "which the host's compileMemoryLimit option raises. A shorter snippet needs less memory, and so does data that json.loads() reads "
+    + "from a string in place of a long list or dict literal (the compiler's message: MemoryError)";
 
   async function compileWithWarnings(source) {
     if (typeof source !== "string") throw new TypeError("expected Python source text");
@@ -198,7 +203,10 @@ export function createWebCodeMode({
     });
     const { warnings, message } = compilerDiagnostics(decoder.decode(joined(diagnostics)));
     if (status !== 0) {
-      throw Object.assign(new Error(message || `Wasm compilation exited with ${status}`), { code: status, warnings });
+      // (a line of MemoryError alone is the runtime's report of an allocation that failed, here
+      // the compiler's: this step does not run the snippet's program)
+      const error = message === "MemoryError" ? outOfMemory : message || `Wasm compilation exited with ${status}`;
+      throw Object.assign(new Error(error), { code: status, warnings });
     }
     return { module: await compiled(joined(output), warnings), warnings };
   }
