@@ -398,6 +398,30 @@ def genexp_walrus(n: Node, out: dict[str, bool]) -> None:
         genexp_walrus(kid, out)
 
 
+def genexp_names(n: Node, out: dict[str, bool]) -> None:
+    # the names that the generator expressions of code n hold, where genexp_walrus finds those
+    # they assign: what one made a value may read when it runs (Gen.genexp_late)
+    k = n.kind
+    if k == "listcomp" and n.s == "gen":
+        pending = [n]
+        while len(pending) > 0:
+            x = pending.pop()
+            if x.kind == "name":
+                out[x.s] = True
+            pending.extend(x.kids)
+        return
+    if k == "def" or k == "lambda":
+        for p in n.kids[0].kids:
+            genexp_names(p.kids[1], out)
+        for x in [n.kids[1]] + n.kids[3:] if k == "def" else []:
+            genexp_names(x, out)
+        return
+    if k == "class" or k == "subclass":
+        return
+    for kid in n.kids:
+        genexp_names(kid, out)
+
+
 def loads_name(n: Node, x: str, skip: Node) -> bool:
     # does code n read variable x outside node skip (a generator expression that assigns x with
     # :=, Gen.genexp_value): its reads in the defs, lambdas and classes in n too, as a closure's

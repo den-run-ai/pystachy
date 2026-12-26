@@ -1631,6 +1631,7 @@ from src.pystachy_compiler.variables import (
     gen_calls_open as variables_calls_open,
     gen_cellvars as variables_cellvars,
     gen_genexp_cells as variables_genexp_cells,
+    gen_genexp_late as variables_genexp_late,
     gen_class_ahead as variables_class_ahead,
     gen_closure as variables_closure,
     gen_decides as variables_decides,
@@ -4116,11 +4117,14 @@ class Gen:
     def deco_callee(self, x: Node, mod: str) -> Node:
         return variables_deco_callee(self, x, mod)
 
-    def cellvars(self, f: FnInfo, body: list[Node]) -> list[str]:
-        return variables_cellvars(self, f, body)
+    def cellvars(self, f: FnInfo, body: list[Node], late: bool = True) -> list[str]:
+        return variables_cellvars(self, f, body, late)
 
     def genexp_cells(self, f: FnInfo, body: list[Node]) -> list[str]:
         return variables_genexp_cells(self, f, body)
+
+    def genexp_late(self, f: FnInfo, body: list[Node]) -> list[str]:
+        return variables_genexp_late(self, f, body)
 
     def qualname(self, f: FnInfo) -> str:
         return variables_qualname(self, f)
