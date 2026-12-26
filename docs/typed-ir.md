@@ -748,8 +748,10 @@ result is the call's `R`: a `str` where the default is one, else `opt[str]`.
 
 The finite worklist joins possible tags and common equalities until stable, without a path
 product or an iteration cutoff. Conditional facts survive boolean phis and short-circuit
-expressions and are dropped after their last possible use. Type-name domains have no
-machine-word tag limit. The proof modules are `union_proof.py` and `union_state.py`;
+expressions and are dropped after their last possible use. What a string or bytes constant
+is, never `None`, is said at each use and carried by no edge, so a chain of branches that
+each store their own string leaves its joins the same facts (`tools/scaling.py`'s
+`strelifs`). Type-name domains have no machine-word tag limit. The proof modules are `union_proof.py` and `union_state.py`;
 `tools/test_typed_union_proofs.py` checks malformed IR without lowering or executing it.
 This proof and the dynamic guard proof share `dataflow.py`: one definition of a block's
 outgoing edges (terminator, handler and cold check block), of the values still read at each

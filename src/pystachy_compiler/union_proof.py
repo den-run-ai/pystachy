@@ -933,9 +933,10 @@ class UnionProof:
             s.set(k, ["None"])
         elif v.startswith("@") and not v.startswith("@g.") and (k not in s.d or "None" in s.d[k]):
             # (a constant's symbol, a string's, a tuple's or a function's, is never None; a
-            # global's, @g., is its storage's address, which a load reads. Its key outlives the
-            # blocks that name it, so a join with a path that never named it, a loop's entry
-            # edge with its back edge, leaves the key with every tag, None too: what the symbol
+            # global's, @g., is its storage's address, which a load reads. A string's key is
+            # in no state an edge carries, UnionState.needed; another's outlives the blocks
+            # that name it, so a join with a path that never named it, a loop's entry edge
+            # with its back edge, leaves the key with every tag, None too: what the symbol
             # is does not depend on the path, so it is said again here)
             s.set(k, [t for t in self.full if t != "None"])
         return k

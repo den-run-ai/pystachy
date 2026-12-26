@@ -1082,17 +1082,90 @@ L4:
             self.assertEqual([e["message"] for e in functions[name]], ["rt operand 0 reads %t12 as str without a proof that it is not None"])
         self.assertEqual(text.verify_errors(source), [])
         # (the rule as it was, which took a fact that a join had left for the constant: the loop's
-        # read is reported, and nothing else changes)
+        # read is reported, and nothing else changes. A string's fact no longer reaches a join,
+        # UnionState.needed, so the rule is tried with each edge keeping it as it did; either
+        # change alone proves the read)
+        from src.pystachy_compiler.union_state import UnionState, key_value
+
         box = UnionProof.box
 
         def joined(proof, s, v):
             k = "U:" + v
             return k if v.startswith("@") and k in s.d else box(proof, s, v)
 
+        def kept(state, k, values):
+            v = key_value(k)
+            return not v.startswith("%") or values.has(v)
+
         with patch.object(UnionProof, "box", joined):
-            self.assertEqual(text.verify_errors(source), [
-                "@a_loop_that_stores_a_constant_where_its_local_is_none: unexpected error in block L11: "
-                "rt operand 0 reads %t12 as str without a proof that it is not None"])
+            self.assertEqual(text.verify_errors(source), [])
+            with patch.object(UnionState, "needed", kept):
+                self.assertEqual(text.verify_errors(source), [
+                    "@a_loop_that_stores_a_constant_where_its_local_is_none: unexpected error in block L11: "
+                    "rt operand 0 reads %t12 as str without a proof that it is not None"])
+        with patch.object(UnionState, "needed", kept):
+            self.assertEqual(text.verify_errors(source), [])
+
+    def test_a_chain_of_branches_that_store_strings_visits_each_block_once(self):
+        # `if c == 0: x = "s0"` `elif c == 1: x = "s1"` ... `else: x = "sN"`, then a read of x:
+        # each branch ends at a join of its own, which leads to the join of the branch before
+        # it. No edge keeps what a string constant's symbol is (UnionState.needed), so each
+        # branch leaves its join the same facts and the proof visits each block once. Kept, as
+        # they were, the facts at a join differ for each branch that reaches it, and the proof
+        # visits the joins after it again for each: 902 visits of 122 blocks for 40 branches,
+        # and a compile of 160 that the Wasm compiler's memory did not hold.
+        from src.pystachy_compiler.union_proof import UnionProof
+        from src.pystachy_compiler.union_state import UnionState, key_value
+
+        def chain(n, strings=True):
+            lines = ["function @a_chain_of_branches(c: int) -> int {", "  %x.1 = slot name=x : opt[str]", "entry:", "  br -> L100"]
+            for i in range(n + 1):
+                value = f"@s.{i}" if strings else "@s.0"
+                if i < n:
+                    lines += [f"L{100 + i}:", f"  %t{1000 + i} = num.cmp == (int %a0, int {i}) : bool",
+                              f"  cbr(bool %t{1000 + i}) -> L{400 + i}, L{101 + i}", f"L{400 + i}:"]
+                else:
+                    lines += [f"L{100 + i}:"]
+                lines += [f"  mem.store(&opt[str] %x.1, opt[str] {value})", f"  br -> L{700 + min(i, n - 1)}"]
+            for i in range(n - 1, 0, -1):
+                lines += [f"L{700 + i}:", f"  br -> L{699 + i}"]
+            lines += ["L700:", "  %t2 = mem.load(&opt[str] %x.1) : opt[str]", "  %t3 = rt entry=text.len (str %t2) : int", "  ret(int %t3)", "}"]
+            return "\n".join(lines) + "\n"
+
+        flow = UnionProof.flow
+
+        def visits(source):
+            # the proof's visits of the function's blocks, and the most keys a block started with
+            seen = []
+            keys = [0]
+
+            def counted(proof, b, s, dests, edges):
+                seen.append(b.label)
+                keys[0] = max(keys[0], len(s.d))
+                flow(proof, b, s, dests, edges)
+
+            with patch.object(UnionProof, "flow", counted):
+                self.assertEqual(text.verify_errors(source), [])
+            return len(seen), keys[0]
+
+        def kept(state, k, values):
+            v = key_value(k)
+            return not v.startswith("%") or values.has(v)
+
+        for n in (5, 20, 40):
+            with self.subTest(branches=n):
+                self.assertEqual(visits(chain(n)), (3 * n + 2, 1))
+        with patch.object(UnionState, "needed", kept):
+            self.assertEqual([visits(chain(n)) for n in (5, 20, 40)], [(27, 7), (252, 22), (902, 42)])
+            # (one string for every branch is one fact, and each block's single visit)
+            self.assertEqual(visits(chain(40, strings=False)), (122, 2))
+        # (the read needs its store: a branch without one is reported, with each rule)
+        unset = chain(3).replace("  mem.store(&opt[str] %x.1, opt[str] @s.1)\n", "")
+        unset = unset.replace("  %x.1 = slot name=x : opt[str]\nentry:\n", "  %x.1 = slot name=x : opt[str]\nentry:\n  mem.store(&opt[str] %x.1, opt[str] null)\n")
+        expected = ["@a_chain_of_branches: unexpected error in block L700: rt operand 0 reads %t2 as str without a proof that it is not None"]
+        self.assertEqual(text.verify_errors(unset), expected)
+        with patch.object(UnionState, "needed", kept):
+            self.assertEqual(text.verify_errors(unset), expected)
 
     def test_private_optional_certificate_agrees_with_general_proof(self):
         from src.pystachy_compiler import ircheck

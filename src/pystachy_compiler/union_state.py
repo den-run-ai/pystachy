@@ -612,8 +612,17 @@ class UnionState:
         return self.d == other.d and self.eq == other.eq and self.loaded == other.loaded and self.bt == other.bt and self.bf == other.bf and self.truth == other.truth and self.live == other.live and self.b1 == other.b1 and self.m1 == other.m1 and same_facts(self.y1, other.y1) and same_facts(self.n1, other.n1)
 
     def needed(self, k: str, values: LiveAt) -> bool:
+        # does an edge to a block that reads values from its start keep key k: a register's or a
+        # slot's where the block may still read it, and any other's but the tag of a string or
+        # bytes constant ("U:@s."). What such a symbol is does not depend on the path, and
+        # UnionProof.box says it again at each use, so no block needs it from another. Kept, it
+        # stayed in each state after the block that named it: a chain of N branches that each
+        # store their own string had N such keys at its end and a different join for each branch
+        # that reached one, so each block after a join was visited once for each
         v = key_value(k)
-        return not v.startswith("%") or values.has(v)
+        if v.startswith("%"):
+            return values.has(v)
+        return not v.startswith("@s.") or not k.startswith("U:")
 
     def retain(self, values: LiveAt) -> None:
         # (a map is made again only where it holds something no longer needed: most edges drop

@@ -803,6 +803,34 @@ class UnionProofTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             proof.killmem(t)
 
+    def test_an_edge_keeps_no_string_constants_tag(self):
+        # (what a string or bytes constant's symbol is, "U:@s.", is said again at each use,
+        # UnionProof.box: an edge drops it, with what conditions say of it, and keeps the keys
+        # that were equal to it equal to each other, and every other key of no register)
+        s = UnionState({}, ["None", "int", "str"])
+        s.set("U:@s.3", ["int", "str"])
+        s.copy("MU:%x.1", "U:@s.3")
+        s.copy("U:%t5", "U:@s.3")
+        for k, domain in (("U:@f.g", ["int", "str"]), ("U:@pys_dyn_none_box", ["None"]), ("U:null", ["None"]), ("MU:@g.a", ["str"]),
+                          ("MF:t3#2", ["str"]), ("T:3", ["str"]), ("B:7", ["int"]), ("B:@s.3", ["str"])):
+            s.set(k, domain)
+        s.put_bool("%t4", 3, {"U:@s.3": ["str"], "MU:%x.1": ["str"]}, {"U:@s.3": ["int"]})
+        self.assertEqual(s.eq["MU:%x.1"], "U:@s.3")
+        s.retain(live_sets({"b": {"%x.1": True, "%t5": True, "%t4": True}})["b"])
+        self.assertEqual(sorted(s.d), ["B:7", "B:@s.3", "MF:t3#2", "MU:%x.1", "MU:@g.a", "T:3", "U:%t5", "U:@f.g", "U:@pys_dyn_none_box", "U:null"])
+        self.assertEqual(s.dom("MU:%x.1"), ["int", "str"])
+        self.assertEqual({k: s.eq[k] for k in s.eq if s.eq[k] != k}, {"U:%t5": "MU:%x.1"})
+        self.assertEqual(s.others, {"MU:%x.1": ["U:%t5"]})
+        self.assertNotIn("U:@s.3", s.eq)
+        self.assertEqual((s.b1, s.y1, s.n1), ("%t4", {"MU:%x.1": ["str"]}, {}))
+        # (a narrowing of one still narrows the other)
+        s.narrow("U:%t5", ["str"])
+        self.assertEqual(s.dom("MU:%x.1"), ["str"])
+        # (a block that reads none of them keeps the keys of no register: not the string's)
+        s.set("U:@s.3", ["int", "str"])
+        s.retain(live_sets({"b": {}})["b"])
+        self.assertEqual(sorted(s.d), ["B:7", "B:@s.3", "MF:t3#2", "MU:@g.a", "T:3", "U:@f.g", "U:@pys_dyn_none_box", "U:null"])
+
     def test_union_store_into_recursive_alias_admits_all_source_members(self):
         g = Gen()
         g.recursive["Tree"] = "opt[union[int,float,list[rec[Tree]]]]"
