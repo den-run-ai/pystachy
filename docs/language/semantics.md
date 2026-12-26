@@ -386,6 +386,9 @@ reads must not be bound again (and must be assigned) where it is written: it rea
 then. A parameter may be bound once more, outside a loop. Where that binding does not come
 before the expression, the generator reads the parameter when it runs, as in CPython, if the
 parameter's type is known where the expression is written and no test has narrowed it there.
+Otherwise the generator reads the value that the parameter has where the expression is written,
+which differs from CPython's result where the generator runs after the rebinding
+([#2265](https://github.com/den-run-ai/pystachy/issues/2265)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`
