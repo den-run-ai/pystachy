@@ -3,6 +3,7 @@
 The IR here is built by hand and only analyzed; it is never lowered or executed.
 """
 from pathlib import Path
+import random
 import sys
 import unittest
 from unittest.mock import patch
@@ -189,7 +190,7 @@ class Liveness(unittest.TestCase):
         # (32 values to a word: values numbered past the first word, and blocks after the first,
         # read their own bits, #1644)
         c = Fn()
-        made = [c.op("scalar.bin", "int", "add", [("%a1", "int"), (str(k), "int")], results=1) for k in range(40)]
+        made = [c.op("scalar.bin", "int", "add", [("%a1", "int"), (str(k), "int")], results=1) for k in range(120)]
         c.op("br", b=["next"])
         c.block("next")
         for v in made[::3]:
@@ -198,12 +199,89 @@ class Liveness(unittest.TestCase):
         live = live_values(c.fn, c.positions())
         self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions()))
         self.assertEqual(sorted(sets(live)["next"]), sorted(made[::3]))
+        self.assertGreater(len(live["next"].index), 32)
         self.assertEqual(sets(live)["entry"], {"%a1": True})
 
     def test_label_of_no_block_is_skipped(self):
         c = Fn()
         c.op("br", b=["missing"])
         self.assertEqual(sets(live_values(c.fn, c.positions())), {"entry": {}})
+
+    def test_a_value_that_only_its_own_block_reads_has_no_bit(self):
+        # (a long function of straight-line code: each block makes ten values that it reads
+        # itself and one that the next block reads. Only the last, a parameter and the phi's
+        # values are ever read from a block's start, and only they are numbered: a bit for each
+        # value in each block made the table 11 times as wide)
+        c = Fn()
+        carried = "%a1"
+        for k in range(200):
+            v = carried
+            for _ in range(10):
+                v = c.op("scalar.bin", "int", "add", [(v, "int"), ("1", "int")], results=1)
+            carried = c.op("scalar.bin", "int", "add", [(v, "int"), (carried, "int")], results=1)
+            c.op("cbr", a=[("%a0", "bool")], b=[f"b{k}", "out"])
+            c.block(f"b{k}")
+        c.op("br", b=["out"])
+        c.block("out")
+        unread = c.op("phi", "int", a=[("%a2", "int")] * 201, b=["entry"] + [f"b{k}" for k in range(200)], results=1)
+        c.op("ret.none")
+        live = live_values(c.fn, c.positions())
+        self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions()))
+        at = live["b7"]
+        self.assertEqual(len(at.index), 202)
+        self.assertEqual(len(at.words), 202 * 7)
+        self.assertEqual(sorted(sets(live)["b7"]), ["%a0", "%t88"])
+        # (a value without a bit is read from no block's start; nor is a phi that nothing reads,
+        # or what it would take)
+        self.assertFalse(at.has("%t87"))
+        self.assertFalse(live["out"].has(unread))
+        self.assertFalse(at.has("%a2"))
+
+    def test_liveness_is_each_blocks_table_for_any_blocks_and_reads(self):
+        # (random functions: blocks that read values before, after and without their definitions,
+        # phis that take and are taken, loops, handlers and blocks that nothing reaches)
+        rng = random.Random(11)
+        compared = 0
+        for case in range(300):
+            n = rng.randrange(1, 9)
+            labels = ["entry"] + [f"b{k}" for k in range(1, n)]
+            ends = []
+            preds = {label: [] for label in labels}
+            for label in labels:
+                kind = rng.randrange(4)
+                targets = [] if kind == 0 else [rng.choice(labels) for _ in range(1 if kind == 1 else 2)]
+                ends.append(targets)
+                for t in targets:
+                    if label not in preds[t]:
+                        preds[t].append(label)
+            # (each op makes one value, numbered in the order the ops are added: a read may name
+            # a value that a later op makes)
+            shape = [(rng.randrange(3) if len(preds[label]) > 0 else 0, rng.randrange(5)) for label in labels]
+            total = sum(phis + ops for phis, ops in shape)
+            names = ["%a0", "%a1", "%a2"] + [f"%t{k + 1}" for k in range(total)]
+            c = Fn()
+            for k, label in enumerate(labels):
+                if k > 0:
+                    c.block(label, handler=rng.choice(labels) if rng.randrange(6) == 0 else "")
+                phis, ops = shape[k]
+                for _ in range(phis):
+                    c.op("phi", "int", a=[(rng.choice(names + ["1"]), "int") for _ in preds[label]], b=list(preds[label]), results=1)
+                for _ in range(ops):
+                    c.op("scalar.bin", "int", "add", [(rng.choice(names), "int"), (rng.choice(names + ["1"]), "int")], results=1)
+                if len(ends[k]) == 0:
+                    c.op("ret.none")
+                elif len(ends[k]) == 1:
+                    c.op("br", b=ends[k])
+                else:
+                    c.op("cbr", a=[(rng.choice(names), "bool")], b=ends[k])
+            live = live_values(c.fn, c.positions())
+            tables = live_values_by_block(c.fn, c.positions())
+            self.assertEqual(sets(live), tables, case)
+            for label in labels:
+                for v in names:
+                    self.assertEqual(live[label].has(v), v in tables[label], (case, label, v))
+                    compared += 1
+        self.assertGreater(compared, 20000)
 
 
 class Recorder:

@@ -58,31 +58,52 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
     # Each block's values start as those it reads before it defines them and only grow, so the
     # iteration reaches the least solution. (The values are numbered once, with the block that
     # defines each; where two blocks define a value, live_values_by_block reads each block's)
-    index: dict[str, int] = {}
+    number: dict[str, int] = {}
     definer: list[int] = []
+    # (Only a value that some block reads before it has defined it, or that a phi takes, is ever
+    # read from a block's start, and only those get a bit: index. The rest, each read only after
+    # its own block defined it, are most values of straight-line code, and a bit for each of
+    # them in each block made the two tables grow with the square of a long function: 73 MiB
+    # for 9,000 blocks of 17,000 values, 14 MiB for the 3,200 of them that are numbered now)
+    crosses: list[bool] = []
     for bn in range(len(fn.blocks)):
         for i in fn.blocks[bn].code:
             for a in i.a:
-                if a.v.startswith("%") and a.v not in index:
-                    index[a.v] = len(definer)
-                    definer.append(-1)
+                if a.v.startswith("%"):
+                    if a.v not in number:
+                        number[a.v] = len(definer)
+                        definer.append(-1)
+                        crosses.append(False)
+                    k = number[a.v]
+                    # (the block has defined it by now where it is its definer: the ops are read
+                    # in order, and a second definer leaves by live_values_by_block below)
+                    if i.op == "phi" or definer[k] != bn:
+                        crosses[k] = True
             for n in i.r:
                 v = tmpname(n)
-                if v not in index:
-                    index[v] = len(definer)
+                if v not in number:
+                    number[v] = len(definer)
                     definer.append(-1)
+                    crosses.append(False)
                 if i.op != "phi":
-                    if definer[index[v]] != -1 and definer[index[v]] != bn:
+                    k = number[v]
+                    if definer[k] != -1 and definer[k] != bn:
                         return live_sets(live_values_by_block(fn, blocks))
-                    definer[index[v]] = bn
-    width = (len(definer) + 31) >> 5
+                    definer[k] = bn
+    index: dict[str, int] = {}
+    defined: list[int] = []
+    for v in number:
+        if crosses[number[v]]:
+            index[v] = len(defined)
+            defined.append(definer[number[v]])
+    width = (len(defined) + 31) >> 5
     words = [0] * (len(fn.blocks) * width)
     defs = [0] * (len(fn.blocks) * width)
-    for n in range(len(definer)):
-        if definer[n] >= 0:
-            defs[definer[n] * width + (n >> 5)] |= 1 << (n & 31)
+    for n in range(len(defined)):
+        if defined[n] >= 0:
+            defs[defined[n] * width + (n >> 5)] |= 1 << (n & 31)
     # (what each block reads before it defines it: a value it defines later is read here too)
-    seen = [-1] * len(definer)
+    seen = [-1] * len(defined)
     targets: list[list[str]] = []
     for bn in range(len(fn.blocks)):
         b = fn.blocks[bn]
@@ -90,11 +111,13 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
             if i.op == "phi":
                 continue
             for a in i.a:
-                if a.v.startswith("%") and seen[index[a.v]] != bn:
+                if a.v in index and seen[index[a.v]] != bn:
                     n = index[a.v]
                     words[bn * width + (n >> 5)] |= 1 << (n & 31)
             for n in i.r:
-                seen[index[tmpname(n)]] = bn
+                v = tmpname(n)
+                if v in index:
+                    seen[index[v]] = bn
         # (the targets themselves where each is a block, as in IR that verifies: only read, #1644)
         ts = flow_targets(fn, b)
         known = True
@@ -120,6 +143,9 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
                     for i in code:
                         if i.op != "phi":
                             break
+                        # (a phi that nothing reads has no bit)
+                        if tmpname(i.r[0]) not in index:
+                            continue
                         r = index[tmpname(i.r[0])]
                         if (incoming[r >> 5] >> (r & 31)) & 1 != 0:
                             incoming[r >> 5] &= ~(1 << (r & 31))
