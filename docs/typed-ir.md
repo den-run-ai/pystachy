@@ -671,6 +671,12 @@ uses it to carry a box's tag and bits together through split storage or reconstr
 A raw copy does not establish a type for interpreting the bits. The verifier follows its
 provenance through slots, phis and selects; interpreting it requires the matching member,
 and rebuilding a box requires its tag and payload to agree. A raw copy alone is valid.
+The tag slot of a split local is followed as a tag where a `ubox` reads its loads, and also
+where only tests do (`UnionProof.tag_slots`): a private `int` slot that stores only members'
+tag numbers, `union.tag` results, loads of such slots and phis of these, and whose loads only
+equality tests against members' tag numbers, a `switch`, a `ubox`'s tag, such slots and such
+phis read. A test of its load then proves the payload that every path stored with that tag
+(an `int | float` local given an `int` that `isinstance()` narrowed from another union).
 Domains come from definitions, parameter and storage declarations, not narrowed use-site
 annotations. A union of native classes, or a class beside a scalar, can hold a null box even
 without an explicit optional type. Its tag and payload reads need a nonnull proof. A complex

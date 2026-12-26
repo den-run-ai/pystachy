@@ -3,7 +3,9 @@
 Malformed IR is checked only; it is never lowered or executed.
 """
 from contextlib import redirect_stderr
+from copy import deepcopy
 from io import StringIO
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -13,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler import ircheck, union_proof, union_state
 from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, Val, slot_register
+from src.pystachy_compiler.loader import Loader
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
 from src.pystachy_compiler.specs import IROPS
@@ -291,6 +294,88 @@ def raw_interpret(direct=False):
     else:
         c.op("slot.unpack", "float", a=[(bits, "%slot")])
     c.ret()
+    return c
+
+
+def int_slot(c, name):
+    slot = Ins("slot", "int", name)
+    c.fn.n += 1
+    slot.r = [c.fn.n]
+    c.fn.slots.append(slot)
+    return "%" + name + "." + str(slot.r[0])
+
+
+def split_read(c, tag, pay, test="float", branch="cbr", first="float"):
+    # the read of a split local: its payload as a float where its tag is a float's, else as an int
+    t = c.op("mem.load", "int", a=[(tag, "&int")])
+    p = c.op("mem.load", "int", a=[(pay, "&int")])
+    if test == "arithmetic":
+        c.op("scalar.bin", "int", "add", [(t, "int"), ("1", "int")])
+    hit = c.op("num.cmp", "bool", "==", [(t, "int"), ("100" if test == "no_member" else str(c.g.utags["float"]), "int")])
+    if branch == "br":
+        c.op("br", b=["isfloat"])
+    else:
+        c.op("cbr", a=[(hit, "bool")], b=["is" + first, "isint" if first == "float" else "isfloat"])
+    for member in ("float", "int"):
+        c.block("is" + member)
+        word = c.op("slot.pack", "%slot", a=[(p, "int")])
+        value = c.op("cast", "*" + member, "bits", [(word, "%slot")])
+        c.op("slot.unpack", member, a=[(value, "*" + member)])
+        c.ret()
+
+
+def split_local(mode="good"):
+    # An int | float local as unionslots splits it, a tag slot and a payload slot (y: int | float
+    # = 0.5, then y = x where a test of the tag of x: int | float | str found an int), read after
+    # the branches join. No ubox reads the tag's loads: only the test does. mode names what a
+    # control breaks.
+    c = Case("split_local_" + mode, [W, "int"])
+    tag = int_slot(c, "y.tag")
+    pay = int_slot(c, "y.pay")
+    half = c.op("slot.pack", "%slot", a=[("0.5", "float")])
+    bits = c.op("cast", "int", "bits", [(half, "%slot")])
+    c.op("mem.store", a=[(tag, "&int"), (str(c.g.utags["float"]), "int")])
+    if mode != "no_default":
+        c.op("mem.store", a=[(pay, "&int"), (bits, "int")])
+    c.guard("%a0", "int", yes="narrowed", no="join", typ=W)
+    c.block("narrowed")
+    payload = c.op("union.payload", "*int", "int", [("%a0", W)])
+    c.op("mem.store", a=[(tag, "&int"), ("%a1" if mode == "any_int" else str(c.g.utags["float" if mode == "wrong_tag" else "int"]), "int")])
+    c.op("mem.store", a=[(pay, "&int"), (payload, "int")])
+    c.op("br", b=["join"])
+    c.block("join")
+    split_read(c, tag, pay, test=mode if mode in ("arithmetic", "no_member") else "float",
+               branch="br" if mode == "no_test" else "cbr", first="int" if mode == "other_member" else "float")
+    return c
+
+
+def split_conditional(mode="good"):
+    # The same local given by a conditional expression (y: int | float = x if c else 0.5, where x
+    # is an int by a test of its tag): the tag and the payload stored are phis of each branch's.
+    c = Case("split_conditional_" + mode, [W, "int", "bool"])
+    tag = int_slot(c, "y.tag")
+    pay = int_slot(c, "y.pay")
+    c.guard("%a0", "int", yes="narrowed", no="miss", typ=W)
+    c.block("miss")
+    c.ret()
+    c.block("narrowed")
+    payload = c.op("union.payload", "*int", "int", [("%a0", W)])
+    c.op("cbr", a=[("%a2", "bool")], b=["left", "right"])
+    c.block("left")
+    c.op("br", b=["join"])
+    c.block("right")
+    half = c.op("slot.pack", "%slot", a=[("0.5", "float")])
+    bits = c.op("cast", "int", "bits", [(half, "%slot")])
+    c.op("br", b=["join"])
+    c.block("join")
+    numbers = [str(c.g.utags["int"]), str(c.g.utags["float"])]
+    if mode == "crossed":
+        numbers.reverse()
+    t = c.op("phi", "int", a=[(numbers[0], "int"), ("%a1" if mode == "any_int" else numbers[1], "int")], b=["left", "right"])
+    p = c.op("phi", "int", a=[(payload, "int"), (bits, "int")], b=["left", "right"])
+    c.op("mem.store", a=[(tag, "&int"), (t, "int")])
+    c.op("mem.store", a=[(pay, "&int"), (p, "int")])
+    split_read(c, tag, pay)
     return c
 
 
@@ -2035,6 +2120,99 @@ class UnionProofTests(unittest.TestCase):
                         with self.assertRaises(SystemExit):
                             case.g.verify(case.fn, False)
                         self.assertRegex(errors.getvalue(), "(union|payload|ubox)")
+
+    def test_a_split_locals_tag_proves_the_payload_it_guards(self):
+        # The tag half of a local that unionslots split is a tag though no ubox reads it, where
+        # only tests of it against members' numbers do (UnionProof.tag_slots): the test then
+        # proves the read of the payload that was stored with that tag on every path. Without
+        # that rule the proof reports the read, as it did for an int | float local given an int
+        # that isinstance() narrowed from another union.
+        for case in (split_local(), split_conditional()):
+            with self.subTest(case=case.fn.f.name):
+                case.g.verify(case.fn, False)
+                errors = StringIO()
+                with patch.object(UnionProof, "tag_slots", lambda proof, fn: None), redirect_stderr(errors), self.assertRaises(SystemExit):
+                    case.g.verify(case.fn, False)
+                self.assertRegex(errors.getvalue(), r"block isfloat: slot\.unpack interprets payload %t\d+ as float without its tag proof")
+
+    def test_a_split_locals_payload_still_needs_its_own_tag_test(self):
+        # What the rule must not admit: a read without the test (no_test), under the test of the
+        # other member (other_member), of a payload stored with another member's tag (wrong_tag,
+        # crossed: the phis' values of different branches), or that no path stored (no_default).
+        # And what is no tag slot, so that its tests prove nothing, as before: one tested against
+        # a number that is no member's (no_member, which would take an int that is no tag for
+        # one), one that holds an int that may be no tag (any_int) and one whose load something
+        # other than a test reads (arithmetic).
+        controls = [(split_local(mode), "is" + where, member) for mode, where, member in (
+            ("no_test", "float", "float"), ("other_member", "int", "int"), ("wrong_tag", "float", "float"), ("no_default", "float", "float"),
+            ("no_member", "float", "float"), ("any_int", "float", "float"), ("arithmetic", "float", "float"))]
+        controls += [(split_conditional(mode), "isfloat", "float") for mode in ("crossed", "any_int")]
+        for case, block, member in controls:
+            with self.subTest(case=case.fn.f.name):
+                errors = StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit):
+                    case.g.verify(case.fn, False)
+                self.assertRegex(errors.getvalue(), "block " + block + r": slot\.unpack interprets payload %t\d+ as " + member + " without its tag proof")
+
+    def test_a_compiled_split_local_needs_its_tag_test_and_its_default(self):
+        # The compiler's own IR for joined() of tests/programs/inference/union_local_narrowed_join.py:
+        # it verifies, and no longer once the branch on the test of the tag half goes to the
+        # float's read alone, or the store of the default's payload is dropped.
+        source = """
+def joined(x: int | str) -> None:
+    y: int | float = 0.5
+    if isinstance(x, int):
+        y = x
+    print(y)
+
+
+joined(3)
+joined("s")
+"""
+        seen = []
+        module = Gen.ir_module
+
+        def tag_slot(fn):
+            return next(slot_register(s) for s in fn.slots if s.s == "y.tag")
+
+        def without_test(fn):
+            tags = [tmp for b in fn.blocks for i in b.code if i.op == "mem.load" and i.a[0].v == tag_slot(fn) for tmp in ["%t" + str(i.r[0])]]
+            for b in fn.blocks:
+                last = b.code[-1]
+                test = next((i for i in b.code if i.op == "num.cmp" and i.a[0].v in tags), None)
+                if test is not None and last.op == "cbr" and last.a[0].v == "%t" + str(test.r[0]):
+                    last.op = "br"
+                    last.a = []
+                    last.b = last.b[:1]
+                    return True
+            return False
+
+        def without_default(fn):
+            entry = fn.blocks[0]
+            pay = next(slot_register(s) for s in fn.slots if s.s == "y.pay")
+            stores = [i for i in entry.code if i.op == "mem.store" and i.a[0].v == pay]
+            entry.code = [i for i in entry.code if i not in stores]
+            return len(stores) == 1
+
+        def capture(gen):
+            for fn in gen.fns:
+                if fn.f.name != "joined":
+                    continue
+                gen.verify(fn, False)
+                for change in (without_test, without_default):
+                    broken = deepcopy(fn)
+                    self.assertTrue(change(broken))
+                    errors = StringIO()
+                    with redirect_stderr(errors), self.assertRaises(SystemExit):
+                        gen.verify(broken, False)
+                    seen.append(errors.getvalue())
+            return module(gen)
+
+        with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1", "PYSTACHY_OPT": ""}), patch.object(Gen, "ir_module", capture):
+            Gen().program(Loader([]).program("union_local_narrowed_join.py", source))
+        self.assertEqual(len(seen), 2)
+        for text in seen:
+            self.assertRegex(text, r"bad IR in @f\.joined, block L\d+: slot\.unpack interprets payload %t\d+ as float without its tag proof")
 
     def test_dropping_a_narrowing_guard_is_rejected(self):
         case = basic("dropped_guard", "good")
