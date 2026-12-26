@@ -35,6 +35,9 @@ Each shape is a family of programs whose size grows with N:
            statement read (nullcheck's walk down the dominator tree drops their checks)
   handlers one function of N try/except statements, each binding a distinct handler target
   samehandlers the same statements reusing one handler target (a control for binding scans)
+  rows     N statements in module code that append a dict to one list, and N that set an item of
+           one dict to a list: one block of 2N calls that may write memory (the IR check's union
+           proof forgets what memory held at each, and names the values equal to a forgotten one)
 Each cell is the median of RUNS runs of "COMMAND ir main.py -o /dev/null" in seconds, startup
 included; "x" is its growth from the previous N (2.0 is linear when N doubles, 4.0 quadratic).
 --ops adds, for each COMMAND that runs a .py file (the CPython-hosted compiler), the number of
@@ -252,11 +255,19 @@ def samehandlers(n):
     return handlers(n, True)
 
 
+def rows(n):
+    src = ["people = []", "d = {}"]
+    for i in range(n):
+        src += [f'people.append({{"name": "user{i}", "age": {20 + i % 50}}})', f'd["k{i}"] = [{i}, "s{i}"]']
+    src.append('print(len(people), len(d), sum(p["age"] for p in people))')
+    return {"main.py": src}
+
+
 SHAPES = {"funcs": funcs, "globals": globals_, "both": both, "long": long, "top": top, "classes": classes, "modules": modules,
           "fields": fields, "calls": calls, "imports": imports, "stdlib": stdlib, "breaks": breaks, "exits": exits, "elifs": elifs,
           "topelifs": topelifs, "comps": comps, "chain": chain,
           "lookups": lookups, "gdicts": gdicts, "dropped": dropped, "nones": nones, "nulls": nulls,
-          "handlers": handlers, "samehandlers": samehandlers}
+          "handlers": handlers, "samehandlers": samehandlers, "rows": rows}
 
 
 def write(d, files):

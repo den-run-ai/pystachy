@@ -6,6 +6,7 @@ from contextlib import redirect_stderr
 from copy import deepcopy
 from io import StringIO
 import os
+import random
 from pathlib import Path
 import sys
 import unittest
@@ -18,7 +19,7 @@ from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, Val, slot_register
 from src.pystachy_compiler.loader import Loader
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
-from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.specs import FXBIT, IROPS, RAWW
 from src.pystachy_compiler.dataflow import live_sets
 from src.pystachy_compiler.union_state import UnionState, union_join
 from src.pystachy_compiler.union_proof import UnionProof, proof_number, simple_union_proof
@@ -581,6 +582,226 @@ class UnionProofTests(unittest.TestCase):
                         kept = {k for k in eq if not k[k.find(":") + 1:].startswith("%") or k[k.find(":") + 1:] in values}
                         self.assertEqual(s.eq, rebuilt(eq, kept))
                         self.assertEqual(eq, before)
+
+    def test_forgetting_a_key_reads_its_group_and_not_every_key(self):
+        # (a state names the other keys that each key stands for, others: forget rebases the
+        # group it reads there, and none for a key that stands alone. It searched every equality
+        # for the group, so each value a long block set cost a look at all its values so far)
+        class NoScan(dict):
+            def __iter__(self):
+                raise AssertionError("looked at every key for one key's group")
+
+        s = UnionState({}, ["?", "int", "str"])
+        for i in range(6):
+            s.set(f"U:%t{i}", ["int"])
+        for k in ("U:%t7", "U:%t8", "MU:@g.x"):
+            s.copy(k, "U:%t3")
+        self.assertEqual(s.others, {"U:%t3": ["U:%t7", "U:%t8", "MU:@g.x"]})
+        s.eq = NoScan(s.eq)
+        s.forget("U:%t1")  # a key alone
+        s.set("U:%t2", ["str"])  # and one set again
+        s.forget("U:%t9")  # no key of the state
+        s.forget("U:%t3")  # a group's representative: the others stand on their least key
+        self.assertEqual({k: s.eq[k] for k in ("U:%t7", "U:%t8", "MU:@g.x")}, {"U:%t7": "MU:@g.x", "U:%t8": "MU:@g.x", "MU:@g.x": "MU:@g.x"})
+        self.assertEqual(s.others, {"MU:@g.x": ["U:%t7", "U:%t8"]})
+        s.forget("U:%t7")  # a member of it
+        self.assertEqual(s.others, {"MU:@g.x": ["U:%t8"]})
+        s.forget("MU:@g.x")  # its representative again: the last key stands alone
+        self.assertEqual((s.eq["U:%t8"], s.others), ("U:%t8", {}))
+        self.assertEqual(sorted(s.eq.keys()), ["U:%t0", "U:%t2", "U:%t4", "U:%t5", "U:%t8"])
+
+    def test_equalities_stay_as_a_search_of_every_key_left_them(self):
+        # (the equalities of states that set, copy and forget keys, against the search of them
+        # all that forget made before others named each group; and others against the
+        # equalities after each step, a join's and retain's too, in a state and its copies)
+        def searched_forget(eq, k):
+            rep = eq.get(k, k)
+            eq.pop(k, None)
+            group = sorted(x for x in eq if eq[x] == rep)
+            for x in group:
+                eq[x] = group[0]
+
+        def named(eq):
+            groups = {}
+            for k in eq:
+                if eq[k] != k:
+                    groups.setdefault(eq[k], []).append(k)
+            return {rep: sorted(groups[rep]) for rep in groups}
+
+        keys = [f"U:%t{i}" for i in range(10)] + ["MU:%x.1", "MU:@g.y", "T:1", "B:%t3"]
+        rng = random.Random(20261226)
+        steps = 0
+        for _ in range(60):
+            states = [(UnionState({}, ["?", "int", "str"]), {})]
+            for _ in range(80):
+                at = rng.randrange(len(states))
+                s, eq = states[at]
+                op = rng.choice(["set", "set", "copy", "copy", "copy", "forget", "forget", "clone", "join", "retain", "narrow"])
+                k, v = rng.choice(keys), rng.choice(keys)
+                if op == "set":
+                    s.set(k, ["int", "str"])
+                    searched_forget(eq, k)
+                    eq[k] = k
+                elif op == "copy" and k != v:
+                    s.copy(k, v)
+                    searched_forget(eq, k)
+                    eq.setdefault(v, v)
+                    eq[k] = eq[v]
+                elif op == "forget":
+                    s.forget(k)
+                    searched_forget(eq, k)
+                elif op == "narrow":
+                    s.narrow(k, ["int"])
+                elif op == "clone" and len(states) < 4:
+                    states.append((s.clone(), dict(eq)))
+                elif op == "join" and len(states) > 1:
+                    other = states[(at + 1) % len(states)][0]
+                    joined = union_join(s, other)
+                    states[at] = (joined, dict(joined.eq))
+                elif op == "retain":
+                    live = [f"%t{i}" for i in range(10) if rng.random() < 0.7] + ["%x.1"]
+                    s.retain(live_sets({"b": {name: True for name in live}})["b"])
+                    eq.clear()
+                    eq.update(s.eq)
+                steps += 1
+                for state, expected in states:
+                    self.assertEqual(state.eq, expected)
+                    self.assertEqual({rep: sorted(state.others[rep]) for rep in state.others}, named(state.eq))
+                    for rep in state.others:
+                        self.assertEqual(state.eq[rep], rep)
+        self.assertGreater(steps, 4000)
+
+    def memory_states(self, proof, indexed):
+        # states of one proof that hold keys of memory, each reached another way: set and
+        # copied, joined, adopted, narrowed through a boolean's facts, and kept over an edge
+        def new():
+            return UnionState(proof.base, proof.full, None, proof.private if indexed else None)
+
+        def filled(extra=""):
+            s = new()
+            s.set("U:%t1", ["int"])
+            s.set("MU:@g.a", ["int", "str"])
+            s.copy("U:%t2", "MU:@g.a")
+            s.copy("MB:@g.b" + extra, "U:%t1")
+            s.set("MT:%t5", ["int"])
+            s.set("MU:%x.1", ["str"])
+            s.set(proof.field_key(s, "%a0", 1, "Node"), ["str"])
+            s.set(proof.field_key(s, "%a1", 2, "Node"), ["int"])
+            s.wloaded()["%t9"] = "@g.a"
+            return s
+
+        states = {"filled": filled()}
+        states["joined"] = union_join(filled(), filled("2"))
+        states["shared"] = union_join(filled(), filled())
+        adopted = new()
+        adopted.set("U:%t7", ["int"])
+        adopted.adopt(union_join(filled(), filled("3")))
+        states["adopted"] = adopted
+        # (a boolean whose facts name a key that the state's domains lack: assume gains it)
+        told = new()
+        told.set("U:%t1", ["int"])
+        told.put_bool("%t4", 3, {"MU:@g.c": ["int"], "MT:%t6": ["str"]}, {"MU:@g.c": ["str"]})
+        states["implied"] = union_join(told.clone(), told.clone())
+        told.cond("%t4", True)
+        states["assumed"] = told
+        kept = filled()
+        kept.set("MU:%t8", ["int"])
+        kept.retain(live_sets({"b": {"%t1": True, "%t2": True, "%t5": True, "%x.1": True, "%a0": True}})["b"])
+        states["kept"] = kept
+        narrowed = filled()
+        narrowed.narrow("MT:@g.d", ["int"])
+        states["narrowed"] = narrowed
+        return states
+
+    def memory_proof(self):
+        c = Case("memory_keys", ["Node", "Node"])
+        c.ret()
+        proof = UnionProof(c.fn, c.g.utags)
+        proof.private = {"%x.1": True}
+        proof.roots = {"@g.a": "@g.a", "@g.b": "@g.b", "%t5": "%t5"}
+        return proof
+
+    def test_a_write_of_memory_forgets_what_a_look_at_every_key_would(self):
+        # (killmem forgets the keys the state names, UnionState.mem, where it looked at each
+        # key of the state: both leave the same facts, whatever made the state)
+        proof = self.memory_proof()
+        writes = [("", -1), ("", FXBIT["wG"]), ("", FXBIT["wO"]), ("", RAWW), ("@g.a", -1), ("%t5", -1), ("%t99", -1)]
+        compared = 0
+        for address, effects in writes:
+            indexed, searched = self.memory_states(proof, True), self.memory_states(proof, False)
+            for name in indexed:
+                with self.subTest(address=address, effects=effects, state=name):
+                    s, t = indexed[name], searched[name]
+                    self.assertIsNotNone(s.private)
+                    self.assertIsNone(t.private)
+                    before = len(s.d)
+                    proof.killmem(s, address, effects)
+                    proof.killmem(t, address, effects)
+                    self.assertTrue(s.same(t), (s.d, t.d))
+                    self.assertEqual(s.d, t.d)
+                    compared += before - len(s.d)
+                    # (and again, as the next call that may write)
+                    proof.killmem(s)
+                    proof.killmem(t)
+                    self.assertTrue(s.same(t))
+                    self.assertFalse([k for k in s.d if k.startswith("MF:") or k.startswith("MU:@g") or k.startswith("MT:%t")])
+                    self.assertEqual(s.d["MU:%x.1"] if "MU:%x.1" in s.d else ["str"], ["str"])
+        self.assertGreater(compared, 40)
+        # (a copy and its source each name their own keys: what one forgets, the other still has
+        # and still forgets, and so a join that shares a state's table)
+        source = self.memory_states(proof, True)["filled"]
+        copy = source.clone()
+        proof.killmem(copy)
+        self.assertEqual((("MU:@g.a" in source.d), ("MU:@g.a" in copy.d)), (True, False))
+        joined = union_join(source, source.clone())
+        proof.killmem(joined)
+        self.assertIn("MU:@g.a", source.d)
+        proof.killmem(source)
+        self.assertNotIn("MU:@g.a", source.d)
+        self.assertFalse([k for k in source.d if k.startswith("MF:")])
+        # (the control: a state that did not learn of the keys it gained keeps them, which the
+        # comparison above tells)
+        with patch.object(UnionState, "put", lambda self, k, domain: self.wd().__setitem__(k, domain)):
+            s = UnionState(proof.base, proof.full, None, proof.private)
+            s.set("MU:@g.a", ["int"])
+            proof.killmem(s)
+            self.assertIn("MU:@g.a", s.d)
+
+    def test_a_write_of_memory_looks_only_at_the_keys_of_memory(self):
+        # (a block of many statements has a key for each value it has made: a call that may
+        # write looked at them all, so the proof's time grew with the square of the block's
+        # length. It reads the keys of memory the state names)
+        class NoScan(dict):
+            def __iter__(self):
+                raise AssertionError("looked at every key for a write of memory")
+
+        c = Case("memory_scan", ["Node"])
+        c.op("mem.load", U, a=[("@g.a", "&" + U)])
+        c.ret()
+        proof = UnionProof(c.fn, c.g.utags)
+        proof.private = {"%x.1": True}
+        s = UnionState(proof.base, proof.full)
+        self.assertIsNone(s.private)
+        proof.transfer(s, c.b.code[0], "entry", False)  # (a proof's first transfer makes the state name them)
+        self.assertIsNotNone(s.private)
+        for i in range(50):
+            s.set(f"U:%t{100 + i}", ["int"])
+        s.set("MU:@g.a", ["int", "str"])
+        s.set("MU:%x.1", ["str"])
+        self.assertEqual(s.mem, {"MU:@g.a": True})
+        s.d = NoScan(s.d)
+        proof.killmem(s)
+        self.assertNotIn("MU:@g.a", s.d.keys())
+        self.assertIn("MU:%x.1", s.d.keys())
+        self.assertEqual(s.mem, {})
+        proof.killmem(s)
+        self.assertEqual([k for k in (f"U:%t{100 + i}" for i in range(50)) if k not in s.d.keys()], [])
+        # (a state that names none is read key by key, as before)
+        t = UnionState(proof.base, proof.full)
+        t.set("MU:@g.a", ["int"])
+        t.d = NoScan(t.d)
+        with self.assertRaises(AssertionError):
+            proof.killmem(t)
 
     def test_union_store_into_recursive_alias_admits_all_source_members(self):
         g = Gen()

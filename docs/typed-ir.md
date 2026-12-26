@@ -755,6 +755,10 @@ This proof and the dynamic guard proof share `dataflow.py`: one definition of a 
 outgoing edges (terminator, handler and cold check block), of the values still read at each
 block's start, and of the first-in, first-out worklist. Each proof supplies only its
 per-block facts, phi transfer and final report (`tools/test_typed_dataflow.py`).
+A state names the facts of memory that a write may forget (`UnionState.mem`) and the facts
+equal to each (`UnionState.others`), so that a call or a store reads those and not every fact
+of its block: a block of N statements costs the proof N steps, not N squared
+(`tools/scaling.py`'s `rows`).
 These operations preserve the previous LLVM loads and conservative `rL rD rO` effects.
 Canonicalization retains the equivalence of repeated reads of the same immutable union
 payload, so narrowing a dictionary key still permits the existing lookup fusion. This

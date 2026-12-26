@@ -979,18 +979,31 @@ class UnionProof:
         # field of what the global holds, which a write of globals changes)
         d = self.defs[address] if address in self.defs else None
         c = d.a[0].t if d is not None and d.op == "field.addr" and d.a[0].t in self.kin else ""
-        for k in list(s.d):
+        # (the keys of what memory holds are the state's to name, UnionState.mem, where it knows
+        # them: every key otherwise. A block of many statements has a key for each value it has
+        # made, and a look at them all for each call that may write made the proof's time grow
+        # with the square of the block's length)
+        named = s.private is not None
+        keys = list(s.mem) if named else list(s.d)
+        for k in keys:
+            if k not in s.d:
+                # (mem may still name a key that the domains have no more)
+                del s.wmem()[k]
+                continue
+            gone = False
             if k.startswith("MF:"):
                 if c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True):
                     continue
-                if effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0):
-                    s.forget(k)
+                gone = effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0)
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
                     continue
                 root = self.roots.get(k[3:], "")
-                if written == "" or root == "" or root == written:
-                    s.forget(k)
+                gone = written == "" or root == "" or root == written
+            if gone:
+                s.forget(k)
+                if named:
+                    del s.wmem()[k]
 
     def field_key(self, s: UnionState, obj: str, index: int, cls: str) -> str:
         # Share facts between separate loads of the same private slot or global
@@ -1080,6 +1093,9 @@ class UnionProof:
                         self.check_some(edges[j], i.a[i.b.index(label)], dests[j], "phi operand from " + label)
 
     def transfer(self, s: UnionState, i: Ins, b: str, checking: bool) -> None:
+        if s.private is None:
+            # (the worklist's first facts and a test's are made without it)
+            s.index(self.private)
         op = i.op
         a = i.a
         r = tmpname(i.r[0]) if len(i.r) > 0 else ""
