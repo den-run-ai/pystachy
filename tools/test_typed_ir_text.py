@@ -728,7 +728,7 @@ L1:
         source = self.STORES.read_text()
         self.assertEqual(text.verify_errors(source), [])
         expected = text.expectations(source)
-        self.assertEqual((sum(1 for e in expected if e), len(expected)), (27, 34))
+        self.assertEqual((sum(1 for e in expected if e), len(expected)), (31, 41))
         stores = [e["message"] for found in expected for e in found if e["message"].split()[1] in CONTAINER_STORES]
         self.assertEqual(sorted({m.split()[1] for m in stores}), sorted(CONTAINER_STORES))
         with patch.object(ircheck, "container_store_error", return_value=""):
@@ -745,6 +745,38 @@ L1:
         self.assertEqual(sorted(p.split(":")[0] for p in compared),
                          ["@dict_set_of_a_named_slot_into_the_types_own_dict", "@dict_set_of_a_recursive_types_own_slot"])
         self.assertIn("@dict_set_of_another_union_than_a_recursive_types_own", source)
+
+    def test_a_list_of_none_is_a_list_of_items_that_may_be_none(self):
+        # set(g()) of a generator that yields None, or whose only yield cannot run, copies the
+        # list of its items, a list[None], into a set of str | None (containers.gen_set_new), and
+        # xs.extend() copies one into a list of T | None: each slot of the list is null, which is
+        # None in every item that may be None, a number's too, whose value is a box. The check
+        # of what a call copies into its receiver (utils.container_store_error) takes such a
+        # list, and still reports it for items that cannot be None, whose table would read a
+        # null as an int or a str, and a list of another type's items.
+        source = self.STORES.read_text()
+        functions = {r["symbol"]: [e["message"] for e in found] for r, found in zip(text.parse_functions(source), text.expectations(source), strict=True)}
+        admitted = ["@set_update_list_of_a_list_of_none_into_a_set_of_optional_strs", "@set_update_list_of_a_list_of_none_into_a_set_of_int_boxes",
+                    "@list_extend_of_a_list_of_optional_strs_by_a_list_of_none"]
+        for name in admitted:
+            self.assertEqual(functions[name], [], name)
+        self.assertEqual(functions["@set_update_list_of_a_list_of_none_into_a_set_of_ints"], ["rt set.update_list operand 1 needs list[int], got list[None]"])
+        self.assertEqual(functions["@set_update_list_of_a_list_of_none_into_a_set_of_strs"], ["rt set.update_list operand 1 needs list[str], got list[None]"])
+        self.assertEqual(functions["@set_update_list_of_ints_into_a_set_of_optional_strs"], ["rt set.update_list operand 1 needs list[opt[str]], got list[int]"])
+        self.assertEqual(functions["@list_extend_of_a_list_of_strs_by_a_list_of_none"], ["rt list.extend operand 1 needs list[str], got list[None]"])
+        self.assertEqual(text.verify_errors(source), [])
+        # (each admitted call with a list of another type's items in place of None's, and with a
+        # receiver whose items are dynamic values, whose None is a box, is reported)
+        texts = {name: next(t for t in source.split("\n\n") if name + "(" in t) for name in admitted}
+        for name in admitted:
+            for other in ("list[int]", "list[bool]", "list[float]"):
+                with self.subTest(name=name, other=other):
+                    problems = text.verify_errors(texts[name].replace("list[None]", other))
+                    self.assertEqual(len(problems), 1)
+                    self.assertRegex(problems[0], r": unexpected error in block entry: rt [a-z_.]+ operand 1 needs list\[opt\[\w+\]\], got " + re.escape(other) + "$")
+        dynamic = texts[admitted[0]].replace("set[opt[str]]", "set[opt[dyn]]")
+        self.assertEqual(text.verify_errors(dynamic), [
+            admitted[0] + ": unexpected error in block entry: rt set.update_list operand 1 needs list[opt[dyn]], got list[None]"])
 
     # A container made empty is lowered by its hole's type, not its own (its allocator, atomic or
     # scanned, and a dict's or set's key kind), so the two agree once a use decides the hole: a

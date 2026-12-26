@@ -525,7 +525,9 @@ receiver binds only what the other operands leave, so what a call writes into it
 apart: a list write's item (`list_write_error`), and by `CONTAINER_STORES` a key, value or item
 that `dict.set`, `setdefault` or `set.add` stores, a default that `get` or `pop` gives back for
 a value (also None where the value's None is null) and a list whose items `list.extend` or
-`set.update_list` copies in (`container_store_error`). A comparison's operands are `*T` and
+`set.update_list` copies in (`container_store_error`: a list of the receiver's items, of what
+they are but None where None is null, or a `list[None]` where they may be None, whose null
+slots are each None). A comparison's operands are `*T` and
 `*U`, and another container than the receiver is `U`, as they need not share a type. A variable
 still stands for any type where nothing binds it and in the rt ops that a pass adds later
 (`dictfuse`'s lookups, the operands of `unionslots`' boxes). An empty

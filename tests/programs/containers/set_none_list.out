@@ -1,0 +1,11 @@
+1 {None} True
+1 frozenset({None})
+1 {None}
+2 True True
+2 3
+2 True True False
+2 True True
+['a', None, None, None, None, 'b'] 4 5
+[1, None, 1099511627776, None, None, 7] 3 True 5
+[1.5, None, None, 2.5] 4
+[exit 0]
