@@ -262,7 +262,14 @@ def gen_scan_imports(self, body: list[Node]) -> None:
             elif k.kind == "except":
                 self.scan_imports(k.kids[1].kids)
         if st.kind == "def" or st.kind == "class":
-            self.scan_imports(st.kids[-1].kids if st.kind == "class" else st.kids[2].kids)
+            # (a def's body, and a class's where it has no decorator, is a block, the last that
+            # the loop above scanned: scanning it again here, as this did, checked the same
+            # imports and set the same aliases and line, in time that doubled with each def or
+            # class nested in another, #2267. A decorated class's last kid is a decorator, whose
+            # kids hold no statement: scanning them sets the line, as it did)
+            last = st.kids[-1] if st.kind == "class" else st.kids[2]
+            if last.kind != "block":
+                self.scan_imports(last.kids)
 
 def gen_imported(self, name: str) -> str:
     # what an imported name (possibly dotted) refers to, or ""

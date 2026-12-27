@@ -74,6 +74,13 @@ and that check alone exhausts the cap on a loop that narrows about 300 optional 
 ([#2264](https://github.com/den-run-ai/pystachy/issues/2264)):
 `createCodeMode({ compilerEnv: { PYSTACHY_IRCHECK: "0" } })` turns it off.
 
+A run's deadline starts with the program: it does not cover the compile, and no option times
+a compile. Pystachy's tests hold the compiler's work to grow no faster than the program for
+the shapes of program they generate, among them functions nested in one another
+([#2267](https://github.com/den-run-ai/pystachy/issues/2267)), but they bound no one
+program's compile: a host that needs a deadline for a whole call runs code mode in a process
+that it can end.
+
 A compiled program can be too large for the JavaScript engine, which compiles no function of
 more than 7,654,321 bytes of code: a very long list or dict literal is the usual cause. `execute`
 then resolves with status 1 and an error in `stderr` that says so, and later calls are

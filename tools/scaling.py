@@ -47,6 +47,12 @@ Each shape is a family of programs whose size grows with N:
            and read in both branches (the union proof keeps a local's facts only where a load
            may still read it, and the values each block still reads are found by the words of
            bits that hold one)
+  nested   one function of defs nested in one another, each calling the one inside it and the
+           innermost reading the outermost's parameter, sqrt(2N / 5) deep (14 and 20 for N = 500
+           and 1000): N is the size of the program, whose text grows with the square of its
+           depth, as the work of the passes that walk each function with those inside it does
+           (Gen.scan_imports scanned each def's body twice, so the innermost's 2 ** (depth + 1)
+           times; CPython's parser refuses the 100 levels of indentation of depth 99, N = 24503)
 Each cell is the median of RUNS runs of "COMMAND ir main.py -o /dev/null" in seconds, startup
 included; "x" is its growth from the previous N (2.0 is linear when N doubles, 4.0 quadratic).
 --ops adds, for each COMMAND that runs a .py file (the CPython-hosted compiler), the number of
@@ -69,6 +75,7 @@ import concurrent.futures
 import glob
 import importlib.util
 import json
+import math
 import os
 import shlex
 import statistics
@@ -296,11 +303,21 @@ def loopunions(n):
     return {"main.py": src}
 
 
+def nested(n):
+    depth = math.isqrt(2 * n // 5)
+    src = ["def outer(x):"] + ["    " * (i + 1) + f"def f{i}(y):" for i in range(depth)]
+    src.append("    " * (depth + 1) + "return x + y")
+    src += ["    " * (i + 1) + f"return f{i}(y) + 1" for i in range(depth - 1, 0, -1)]
+    src += ["    return f0(x)", "print(outer(3))"]
+    return {"main.py": src}
+
+
 SHAPES = {"funcs": funcs, "globals": globals_, "both": both, "long": long, "top": top, "classes": classes, "modules": modules,
           "fields": fields, "calls": calls, "imports": imports, "stdlib": stdlib, "breaks": breaks, "exits": exits, "elifs": elifs,
           "topelifs": topelifs, "strelifs": strelifs, "comps": comps, "chain": chain,
           "lookups": lookups, "gdicts": gdicts, "dropped": dropped, "nones": nones, "nulls": nulls,
-          "handlers": handlers, "samehandlers": samehandlers, "rows": rows, "looplocals": looplocals, "loopunions": loopunions}
+          "handlers": handlers, "samehandlers": samehandlers, "rows": rows, "looplocals": looplocals, "loopunions": loopunions,
+          "nested": nested}
 
 
 def write(d, files):
