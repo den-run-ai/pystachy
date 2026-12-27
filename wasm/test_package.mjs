@@ -430,6 +430,55 @@ test("a compile past compileMemoryLimit says that the compiler ran out of memory
   }
 });
 
+// A limit out of its range is the caller's mistake about one option: a RangeError that names it,
+// on this thread and from worker threads, whose errors reach the caller rebuilt. The compiler's
+// limit is compileMemoryLimit, also where it is below the memory the compiler starts with; the
+// program's stays memoryLimit.
+test("a memory limit out of its range is a RangeError that names its option", async () => {
+  const rangeError = (message) => (error) => {
+    assert.equal(Object.getPrototypeOf(error), RangeError.prototype);
+    assert.equal(error.code, "ERR_OUT_OF_RANGE");
+    if (typeof message === "string") assert.equal(error.message, message);
+    else assert.match(error.message, message);
+    return true;
+  };
+  const ok = 'print("ok")\n';
+  const sizes = [];
+  for (const workers of [true, false]) {
+    for (const compileMemoryLimit of [-1, 0, 1.5, 2 ** 33, "64M"]) {
+      assert.throws(() => createCodeMode({ workers, compileMemoryLimit }),
+        rangeError("compileMemoryLimit must be a positive integer number of bytes, at most 2 ** 32"));
+    }
+    // (8 MiB: the compiler's stack alone takes as much of its memory)
+    const small = createCodeMode({ workers, compileMemoryLimit: 8 << 20 });
+    try {
+      const below = /^compileMemoryLimit is below the compiler's initial memory of (\d+) bytes$/;
+      for (const call of [small.execute, small.compile, small.compileWithWarnings, small.codeMode]) {
+        await assert.rejects(call(ok), rangeError(below));
+      }
+      await assert.rejects(small.warm(), rangeError(below));
+      sizes.push(Number(below.exec(await small.execute(ok).catch((error) => error.message))[1]));
+    } finally {
+      small.close();
+    }
+    const codeMode = createCodeMode({ workers });
+    try {
+      for (const memoryLimit of [-1, 0, 1.5, 2 ** 33, "64M"]) {
+        await assert.rejects(codeMode.execute(ok, { memoryLimit }),
+          rangeError("memoryLimit must be a positive integer number of bytes, at most 2 ** 32"));
+      }
+      await assert.rejects(codeMode.execute(ok, { memoryLimit: 1 << 20 }),
+        rangeError(/^memoryLimit is below the guest's initial memory of \d+ bytes$/));
+      assert.deepEqual(await codeMode.execute(ok), { status: 0, stdout: "ok\n", stderr: "" });
+    } finally {
+      codeMode.close();
+    }
+  }
+  // the size named is the compiler's memory as it starts: whole pages, more than the limit given
+  assert.equal(sizes[0], sizes[1]);
+  assert.ok(sizes[0] > 8 << 20 && sizes[0] % 65536 === 0, `${sizes[0]}`);
+});
+
 // The package as npm delivers it (checkPackage, which the Release workflow also runs before it
 // publishes): packed, installed offline into a project of its own, and run there by name.
 test("npm installs the packed package, and its README example runs by name", (t) => {

@@ -188,7 +188,7 @@ export const COMPILE_MEMORY_LIMIT = 256 * 2 ** 20;
 export function createWebCodeMode({
   runtime, compiler, library, compilerEnv = {}, compilerStderr, compileMemoryLimit = COMPILE_MEMORY_LIMIT,
 }) {
-  checkMemoryLimit(compileMemoryLimit);
+  checkMemoryLimit(compileMemoryLimit, "compileMemoryLimit");
   if (compilerStderr !== undefined && typeof compilerStderr !== "function") throw new TypeError("compilerStderr must be a function");
   let ready;
   const prepare = () => {
@@ -215,7 +215,7 @@ export function createWebCodeMode({
     });
     const status = await runProgramAsync(compilerModule, undefined, {
       wasi, io: wasi.getImportObject().wasi_snapshot_preview1, writeError: (text) => diagnostics.push(encoder.encode(text)),
-      memoryLimit: compileMemoryLimit,
+      memoryLimit: compileMemoryLimit, memoryLimitOf: ["compileMemoryLimit", "compiler"],
     });
     const { warnings, message } = compilerDiagnostics(decoder.decode(joined(diagnostics)));
     if (status !== 0) {

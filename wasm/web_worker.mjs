@@ -58,7 +58,7 @@ function replyBuffer() {
 export function createWorkerCodeMode({
   runtime, compiler, library, compilerEnv = {}, compileMemoryLimit = COMPILE_MEMORY_LIMIT, script = new URL(import.meta.url),
 }) {
-  checkMemoryLimit(compileMemoryLimit);
+  checkMemoryLimit(compileMemoryLimit, "compileMemoryLimit");
   if (typeof SharedArrayBuffer !== "function" || globalThis.crossOriginIsolated === false) {
     throw new Error("worker code mode needs a cross-origin isolated page (COOP same-origin, COEP require-corp) for SharedArrayBuffer");
   }
@@ -141,7 +141,10 @@ export function createWorkerCodeMode({
         if (m.error !== undefined) {
           const { message, ...rest } = m.error; // (code, and a failed compilation's warnings)
           for (const key of Object.keys(rest)) if (rest[key] === undefined) delete rest[key];
-          finish(reject, Object.assign(new Error(message), rest), true);
+          // (a worker passes on a code, not a class: an option out of its range is a RangeError
+          // here as on one thread, link.mjs's outOfRange)
+          const Failure = rest.code === "ERR_OUT_OF_RANGE" ? RangeError : Error;
+          finish(reject, Object.assign(new Failure(message), rest), true);
         }
         else finish(resolve, m.result, true);
       };
