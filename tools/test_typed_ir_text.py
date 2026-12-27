@@ -1053,7 +1053,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (12, 11))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (13, 14))
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(rt operand 0|phi operand from \w+) reads %\w+ as str without a proof that it is not None$")

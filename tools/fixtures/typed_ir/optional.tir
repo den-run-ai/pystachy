@@ -450,3 +450,78 @@ L12:
   %t14 = rt entry=text.len (str %t13) : int
   ret(int %t14)
 }
+
+; (the bounded check of private optional slots: a test proves the slot whose value it tested, and
+; only while the slot still holds that value)
+function @a_test_of_a_value_that_no_slot_holds_proves_nothing_of_the_first_slot(s: opt[str], o: opt[str]) -> int {
+  %s.1 = slot name=s : opt[str]
+entry:
+  mem.store(&opt[str] %s.1, opt[str] %a0)
+  %t2 = ptr.cmp != (opt[str] %a1, None null) : bool
+  cbr(bool %t2) -> L3, L4
+L3:
+  %t5 = mem.load(&opt[str] %s.1) : opt[str]
+  ; expected-error {{rt operand 0 reads %t5 as str without a proof that it is not None}}
+  %t6 = rt entry=text.len (str %t5) : int
+  ret(int %t6)
+L4:
+  ret(int 0)
+}
+
+function @the_same_test_of_the_first_slots_own_value_proves_it(s: opt[str], o: opt[str]) -> int {
+  %s.1 = slot name=s : opt[str]
+entry:
+  mem.store(&opt[str] %s.1, opt[str] %a0)
+  %t7 = mem.load(&opt[str] %s.1) : opt[str]
+  %t2 = ptr.cmp != (opt[str] %t7, None null) : bool
+  cbr(bool %t2) -> L3, L4
+L3:
+  %t5 = mem.load(&opt[str] %s.1) : opt[str]
+  %t6 = rt entry=text.len (str %t5) : int
+  ret(int %t6)
+L4:
+  ret(int 0)
+}
+
+function @a_store_between_a_test_and_its_branch_leaves_the_test_proving_nothing(s: opt[str], o: opt[str]) -> int {
+  %s.1 = slot name=s : opt[str]
+entry:
+  mem.store(&opt[str] %s.1, opt[str] %a0)
+  %t7 = mem.load(&opt[str] %s.1) : opt[str]
+  %t2 = ptr.cmp != (opt[str] %t7, None null) : bool
+  mem.store(&opt[str] %s.1, opt[str] %a1)
+  cbr(bool %t2) -> L3, L4
+L3:
+  %t5 = mem.load(&opt[str] %s.1) : opt[str]
+  ; expected-error {{rt operand 0 reads %t5 as str without a proof that it is not None}}
+  %t6 = rt entry=text.len (str %t5) : int
+  ret(int %t6)
+L4:
+  ret(int 0)
+}
+
+; (a landing block starts with no fact, whatever the one edge that names it has proved: the ops
+; of the blocks it covers reach it too, and L3's first may raise before the slot is tested)
+function @a_landing_block_takes_no_fact_from_the_one_edge_that_names_it(s: opt[str], n: list[int], d: str) -> int {
+  %s.1 = slot name=s : opt[str]
+  %h.2 = slot : exc
+entry:
+  mem.store(&opt[str] %s.1, opt[str] %a0)
+  br -> L3
+L3: handler=L7
+  %t8 = rt entry=list.get (list[int] %a1, int 5) : *int
+  %t4 = mem.load(&opt[str] %s.1) : opt[str]
+  %t5 = ptr.cmp != (opt[str] %t4, None null) : bool
+  cbr(bool %t5) -> L6, L9
+L6: handler=L7
+  %t15 = rt entry=int.str (str %a2, int 10) -> L9, L7 : int
+L9:
+  ret(int 0)
+L7:
+  ~%t10 ~%t11 = landing(%addr %h.2) -> L12 : exc
+L12:
+  %t13 = mem.load(&opt[str] %s.1) : opt[str]
+  ; expected-error {{rt operand 0 reads %t13 as str without a proof that it is not None}}
+  %t14 = rt entry=text.len (str %t13) : int
+  ret(int %t14)
+}
