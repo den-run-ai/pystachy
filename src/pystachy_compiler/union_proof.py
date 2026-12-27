@@ -244,6 +244,11 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
 
     This certificate only accepts reads of SSA values whose own load already had
     a nonnull slot. Unfamiliar origins, control flow or bounds use UnionProof.
+
+    Each slot has a number, and a block's facts are the slots known to hold no None: a bit
+    for each, 32 to a word, in words of the block's own. (One int held them once, and so 62
+    slots at most: a function with a 63rd local that may be None went to UnionProof, whose
+    time and memory then grew with the square of a loop's locals, #2264.)
     """
     if fn.n < 0 or fn.n > 262144 or len(fn.blocks) == 0:
         return False
@@ -271,9 +276,7 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
                         return False
                     slot = i.a[0].v
                     if slot not in slots:
-                        if len(slots) >= 62:
-                            return False
-                        slots[slot] = 1 << len(slots)
+                        slots[slot] = len(slots)
                     loads[v] = slot
                     origin[v] = k
     if len(loads) != len(narrowed):
@@ -307,17 +310,22 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
     edges: list[list[int]] = []
     guards: list[int] = []
     orders: list[bool] = []
+    # (each block's steps, in order: (-1, slot) reads a value loaded from the slot where it is
+    # known to hold no None; (slot, source) stores into the slot what was loaded from source,
+    # -1 for any other value. Its guard is the slot that its branch tests, -1 for none)
     steps: list[list[tuple[int, int]]] = []
-    starts = [-1] * len(fn.blocks)
-    starts[0] = 0
-    # (each block's loaded values and their slots' bits, and its definitions of narrowed values:
+    # (the blocks whose facts are known so far: the entry block and each landing block, which
+    # start with none)
+    pending = [False] * len(fn.blocks)
+    pending[0] = True
+    # (each block's loaded values and their slots, and its definitions of narrowed values:
     # one table of each, emptied for each block, #1644)
     current: dict[str, int] = {}
     localdefs: dict[str, bool] = {}
     for k in range(len(fn.blocks)):
         b = fn.blocks[k]
         if b.handler != "":
-            starts[at[b.handler]] = 0
+            pending[at[b.handler]] = True
         last = b.code[-1]
         branch = last.a[0].v if last.op == "cbr" or last.op == "check" else ""
         if len(current) > 0:
@@ -325,7 +333,7 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
         if len(localdefs) > 0:
             localdefs.clear()
         ops: list[tuple[int, int]] = []
-        guard = 0
+        guard = -1
         first = False
         for i in b.code:
             for j in range(len(i.a)):
@@ -344,22 +352,22 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
                         return False
             if i.op == "mem.load" and i.a[0].v in slots:
                 v = tmpname(i.r[0])
-                bit = slots[i.a[0].v]
-                current[v] = bit
+                slot = slots[i.a[0].v]
+                current[v] = slot
                 if v in narrowed:
                     localdefs[v] = True
-                    ops.append((0, bit))
+                    ops.append((-1, slot))
             elif i.op == "mem.store" and i.a[0].v in slots:
-                bit = slots[i.a[0].v]
-                ops.append((bit, current.get(i.a[1].v, 0)))
-                if bit == guard:
-                    guard = 0
+                slot = slots[i.a[0].v]
+                ops.append((slot, current.get(i.a[1].v, -1)))
+                if slot == guard:
+                    guard = -1
                 for old in list(current):
-                    if current[old] == bit:
+                    if current[old] == slot:
                         del current[old]
             elif i.op == "ptr.cmp" and (i.s == "==" or i.s == "!=") and tmpname(i.r[0]) == branch:
                 if i.a[0].v == "null" or i.a[1].v == "null":
-                    guard = current.get(i.a[0].v if i.a[1].v == "null" else i.a[1].v, 0)
+                    guard = current.get(i.a[0].v if i.a[1].v == "null" else i.a[1].v, -1)
                     first = (i.s == "!=") == (last.op == "cbr")
         out: list[int] = []
         for j in range(len(successors[k])):
@@ -391,28 +399,59 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
         guards.append(guard)
         orders.append(first)
         steps.append(ops)
-    todo = [k for k in range(len(starts)) if starts[k] >= 0]
-    while len(todo) > 0:
-        k = todo.pop()
-        facts = starts[k]
+    # Facts only shrink, as each edge into a block leaves those every edge so far brought, so
+    # a read that fails with a block's facts so far fails with its final ones, and the answer
+    # does not depend on the order of the visits. The pending block that comes first in the
+    # function is visited next: most blocks come after those that branch to them, which have
+    # then all brought their facts, where the last block reached was visited first and again
+    # for each later edge with fewer facts, as were the blocks after it. A function that still
+    # needs more visits than the single int's 62 slots allowed each block goes to UnionProof.
+    width = (len(slots) + 31) >> 5
+    starts = [0] * (len(fn.blocks) * width)
+    reached = [pending[k] for k in range(len(pending))]
+    facts = [0] * width
+    budget = 64 * len(fn.blocks)
+    low = 0
+    while True:
+        while low < len(pending) and not pending[low]:
+            low += 1
+        if low == len(pending):
+            return True
+        k = low
+        pending[k] = False
+        budget -= 1
+        if budget < 0:
+            return False
+        for w in range(width):
+            facts[w] = starts[k * width + w]
         for action in steps[k]:
-            bit = action[0]
+            slot = action[0]
             source = action[1]
-            if bit == 0:
-                if facts & source == 0:
+            known = source >= 0 and (facts[source >> 5] >> (source & 31)) & 1 != 0
+            if slot < 0:
+                if not known:
                     return False
-            elif facts & source != 0:
-                facts |= bit
+            elif known:
+                facts[slot >> 5] |= 1 << (slot & 31)
             else:
-                facts &= ~bit
+                facts[slot >> 5] &= ~(1 << (slot & 31))
         for j in range(len(edges[k])):
             d = edges[k][j]
-            give = facts | guards[k] if (j == 0) == orders[k] else facts
-            joined = give if starts[d] < 0 else starts[d] & give
-            if starts[d] != joined:
-                starts[d] = joined
-                todo.append(d)
-    return True
+            guard = guards[k] if (j == 0) == orders[k] else -1
+            changed = not reached[d]
+            for w in range(width):
+                give = facts[w]
+                if guard >= 0 and guard >> 5 == w:
+                    give |= 1 << (guard & 31)
+                joined = give if not reached[d] else starts[d * width + w] & give
+                if starts[d * width + w] != joined:
+                    starts[d * width + w] = joined
+                    changed = True
+            if changed:
+                reached[d] = True
+                pending[d] = True
+                if d < low:
+                    low = d
 
 
 class UnionProof:

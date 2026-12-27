@@ -24,6 +24,7 @@ exc_except_attr errno
 exc_oserror_args errno
 exc_oserror_optional errno
 exc_runtime errno
+exc_special_none errno
 file_is_dir errno
 file_missing errno
 file_read_error errno

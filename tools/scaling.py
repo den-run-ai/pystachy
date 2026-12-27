@@ -41,6 +41,12 @@ Each shape is a family of programs whose size grows with N:
   rows     N statements in module code that append a dict to one list, and N that set an item of
            one dict to a list: one block of 2N calls that may write memory (the IR check's union
            proof forgets what memory held at each, and names the values equal to a forgotten one)
+  looplocals one function whose loop assigns an item that may be None to N locals, and tests and
+           reads each (the IR check's bounded check of optional reads has a bit for each local)
+  loopunions the same loop over items that are an int or a str, each local tested with isinstance
+           and read in both branches (the union proof keeps a local's facts only where a load
+           may still read it, and the values each block still reads are found by the words of
+           bits that hold one)
 Each cell is the median of RUNS runs of "COMMAND ir main.py -o /dev/null" in seconds, startup
 included; "x" is its growth from the previous N (2.0 is linear when N doubles, 4.0 quadratic).
 --ops adds, for each COMMAND that runs a .py file (the CPython-hosted compiler), the number of
@@ -274,11 +280,27 @@ def rows(n):
     return {"main.py": src}
 
 
+def looplocals(n):
+    src = ["def big(ps: list[str | None]) -> int:", "    t = 0", "    for x in ps:"]
+    for i in range(n):
+        src += [f"        y{i} = x", f"        if y{i} is not None:", f"            t += len(y{i})"]
+    src += ["    return t", 'print(big(["a", None]))']
+    return {"main.py": src}
+
+
+def loopunions(n):
+    src = ["def big(ps: list[int | str]) -> int:", "    t = 0", "    for x in ps:"]
+    for i in range(n):
+        src += [f"        y{i} = x", f"        if isinstance(y{i}, str):", f"            t += len(y{i})", "        else:", f"            t += y{i}"]
+    src += ["    return t", 'print(big(["a", 2]))']
+    return {"main.py": src}
+
+
 SHAPES = {"funcs": funcs, "globals": globals_, "both": both, "long": long, "top": top, "classes": classes, "modules": modules,
           "fields": fields, "calls": calls, "imports": imports, "stdlib": stdlib, "breaks": breaks, "exits": exits, "elifs": elifs,
           "topelifs": topelifs, "strelifs": strelifs, "comps": comps, "chain": chain,
           "lookups": lookups, "gdicts": gdicts, "dropped": dropped, "nones": nones, "nulls": nulls,
-          "handlers": handlers, "samehandlers": samehandlers, "rows": rows}
+          "handlers": handlers, "samehandlers": samehandlers, "rows": rows, "looplocals": looplocals, "loopunions": loopunions}
 
 
 def write(d, files):

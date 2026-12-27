@@ -718,8 +718,11 @@ object, or a call that writes objects, does. A call writes a global's storage on
 `wG` effect, and an object's only with `wO`. The verifier runs the general solver for every
 function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
-from up to 62 private slots. A successful null test marks the slot on its nonnull edge, a
-store replaces the mark, and a join retains it only on every incoming path. The check follows
+from private slots. A successful null test marks the slot on its nonnull edge, a
+store replaces the mark, and a join retains it only on every incoming path. The marks are one
+bit for each slot, in as many words as the slots need, so the number of slots has no limit
+(`tools/scaling.py`'s `looplocals`); the check gives up after 64 visits for each block.
+The check follows
 short-circuit Boolean phis when the incoming branch decides their value. Escaped slots,
 field and global reads, and control flow it cannot certify go through the general solver.
 
@@ -763,6 +766,13 @@ of its block: a block of N statements costs the proof N steps, not N squared
 (`tools/scaling.py`'s `rows`). The values still read at a block's start are bits of a table
 that numbers only the values some block reads before defining them, or a phi takes: a value
 that only its own block reads has none.
+A slot that only its own loads and stores name is still read only where a load may come before
+the next store: a store gives the slot its contents without reading them, except on the edge
+to its block's handler, which an earlier op of the block may take. The facts of a local that
+each turn of a loop stores before reading it therefore stay out of the loop's other blocks,
+and N such locals cost the proof N steps, not N squared (`tools/scaling.py`'s `loopunions`).
+The fixpoint follows, for each edge, the words of the target's bits that hold one, not every
+word of its row.
 These operations preserve the previous LLVM loads and conservative `rL rD rO` effects.
 Canonicalization retains the equivalence of repeated reads of the same immutable union
 payload, so narrowing a dictionary key still permits the existing lookup fusion. This

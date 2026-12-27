@@ -10,7 +10,7 @@ and what it reports once the facts are stable (transfer, checking).
 """
 from __future__ import annotations
 
-from src.pystachy_compiler.ir import Blk, IFn, tmpname
+from src.pystachy_compiler.ir import Blk, IFn, slot_register, tmpname
 from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
 
 
@@ -58,6 +58,13 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
     # Each block's values start as those it reads before it defines them and only grow, so the
     # iteration reaches the least solution. (The values are numbered once, with the block that
     # defines each; where two blocks define a value, live_values_by_block reads each block's)
+    # A slot that only its own loads and stores name (stored, below) is read where a load may
+    # still read what it holds: a store there gives it its contents, as an op gives a value its
+    # own, and names the slot without reading them. The proofs' facts of such a slot say what
+    # it holds, which only a load reads; kept wherever its address was still named, the facts
+    # of each of a loop's N locals stayed in every block of the loop, and the proof's time and
+    # memory grew with the square of N (#2264)
+    stored = slot_registers(fn)
     number: dict[str, int] = {}
     definer: list[int] = []
     # (Only a value that some block reads before it has defined it, or that a phi takes, is ever
@@ -68,7 +75,8 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
     crosses: list[bool] = []
     for bn in range(len(fn.blocks)):
         for i in fn.blocks[bn].code:
-            for a in i.a:
+            for j in range(len(i.a)):
+                a = i.a[j]
                 if a.v.startswith("%"):
                     if a.v not in number:
                         number[a.v] = len(definer)
@@ -79,6 +87,8 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
                     # in order, and a second definer leaves by live_values_by_block below)
                     if i.op == "phi" or definer[k] != bn:
                         crosses[k] = True
+                    if a.v in stored and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
+                        del stored[a.v]  # (another op has its address, and may read it anywhere)
             for n in i.r:
                 v = tmpname(n)
                 if v not in number:
@@ -88,7 +98,7 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
                 if i.op != "phi":
                     k = number[v]
                     if definer[k] != -1 and definer[k] != bn:
-                        return live_sets(live_values_by_block(fn, blocks))
+                        return live_sets(live_values_by_block(fn, blocks, stored_slots(fn)))
                     definer[k] = bn
     index: dict[str, int] = {}
     defined: list[int] = []
@@ -102,42 +112,77 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
     for n in range(len(defined)):
         if defined[n] >= 0:
             defs[defined[n] * width + (n >> 5)] |= 1 << (n & 31)
+    # (the slots that stores give their contents: where control leaves a block for its try
+    # statement's landing block, an op that raised before the block's store left a slot as the
+    # block found it, so on that edge the block gives none of them, held below)
+    slots = [0] * width
+    for v in stored:
+        if v in index:
+            slots[index[v] >> 5] |= 1 << (index[v] & 31)
     # (what each block reads before it defines it: a value it defines later is read here too)
     seen = [-1] * len(defined)
     targets: list[list[str]] = []
+    # (the words of each block's row that hold a bit, in the order they first did. A block reads
+    # few of a long function's values, so an edge below is followed by those words of its target
+    # and not by every word of the row, which cost each of N statements' blocks N bits, #2264)
+    held_words: list[list[int]] = []
     for bn in range(len(fn.blocks)):
         b = fn.blocks[bn]
+        mine: list[int] = []
         for i in b.code:
             if i.op == "phi":
+                continue
+            if i.op == "mem.store" and len(i.a) > 0 and i.a[0].v in stored:
+                # (it reads its other operands, then the slot has what it stores)
+                for j in range(1, len(i.a)):
+                    a = i.a[j]
+                    if a.v in index and seen[index[a.v]] != bn:
+                        n = index[a.v]
+                        if words[bn * width + (n >> 5)] == 0:
+                            mine.append(n >> 5)
+                        words[bn * width + (n >> 5)] |= 1 << (n & 31)
+                n = index[i.a[0].v]
+                seen[n] = bn
+                defs[bn * width + (n >> 5)] |= 1 << (n & 31)
                 continue
             for a in i.a:
                 if a.v in index and seen[index[a.v]] != bn:
                     n = index[a.v]
+                    if words[bn * width + (n >> 5)] == 0:
+                        mine.append(n >> 5)
                     words[bn * width + (n >> 5)] |= 1 << (n & 31)
             for n in i.r:
                 v = tmpname(n)
                 if v in index:
                     seen[index[v]] = bn
+        held_words.append(mine)
         # (the targets themselves where each is a block, as in IR that verifies: only read, #1644)
         ts = flow_targets(fn, b)
         known = True
         for t in ts:
             known = known and t in blocks
         targets.append(ts if known else [t for t in ts if t in blocks])
+    # (a target's row as an edge into its phis reads it: all zero between two edges)
     incoming = [0] * width
     changed = True
     while changed:
         changed = False
         for bn in range(len(fn.blocks) - 1, -1, -1):
             b = fn.blocks[bn]
+            mine = held_words[bn]
             for target in targets[bn]:
                 at = blocks[target]
                 code = fn.blocks[at].code
                 source = words
                 start = at * width
-                if len(code) > 0 and code[0].op == "phi":
-                    for w in range(width):
+                # (the words to read: the target's, and with phis those their operands are in)
+                read = held_words[at]
+                phis = len(code) > 0 and code[0].op == "phi"
+                if phis:
+                    read = []
+                    for w in held_words[at]:
                         incoming[w] = words[start + w]
+                        read.append(w)
                     source = incoming
                     start = 0
                     for i in code:
@@ -152,14 +197,30 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
                             if b.label in i.b:
                                 v = i.a[i.b.index(b.label)].v
                                 if v.startswith("%"):
-                                    incoming[index[v] >> 5] |= 1 << (index[v] & 31)
+                                    w = index[v] >> 5
+                                    # (a word that a phi's result left empty is listed again:
+                                    # read twice, it adds nothing the second time)
+                                    if incoming[w] == 0:
+                                        read.append(w)
+                                    incoming[w] |= 1 << (index[v] & 31)
                 # (a block that loops to itself without phis reads its own values here, all of
-                # which it already has, so nothing is added to the values being read)
-                for w in range(width):
-                    add = source[start + w] & ~defs[bn * width + w] & ~words[bn * width + w]
+                # which it already has, so nothing is added to the values being read, nor to
+                # the list of its words that is being read)
+                held = target == b.handler
+                for w in read:
+                    given = defs[bn * width + w]
+                    if held:
+                        given &= ~slots[w]
+                    have = words[bn * width + w]
+                    add = source[start + w] & ~given & ~have
                     if add != 0:
-                        words[bn * width + w] |= add
+                        if have == 0:
+                            mine.append(w)
+                        words[bn * width + w] = have | add
                         changed = True
+                if phis:
+                    for w in read:
+                        incoming[w] = 0
     live: dict[str, LiveAt] = {}
     for bn in range(len(fn.blocks)):
         live[fn.blocks[bn].label] = LiveAt(index, words, bn * width)
@@ -185,7 +246,29 @@ def live_sets(tables: dict[str, dict[str, bool]]) -> dict[str, LiveAt]:
     return live
 
 
-def live_values_by_block(fn: IFn, blocks: dict[str, int]) -> dict[str, dict[str, bool]]:
+def slot_registers(fn: IFn) -> dict[str, bool]:
+    # the registers of fn's slots: live_values' stored, until an op that is no load or store of
+    # a slot names it
+    found: dict[str, bool] = {}
+    for i in fn.slots:
+        found[slot_register(i)] = True
+    return found
+
+
+def stored_slots(fn: IFn) -> dict[str, bool]:
+    # the slots that only their own loads and stores name, as the address they read or write:
+    # live_values' stored, for live_values_by_block
+    stored = slot_registers(fn)
+    for b in fn.blocks:
+        for i in b.code:
+            for j in range(len(i.a)):
+                v = i.a[j].v
+                if v in stored and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
+                    del stored[v]
+    return stored
+
+
+def live_values_by_block(fn: IFn, blocks: dict[str, int], stored: dict[str, bool]) -> dict[str, dict[str, bool]]:
     # live_values, with a table of each block's own definitions: for a value that two blocks define
     # the values (%tN, parameters, slot addresses) that some path may still read from each
     # block's first op that is no phi, by label: blocks gives each label's position in
@@ -202,9 +285,13 @@ def live_values_by_block(fn: IFn, blocks: dict[str, int]) -> dict[str, dict[str,
         for i in b.code:
             if i.op == "phi":
                 continue
-            for a in i.a:
+            store = i.op == "mem.store" and len(i.a) > 0 and i.a[0].v in stored
+            for j in range(1 if store else 0, len(i.a)):
+                a = i.a[j]
                 if a.v.startswith("%") and a.v not in here:
                     uses[a.v] = True
+            if store:
+                here[i.a[0].v] = True  # (a slot that live_values' stored has: its contents)
             for n in i.r:
                 here[tmpname(n)] = True
         live_at[b.label] = uses
@@ -238,9 +325,12 @@ def live_values_by_block(fn: IFn, blocks: dict[str, int]) -> dict[str, dict[str,
                                 if v.startswith("%"):
                                     incoming[v] = True
                 # (a block that loops to itself without phis reads its own values here, all of
-                # which it already has, so nothing is added to the values being read)
+                # which it already has, so nothing is added to the values being read; a slot's
+                # contents are the block's own only past its store, which an op that raises
+                # into the landing block may come before)
+                held = target == b.handler
                 for v in incoming:
-                    if v not in here and v not in live:
+                    if (v not in here or (held and v in stored)) and v not in live:
                         live[v] = True
                         changed = True
     return live_at
