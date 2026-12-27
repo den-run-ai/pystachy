@@ -347,8 +347,8 @@ one importing `re` in about 560 ms. Each compile's memory is capped at `compileM
 (256 MiB by default). A compiler past it writes `MemoryError` alone, as a program past its
 `memoryLimit` does, so the host reports that compile's failure (status 1) in its own words: that
 the compiler ran out of memory, which option raises its limit and what needs less memory.
-The typed-IR check can exhaust the cap on its own: a loop that narrows about 300 optional
-locals does ([#2264](https://github.com/den-run-ai/pystachy/issues/2264)), and
+The typed-IR check takes memory of its own on a long function
+([#2275](https://github.com/den-run-ai/pystachy/issues/2275)), and
 `PYSTACHY_IRCHECK=0` in `compilerEnv` turns the check off.
 In a process that compiles once, V8's optimizing compiler takes more
 memory than the compile itself: `node --liftoff-only` lowered such a process's peak for

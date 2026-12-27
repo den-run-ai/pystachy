@@ -70,9 +70,9 @@ out of memory and names that option, and later calls are unaffected. A program t
 its own `memoryLimit` ends with `MemoryError` alone. A compile that imports `json` takes about
 30 MiB, and one that imports `logging` about 160 MiB; long list and dict literals take far more
 than the same data read with `json.loads()`. The compiler also checks the typed code it builds,
-and that check alone exhausts the cap on a loop that narrows about 300 optional locals
-([#2264](https://github.com/den-run-ai/pystachy/issues/2264)):
-`createCodeMode({ compilerEnv: { PYSTACHY_IRCHECK: "0" } })` turns it off.
+which takes memory of its own on a long function
+([#2275](https://github.com/den-run-ai/pystachy/issues/2275)):
+`createCodeMode({ compilerEnv: { PYSTACHY_IRCHECK: "0" } })` turns the check off.
 
 A run's deadline starts with the program: it does not cover the compile, and no option times
 a compile. Pystachy's tests hold the compiler's work to grow no faster than the program for
