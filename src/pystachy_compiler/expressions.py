@@ -6678,11 +6678,14 @@ def gen_titem_eq(self, item: Val, a: Val, hit: str, ph: Ins | None, value: str, 
     identity = (item.t in self.classes or is_list(u) or is_dict(u) or is_set(u) or is_tuple(u) or is_vtuple(u)) and self.isref(a.t)
     if (item.t == "dyn" or a.t == "dyn") and self.comparable(item.t, a.t):
         # (an Any value: the same value first, also a float's, as the runtime's dyn_eqitem tests
-        # the items of a list of Any values; then ==, which may run a class's __eq__)
+        # the items of a list of Any values; then ==, which may run a class's __eq__. The test
+        # comes before the phi's entry, which names the block that branches: boxing the other
+        # operand for it may branch, as a promoting int's and a value's that may be None do, #2259)
         nx = self.label()
+        same = self.dyn_search_same(item, a).v
         if ph is not None:
             self.incoming(ph, value, self.cur)
-        self.cbr(self.dyn_search_same(item, a).v, hit, nx)
+        self.cbr(same, hit, nx)
         self.place(nx)
         identity = True
     elif self.idhere() and numeric_identity(item.t) and numeric_identity(a.t) and (item.idfrom != "" or item.idslot != ""):

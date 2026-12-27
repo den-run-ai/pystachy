@@ -1,0 +1,36 @@
+True False
+2 True False True True True True True True
+3 False True False False False False False False
+2.0 True False True True True True True True
+2.5 False True False False False False False False
+True True False True True True True True True
+False True False True True True True True True
+'2' False True False False False False False False
+None False True False False False False False False
+1180591620717411303424 True False True True True True True False
+1180591620717411303425 False True False False False False False False
+-1180591620717411303424 True False True True True True True False
+1.1805916207174113e+21 True False True True True True True False
+9223372036854775808 True False True True True True True False
+9223372036854775807 False True False False False False False False
+-9223372036854775808 True False True True True True True False
+nan False True False False False False False False
+(1, 2) False True False False False False False False
+step 1
+step 1180591620717411303424
+step 1
+step 1180591620717411303424
+step 3
+step 1
+step 1180591620717411303424
+step 3
+step 1
+step 1180591620717411303424
+step 3
+True True False True
+Evens.__contains__ 2
+Evens.__contains__ 3
+Evens.__contains__ 1180591620717411303424
+Evens.__contains__ 1180591620717411303425
+True False True True
+[exit 0]

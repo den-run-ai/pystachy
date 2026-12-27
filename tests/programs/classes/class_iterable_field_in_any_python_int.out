@@ -1,0 +1,10 @@
+True False True True True
+False True True True
+Evens.__contains__ 2
+Evens.__contains__ 1180591620717411303424
+Evens.__contains__ 2.0
+Evens.__contains__ s
+Evens.__contains__ 3
+True True False False True
+True True [4, 5] False
+[exit 0]
