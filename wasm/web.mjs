@@ -146,12 +146,15 @@ async function compiled(bytes, warnings) {
 }
 
 // run's files: a Map whose values are each a file's bytes as a Uint8Array, which wasi.mjs reads
-// and replaces as such. Any other value, such as a string, is refused when the call is made: it
-// would trap the program at its first read.
+// and replaces as such. Another typed array of single bytes reads as the same bytes: one made
+// in another realm (an iframe's, node:vm's, or Node's TextEncoder output under a test runner's
+// sandbox, which instanceof does not recognize), a Uint8ClampedArray, an Int8Array or a Buffer.
+// Any other value, such as a string, is refused when the call is made: it would trap the
+// program at its first read, or read each element of a wider typed array as one byte.
 export function checkFiles(files) {
   if (!(files instanceof Map)) throw new TypeError("files must be a Map of absolute paths to bytes");
   for (const [path, bytes] of files) {
-    if (!(bytes instanceof Uint8Array)) {
+    if (!ArrayBuffer.isView(bytes) || bytes.BYTES_PER_ELEMENT !== 1) {
       throw new TypeError(`files: the contents of ${String(path)} must be a Uint8Array (for text, new TextEncoder().encode(text))`);
     }
   }

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { extname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { expectedRejections, runSnippets } from "../tests/codemode/run.mjs";
 import { HOSTS, checkPackage, distTag, packageVersion, stripped, writePackage } from "./package.mjs";
 
@@ -96,7 +97,9 @@ for (const workers of [true, false]) {
 }
 
 // files maps absolute paths to bytes, each a Uint8Array. A string, which trapped the program at
-// its first read ("wasm trap: data.subarray is not a function"), is refused when the call is made
+// its first read ("wasm trap: data.subarray is not a function"), is refused when the call is made,
+// as is a wider typed array, whose elements were each read as one byte; another typed array of
+// single bytes, including one of another realm, which instanceof does not recognize, is read
 test("a files value that is not a Uint8Array rejects with a TypeError that names its path", async () => {
   const reads = 'with open("/data/in.txt") as f:\n    print(f.read().strip())\nwith open("/data/out.txt", "w") as f:\n    f.write("written")\n';
   const text = (string) => new TextEncoder().encode(string);
@@ -110,7 +113,14 @@ test("a files value that is not a Uint8Array rejects with a TypeError that names
       assert.deepEqual(await codeMode.execute(reads, { files }), { status: 0, stdout: "hello\n", stderr: "" });
       assert.deepEqual([...files], [["/data/in.txt", text("hello\n")], ["/data/out.txt", text("written")]]);
       const module = await codeMode.compile(reads);
-      for (const value of ["hello\n", text("hello\n").buffer, [104, 105], undefined]) {
+      for (const value of [vm.runInNewContext("new Uint8Array([104, 105, 10])"), new Uint8ClampedArray([104, 105, 10]),
+        new Int8Array([104, 105, 10]), Buffer.from("hi\n")]) {
+        const given = new Map([["/data/in.txt", value]]);
+        assert.deepEqual(await codeMode.execute(reads, { files: given }), { status: 0, stdout: "hi\n", stderr: "" });
+        assert.deepEqual(given.get("/data/out.txt"), text("written"));
+      }
+      for (const value of ["hello\n", text("hello\n").buffer, new DataView(text("hello\n").buffer), new Uint16Array([104, 105]),
+        [104, 105], undefined]) {
         const bad = () => new Map([["/data/ok.txt", text("ok")], ["/data/in.txt", value]]);
         await assert.rejects(codeMode.execute(reads, { files: bad() }), refused);
         await assert.rejects(codeMode.run(module, { files: bad() }), refused);

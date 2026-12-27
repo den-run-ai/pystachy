@@ -375,8 +375,9 @@ print("open", states.count("open"))
 `compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
 `tools`, `files`, a `Map` of absolute paths to bytes that the program reads and may
-change, and `memoryLimit`, as on Node. Each file's bytes are a `Uint8Array`: a value of
-another type, such as a string, rejects the call with a `TypeError` that names its path.
+change, and `memoryLimit`, as on Node. Each file's bytes are a `Uint8Array`, or another
+array of single bytes, from any realm: a value of another type, such as a string or a
+`Uint16Array`, rejects the call with a `TypeError` that names its path.
 `createWebCodeMode`'s `compilerEnv` sets the compiler's
 variables, such as `WASM_LINES=0`, and its `compilerStderr` callback receives what the compiler
 writes to stderr, also when it succeeds. A snippet that the direct emitter refuses rejects with

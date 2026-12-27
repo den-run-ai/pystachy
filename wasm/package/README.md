@@ -79,9 +79,11 @@ the `files` map.
 
 Each run starts with fresh memory, an empty environment and no files except the `files` map it
 is given: a `Map` of absolute paths to `Uint8Array`s, each a file's bytes
-(`new TextEncoder().encode(text)` for text). The program reads them and may change them, and
-the map holds its changes when the run ends. A value of another type, such as a string, rejects
-the call with a `TypeError` that names its path. Serve `.wasm` files as `application/wasm` so
+(`new TextEncoder().encode(text)` for text). Another array of single bytes reads the same: a
+`Buffer`, a `Uint8ClampedArray`, an `Int8Array` or a `Uint8Array` from another realm, such as
+an iframe's. The program reads them and may change them, and the map holds its changes when the
+run ends. A value of another type, such as a string or a `Uint16Array`, rejects the call with a
+`TypeError` that names its path. Serve `.wasm` files as `application/wasm` so
 browsers compile them while they download. `SHA256SUMS` lists each file's checksum.
 
 Pystachy compiles a typed subset of Python: see its
