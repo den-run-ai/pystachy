@@ -6,6 +6,7 @@ alias analysis: mutation through arbitrary calls or object attributes is not pro
 absent. Reviewed lookup tables are not claimed to be deeply immutable.
 """
 import ast
+import functools
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -253,6 +254,16 @@ def statements(body):
 
 def expression_nodes(node):
     """Expression descendants, stopping before every statement body or scope."""
+    # The walkers below ask for the same node's descendants again in every scope that holds it,
+    # and a validation of the whole compiler asked 13 million times. The answer depends on the
+    # node's subtree alone, which nothing here changes, so each node keeps its own.
+    found = getattr(node, "_expression_nodes", None)
+    if found is None:
+        found = node._expression_nodes = tuple(expression_descendants(node))
+    return found
+
+
+def expression_descendants(node):
     if isinstance(node, (ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp)):
         return  # Comprehension scopes require separate effect/alias review.
     if isinstance(node, ast.Lambda):
@@ -457,14 +468,31 @@ def import_bindings(node, containers, exports=None, max_depth=None):
     return names
 
 
+@functools.lru_cache(maxsize=256)
+def parsed(name, source):
+    """A module's tree, the same one for the same text: read only, so validations can share it.
+
+    The tests validate the whole compiler dozens of times with one module changed; the trees of
+    the others, with the descendants their nodes keep (expression_nodes), are parsed once.
+    """
+    return ast.parse(source)
+
+
+def qualifier_depth(tree):
+    depth = getattr(tree, "_qualifier_depth", None)
+    if depth is None:
+        depth = tree._qualifier_depth = max((len(root_id(node).split(".")) for node in ast.walk(tree)
+                                             if isinstance(node, (ast.Name, ast.Attribute))), default=1)
+    return depth
+
+
 def inventory(sources):
-    trees = {name: ast.parse(source) for name, source in sources.items()}
+    trees = {name: parsed(name, source) for name, source in sources.items()}
     found = set()
     bindings = {module: {} for module in trees}
     proven = {module: {} for module in trees}
     # Cyclic module aliases must not grow unreferenced qualifier paths forever.
-    max_depth = max((len(root_id(node).split(".")) for tree in trees.values() for node in ast.walk(tree)
-                     if isinstance(node, (ast.Name, ast.Attribute))), default=1)
+    max_depth = max((qualifier_depth(tree) for tree in trees.values()), default=1)
     # Iterate declarations, aliases and explicit re-exports across module order.
     changed = True
     while changed:
