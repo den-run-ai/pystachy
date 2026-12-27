@@ -69,7 +69,10 @@ past it the compile resolves with status 1 and an error in `stderr` that says th
 out of memory and names that option, and later calls are unaffected. A program that outgrows
 its own `memoryLimit` ends with `MemoryError` alone. A compile that imports `json` takes about
 30 MiB, and one that imports `logging` about 160 MiB; long list and dict literals take far more
-than the same data read with `json.loads()`.
+than the same data read with `json.loads()`. The compiler also checks the typed code it builds,
+and that check alone exhausts the cap on a loop that narrows about 300 optional locals
+([#2264](https://github.com/den-run-ai/pystachy/issues/2264)):
+`createCodeMode({ compilerEnv: { PYSTACHY_IRCHECK: "0" } })` turns it off.
 
 A compiled program can be too large for the JavaScript engine, which compiles no function of
 more than 7,654,321 bytes of code: a very long list or dict literal is the usual cause. `execute`
