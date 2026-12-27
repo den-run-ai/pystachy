@@ -568,7 +568,9 @@ See [generator semantics](semantics.md#generators).
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound or rebound. These require late binding.
   A parameter may be rebound once, outside a loop: where that is not before the expression,
-  the generator [reads the parameter when it runs](semantics.md#generators).
+  the generator [reads the parameter when it runs](semantics.md#generators), except in the cases
+  listed there, where it silently reads the value from where the expression is written
+  ([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
   A `:=` in one may bind a local that the function also reads only if the function assigns
   that local first.
 
