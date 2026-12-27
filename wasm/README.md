@@ -294,7 +294,12 @@ const { status, stdout, stderr } = await codeMode.execute(source, {
 in Node, and on a cross-origin isolated page, with `web_worker.mjs`, whose Node
 threads have run.mjs's 256 MiB stack. Elsewhere it runs them on the calling thread with
 `web.mjs`. `execute` resolves to the program's status and output as text, and a compile error
-to its diagnostics, so an agent can retry. The hosts below remain for callers that want
+to its diagnostics, so an agent can retry. A compiled program that the JavaScript engine refuses
+is a compile error too, with status 1: engines compile no function of more than 7,654,321 bytes
+of code, and a long list or dict display's code can be longer. The error then says that the
+program is too large and names the ways around it (`json.loads()` from a string, a tool, the
+`files` map), ending with the engine's own message; `compile`, `compileWithWarnings` and
+`codeMode` reject with it and code 1. The hosts below remain for callers that want
 their own loading, callbacks or a single thread.
 
 `createCodeMode` compiles with `PYSTACHY_DYNAMIC_ANY_FALLBACK=1`, so a snippet that the
@@ -335,7 +340,13 @@ later call by about a second; after it the first call took 15–20 ms. After `wa
 at once took 6–11 ms rather than 35–50 ms, the cost of starting a second worker. Imports cost
 compile time on every call: once warm, a snippet importing `json` compiled in about 50 ms and
 one importing `re` in about 560 ms. Each compile's memory is capped at `compileMemoryLimit`
-(256 MiB by default). In a process that compiles once, V8's optimizing compiler takes more
+(256 MiB by default). A compiler past it writes `MemoryError` alone, as a program past its
+`memoryLimit` does, so the host reports that compile's failure (status 1) in its own words: that
+the compiler ran out of memory, which option raises its limit and what needs less memory.
+The typed-IR check can exhaust the cap on its own: a loop that narrows about 300 optional
+locals does ([#2264](https://github.com/den-run-ai/pystachy/issues/2264)), and
+`PYSTACHY_IRCHECK=0` in `compilerEnv` turns the check off.
+In a process that compiles once, V8's optimizing compiler takes more
 memory than the compile itself: `node --liftoff-only` lowered such a process's peak for
 `import json` from about 290 to 135 MiB, but made large compiles in a warm host slower (one that
 imports `logging` took 4.6 s rather than 2.9 s).
@@ -367,7 +378,10 @@ print("open", states.count("open"))
 `compile(source)` resolves to a `WebAssembly.Module` and `run(module, options)` to the exit
 status. Options are `args`, `env`, `stdin` (text or bytes), `stdout` and `stderr` callbacks,
 `tools`, `files`, a `Map` of absolute paths to bytes that the program reads and may
-change, and `memoryLimit`, as on Node. `createWebCodeMode`'s `compilerEnv` sets the compiler's
+change, and `memoryLimit`, as on Node. Each file's bytes are a `Uint8Array`, or another
+array of single bytes, from any realm: a value of another type, such as a string or a
+`Uint16Array`, rejects the call with a `TypeError` that names its path.
+`createWebCodeMode`'s `compilerEnv` sets the compiler's
 variables, such as `WASM_LINES=0`, and its `compilerStderr` callback receives what the compiler
 writes to stderr, also when it succeeds. A snippet that the direct emitter refuses rejects with
 code 3: there is no LLVM fallback. Tools must answer synchronously: a promise traps the guest,

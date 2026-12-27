@@ -1097,10 +1097,12 @@ When Lean validation is selected, Lint builds and audits the pinned checker firs
 `make check-fast` then runs all boundary test groups once with missing checkers treated as
 errors. Ordinary local `make check-fast` retains its existing optional Lean behavior.
 `make check-fast lint` and the verification-harness and compiler-state control suites
-start first as three isolated processes. Every other Lint command, `make check-recordings`
-included, is a queued task in the same step; [`tools/lint_controls.py`](../tools/lint_controls.py)
-runs at most four at once, longest first, so the queue fills CPUs as suites finish and keeps
-Lint well inside its 15 minutes ([#1525](https://github.com/den-run-ai/pystachy/issues/1525)).
+start first as three isolated processes; `make check-fast` runs the two halves of its unit
+tests at once. Every other Lint command, `make check-recordings` included, is a queued task in
+the same step; [`tools/lint_controls.py`](../tools/lint_controls.py) runs at most four tasks at
+once, longest first, so the queue fills CPUs as suites finish
+([#1525](https://github.com/den-run-ai/pystachy/issues/1525)). On slower runners Lint's work
+still nearly fills its 15 minutes ([#2272](https://github.com/den-run-ai/pystachy/issues/2272)).
 Lint runs every task even after a failure, prints the logs separately in command order,
 reports each task's time and result on standard error, and fails if any command fails; the
 same coverage runs for documentation PRs, main and manual runs. The coordinator preserves

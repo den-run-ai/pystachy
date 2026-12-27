@@ -89,13 +89,15 @@ python3 checkout.py                      # CPython reference
 pystachy run checkout.py                 # Compile and run with the JIT
 pystachy build checkout.py -o checkout   # Build a native executable
 ./checkout
+pystachy check checkout.py --semantic    # List compile errors without running
 ```
 
 All three executions print `2,000,000 customers, mean wait 9.07`. The compiled
 `random` module draws the same sequence as CPython's for this seed. Annotations
 appear only on signatures and fields; the compiler infers local types.
-The [getting started guide](https://github.com/den-run-ai/pystachy/blob/main/docs/getting-started.md) walks through a diagnostic
-and shows how to measure compilation and execution separately.
+The [getting started guide](https://github.com/den-run-ai/pystachy/blob/main/docs/getting-started.md) walks through a diagnostic,
+[checking a program](https://github.com/den-run-ai/pystachy/blob/main/docs/getting-started.md#checking-a-program) for every
+independent error, and measuring compilation and execution separately.
 
 ## Performance
 
@@ -128,6 +130,7 @@ The [WebAssembly backend](wasm/README.md) compiles supported typed Python
 snippets, and modules that opt in to dynamic `Any`, directly from typed IR for Node,
 browsers and Wasmtime. Its [code mode package](wasm/README.md#deploying-code-mode) compiles
 and runs snippets with host tools from its own files, without a native compiler or LLVM.
+A snippet that typed compilation rejects is compiled again with dynamic `Any`.
 Typed containers can call a
 class's comparison, hash and representation methods. The same function table handles
 typed callbacks, closures, bound methods and plain generator resumes. Python

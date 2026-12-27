@@ -164,6 +164,10 @@ HELD = "~"
 FIELDVAR = "?field"  # the type of a field whose value's syntax shows none: its first compiled store decides it (Gen.deferred_field_store)
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)
 JOINS = 8  # the passes after the first that a program's joins may take (driver.compile_program; Gen.join_spent names it)
+# After a function's key (Gen.fnkey) and before a parameter's name, the key of the fact that a
+# generator expression made a value reads that parameter after the function binds it again: the
+# function keeps it in a cell (generators.py's late_read, Gen.genexp_late). No local's name holds ":"
+LATE = "|late:"
 # the type of an int in a module that opts in to promoting ints (# pystachy: python-int): two words,
 # an LLVM {i64, ptr} (bigints.py). Its "+" keeps it apart from every class name
 BIG = "int+"

@@ -22,6 +22,9 @@ Each shape is a family of programs whose size grows with N:
   elifs    one function of an elif chain of N / 10 branches, whose else block assigns N new
            variables (N / 10: the CPython-hosted compiler's recursion stops at about 490)
   topelifs an elif chain of N / 10 branches in module code, before any call into user code
+  strelifs an elif chain of N / 4 branches in module code, each assigning its own string to a
+           variable that the else block sets to None (the IR check's union proof visits a join
+           again where a branch changes its facts: a string's own fact changed each)
   comps    one function of N variables and N list comprehensions
   chain    one function that computes a dict key through N statements of 50 xors each, then
            tests and updates it (Gen.canon follows the key's chain of values)
@@ -35,6 +38,9 @@ Each shape is a family of programs whose size grows with N:
            statement read (nullcheck's walk down the dominator tree drops their checks)
   handlers one function of N try/except statements, each binding a distinct handler target
   samehandlers the same statements reusing one handler target (a control for binding scans)
+  rows     N statements in module code that append a dict to one list, and N that set an item of
+           one dict to a list: one block of 2N calls that may write memory (the IR check's union
+           proof forgets what memory held at each, and names the values equal to a forgotten one)
 Each cell is the median of RUNS runs of "COMMAND ir main.py -o /dev/null" in seconds, startup
 included; "x" is its growth from the previous N (2.0 is linear when N doubles, 4.0 quadratic).
 --ops adds, for each COMMAND that runs a .py file (the CPython-hosted compiler), the number of
@@ -187,6 +193,14 @@ def topelifs(n):
     return {"main.py": src}
 
 
+def strelifs(n):
+    src = ["import sys", "c = len(sys.argv)", "if c == 0:", '    r = "s0"']
+    for i in range(1, n // 4):
+        src += [f"elif c == {i}:", f'    r = "s{i}"']
+    src += ["else:", "    r = None", "print(r)"]
+    return {"main.py": src}
+
+
 def comps(n):
     src = ["def big(c: int) -> int:", "    t = 0"] + [f"    v{i} = c + {i}" for i in range(n)]
     src += [f"    t += len([x + v{i} for x in range({i % 3})])" for i in range(n)]
@@ -252,11 +266,19 @@ def samehandlers(n):
     return handlers(n, True)
 
 
+def rows(n):
+    src = ["people = []", "d = {}"]
+    for i in range(n):
+        src += [f'people.append({{"name": "user{i}", "age": {20 + i % 50}}})', f'd["k{i}"] = [{i}, "s{i}"]']
+    src.append('print(len(people), len(d), sum(p["age"] for p in people))')
+    return {"main.py": src}
+
+
 SHAPES = {"funcs": funcs, "globals": globals_, "both": both, "long": long, "top": top, "classes": classes, "modules": modules,
           "fields": fields, "calls": calls, "imports": imports, "stdlib": stdlib, "breaks": breaks, "exits": exits, "elifs": elifs,
-          "topelifs": topelifs, "comps": comps, "chain": chain,
+          "topelifs": topelifs, "strelifs": strelifs, "comps": comps, "chain": chain,
           "lookups": lookups, "gdicts": gdicts, "dropped": dropped, "nones": nones, "nulls": nulls,
-          "handlers": handlers, "samehandlers": samehandlers}
+          "handlers": handlers, "samehandlers": samehandlers, "rows": rows}
 
 
 def write(d, files):

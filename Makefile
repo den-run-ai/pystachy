@@ -509,7 +509,14 @@ lint-python:
 	ruff check --no-force-exclude bench/pyperformance/pytest/*.py
 
 # Fast feedback for compiler edits; full native/runtime validation remains in verify.
+# The two halves of its unit tests run at once, which shortens Lint's longest task
+# (#2272). Each half's log stays together, except under GNU make 3.81 (macOS's own),
+# which has no --output-sync.
+CHECK_FAST_SYNC := $(if $(filter 3.%,$(MAKE_VERSION)),,--output-sync=target)
 check-fast: lint-python typecheck check-repository
+	$(MAKE) --no-print-directory -j2 $(CHECK_FAST_SYNC) check-fast-compiler check-fast-lean
+
+check-fast-compiler:
 	$(PY) -m unittest discover -s tools -p test_function_summaries.py
 	$(PY) -m unittest discover -s tools -p 'test_typed*.py'
 	$(PY) -m unittest discover -s tools -p 'test_json*.py'
@@ -539,6 +546,8 @@ check-fast: lint-python typecheck check-repository
 	$(PY) -m unittest discover -s tools -p test_compiler_stage_admission.py
 	$(PY) -m unittest discover -s tools -p test_compiler_abi_stages.py
 	$(PY) -m unittest discover -s tools -p test_runtime_records.py
+
+check-fast-lean:
 	$(PY) -m unittest discover -s tools -p 'test_lean_boundary*.py'
 	$(PY) -m unittest discover -s tools -p test_lean_access.py
 	$(PY) -m unittest discover -s tools -p test_lean_inline.py
@@ -663,7 +672,7 @@ uninstall:
 test-install:
 	$(PY) -m unittest discover -s tools -p test_install.py
 
-.PHONY: test test-py coverage runtime-coverage variants test-cache test-program-cache test-ffi python-versions bench bench-extended bench-extended-check example-cli-check netio-check netio-dogfood-check bench-netio blas-check bench-pyperformance bench-pyperformance-check dictprobe listprobe eqprobe fileprobe selectprobe weakrefprobe boxprobe streamprobe jitprobe aotprobe unicode-audit unicodeprobe bytescanprobe floatprobe verify irsame irsame-py ref check-ir check-runtime check-recordings port-check test-cpython-subset port-check-large re-fuzz dynany-fuzz dynany-optin python-int-optin dynany-graph python-int-graph python-int-gate re-probe re-specialize-check typecheck lint-python check-repository check-fast check-lean-boundary check-lean-corpus check-lean-int lint clean install uninstall test-install
+.PHONY: check-fast-compiler check-fast-lean test test-py coverage runtime-coverage variants test-cache test-program-cache test-ffi python-versions bench bench-extended bench-extended-check example-cli-check netio-check netio-dogfood-check bench-netio blas-check bench-pyperformance bench-pyperformance-check dictprobe listprobe eqprobe fileprobe selectprobe weakrefprobe boxprobe streamprobe jitprobe aotprobe unicode-audit unicodeprobe bytescanprobe floatprobe verify irsame irsame-py ref check-ir check-runtime check-recordings port-check test-cpython-subset port-check-large re-fuzz dynany-fuzz dynany-optin python-int-optin dynany-graph python-int-graph python-int-gate re-probe re-specialize-check typecheck lint-python check-repository check-fast check-lean-boundary check-lean-corpus check-lean-int lint clean install uninstall test-install
 
 # Explicit programs give a bounded gate; without them this inventories the entire corpus.
 LEAN_GUARD_FLAGS ?=

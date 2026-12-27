@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { extname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { expectedRejections, runSnippets } from "../tests/codemode/run.mjs";
 import { HOSTS, checkPackage, distTag, packageVersion, stripped, writePackage } from "./package.mjs";
 
@@ -94,6 +95,45 @@ for (const workers of [true, false]) {
     }
   });
 }
+
+// files maps absolute paths to bytes, each a Uint8Array. A string, which trapped the program at
+// its first read ("wasm trap: data.subarray is not a function"), is refused when the call is made,
+// as is a wider typed array, whose elements were each read as one byte; another typed array of
+// single bytes, including one of another realm, which instanceof does not recognize, is read
+test("a files value that is not a Uint8Array rejects with a TypeError that names its path", async () => {
+  const reads = 'with open("/data/in.txt") as f:\n    print(f.read().strip())\nwith open("/data/out.txt", "w") as f:\n    f.write("written")\n';
+  const text = (string) => new TextEncoder().encode(string);
+  const refused = {
+    name: "TypeError", message: "files: the contents of /data/in.txt must be a Uint8Array (for text, new TextEncoder().encode(text))",
+  };
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers });
+    try {
+      const files = new Map([["/data/in.txt", text("hello\n")]]);
+      assert.deepEqual(await codeMode.execute(reads, { files }), { status: 0, stdout: "hello\n", stderr: "" });
+      assert.deepEqual([...files], [["/data/in.txt", text("hello\n")], ["/data/out.txt", text("written")]]);
+      const module = await codeMode.compile(reads);
+      for (const value of [vm.runInNewContext("new Uint8Array([104, 105, 10])"), new Uint8ClampedArray([104, 105, 10]),
+        new Int8Array([104, 105, 10]), Buffer.from("hi\n")]) {
+        const given = new Map([["/data/in.txt", value]]);
+        assert.deepEqual(await codeMode.execute(reads, { files: given }), { status: 0, stdout: "hi\n", stderr: "" });
+        assert.deepEqual(given.get("/data/out.txt"), text("written"));
+      }
+      for (const value of ["hello\n", text("hello\n").buffer, new DataView(text("hello\n").buffer), new Uint16Array([104, 105]),
+        [104, 105], undefined]) {
+        const bad = () => new Map([["/data/ok.txt", text("ok")], ["/data/in.txt", value]]);
+        await assert.rejects(codeMode.execute(reads, { files: bad() }), refused);
+        await assert.rejects(codeMode.run(module, { files: bad() }), refused);
+        await assert.rejects(codeMode.codeMode(reads, { files: bad() }), refused);
+      }
+      // (before any compile: a snippet that does not compile makes no difference)
+      await assert.rejects(codeMode.execute("print(unknown_name)\n", { files: new Map([["/data/in.txt", "hello\n"]]) }), refused);
+      await assert.rejects(codeMode.execute(reads, { files: {} }), { name: "TypeError", message: "files must be a Map of absolute paths to bytes" });
+    } finally {
+      codeMode.close();
+    }
+  }
+});
 
 // Snippets that the compiler rejects as typed code: a display of values that no one type holds,
 // and a JSON document's values in a set
@@ -182,33 +222,56 @@ test("createCodeMode falls back to dynamic Any, with warnings, unless told not t
   assert.throws(() => createCodeMode({ dynamicAnyFallback: "yes" }), TypeError);
 });
 
+// A hand-written Wasm module's unsigned LEB128 integers and its sections
+const uleb = (n) => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; };
+const section = (id, body) => [id, ...uleb(body.length), ...body];
+
 // A WASI command that writes each [fd, bytes] and returns, with the export that lets a host cap
-// its memory: one data segment holds its iovecs and then what they point to
-function wasiWriter(writes) {
-  const uleb = (n) => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; };
+// its memory: one data segment holds its iovecs and then what they point to. Where bytes is a
+// number, it writes that many zero bytes, which the memory after the segment holds. Given
+// otherwise, it makes those writes instead when its stdin is empty.
+function wasiWriter(writes, otherwise) {
   const name = (text) => [...uleb(text.length), ...new TextEncoder().encode(text)];
-  const section = (id, body) => [id, ...uleb(body.length), ...body];
-  const base = 8, table = 8 * writes.length;
-  const data = new Uint8Array(table + writes.reduce((n, [, bytes]) => n + bytes.length, 0));
+  const wasi = (text) => [...name("wasi_snapshot_preview1"), ...name(text), 0, 0];
+  const choose = otherwise !== undefined;
+  const all = choose ? [...writes, ...otherwise] : writes;
+  const base = 8, table = 8 * (all.length + (choose ? 1 : 0));
+  const data = new Uint8Array(table + all.reduce((n, [, bytes]) => n + (typeof bytes === "number" ? 0 : bytes.length), 0));
+  const zeros = Math.max(0, ...all.map(([, bytes]) => (typeof bytes === "number" ? bytes : 0)));
   const view = new DataView(data.buffer);
-  const start = [0];  // (no locals; then fd_write(fd, iovec, 1, nwritten at 0) for each, dropped)
+  if (choose) {
+    // (the iovec after the writes': one byte of stdin, read to address 4)
+    view.setUint32(8 * all.length, 4, true);
+    view.setUint32(8 * all.length + 4, 1, true);
+  }
   let at = table;
-  writes.forEach(([fd, bytes], k) => {
-    view.setUint32(8 * k, base + at, true);
-    view.setUint32(8 * k + 4, bytes.length, true);
-    data.set(bytes, at);
-    at += bytes.length;
-    start.push(0x41, fd, 0x41, ...uleb(base + 8 * k), 0x41, 1, 0x41, 0, 0x10, 0, 0x1a);
+  // (fd_write(fd, iovec, 1, nwritten at 0) for each, dropped)
+  const calls = all.map(([fd, bytes], k) => {
+    if (typeof bytes === "number") {
+      view.setUint32(8 * k, base + data.length, true);
+      view.setUint32(8 * k + 4, bytes, true);
+    } else {
+      view.setUint32(8 * k, base + at, true);
+      view.setUint32(8 * k + 4, bytes.length, true);
+      data.set(bytes, at);
+      at += bytes.length;
+    }
+    return [0x41, fd, 0x41, base + 8 * k, 0x41, 1, 0x41, 0, 0x10, 0, 0x1a];
   });
-  start.push(0x0b);
-  assert.ok(writes.every(([fd]) => fd < 64) && base + table < 64);  // (one-byte constants)
+  // (no locals; with otherwise, fd_read(0, iovec, 1, nread at 0), dropped, and a branch on nread)
+  const start = choose ? [
+    0, 0x41, 0, 0x41, base + 8 * all.length, 0x41, 1, 0x41, 0, 0x10, 1, 0x1a, 0x41, 0, 0x28, 2, 0,
+    0x04, 0x40, ...calls.slice(0, writes.length).flat(), 0x05, ...calls.slice(writes.length).flat(), 0x0b, 0x0b,
+  ] : [0, ...calls.flat(), 0x0b];
+  const imports = choose ? 2 : 1;
+  assert.ok(all.every(([fd]) => fd < 64) && base + table < 64);  // (one-byte constants)
   return new Uint8Array([
     0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
     ...section(1, [3, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0, 0x60, 1, 0x7f, 0]),
-    ...section(2, [1, ...name("wasi_snapshot_preview1"), ...name("fd_write"), 0, 0]),
+    ...section(2, [imports, ...wasi("fd_write"), ...(imports === 2 ? wasi("fd_read") : [])]),
     ...section(3, [2, 1, 2]),
-    ...section(5, [1, 0, ...uleb(Math.ceil((base + data.length) / 65536) + 1)]),
-    ...section(7, [3, ...name("memory"), 2, 0, ...name("_start"), 0, 1, ...name("pys_wasi_memory_cap"), 0, 2]),
+    ...section(5, [1, 0, ...uleb(Math.ceil((base + data.length + zeros) / 65536) + 1)]),
+    ...section(7, [3, ...name("memory"), 2, 0, ...name("_start"), 0, imports, ...name("pys_wasi_memory_cap"), 0, imports + 1]),
     ...section(10, [2, ...uleb(start.length), ...start, 2, 0, 0x0b]),
     ...section(11, [1, 0, 0x41, base, 0x0b, ...uleb(data.length), ...data]),
   ]);
@@ -244,6 +307,59 @@ test("execute returns what the compiler's internal check warned of", async () =>
       assert.deepEqual(await codeMode.execute('print(sum(range(4)))\n'), { status: 0, stdout: "6\n", stderr: "" });
     } finally {
       codeMode.close();
+    }
+  }
+});
+
+// The JavaScript API lets no engine compile a function of more than 7,654,321 bytes, and the code
+// of a long list or dict display can be longer (a list of 600 one-item lists, at
+// v0.14.0-alpha.3). A stand-in compiler writes a warning and such a program, whatever the emitter
+// writes for a display: one function, a byte too long, whose body is its count of locals (none),
+// unreachable instructions (zero bytes) and its end. For an empty source it writes a program
+// that prints ok.
+const okProgram = wasiWriter([[1, new TextEncoder().encode("ok\n")]]);
+const retried = "pystachy: warning: retrying with <codemode>.py compiled with dynamic Any, as if it began with '# pystachy: dynamic-any'"
+  + " (<codemode>.py:1: expected int, got str)\n";
+const tooLong = 7654321 + 1;
+const tooLargeCompiler = wasiWriter([
+  [2, new TextEncoder().encode(retried)],
+  [1, Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...section(1, [1, 0x60, 0, 0]), ...section(3, [1, 0]),
+    10, ...uleb(1 + uleb(tooLong).length + tooLong), 1, ...uleb(tooLong)])],
+  [1, tooLong - 1], [1, Uint8Array.of(0x0b)],
+], [[1, okProgram]]);
+const tooLarge = "pystachy: error: the compiled program is too large for the WebAssembly engine. A very long list or dict literal is the usual cause: "
+  + "load the data with json.loads() from a string, or pass it in through a tool or the files map (the engine's message: ";
+// whether error is said and then the engine's message, which ends its one line in parentheses
+const says = (error, said) => error.startsWith(said) && /^[^\n]+\)\n$/.test(error.slice(said.length));
+
+// The engine's refusal of what the compiler wrote is a compile error, not a rejection with the
+// engine's error: execute resolves with status 1 and the reason in stderr, and the next call works
+test("a compiled program that the engine refuses is a compile error, and the host carries on", async () => {
+  // (a module that does not validate: its function drops a value from an empty stack)
+  const invalid = Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    ...section(1, [1, 0x60, 0, 0]), ...section(3, [1, 0]), ...section(10, [1, 3, 0, 0x1a, 0x0b])]);
+  assert.ok(WebAssembly.validate(okProgram) && WebAssembly.validate(tooLargeCompiler) && !WebAssembly.validate(invalid));
+  for (const workers of [true, false]) {
+    const codeMode = createCodeMode({ workers, compiler: tooLargeCompiler });
+    const unaccepted = createCodeMode({ workers, compiler: wasiWriter([[1, invalid]]) });
+    try {
+      for (let round = 0; round < 2; round++) {
+        const refused = await codeMode.execute("xs = [[0], [1]]\n");
+        assert.deepEqual({ ...refused, stderr: "" }, { status: 1, stdout: "", stderr: "", warnings: retried });
+        assert.ok(says(refused.stderr, tooLarge), refused.stderr);
+        assert.deepEqual(await codeMode.execute(""), { status: 0, stdout: "ok\n", stderr: "" });
+        for (const compile of [codeMode.compile, codeMode.compileWithWarnings, (source) => codeMode.codeMode(source)]) {
+          await assert.rejects(compile("xs = [[0], [1]]\n"), { code: 1, message: refused.stderr.trimEnd(), warnings: retried });
+        }
+      }
+      // (what else an engine refuses is reported as it is: nothing says that it is too large)
+      const other = await unaccepted.execute('print("ok")\n');
+      assert.deepEqual({ ...other, stderr: "" }, { status: 1, stdout: "", stderr: "" });
+      assert.ok(says(other.stderr, "pystachy: error: the WebAssembly engine did not accept the compiled program. "
+        + "Please report it at https://github.com/den-run-ai/pystachy/issues (the engine's message: "), other.stderr);
+    } finally {
+      codeMode.close();
+      unaccepted.close();
     }
   }
 });
@@ -286,15 +402,25 @@ test("warm does the first call's work ahead of time, and reports its failures", 
   }
 });
 
-test("a compile past compileMemoryLimit fails with MemoryError, and the host carries on", async () => {
+// The compiler that runs out of memory writes what a program that does writes, MemoryError alone:
+// the host, which runs the two apart, says which it was
+test("a compile past compileMemoryLimit says that the compiler ran out of memory, and the host carries on", async () => {
+  const outOfMemory = "pystachy: error: the compiler ran out of memory compiling the snippet: its limit is 67108864 bytes, "
+    + "which the host's compileMemoryLimit option raises. A shorter snippet needs less memory, and so does data that json.loads() reads "
+    + "from a string in place of a long list or dict literal (the compiler's message: MemoryError)";
+  // (logging's compile keeps more than 64 MiB live)
+  const logging = 'import logging\nlogging.getLogger("x").warning("w")\n';
   for (const workers of [true, false]) {
     const codeMode = createCodeMode({ workers, compileMemoryLimit: 64 << 20 });
     try {
-      // (logging's compile keeps more than 64 MiB live)
-      const failed = await codeMode.execute('import logging\nlogging.getLogger("x").warning("w")\n');
-      assert.equal(failed.status, 1);
-      assert.match(failed.stderr, /MemoryError/);
+      assert.deepEqual(await codeMode.execute(logging), { status: 1, stdout: "", stderr: `${outOfMemory}\n` });
+      for (const compile of [codeMode.compile, codeMode.compileWithWarnings, (source) => codeMode.codeMode(source)]) {
+        await assert.rejects(compile(logging), { code: 1, message: outOfMemory, warnings: "" });
+      }
       assert.deepEqual(await codeMode.execute('print("ok")\n'), { status: 0, stdout: "ok\n", stderr: "" });
+      // a program that outgrows its own limit still ends with MemoryError and nothing else
+      assert.deepEqual(await codeMode.execute("xs = [i for i in range(20_000_000)]\n", { memoryLimit: 64 << 20 }),
+        { status: 1, stdout: "", stderr: "MemoryError\n" });
     } finally {
       codeMode.close();
     }
@@ -405,7 +531,7 @@ for (const isolated of [false, true]) {
   test(`the package runs in Chromium on ${isolated ? "a cross-origin isolated" : "an ordinary"} page`, async (t) => {
     const page = await chromiumPage(t, isolated);
     if (page === undefined) return;
-    const result = await page.evaluate(async (issues) => {
+    const { refused, ...result } = await page.evaluate(async ({ issues, compiler }) => {
       const { createCodeMode } = await import("/index.mjs");
       const codeMode = createCodeMode();
       const threaded = codeMode.threaded;
@@ -417,14 +543,22 @@ for (const isolated of [false, true]) {
       // (a traceback names the program's frames, whose modules the page compiled as they downloaded)
       const raised = await codeMode.execute('def f():\n    raise KeyError("k")\nf()\n');
       codeMode.close();
-      return { threaded, ran, failed: failed.status, raised };
-    }, issues);
+      // (the stand-in compiler's program, which the browser's engine refuses, and its next one)
+      const standIn = createCodeMode({ compiler: new Uint8Array(compiler) });
+      const refused = await standIn.execute("xs = [[0], [1]]\n");
+      const next = await standIn.execute("");
+      standIn.close();
+      return { threaded, ran, failed: failed.status, raised, refused, next };
+    }, { issues, compiler: [...tooLargeCompiler] });
     assert.deepEqual(result, {
       threaded: isolated, ran: { status: 0, stdout: "open 2\n", stderr: "" }, failed: 1,
       raised: {
         status: 1, stdout: "",
         stderr: "Traceback (most recent call last):\n  File \"<codemode>.py\", line 3, in <module>\n  File \"<codemode>.py\", line 2, in f\nKeyError: 'k'\n",
       },
+      next: { status: 0, stdout: "ok\n", stderr: "" },
     });
+    assert.deepEqual({ ...refused, stderr: "" }, { status: 1, stdout: "", stderr: "", warnings: retried });
+    assert.ok(says(refused.stderr, tooLarge), refused.stderr);
   });
 }

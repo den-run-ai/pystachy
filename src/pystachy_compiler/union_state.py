@@ -124,6 +124,10 @@ NO_FACTS: dict[str, list[str]] = {}
 ABSENT: dict[str, list[str]] = {}
 # (a domain that union_join gives each key until it gives it its own)
 NO_TAGS: list[str] = []
+# (and the tables that a state shares until it writes them, of the keys that a write of memory may
+# forget, UnionState.mem, and of the other keys that each key stands for, UnionState.others)
+NO_KEYS: dict[str, bool] = {}
+NO_GROUPS: dict[str, list[str]] = {}
 # (the index of a list that find_at still searches, which add_once replaces with one of its own
 # once the list outgrows SCAN)
 NO_INDEX: dict[str, int] = {}
@@ -136,7 +140,9 @@ OWN_LOADED = 4
 OWN_BT = 8
 OWN_BF = 16
 OWN_TRUTH = 32
-OWN_ALL = 63
+OWN_MEM = 64
+OWN_OTHERS = 128
+OWN_ALL = 255
 
 
 class LiveAt:
@@ -157,9 +163,14 @@ class LiveAt:
 
 
 class UnionState:
-    def __init__(self, base: dict[str, list[str]], full: list[str], source: UnionState | None = None) -> None:
+    def __init__(self, base: dict[str, list[str]], full: list[str], source: UnionState | None = None, private: dict[str, bool] | None = None) -> None:
         self.base = base
         self.full = full
+        # (the addresses that only loads and stores of the function itself use, where the proof's
+        # keys of what memory holds, "M..." of an address, are forgotten by a write that may
+        # change it, UnionProof.killmem: the state then knows those keys, mem. None: it knows
+        # none, and whoever forgets them looks at every key)
+        self.private: dict[str, bool] | None = private if source is None else source.private
         # A copy shares its source's tables until either writes one, which it copies first: mine
         # has the bits (OWN_*) of the tables a state may write in place, and every write goes
         # through wd, weq, wloaded, wbt, wbf or wtruth. The proofs copy states at each block and
@@ -188,6 +199,16 @@ class UnionState:
         self.y1: dict[str, list[str]] = ABSENT if source is None else source.y1
         self.n1: dict[str, list[str]] = ABSENT if source is None else source.n1
         self.live: bool = True if source is None else source.live
+        # (Each key that stands for others, with those keys, eq's of it apart from itself: a key
+        # forgotten finds its group here, and none where it stood for itself alone, as most do.
+        # A block of many statements has a key for each value it has made, and looking for the
+        # group among them all whenever one is set again made the proof's time grow with the
+        # square of the block's length. A list of them is immutable once the table holds it)
+        self.others: dict[str, list[str]] = NO_GROUPS if source is None else source.others
+        # (The keys of d that a write of memory may forget (forgettable), and perhaps some that d
+        # has no more: such a write looks at these alone, where every call that may write looked
+        # at each key of the block's values so far. Only where private is given)
+        self.mem: dict[str, bool] = NO_KEYS if source is None else source.mem
         self.mine = 0
         if source is not None:
             source.mine = 0
@@ -232,11 +253,40 @@ class UnionState:
             self.mine |= OWN_TRUTH
         return self.truth
 
+    def wmem(self) -> dict[str, bool]:
+        if self.mine & OWN_MEM == 0:
+            self.mem = dict(self.mem)
+            self.mine |= OWN_MEM
+        return self.mem
+
+    def wothers(self) -> dict[str, list[str]]:
+        if self.mine & OWN_OTHERS == 0:
+            self.others = dict(self.others)
+            self.mine |= OWN_OTHERS
+        return self.others
+
+    def index(self, private: dict[str, bool]) -> None:
+        # know from here the keys that a write of memory may forget, mem: those d has now, and
+        # each it gains (put, union_join). private has the addresses that no such write changes
+        self.private = private
+        self.mem = forgettable_keys(private, self.d)
+        self.mine |= OWN_MEM
+
+    def put(self, k: str, domain: list[str]) -> None:
+        # d's entry of key k, which it may gain here: then mem's too, where a write of memory
+        # may forget k
+        private = self.private
+        if private is not None and k not in self.d and k.startswith("M") and k not in self.mem and forgettable(private, k):
+            self.wmem()[k] = True
+        self.wd()[k] = domain
+
     def adopt(self, other: UnionState) -> None:
         # take other's domains, equalities, implications and truths (not its loads), and its
         # claim to them: other copies them before it writes them again
         self.d = other.d
+        self.mem = other.mem
         self.eq = other.eq
+        self.others = other.others
         self.bt = other.bt
         self.bf = other.bf
         self.truth = other.truth
@@ -244,7 +294,7 @@ class UnionState:
         self.m1 = other.m1
         self.y1 = other.y1
         self.n1 = other.n1
-        kept = OWN_D | OWN_EQ | OWN_BT | OWN_BF | OWN_TRUTH
+        kept = OWN_D | OWN_EQ | OWN_BT | OWN_BF | OWN_TRUTH | OWN_MEM | OWN_OTHERS
         self.mine = (self.mine & OWN_LOADED) | (other.mine & kept)
         other.mine = other.mine & OWN_LOADED
 
@@ -363,20 +413,24 @@ class UnionState:
         return self.d.get(k, self.base.get(k, self.full))
 
     def forget(self, k: str) -> None:
-        rep = self.eq.get(k, k)
         if k in self.eq:
+            rep = self.eq[k]
             del self.weq()[k]
-        # (rebase what is left of k's group on its least member; the search for one allocates
-        # nothing, as most keys forgotten are in no group)
-        grouped = False
-        for x in self.eq:
-            if self.eq[x] == rep:
-                grouped = True
-                break
-        if grouped:
-            group = sorted([x for x in self.eq if self.eq[x] == rep])
-            for x in group:
-                self.weq()[x] = group[0]
+            # (rebase what is left of k's group on its least member. Most keys forgotten are in
+            # no group: one that stands for itself and for no other key leaves none, and a key
+            # that eq lacks stands for none, as each key that stands for another is eq's and
+            # stands for itself. The group is others' of its representative and that key itself,
+            # which no search among all the keys finds)
+            if rep != k or rep in self.others:
+                group = [x for x in self.others[rep] if x != k]
+                if rep != k:
+                    group.append(rep)
+                group = sorted(group)
+                for x in group:
+                    self.weq()[x] = group[0]
+                del self.wothers()[rep]
+                if len(group) > 1:
+                    self.wothers()[group[0]] = group[1:]
         if k in self.d:
             del self.wd()[k]
         for b in self.bt:
@@ -392,7 +446,7 @@ class UnionState:
 
     def set(self, k: str, domain: list[str]) -> None:
         self.forget(k)
-        self.wd()[k] = domain
+        self.put(k, domain)
         self.weq()[k] = k
 
     def copy(self, k: str, v: str) -> None:
@@ -410,11 +464,15 @@ class UnionState:
             yes = self.implications_of(self.bt, self.y1, v)
             no = self.implications_of(self.bf, self.n1, v)
         self.forget(k)
-        self.wd()[k] = domain
+        self.put(k, domain)
         if v not in self.eq:
             self.weq()[v] = v
-            self.wd()[v] = domain
-        self.weq()[k] = self.eq[v]
+            self.put(v, domain)
+        # (k, which eq lacked and so stood for no key, is one more that v's representative stands
+        # for: others)
+        rep = self.eq[v]
+        self.weq()[k] = rep
+        self.wothers()[rep] = self.others[rep] + [k] if rep in self.others else [k]
         for b in yes:
             facts = dict(self.yes_of(b))
             facts[k] = yes[b]
@@ -448,8 +506,8 @@ class UnionState:
             self.live = False
         for x in self.eq:
             if self.eq[x] == rep:
-                self.wd()[x] = intersect_tags(self.dom(x), want)
-        self.wd()[k] = want
+                self.put(x, intersect_tags(self.dom(x), want))
+        self.put(k, want)
 
     def cond(self, b: str, yes: bool, kept: bool = True) -> None:
         # b holds (yes) or fails from here: kept, unless the edge that this state is drops b
@@ -479,12 +537,12 @@ class UnionState:
         for k in self.eq:
             rep = self.eq[k]
             if rep in groups:
-                self.wd()[k] = intersect_tags(self.dom(k), groups[rep])
+                self.put(k, intersect_tags(self.dom(k), groups[rep]))
                 if len(self.d[k]) == 0:
                     self.live = False
         for k in facts:
             if k not in self.eq:
-                self.wd()[k] = groups[k]
+                self.put(k, groups[k])
                 if len(self.d[k]) == 0:
                     self.live = False
 
@@ -554,8 +612,17 @@ class UnionState:
         return self.d == other.d and self.eq == other.eq and self.loaded == other.loaded and self.bt == other.bt and self.bf == other.bf and self.truth == other.truth and self.live == other.live and self.b1 == other.b1 and self.m1 == other.m1 and same_facts(self.y1, other.y1) and same_facts(self.n1, other.n1)
 
     def needed(self, k: str, values: LiveAt) -> bool:
+        # does an edge to a block that reads values from its start keep key k: a register's or a
+        # slot's where the block may still read it, and any other's but the tag of a string or
+        # bytes constant ("U:@s."). What such a symbol is does not depend on the path, and
+        # UnionProof.box says it again at each use, so no block needs it from another. Kept, it
+        # stayed in each state after the block that named it: a chain of N branches that each
+        # store their own string had N such keys at its end and a different join for each branch
+        # that reached one, so each block after a join was visited once for each
         v = key_value(k)
-        return not v.startswith("%") or values.has(v)
+        if v.startswith("%"):
+            return values.has(v)
+        return not v.startswith("@s.") or not k.startswith("U:")
 
     def retain(self, values: LiveAt) -> None:
         # (a map is made again only where it holds something no longer needed: most edges drop
@@ -584,6 +651,17 @@ class UnionState:
         elif drop:
             self.d = {k: self.d[k] for k in self.d if self.needed(k, values)}
             self.mine |= OWN_D
+        if drop and len(self.mem) > 0:
+            # (mem's keys that d has no more go too, so that it holds what a write may forget
+            # from here, not each key that some block before held)
+            stale = False
+            for k in self.mem:
+                if k not in self.d:
+                    stale = True
+                    break
+            if stale:
+                self.mem = {k: True for k in self.mem if k in self.d}
+                self.mine |= OWN_MEM
         # Representatives can name dead values. Rebase each surviving equivalence
         # class instead of dropping its relation when that representative dies;
         # a class whose members all live and whose representative is its least
@@ -647,7 +725,8 @@ class UnionState:
         if kept == 0:
             # (none is left: the shared empty table, which a write copies first, #1644)
             self.eq = NO_NAMES
-            self.mine = self.mine & (OWN_ALL - OWN_EQ)
+            self.others = NO_GROUPS
+            self.mine = self.mine & (OWN_ALL - OWN_EQ - OWN_OTHERS)
             return
         if self.mine & OWN_EQ == 0:
             self.eq = {k: self.eq[k] for k in self.eq if self.needed(k, values)} if dead else dict(self.eq)
@@ -664,6 +743,9 @@ class UnionState:
                 grouped = True
                 break
         if not grouped:
+            # (each key stands for itself alone)
+            self.others = NO_GROUPS
+            self.mine = self.mine & (OWN_ALL - OWN_OTHERS)
             return
         least: dict[str, str] = {}
         for k in self.eq:
@@ -676,6 +758,12 @@ class UnionState:
         for k in self.eq:
             if self.eq[k] in least:
                 self.eq[k] = least[self.eq[k]]
+        groups = NO_GROUPS
+        for k in self.eq:
+            if self.eq[k] != k:
+                groups = stands_for(groups, self.eq[k], k)
+        self.others = groups
+        self.mine = (self.mine | OWN_OTHERS) if groups is not NO_GROUPS else self.mine & (OWN_ALL - OWN_OTHERS)
 
     def drop_implications(self, table: dict[str, dict[str, list[str]]], values: LiveAt) -> None:
         # retain's of a table of implications this state owns: the booleans no longer needed go,
@@ -712,6 +800,34 @@ class UnionState:
                 if not self.needed(k, values):
                     return True
         return False
+
+
+def forgettable(private: dict[str, bool], k: str) -> bool:
+    # may a write of memory forget key k (UnionState.mem): a key of what memory holds, a field's
+    # ("MF:") or an address's that is not private, of a slot that only the function's own loads
+    # and stores use
+    return k.startswith("M") and (k.startswith("MF:") or key_value(k) not in private)
+
+
+def forgettable_keys(private: dict[str, bool], d: dict[str, list[str]]) -> dict[str, bool]:
+    # the keys of domains d that a write of memory may forget (UnionState.mem)
+    found: dict[str, bool] = {}
+    for k in d:
+        if forgettable(private, k):
+            found[k] = True
+    return found
+
+
+def stands_for(groups: dict[str, list[str]], rep: str, k: str) -> dict[str, list[str]]:
+    # groups, a table of the other keys that each key stands for (UnionState.others) that its
+    # maker is still filling, with k one more of rep's: a table of its own in place of the
+    # shared empty one, NO_GROUPS, which a table without groups stays
+    if groups is NO_GROUPS:
+        groups = {}
+    if rep not in groups:
+        groups[rep] = []
+    groups[rep].append(k)
+    return groups
 
 
 def lone_boolean(table: dict[str, dict[str, list[str]]], b: str) -> str:
@@ -819,7 +935,9 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
         return b.clone()
     if not b.live:
         return a.clone()
-    state = UnionState(a.base, a.full)
+    # (the new state knows the keys that a write of memory may forget where both states do)
+    private = a.private if b.private is not None else None
+    state = UnionState(a.base, a.full, None, private)
     # (the tables a join leaves empty are the new state's shared empty ones, #1644)
     if len(a.loaded) > 0 and len(b.loaded) > 0:
         state.loaded = {v: a.loaded[v] for v in a.loaded if b.loaded.get(v, "") == a.loaded[v]}
@@ -841,9 +959,11 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
                 break
     d = a.d
     if shared:
-        # (shared as a clone shares them: a copies them before it writes them again)
+        # (shared as a clone shares them: a copies them before it writes them again; and so the
+        # keys of them that a write of memory may forget)
         state.d = d
-        a.mine = a.mine & (OWN_ALL - OWN_D)
+        state.mem = a.mem
+        a.mine = a.mine & (OWN_ALL - OWN_D - OWN_MEM)
     else:
         d = dict(a.d)
         state.d = d
@@ -851,6 +971,7 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
         for k in b.d:
             if k not in d:
                 d[k] = NO_TAGS
+        had = len(d)
         # A parameter-backed comparison can have no unconditional override at all.
         # Its domain still has to participate in a join of the saved condition.
         held_keys(a, d)
@@ -859,6 +980,19 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
         held_keys(b, d)
         implied_keys(b.bt, d)
         implied_keys(b.bf, d)
+        if private is not None:
+            if len(d) != had:
+                # (the keys that a write of memory may forget: of them all, where an
+                # implication named one that neither state's domains had)
+                state.mem = forgettable_keys(private, d)
+                state.mine |= OWN_MEM
+            else:
+                # (and a's and b's otherwise, a's own table where it has b's)
+                state.mem = a.mem
+                a.mine = a.mine & (OWN_ALL - OWN_MEM)
+                for k in b.mem:
+                    if k not in a.mem:
+                        state.wmem()[k] = True
     keys = sorted(d)
     # (each key's representative is the first key whose pair of representatives (lr, rr) it
     # shares; most lr meet one rr alone, which others holds no table for, and the first key's
@@ -868,9 +1002,11 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
     lrat = NO_INDEX
     firsts: list[str] = []
     others: dict[str, dict[str, str]] = {}
-    # (the equalities are a's until a key's representative is not: then a table of their own)
+    # (the equalities are a's until a key's representative is not: then a table of their own,
+    # and one of the other keys that each key stands for, UnionState.others)
     eq = a.eq
     own = len(a.eq) != len(keys)
+    groups = NO_GROUPS
     if own:
         eq = state.weq()
     for x in range(len(keys)):
@@ -899,11 +1035,19 @@ def union_join(a: UnionState, b: UnionState) -> UnionState:
             eq = state.weq()
             for y in range(x):
                 eq[keys[y]] = a.eq[keys[y]]
+                if a.eq[keys[y]] != keys[y]:
+                    groups = stands_for(groups, a.eq[keys[y]], keys[y])
         if own:
             eq[k] = rep
+            if rep != k:
+                groups = stands_for(groups, rep, k)
     if not own:
         state.eq = a.eq
-        a.mine = a.mine & (OWN_ALL - OWN_EQ)
+        state.others = a.others
+        a.mine = a.mine & (OWN_ALL - OWN_EQ - OWN_OTHERS)
+    elif groups is not NO_GROUPS:
+        state.others = groups
+        state.mine |= OWN_OTHERS
     if len(a.truth) + len(b.truth) + len(a.bt) + len(b.bt) == 0 and not held_truth_or_yes(a) and not held_truth_or_yes(b):
         return state
     # (the booleans that truth or bt holds, a's and then b's, in a list rather than a table: a

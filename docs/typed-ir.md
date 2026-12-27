@@ -525,7 +525,9 @@ receiver binds only what the other operands leave, so what a call writes into it
 apart: a list write's item (`list_write_error`), and by `CONTAINER_STORES` a key, value or item
 that `dict.set`, `setdefault` or `set.add` stores, a default that `get` or `pop` gives back for
 a value (also None where the value's None is null) and a list whose items `list.extend` or
-`set.update_list` copies in (`container_store_error`). A comparison's operands are `*T` and
+`set.update_list` copies in (`container_store_error`: a list of the receiver's items, of what
+they are but None where None is null, or a `list[None]` where they may be None, whose null
+slots are each None). A comparison's operands are `*T` and
 `*U`, and another container than the receiver is `U`, as they need not share a type. A variable
 still stands for any type where nothing binds it and in the rt ops that a pass adds later
 (`dictfuse`'s lookups, the operands of `unionslots`' boxes). An empty
@@ -669,6 +671,12 @@ uses it to carry a box's tag and bits together through split storage or reconstr
 A raw copy does not establish a type for interpreting the bits. The verifier follows its
 provenance through slots, phis and selects; interpreting it requires the matching member,
 and rebuilding a box requires its tag and payload to agree. A raw copy alone is valid.
+The tag slot of a split local is followed as a tag where a `ubox` reads its loads, and also
+where only tests do (`UnionProof.tag_slots`): a private `int` slot that stores only members'
+tag numbers, `union.tag` results, loads of such slots and phis of these, and whose loads only
+equality tests against members' tag numbers, a `switch`, a `ubox`'s tag, such slots and such
+phis read. A test of its load then proves the payload that every path stored with that tag
+(an `int | float` local given an `int` that `isinstance()` narrowed from another union).
 Domains come from definitions, parameter and storage declarations, not narrowed use-site
 annotations. A union of native classes, or a class beside a scalar, can hold a null box even
 without an explicit optional type. Its tag and payload reads need a nonnull proof. A complex
@@ -740,13 +748,21 @@ result is the call's `R`: a `str` where the default is one, else `opt[str]`.
 
 The finite worklist joins possible tags and common equalities until stable, without a path
 product or an iteration cutoff. Conditional facts survive boolean phis and short-circuit
-expressions and are dropped after their last possible use. Type-name domains have no
-machine-word tag limit. The proof modules are `union_proof.py` and `union_state.py`;
+expressions and are dropped after their last possible use. What a string or bytes constant
+is, never `None`, is said at each use and carried by no edge, so a chain of branches that
+each store their own string leaves its joins the same facts (`tools/scaling.py`'s
+`strelifs`). Type-name domains have no machine-word tag limit. The proof modules are `union_proof.py` and `union_state.py`;
 `tools/test_typed_union_proofs.py` checks malformed IR without lowering or executing it.
 This proof and the dynamic guard proof share `dataflow.py`: one definition of a block's
 outgoing edges (terminator, handler and cold check block), of the values still read at each
 block's start, and of the first-in, first-out worklist. Each proof supplies only its
 per-block facts, phi transfer and final report (`tools/test_typed_dataflow.py`).
+A state names the facts of memory that a write may forget (`UnionState.mem`) and the facts
+equal to each (`UnionState.others`), so that a call or a store reads those and not every fact
+of its block: a block of N statements costs the proof N steps, not N squared
+(`tools/scaling.py`'s `rows`). The values still read at a block's start are bits of a table
+that numbers only the values some block reads before defining them, or a phi takes: a value
+that only its own block reads has none.
 These operations preserve the previous LLVM loads and conservative `rL rD rO` effects.
 Canonicalization retains the equivalence of repeated reads of the same immutable union
 payload, so narrowing a dictionary key still permits the existing lookup fusion. This

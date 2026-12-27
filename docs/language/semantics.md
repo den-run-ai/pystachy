@@ -383,7 +383,14 @@ A generator expression that no consumer takes directly, such as one stored in a 
 returned, is an anonymous generator: its first iterable is evaluated where it is written and
 the rest as it runs. Globals are read when it runs. Variables of the enclosing function that it
 reads must not be bound again (and must be assigned) where it is written: it reads their values
-then.
+then. A parameter may be bound once more, outside a loop. Where an assignment, an augmented
+assignment or a `with ... as` after the expression binds it, the generator reads the parameter
+when it runs, as in CPython, if the parameter's type is known where the expression is written
+and is not `None`, no test has narrowed it there, and the binding does not make it a dynamic
+`Any` variable. In every other case, including a later `:=`, `match` capture, `except ... as`
+clause or `del`, the generator reads the value that the parameter has where the expression is
+written, which differs from CPython's result where the generator runs after the rebinding
+([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`

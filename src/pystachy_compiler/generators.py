@@ -11,7 +11,7 @@ throw() give it a command or a value there before they resume it. See
 docs/internals.md#generators.
 """
 from __future__ import annotations
-from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound, globals_in, loads_name, walrus_names
+from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound, deleted, globals_in, loads_name, walrus_names
 from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
 from src.pystachy_compiler.ir import Blk, Ins, Try, Val, tmpname
@@ -34,6 +34,8 @@ from src.pystachy_compiler.specs import (
     GENSTATE,
     GENTHROWC,
     GENVALP,
+    LATE,
+    NONEVAR,
     STANDIN_GENS,
     STANDIN_TYPES,
     exc_derives,
@@ -1448,12 +1450,73 @@ def maybe_unbound(n: Node, x: str) -> bool:
     return False
 
 
+def holds(n: Node, g: Node) -> bool:
+    # is g one of code n's nodes
+    pending = [n]
+    while len(pending) > 0:
+        x = pending.pop()
+        if x is g:
+            return True
+        pending.extend(x.kids)
+    return False
+
+
+def bound_before(kids: list[Node], x: str, g: Node) -> bool:
+    # does the one statement of the code kids that binds x (binds counts 1 for the function: no
+    # loop holds it, so it runs at most once, and no code that follows it runs before it) end
+    # before the code that holds generator expression g begins: the two stand in different parts,
+    # the binding's first, of kids or of the one of kids that holds both (a block's statements, an
+    # if's branches, a try's blocks). Then the binding has run, or does not run, where g is
+    # evaluated. Otherwise it may run after that: it follows g, g's own statement binds x (x =
+    # (... x ...) evaluates g first) or a statement around g does (with ... as x, where what says
+    # not before costs only the cell: genexp_value)
+    kb = -1
+    kg = -1
+    for i in range(len(kids)):
+        if binds(kids[i], x, False) > 0:
+            kb = i
+        if kg < 0 and holds(kids[i], g):
+            kg = i
+    if kb < 0 or kg < 0:
+        return False
+    if kb != kg:
+        return kb < kg
+    n = kids[kb]
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass":
+        return False  # (its own name, bound once its defaults and decorators, which hold g, have run)
+    return bound_before(n.kids, x, g)
+
+
+def late_read(self, f: FnInfo, fbody: list[Node], x: str, line: int) -> bool:
+    # does the generator expression being made a value read parameter x of f, which f binds again
+    # once and not before the expression (bound_before), from f's cell of x where it runs, as
+    # CPython's reads it (#2265). Where f has no cell of x yet, the next compile of f keeps it in
+    # one (the LATE fact: genexp_late), and this one passes x's value, as every compile does
+    # where a closure cannot read x as the expression does here: a del unbinds it, its type is
+    # not known yet, a test narrowed it (the cell holds its declared type), an Any value makes it
+    # dynamic from f's first store (dyn_widen, which no cell is), or no pass follows this one
+    dels: dict[str, bool] = {}
+    deleted(fbody, dels)
+    t = self.ltype[x] if x in self.ltype else ""
+    if x in dels or t == "" or t == NONEVAR or "?" in t or self.static_type(mk("name", x, line, [])) != t:
+        return False
+    if x in self.cells:
+        return True
+    key = self.fnkey(f) + LATE + x
+    if self.hint(key) == "" and not self.last_pass() and not self.dyn_widened(x):
+        self.newhints[key] = "cell"
+    return False
+
+
 def gen_genexp_value(self, n: Node) -> Val:
     # a generator expression (e for t in it if c) as a value: an anonymous generator function, as
     # CPython's (never a list): it is evaluated here, the rest where the generator runs. The
     # variables of this function it reads are passed to it as they are now, which is what they
-    # hold when it runs: each is a parameter never bound again or a local bound once (outside any
-    # loop), surely assigned here; another (a comprehension's, one bound again) is an error
+    # hold when it runs: each is a parameter never bound again, or bound once before the
+    # expression, or a local bound once (outside any loop), surely assigned here. A parameter
+    # bound once that is not bound before the expression is read where the generator runs, from
+    # the cell this function keeps it in (late_read); another variable (a comprehension's, one
+    # bound again) is an error
     line = n.line
     noann = mk("noann", "", line, [])
     body = comp_clauses(n, [mk("expr", "", line, [mk("yield", "", line, [n.kids[0]])])], False)
@@ -1477,6 +1540,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     f = self.curfn
     fbody = f.node.kids[2].kids if f.node.kind == "def" else f.node.kids
     caps: list[str] = []
+    late: list[str] = []
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1489,7 +1553,10 @@ def gen_genexp_value(self, n: Node) -> Val:
             nb += binds(st, x, False)
         if nb > (0 if x in f.params and x not in self.assigned else 1) or x in self.nlw or maybe_unbound(n, x):
             self.err(f"a generator expression that reads '{x}' is not supported where {short(f.name)}() may bind it again, or it may be unbound, before the generator runs (a generator expression reads it then)")
-        caps.append(x)
+        if nb == 1 and x in f.params and self.drying == 0 and not bound_before(fbody, x, n) and late_read(self, f, fbody, x, line):
+            late.append(x)  # (not passed: its closure takes the cell, see below)
+        else:
+            caps.append(x)
     caps.sort()
     for x in caps:
         add_kid(d.kids[0], mk("param", x, line, [noann, noann]))
@@ -1537,8 +1604,9 @@ def gen_genexp_value(self, n: Node) -> Val:
             own = self.gencallf  # (a generator it alone holds: its loop owns it)
         firsts.append(self.vnode(it))
     self.ngenexp += 1
-    if len(nonl) > 0:
-        # a closure (Gen.closure) whose env holds the cells of those variables
+    if len(nonl) > 0 or len(late) > 0:
+        # a closure (Gen.closure) whose env holds the cells of those variables, and of the
+        # parameters it reads late, which it takes as a def in this function would
         d.s = f"<genexpr>.{self.ngenexp}"
         d.pyname = "<genexpr>"
         made = self.closure(d)

@@ -1353,7 +1353,8 @@ def container_store_error(i: Ins, sig: list[str], recursive: dict[str, str]) -> 
     # (list_write_error), and so is a default it gives back for a value, which may be None too
     # where V's None is null ("V|None", not a box: d.get(k, None) of a dict of strs); a list whose
     # items it copies in (list[T], list.extend's U) is a list of the receiver's items, or of what
-    # they are but None where None is null (a list[str] into a list[str | None]). A receiver that
+    # they are but None where None is null (a list[str] into a list[str | None]), or of None alone
+    # where they may be None (a list[None] into a set[str | None]). A receiver that
     # may be None holds what its value does. A slot that claims no type (%slot) and an empty
     # container's placeholder (?) are not compared, as rt_bind binds nothing of them; a recursive
     # type's name and its own type (recursive: Gen.recursive) are one type (recursive_slot)
@@ -1389,6 +1390,11 @@ def container_store_error(i: Ins, sig: list[str], recursive: dict[str, str]) -> 
             continue
         if is_list(want) and is_opt(items[v]) and not is_sopt(items[v]) and t == "list[" + unopt(items[v]) + "]":
             continue  # (the items as they are, where None is null: a list of None so far takes them, Gen.none_extend)
+        if is_list(want) and is_opt(items[v]) and not items[v].startswith("opt[dyn") and t == "list[None]":
+            # (a list of None, as set(g()) takes the items of a generator that yields None, or
+            # none: each of its slots is null, which is None in every item that may be None, a
+            # number's too, whose value is a box; not in a dynamic value, whose None is a box)
+            continue
         return f"rt {i.s} operand {j} needs {want}, got {t}"
     return ""
 

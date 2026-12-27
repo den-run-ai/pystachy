@@ -27,7 +27,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, retoken, short
 from src.pystachy_compiler.patterns import nt_unpack_misfits
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
-from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FIELDVAR, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
+from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FIELDVAR, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LATE, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
 from src.pystachy_compiler.syntax import WRITES, Node, has_kind, made_var, mentions, mk, put_memo, undo_writes_to
 from src.pystachy_compiler.unions import LOGKEY
 from src.pystachy_compiler.utils import ListLayout, builtin_key, hpush, closure_default_slots, disjoint_sets, elem, fbits, float_slot, gelem, gsend, holds_dyn, identity_abi, identity_default, int_fits, int_lit, is_aset, is_callable, is_clsval, is_const, is_dict, is_fn, is_fset, is_gen, is_kw, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, kw_names, lib_file, lib_source, numeric_identity, opaque_class, selem, takes_self, targs, tname, typestr, umembers, unopt
@@ -3273,7 +3273,9 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
     # that cannot be boxed as it is. True where it will be (this compilation's store unboxes). A
     # return also where the module compiles Any statically but this compilation is for Any
     # arguments, which only an opted-in caller gives (lib's random.vonmisesvariate(mu, kappa)
-    # returns a float for a small kappa, else its Any mu's sum)
+    # returns a float for a small kappa, else its Any mu's sum). A parameter that is in a cell
+    # only for the generator expressions that read it late (late_cell) is made dynamic as one in
+    # no cell is: the next compilation keeps it in none, and they take its value, as before
     f = self.curfn
     if self.drying > 0 or self.modlevel or f.gen or not (self.dyn_policy(f.node.line) or (name == "" and DYN in f.ptypes)) or self.dyn_boxable(t) != "":
         return False
@@ -3284,7 +3286,7 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
             self.dynrets[f.ll] = f"{short(f.name)}() returns both {typestr(t)} and Any (each function has one return type)"
             self.dynrline[f.ll] = self.line
         return True
-    if name in self.cells or name in self.compvars or name in self.nlw or (f.clo >= 0 and name in self.closures[f.clo].caps):
+    if (name in self.cells and not late_cell(self, f, name)) or name in self.compvars or name in self.nlw or (f.clo >= 0 and name in self.closures[f.clo].caps):
         return False
     if len(f.params) > 0 and name == f.params[0] and takes_self(f):
         return False
@@ -3299,6 +3301,15 @@ def gen_dyn_widen(self, name: str, t: str) -> bool:
         self.dynwlog.append(f.ll + "\x00" + name)  # (for tried_back)
     self.dynwide[f.ll][name] = True
     return True
+
+
+def late_cell(self, f: FnInfo, name: str) -> bool:
+    # is local name of f, the function being compiled, in a cell only because a generator
+    # expression made a value reads it late (Gen.genexp_late): no def, lambda or := takes it
+    if f.node.kind != "def":
+        return False
+    body = f.node.kids[2].kids
+    return name in self.genexp_late(f, body) and name not in self.cellvars(f, body, False)
 
 
 def gen_dyn_fields(self, ci: ClassInfo) -> None:
@@ -3500,11 +3511,13 @@ def gen_dyn_again(self, f: FnInfo, asked: int) -> bool:
         del self.qforward[f.ll]
     # (nor the joins it found for the storage that is dynamic now, which the next pass would give
     # that storage first, see join_hint: only f's own compilation joins its locals, and its result
-    # where no other function took it)
+    # where no other function took it; nor the cell it asked for a parameter that a generator
+    # expression reads late, which a dynamic one is not kept in: Gen.genexp_late)
     k = self.fnkey(f) + "|"
     if f.ll in self.dynwide:
         for name in self.dynwide[f.ll]:
             self.newhints.pop(k + name, "")
+            self.newhints.pop(self.fnkey(f) + LATE + name, "")
     if f.ll in self.dynrets:
         self.newhints.pop(k + "return", "")
     return True

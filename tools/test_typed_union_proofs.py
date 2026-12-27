@@ -3,7 +3,10 @@
 Malformed IR is checked only; it is never lowered or executed.
 """
 from contextlib import redirect_stderr
+from copy import deepcopy
 from io import StringIO
+import os
+import random
 from pathlib import Path
 import sys
 import unittest
@@ -13,9 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler import ircheck, union_proof, union_state
 from src.pystachy_compiler.ir import Blk, IFn, Ins, NOLABELS, Val, slot_register
+from src.pystachy_compiler.loader import Loader
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
-from src.pystachy_compiler.specs import IROPS
+from src.pystachy_compiler.specs import FXBIT, IROPS, RAWW
 from src.pystachy_compiler.dataflow import live_sets
 from src.pystachy_compiler.union_state import UnionState, union_join
 from src.pystachy_compiler.union_proof import UnionProof, proof_number, simple_union_proof
@@ -294,6 +298,88 @@ def raw_interpret(direct=False):
     return c
 
 
+def int_slot(c, name):
+    slot = Ins("slot", "int", name)
+    c.fn.n += 1
+    slot.r = [c.fn.n]
+    c.fn.slots.append(slot)
+    return "%" + name + "." + str(slot.r[0])
+
+
+def split_read(c, tag, pay, test="float", branch="cbr", first="float"):
+    # the read of a split local: its payload as a float where its tag is a float's, else as an int
+    t = c.op("mem.load", "int", a=[(tag, "&int")])
+    p = c.op("mem.load", "int", a=[(pay, "&int")])
+    if test == "arithmetic":
+        c.op("scalar.bin", "int", "add", [(t, "int"), ("1", "int")])
+    hit = c.op("num.cmp", "bool", "==", [(t, "int"), ("100" if test == "no_member" else str(c.g.utags["float"]), "int")])
+    if branch == "br":
+        c.op("br", b=["isfloat"])
+    else:
+        c.op("cbr", a=[(hit, "bool")], b=["is" + first, "isint" if first == "float" else "isfloat"])
+    for member in ("float", "int"):
+        c.block("is" + member)
+        word = c.op("slot.pack", "%slot", a=[(p, "int")])
+        value = c.op("cast", "*" + member, "bits", [(word, "%slot")])
+        c.op("slot.unpack", member, a=[(value, "*" + member)])
+        c.ret()
+
+
+def split_local(mode="good"):
+    # An int | float local as unionslots splits it, a tag slot and a payload slot (y: int | float
+    # = 0.5, then y = x where a test of the tag of x: int | float | str found an int), read after
+    # the branches join. No ubox reads the tag's loads: only the test does. mode names what a
+    # control breaks.
+    c = Case("split_local_" + mode, [W, "int"])
+    tag = int_slot(c, "y.tag")
+    pay = int_slot(c, "y.pay")
+    half = c.op("slot.pack", "%slot", a=[("0.5", "float")])
+    bits = c.op("cast", "int", "bits", [(half, "%slot")])
+    c.op("mem.store", a=[(tag, "&int"), (str(c.g.utags["float"]), "int")])
+    if mode != "no_default":
+        c.op("mem.store", a=[(pay, "&int"), (bits, "int")])
+    c.guard("%a0", "int", yes="narrowed", no="join", typ=W)
+    c.block("narrowed")
+    payload = c.op("union.payload", "*int", "int", [("%a0", W)])
+    c.op("mem.store", a=[(tag, "&int"), ("%a1" if mode == "any_int" else str(c.g.utags["float" if mode == "wrong_tag" else "int"]), "int")])
+    c.op("mem.store", a=[(pay, "&int"), (payload, "int")])
+    c.op("br", b=["join"])
+    c.block("join")
+    split_read(c, tag, pay, test=mode if mode in ("arithmetic", "no_member") else "float",
+               branch="br" if mode == "no_test" else "cbr", first="int" if mode == "other_member" else "float")
+    return c
+
+
+def split_conditional(mode="good"):
+    # The same local given by a conditional expression (y: int | float = x if c else 0.5, where x
+    # is an int by a test of its tag): the tag and the payload stored are phis of each branch's.
+    c = Case("split_conditional_" + mode, [W, "int", "bool"])
+    tag = int_slot(c, "y.tag")
+    pay = int_slot(c, "y.pay")
+    c.guard("%a0", "int", yes="narrowed", no="miss", typ=W)
+    c.block("miss")
+    c.ret()
+    c.block("narrowed")
+    payload = c.op("union.payload", "*int", "int", [("%a0", W)])
+    c.op("cbr", a=[("%a2", "bool")], b=["left", "right"])
+    c.block("left")
+    c.op("br", b=["join"])
+    c.block("right")
+    half = c.op("slot.pack", "%slot", a=[("0.5", "float")])
+    bits = c.op("cast", "int", "bits", [(half, "%slot")])
+    c.op("br", b=["join"])
+    c.block("join")
+    numbers = [str(c.g.utags["int"]), str(c.g.utags["float"])]
+    if mode == "crossed":
+        numbers.reverse()
+    t = c.op("phi", "int", a=[(numbers[0], "int"), ("%a1" if mode == "any_int" else numbers[1], "int")], b=["left", "right"])
+    p = c.op("phi", "int", a=[(payload, "int"), (bits, "int")], b=["left", "right"])
+    c.op("mem.store", a=[(tag, "&int"), (t, "int")])
+    c.op("mem.store", a=[(pay, "&int"), (p, "int")])
+    split_read(c, tag, pay)
+    return c
+
+
 cases = [
     (False, basic("missing_guard", "none")),
     (True, basic("matching_guard", "good")),
@@ -496,6 +582,254 @@ class UnionProofTests(unittest.TestCase):
                         kept = {k for k in eq if not k[k.find(":") + 1:].startswith("%") or k[k.find(":") + 1:] in values}
                         self.assertEqual(s.eq, rebuilt(eq, kept))
                         self.assertEqual(eq, before)
+
+    def test_forgetting_a_key_reads_its_group_and_not_every_key(self):
+        # (a state names the other keys that each key stands for, others: forget rebases the
+        # group it reads there, and none for a key that stands alone. It searched every equality
+        # for the group, so each value a long block set cost a look at all its values so far)
+        class NoScan(dict):
+            def __iter__(self):
+                raise AssertionError("looked at every key for one key's group")
+
+        s = UnionState({}, ["?", "int", "str"])
+        for i in range(6):
+            s.set(f"U:%t{i}", ["int"])
+        for k in ("U:%t7", "U:%t8", "MU:@g.x"):
+            s.copy(k, "U:%t3")
+        self.assertEqual(s.others, {"U:%t3": ["U:%t7", "U:%t8", "MU:@g.x"]})
+        s.eq = NoScan(s.eq)
+        s.forget("U:%t1")  # a key alone
+        s.set("U:%t2", ["str"])  # and one set again
+        s.forget("U:%t9")  # no key of the state
+        s.forget("U:%t3")  # a group's representative: the others stand on their least key
+        self.assertEqual({k: s.eq[k] for k in ("U:%t7", "U:%t8", "MU:@g.x")}, {"U:%t7": "MU:@g.x", "U:%t8": "MU:@g.x", "MU:@g.x": "MU:@g.x"})
+        self.assertEqual(s.others, {"MU:@g.x": ["U:%t7", "U:%t8"]})
+        s.forget("U:%t7")  # a member of it
+        self.assertEqual(s.others, {"MU:@g.x": ["U:%t8"]})
+        s.forget("MU:@g.x")  # its representative again: the last key stands alone
+        self.assertEqual((s.eq["U:%t8"], s.others), ("U:%t8", {}))
+        self.assertEqual(sorted(s.eq.keys()), ["U:%t0", "U:%t2", "U:%t4", "U:%t5", "U:%t8"])
+
+    def test_equalities_stay_as_a_search_of_every_key_left_them(self):
+        # (the equalities of states that set, copy and forget keys, against the search of them
+        # all that forget made before others named each group; and others against the
+        # equalities after each step, a join's and retain's too, in a state and its copies)
+        def searched_forget(eq, k):
+            rep = eq.get(k, k)
+            eq.pop(k, None)
+            group = sorted(x for x in eq if eq[x] == rep)
+            for x in group:
+                eq[x] = group[0]
+
+        def named(eq):
+            groups = {}
+            for k in eq:
+                if eq[k] != k:
+                    groups.setdefault(eq[k], []).append(k)
+            return {rep: sorted(groups[rep]) for rep in groups}
+
+        keys = [f"U:%t{i}" for i in range(10)] + ["MU:%x.1", "MU:@g.y", "T:1", "B:%t3"]
+        rng = random.Random(20261226)
+        steps = 0
+        for _ in range(60):
+            states = [(UnionState({}, ["?", "int", "str"]), {})]
+            for _ in range(80):
+                at = rng.randrange(len(states))
+                s, eq = states[at]
+                op = rng.choice(["set", "set", "copy", "copy", "copy", "forget", "forget", "clone", "join", "retain", "narrow"])
+                k, v = rng.choice(keys), rng.choice(keys)
+                if op == "set":
+                    s.set(k, ["int", "str"])
+                    searched_forget(eq, k)
+                    eq[k] = k
+                elif op == "copy" and k != v:
+                    s.copy(k, v)
+                    searched_forget(eq, k)
+                    eq.setdefault(v, v)
+                    eq[k] = eq[v]
+                elif op == "forget":
+                    s.forget(k)
+                    searched_forget(eq, k)
+                elif op == "narrow":
+                    s.narrow(k, ["int"])
+                elif op == "clone" and len(states) < 4:
+                    states.append((s.clone(), dict(eq)))
+                elif op == "join" and len(states) > 1:
+                    other = states[(at + 1) % len(states)][0]
+                    joined = union_join(s, other)
+                    states[at] = (joined, dict(joined.eq))
+                elif op == "retain":
+                    live = [f"%t{i}" for i in range(10) if rng.random() < 0.7] + ["%x.1"]
+                    s.retain(live_sets({"b": {name: True for name in live}})["b"])
+                    eq.clear()
+                    eq.update(s.eq)
+                steps += 1
+                for state, expected in states:
+                    self.assertEqual(state.eq, expected)
+                    self.assertEqual({rep: sorted(state.others[rep]) for rep in state.others}, named(state.eq))
+                    for rep in state.others:
+                        self.assertEqual(state.eq[rep], rep)
+        self.assertGreater(steps, 4000)
+
+    def memory_states(self, proof, indexed):
+        # states of one proof that hold keys of memory, each reached another way: set and
+        # copied, joined, adopted, narrowed through a boolean's facts, and kept over an edge
+        def new():
+            return UnionState(proof.base, proof.full, None, proof.private if indexed else None)
+
+        def filled(extra=""):
+            s = new()
+            s.set("U:%t1", ["int"])
+            s.set("MU:@g.a", ["int", "str"])
+            s.copy("U:%t2", "MU:@g.a")
+            s.copy("MB:@g.b" + extra, "U:%t1")
+            s.set("MT:%t5", ["int"])
+            s.set("MU:%x.1", ["str"])
+            s.set(proof.field_key(s, "%a0", 1, "Node"), ["str"])
+            s.set(proof.field_key(s, "%a1", 2, "Node"), ["int"])
+            s.wloaded()["%t9"] = "@g.a"
+            return s
+
+        states = {"filled": filled()}
+        states["joined"] = union_join(filled(), filled("2"))
+        states["shared"] = union_join(filled(), filled())
+        adopted = new()
+        adopted.set("U:%t7", ["int"])
+        adopted.adopt(union_join(filled(), filled("3")))
+        states["adopted"] = adopted
+        # (a boolean whose facts name a key that the state's domains lack: assume gains it)
+        told = new()
+        told.set("U:%t1", ["int"])
+        told.put_bool("%t4", 3, {"MU:@g.c": ["int"], "MT:%t6": ["str"]}, {"MU:@g.c": ["str"]})
+        states["implied"] = union_join(told.clone(), told.clone())
+        told.cond("%t4", True)
+        states["assumed"] = told
+        kept = filled()
+        kept.set("MU:%t8", ["int"])
+        kept.retain(live_sets({"b": {"%t1": True, "%t2": True, "%t5": True, "%x.1": True, "%a0": True}})["b"])
+        states["kept"] = kept
+        narrowed = filled()
+        narrowed.narrow("MT:@g.d", ["int"])
+        states["narrowed"] = narrowed
+        return states
+
+    def memory_proof(self):
+        c = Case("memory_keys", ["Node", "Node"])
+        c.ret()
+        proof = UnionProof(c.fn, c.g.utags)
+        proof.private = {"%x.1": True}
+        proof.roots = {"@g.a": "@g.a", "@g.b": "@g.b", "%t5": "%t5"}
+        return proof
+
+    def test_a_write_of_memory_forgets_what_a_look_at_every_key_would(self):
+        # (killmem forgets the keys the state names, UnionState.mem, where it looked at each
+        # key of the state: both leave the same facts, whatever made the state)
+        proof = self.memory_proof()
+        writes = [("", -1), ("", FXBIT["wG"]), ("", FXBIT["wO"]), ("", RAWW), ("@g.a", -1), ("%t5", -1), ("%t99", -1)]
+        compared = 0
+        for address, effects in writes:
+            indexed, searched = self.memory_states(proof, True), self.memory_states(proof, False)
+            for name in indexed:
+                with self.subTest(address=address, effects=effects, state=name):
+                    s, t = indexed[name], searched[name]
+                    self.assertIsNotNone(s.private)
+                    self.assertIsNone(t.private)
+                    before = len(s.d)
+                    proof.killmem(s, address, effects)
+                    proof.killmem(t, address, effects)
+                    self.assertTrue(s.same(t), (s.d, t.d))
+                    self.assertEqual(s.d, t.d)
+                    compared += before - len(s.d)
+                    # (and again, as the next call that may write)
+                    proof.killmem(s)
+                    proof.killmem(t)
+                    self.assertTrue(s.same(t))
+                    self.assertFalse([k for k in s.d if k.startswith("MF:") or k.startswith("MU:@g") or k.startswith("MT:%t")])
+                    self.assertEqual(s.d["MU:%x.1"] if "MU:%x.1" in s.d else ["str"], ["str"])
+        self.assertGreater(compared, 40)
+        # (a copy and its source each name their own keys: what one forgets, the other still has
+        # and still forgets, and so a join that shares a state's table)
+        source = self.memory_states(proof, True)["filled"]
+        copy = source.clone()
+        proof.killmem(copy)
+        self.assertEqual((("MU:@g.a" in source.d), ("MU:@g.a" in copy.d)), (True, False))
+        joined = union_join(source, source.clone())
+        proof.killmem(joined)
+        self.assertIn("MU:@g.a", source.d)
+        proof.killmem(source)
+        self.assertNotIn("MU:@g.a", source.d)
+        self.assertFalse([k for k in source.d if k.startswith("MF:")])
+        # (the control: a state that did not learn of the keys it gained keeps them, which the
+        # comparison above tells)
+        with patch.object(UnionState, "put", lambda self, k, domain: self.wd().__setitem__(k, domain)):
+            s = UnionState(proof.base, proof.full, None, proof.private)
+            s.set("MU:@g.a", ["int"])
+            proof.killmem(s)
+            self.assertIn("MU:@g.a", s.d)
+
+    def test_a_write_of_memory_looks_only_at_the_keys_of_memory(self):
+        # (a block of many statements has a key for each value it has made: a call that may
+        # write looked at them all, so the proof's time grew with the square of the block's
+        # length. It reads the keys of memory the state names)
+        class NoScan(dict):
+            def __iter__(self):
+                raise AssertionError("looked at every key for a write of memory")
+
+        c = Case("memory_scan", ["Node"])
+        c.op("mem.load", U, a=[("@g.a", "&" + U)])
+        c.ret()
+        proof = UnionProof(c.fn, c.g.utags)
+        proof.private = {"%x.1": True}
+        s = UnionState(proof.base, proof.full)
+        self.assertIsNone(s.private)
+        proof.transfer(s, c.b.code[0], "entry", False)  # (a proof's first transfer makes the state name them)
+        self.assertIsNotNone(s.private)
+        for i in range(50):
+            s.set(f"U:%t{100 + i}", ["int"])
+        s.set("MU:@g.a", ["int", "str"])
+        s.set("MU:%x.1", ["str"])
+        self.assertEqual(s.mem, {"MU:@g.a": True})
+        s.d = NoScan(s.d)
+        proof.killmem(s)
+        self.assertNotIn("MU:@g.a", s.d.keys())
+        self.assertIn("MU:%x.1", s.d.keys())
+        self.assertEqual(s.mem, {})
+        proof.killmem(s)
+        self.assertEqual([k for k in (f"U:%t{100 + i}" for i in range(50)) if k not in s.d.keys()], [])
+        # (a state that names none is read key by key, as before)
+        t = UnionState(proof.base, proof.full)
+        t.set("MU:@g.a", ["int"])
+        t.d = NoScan(t.d)
+        with self.assertRaises(AssertionError):
+            proof.killmem(t)
+
+    def test_an_edge_keeps_no_string_constants_tag(self):
+        # (what a string or bytes constant's symbol is, "U:@s.", is said again at each use,
+        # UnionProof.box: an edge drops it, with what conditions say of it, and keeps the keys
+        # that were equal to it equal to each other, and every other key of no register)
+        s = UnionState({}, ["None", "int", "str"])
+        s.set("U:@s.3", ["int", "str"])
+        s.copy("MU:%x.1", "U:@s.3")
+        s.copy("U:%t5", "U:@s.3")
+        for k, domain in (("U:@f.g", ["int", "str"]), ("U:@pys_dyn_none_box", ["None"]), ("U:null", ["None"]), ("MU:@g.a", ["str"]),
+                          ("MF:t3#2", ["str"]), ("T:3", ["str"]), ("B:7", ["int"]), ("B:@s.3", ["str"])):
+            s.set(k, domain)
+        s.put_bool("%t4", 3, {"U:@s.3": ["str"], "MU:%x.1": ["str"]}, {"U:@s.3": ["int"]})
+        self.assertEqual(s.eq["MU:%x.1"], "U:@s.3")
+        s.retain(live_sets({"b": {"%x.1": True, "%t5": True, "%t4": True}})["b"])
+        self.assertEqual(sorted(s.d), ["B:7", "B:@s.3", "MF:t3#2", "MU:%x.1", "MU:@g.a", "T:3", "U:%t5", "U:@f.g", "U:@pys_dyn_none_box", "U:null"])
+        self.assertEqual(s.dom("MU:%x.1"), ["int", "str"])
+        self.assertEqual({k: s.eq[k] for k in s.eq if s.eq[k] != k}, {"U:%t5": "MU:%x.1"})
+        self.assertEqual(s.others, {"MU:%x.1": ["U:%t5"]})
+        self.assertNotIn("U:@s.3", s.eq)
+        self.assertEqual((s.b1, s.y1, s.n1), ("%t4", {"MU:%x.1": ["str"]}, {}))
+        # (a narrowing of one still narrows the other)
+        s.narrow("U:%t5", ["str"])
+        self.assertEqual(s.dom("MU:%x.1"), ["str"])
+        # (a block that reads none of them keeps the keys of no register: not the string's)
+        s.set("U:@s.3", ["int", "str"])
+        s.retain(live_sets({"b": {}})["b"])
+        self.assertEqual(sorted(s.d), ["B:7", "B:@s.3", "MF:t3#2", "MU:@g.a", "T:3", "U:@f.g", "U:@pys_dyn_none_box", "U:null"])
 
     def test_union_store_into_recursive_alias_admits_all_source_members(self):
         g = Gen()
@@ -2035,6 +2369,99 @@ class UnionProofTests(unittest.TestCase):
                         with self.assertRaises(SystemExit):
                             case.g.verify(case.fn, False)
                         self.assertRegex(errors.getvalue(), "(union|payload|ubox)")
+
+    def test_a_split_locals_tag_proves_the_payload_it_guards(self):
+        # The tag half of a local that unionslots split is a tag though no ubox reads it, where
+        # only tests of it against members' numbers do (UnionProof.tag_slots): the test then
+        # proves the read of the payload that was stored with that tag on every path. Without
+        # that rule the proof reports the read, as it did for an int | float local given an int
+        # that isinstance() narrowed from another union.
+        for case in (split_local(), split_conditional()):
+            with self.subTest(case=case.fn.f.name):
+                case.g.verify(case.fn, False)
+                errors = StringIO()
+                with patch.object(UnionProof, "tag_slots", lambda proof, fn: None), redirect_stderr(errors), self.assertRaises(SystemExit):
+                    case.g.verify(case.fn, False)
+                self.assertRegex(errors.getvalue(), r"block isfloat: slot\.unpack interprets payload %t\d+ as float without its tag proof")
+
+    def test_a_split_locals_payload_still_needs_its_own_tag_test(self):
+        # What the rule must not admit: a read without the test (no_test), under the test of the
+        # other member (other_member), of a payload stored with another member's tag (wrong_tag,
+        # crossed: the phis' values of different branches), or that no path stored (no_default).
+        # And what is no tag slot, so that its tests prove nothing, as before: one tested against
+        # a number that is no member's (no_member, which would take an int that is no tag for
+        # one), one that holds an int that may be no tag (any_int) and one whose load something
+        # other than a test reads (arithmetic).
+        controls = [(split_local(mode), "is" + where, member) for mode, where, member in (
+            ("no_test", "float", "float"), ("other_member", "int", "int"), ("wrong_tag", "float", "float"), ("no_default", "float", "float"),
+            ("no_member", "float", "float"), ("any_int", "float", "float"), ("arithmetic", "float", "float"))]
+        controls += [(split_conditional(mode), "isfloat", "float") for mode in ("crossed", "any_int")]
+        for case, block, member in controls:
+            with self.subTest(case=case.fn.f.name):
+                errors = StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit):
+                    case.g.verify(case.fn, False)
+                self.assertRegex(errors.getvalue(), "block " + block + r": slot\.unpack interprets payload %t\d+ as " + member + " without its tag proof")
+
+    def test_a_compiled_split_local_needs_its_tag_test_and_its_default(self):
+        # The compiler's own IR for joined() of tests/programs/inference/union_local_narrowed_join.py:
+        # it verifies, and no longer once the branch on the test of the tag half goes to the
+        # float's read alone, or the store of the default's payload is dropped.
+        source = """
+def joined(x: int | str) -> None:
+    y: int | float = 0.5
+    if isinstance(x, int):
+        y = x
+    print(y)
+
+
+joined(3)
+joined("s")
+"""
+        seen = []
+        module = Gen.ir_module
+
+        def tag_slot(fn):
+            return next(slot_register(s) for s in fn.slots if s.s == "y.tag")
+
+        def without_test(fn):
+            tags = [tmp for b in fn.blocks for i in b.code if i.op == "mem.load" and i.a[0].v == tag_slot(fn) for tmp in ["%t" + str(i.r[0])]]
+            for b in fn.blocks:
+                last = b.code[-1]
+                test = next((i for i in b.code if i.op == "num.cmp" and i.a[0].v in tags), None)
+                if test is not None and last.op == "cbr" and last.a[0].v == "%t" + str(test.r[0]):
+                    last.op = "br"
+                    last.a = []
+                    last.b = last.b[:1]
+                    return True
+            return False
+
+        def without_default(fn):
+            entry = fn.blocks[0]
+            pay = next(slot_register(s) for s in fn.slots if s.s == "y.pay")
+            stores = [i for i in entry.code if i.op == "mem.store" and i.a[0].v == pay]
+            entry.code = [i for i in entry.code if i not in stores]
+            return len(stores) == 1
+
+        def capture(gen):
+            for fn in gen.fns:
+                if fn.f.name != "joined":
+                    continue
+                gen.verify(fn, False)
+                for change in (without_test, without_default):
+                    broken = deepcopy(fn)
+                    self.assertTrue(change(broken))
+                    errors = StringIO()
+                    with redirect_stderr(errors), self.assertRaises(SystemExit):
+                        gen.verify(broken, False)
+                    seen.append(errors.getvalue())
+            return module(gen)
+
+        with patch.dict(os.environ, {"PYSTACHY_IRCHECK": "1", "PYSTACHY_OPT": ""}), patch.object(Gen, "ir_module", capture):
+            Gen().program(Loader([]).program("union_local_narrowed_join.py", source))
+        self.assertEqual(len(seen), 2)
+        for text in seen:
+            self.assertRegex(text, r"bad IR in @f\.joined, block L\d+: slot\.unpack interprets payload %t\d+ as float without its tag proof")
 
     def test_dropping_a_narrowing_guard_is_rejected(self):
         case = basic("dropped_guard", "good")

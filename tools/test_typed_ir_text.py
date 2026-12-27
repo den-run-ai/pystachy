@@ -728,7 +728,7 @@ L1:
         source = self.STORES.read_text()
         self.assertEqual(text.verify_errors(source), [])
         expected = text.expectations(source)
-        self.assertEqual((sum(1 for e in expected if e), len(expected)), (27, 34))
+        self.assertEqual((sum(1 for e in expected if e), len(expected)), (31, 41))
         stores = [e["message"] for found in expected for e in found if e["message"].split()[1] in CONTAINER_STORES]
         self.assertEqual(sorted({m.split()[1] for m in stores}), sorted(CONTAINER_STORES))
         with patch.object(ircheck, "container_store_error", return_value=""):
@@ -745,6 +745,38 @@ L1:
         self.assertEqual(sorted(p.split(":")[0] for p in compared),
                          ["@dict_set_of_a_named_slot_into_the_types_own_dict", "@dict_set_of_a_recursive_types_own_slot"])
         self.assertIn("@dict_set_of_another_union_than_a_recursive_types_own", source)
+
+    def test_a_list_of_none_is_a_list_of_items_that_may_be_none(self):
+        # set(g()) of a generator that yields None, or whose only yield cannot run, copies the
+        # list of its items, a list[None], into a set of str | None (containers.gen_set_new), and
+        # xs.extend() copies one into a list of T | None: each slot of the list is null, which is
+        # None in every item that may be None, a number's too, whose value is a box. The check
+        # of what a call copies into its receiver (utils.container_store_error) takes such a
+        # list, and still reports it for items that cannot be None, whose table would read a
+        # null as an int or a str, and a list of another type's items.
+        source = self.STORES.read_text()
+        functions = {r["symbol"]: [e["message"] for e in found] for r, found in zip(text.parse_functions(source), text.expectations(source), strict=True)}
+        admitted = ["@set_update_list_of_a_list_of_none_into_a_set_of_optional_strs", "@set_update_list_of_a_list_of_none_into_a_set_of_int_boxes",
+                    "@list_extend_of_a_list_of_optional_strs_by_a_list_of_none"]
+        for name in admitted:
+            self.assertEqual(functions[name], [], name)
+        self.assertEqual(functions["@set_update_list_of_a_list_of_none_into_a_set_of_ints"], ["rt set.update_list operand 1 needs list[int], got list[None]"])
+        self.assertEqual(functions["@set_update_list_of_a_list_of_none_into_a_set_of_strs"], ["rt set.update_list operand 1 needs list[str], got list[None]"])
+        self.assertEqual(functions["@set_update_list_of_ints_into_a_set_of_optional_strs"], ["rt set.update_list operand 1 needs list[opt[str]], got list[int]"])
+        self.assertEqual(functions["@list_extend_of_a_list_of_strs_by_a_list_of_none"], ["rt list.extend operand 1 needs list[str], got list[None]"])
+        self.assertEqual(text.verify_errors(source), [])
+        # (each admitted call with a list of another type's items in place of None's, and with a
+        # receiver whose items are dynamic values, whose None is a box, is reported)
+        texts = {name: next(t for t in source.split("\n\n") if name + "(" in t) for name in admitted}
+        for name in admitted:
+            for other in ("list[int]", "list[bool]", "list[float]"):
+                with self.subTest(name=name, other=other):
+                    problems = text.verify_errors(texts[name].replace("list[None]", other))
+                    self.assertEqual(len(problems), 1)
+                    self.assertRegex(problems[0], r": unexpected error in block entry: rt [a-z_.]+ operand 1 needs list\[opt\[\w+\]\], got " + re.escape(other) + "$")
+        dynamic = texts[admitted[0]].replace("set[opt[str]]", "set[opt[dyn]]")
+        self.assertEqual(text.verify_errors(dynamic), [
+            admitted[0] + ": unexpected error in block entry: rt set.update_list operand 1 needs list[opt[dyn]], got list[None]"])
 
     # A container made empty is lowered by its hole's type, not its own (its allocator, atomic or
     # scanned, and a dict's or set's key kind), so the two agree once a use decides the hole: a
@@ -1021,7 +1053,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (10, 7))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 9))
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(rt operand 0|phi operand from \w+) reads %\w+ as str without a proof that it is not None$")
@@ -1033,6 +1065,107 @@ L4:
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@a_reload_of_a_stored_str"))
         for problem in problems:
             self.assertRegex(problem, r"reads %\w+ as str without a proof that it is not None$")
+
+    def test_a_constant_stored_in_a_loop_is_not_none_on_its_back_edge(self):
+        # A constant's symbol is never None (UnionProof.box). Its fact stays in the proof's states
+        # past the blocks that name it, so the join of a loop's entry edge, which has no such
+        # fact, with its back edge leaves every tag for it, None too: the proof must say what the
+        # symbol is again where the loop stores it, not read the joined fact (the warning of
+        # `for x in xs: if x is None: x = "a"`). Without the store, and where a value that may be
+        # None is stored after it, the read stays an error.
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        source = self.OPTIONAL.read_text()
+        functions = {r["symbol"]: e for r, e in zip(text.parse_functions(source), text.expectations(source), strict=True)}
+        self.assertEqual(functions["@a_loop_that_stores_a_constant_where_its_local_is_none"], [])
+        for name in ("@a_loop_that_stores_nothing_where_its_local_is_none", "@a_loop_that_stores_an_optional_where_its_local_is_none"):
+            self.assertEqual([e["message"] for e in functions[name]], ["rt operand 0 reads %t12 as str without a proof that it is not None"])
+        self.assertEqual(text.verify_errors(source), [])
+        # (the rule as it was, which took a fact that a join had left for the constant: the loop's
+        # read is reported, and nothing else changes. A string's fact no longer reaches a join,
+        # UnionState.needed, so the rule is tried with each edge keeping it as it did; either
+        # change alone proves the read)
+        from src.pystachy_compiler.union_state import UnionState, key_value
+
+        box = UnionProof.box
+
+        def joined(proof, s, v):
+            k = "U:" + v
+            return k if v.startswith("@") and k in s.d else box(proof, s, v)
+
+        def kept(state, k, values):
+            v = key_value(k)
+            return not v.startswith("%") or values.has(v)
+
+        with patch.object(UnionProof, "box", joined):
+            self.assertEqual(text.verify_errors(source), [])
+            with patch.object(UnionState, "needed", kept):
+                self.assertEqual(text.verify_errors(source), [
+                    "@a_loop_that_stores_a_constant_where_its_local_is_none: unexpected error in block L11: "
+                    "rt operand 0 reads %t12 as str without a proof that it is not None"])
+        with patch.object(UnionState, "needed", kept):
+            self.assertEqual(text.verify_errors(source), [])
+
+    def test_a_chain_of_branches_that_store_strings_visits_each_block_once(self):
+        # `if c == 0: x = "s0"` `elif c == 1: x = "s1"` ... `else: x = "sN"`, then a read of x:
+        # each branch ends at a join of its own, which leads to the join of the branch before
+        # it. No edge keeps what a string constant's symbol is (UnionState.needed), so each
+        # branch leaves its join the same facts and the proof visits each block once. Kept, as
+        # they were, the facts at a join differ for each branch that reaches it, and the proof
+        # visits the joins after it again for each: 902 visits of 122 blocks for 40 branches,
+        # and a compile of 160 that the Wasm compiler's memory did not hold.
+        from src.pystachy_compiler.union_proof import UnionProof
+        from src.pystachy_compiler.union_state import UnionState, key_value
+
+        def chain(n, strings=True):
+            lines = ["function @a_chain_of_branches(c: int) -> int {", "  %x.1 = slot name=x : opt[str]", "entry:", "  br -> L100"]
+            for i in range(n + 1):
+                value = f"@s.{i}" if strings else "@s.0"
+                if i < n:
+                    lines += [f"L{100 + i}:", f"  %t{1000 + i} = num.cmp == (int %a0, int {i}) : bool",
+                              f"  cbr(bool %t{1000 + i}) -> L{400 + i}, L{101 + i}", f"L{400 + i}:"]
+                else:
+                    lines += [f"L{100 + i}:"]
+                lines += [f"  mem.store(&opt[str] %x.1, opt[str] {value})", f"  br -> L{700 + min(i, n - 1)}"]
+            for i in range(n - 1, 0, -1):
+                lines += [f"L{700 + i}:", f"  br -> L{699 + i}"]
+            lines += ["L700:", "  %t2 = mem.load(&opt[str] %x.1) : opt[str]", "  %t3 = rt entry=text.len (str %t2) : int", "  ret(int %t3)", "}"]
+            return "\n".join(lines) + "\n"
+
+        flow = UnionProof.flow
+
+        def visits(source):
+            # the proof's visits of the function's blocks, and the most keys a block started with
+            seen = []
+            keys = [0]
+
+            def counted(proof, b, s, dests, edges):
+                seen.append(b.label)
+                keys[0] = max(keys[0], len(s.d))
+                flow(proof, b, s, dests, edges)
+
+            with patch.object(UnionProof, "flow", counted):
+                self.assertEqual(text.verify_errors(source), [])
+            return len(seen), keys[0]
+
+        def kept(state, k, values):
+            v = key_value(k)
+            return not v.startswith("%") or values.has(v)
+
+        for n in (5, 20, 40):
+            with self.subTest(branches=n):
+                self.assertEqual(visits(chain(n)), (3 * n + 2, 1))
+        with patch.object(UnionState, "needed", kept):
+            self.assertEqual([visits(chain(n)) for n in (5, 20, 40)], [(27, 7), (252, 22), (902, 42)])
+            # (one string for every branch is one fact, and each block's single visit)
+            self.assertEqual(visits(chain(40, strings=False)), (122, 2))
+        # (the read needs its store: a branch without one is reported, with each rule)
+        unset = chain(3).replace("  mem.store(&opt[str] %x.1, opt[str] @s.1)\n", "")
+        unset = unset.replace("  %x.1 = slot name=x : opt[str]\nentry:\n", "  %x.1 = slot name=x : opt[str]\nentry:\n  mem.store(&opt[str] %x.1, opt[str] null)\n")
+        expected = ["@a_chain_of_branches: unexpected error in block L700: rt operand 0 reads %t2 as str without a proof that it is not None"]
+        self.assertEqual(text.verify_errors(unset), expected)
+        with patch.object(UnionState, "needed", kept):
+            self.assertEqual(text.verify_errors(unset), expected)
 
     def test_private_optional_certificate_agrees_with_general_proof(self):
         from src.pystachy_compiler import ircheck

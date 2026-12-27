@@ -256,6 +256,55 @@ entry:
   ret.none
 }
 
+; ---- a list of None, whose slots are each null: None for every item that may be None, an int's
+; box too (set(g()) of a generator that yields None, or nothing); no item of another type
+
+function @set_update_list_of_a_list_of_none_into_a_set_of_optional_strs(s: set[opt[str]], xs: list[None]) -> None {
+entry:
+  rt entry=set.update_list (set[opt[str]] %a0, list[None] %a1) : None
+  ret.none
+}
+
+function @set_update_list_of_a_list_of_none_into_a_set_of_int_boxes(s: set[opt[int]], xs: list[None]) -> None {
+entry:
+  rt entry=set.update_list (set[opt[int]] %a0, list[None] %a1) : None
+  ret.none
+}
+
+function @list_extend_of_a_list_of_optional_strs_by_a_list_of_none(xs: list[opt[str]], ys: list[None]) -> None {
+entry:
+  rt entry=list.extend (list[opt[str]] %a0, list[None] %a1) : None
+  ret.none
+}
+
+function @set_update_list_of_a_list_of_none_into_a_set_of_ints(s: set[int], xs: list[None]) -> None {
+entry:
+  ; expected-error {{rt set.update_list operand 1 needs list[int], got list[None]}}
+  rt entry=set.update_list (set[int] %a0, list[None] %a1) : None
+  ret.none
+}
+
+function @set_update_list_of_a_list_of_none_into_a_set_of_strs(s: set[str], xs: list[None]) -> None {
+entry:
+  ; expected-error {{rt set.update_list operand 1 needs list[str], got list[None]}}
+  rt entry=set.update_list (set[str] %a0, list[None] %a1) : None
+  ret.none
+}
+
+function @set_update_list_of_ints_into_a_set_of_optional_strs(s: set[opt[str]], xs: list[int]) -> None {
+entry:
+  ; expected-error {{rt set.update_list operand 1 needs list[opt[str]], got list[int]}}
+  rt entry=set.update_list (set[opt[str]] %a0, list[int] %a1) : None
+  ret.none
+}
+
+function @list_extend_of_a_list_of_strs_by_a_list_of_none(xs: list[str], ys: list[None]) -> None {
+entry:
+  ; expected-error {{rt list.extend operand 1 needs list[str], got list[None]}}
+  rt entry=list.extend (list[str] %a0, list[None] %a1) : None
+  ret.none
+}
+
 ; ---- a recursive type's name and its own type are one type (#2261)
 
 function @dict_set_of_a_recursive_types_own_slot(d: dict[str,rec[Tree]], k: str, v: opt[union[int,list[rec[Tree]],str]]) -> None {

@@ -6,6 +6,7 @@ module version=4 {
   class Node tag=1 fields=[" class":int name:opt[str]]
   class Other tag=2 fields=[" class":int label:opt[str]]
   class Holder tag=3 fields=[" class":int node:Node]
+  const @s.1 kind=string text=a
 }
 
 function @a_read_without_a_test(s: opt[str]) -> int {
@@ -291,4 +292,92 @@ L7:
   %t9 = mem.load(&opt[str] %t8) : opt[str]
   %t10 = rt entry=text.len (str %t9) : int
   ret(int %t10)
+}
+
+; A loop that gives its local a default where it is None, a string constant, and then reads it
+; (`for x in xs:`, `if x is None: x = "a"`, a use of x). The constant is not None on any path:
+; a join with the loop's entry edge, which never named it, must not cost the proof that. Without
+; the store, or with a later store of a value that may be None, the read is an error.
+
+function @a_loop_that_stores_a_constant_where_its_local_is_none(s: opt[str], n: int) -> int {
+  %x.1 = slot name=x : opt[str]
+  %i.2 = slot name=i : int
+entry:
+  mem.store(&int %i.2, int 0)
+  br -> L3
+L3:
+  %t4 = mem.load(&int %i.2) : int
+  %t5 = num.cmp < (int %t4, int %a1) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  mem.store(&opt[str] %x.1, opt[str] %a0)
+  %t8 = mem.load(&opt[str] %x.1) : opt[str]
+  %t9 = ptr.cmp == (opt[str] %t8, None null) : bool
+  cbr(bool %t9) -> L10, L11
+L10:
+  mem.store(&opt[str] %x.1, opt[str] @s.1)
+  br -> L11
+L11:
+  %t12 = mem.load(&opt[str] %x.1) : opt[str]
+  %t13 = rt entry=text.len (str %t12) : int
+  mem.store(&int %i.2, int %t13)
+  br -> L3
+L7:
+  ret(int 0)
+}
+
+function @a_loop_that_stores_nothing_where_its_local_is_none(s: opt[str], n: int) -> int {
+  %x.1 = slot name=x : opt[str]
+  %i.2 = slot name=i : int
+entry:
+  mem.store(&int %i.2, int 0)
+  br -> L3
+L3:
+  %t4 = mem.load(&int %i.2) : int
+  %t5 = num.cmp < (int %t4, int %a1) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  mem.store(&opt[str] %x.1, opt[str] %a0)
+  %t8 = mem.load(&opt[str] %x.1) : opt[str]
+  %t9 = ptr.cmp == (opt[str] %t8, None null) : bool
+  cbr(bool %t9) -> L10, L11
+L10:
+  br -> L11
+L11:
+  %t12 = mem.load(&opt[str] %x.1) : opt[str]
+  ; expected-error {{rt operand 0 reads %t12 as str without a proof that it is not None}}
+  %t13 = rt entry=text.len (str %t12) : int
+  mem.store(&int %i.2, int %t13)
+  br -> L3
+L7:
+  ret(int 0)
+}
+
+function @a_loop_that_stores_an_optional_where_its_local_is_none(s: opt[str], t: opt[str], n: int) -> int {
+  %x.1 = slot name=x : opt[str]
+  %i.2 = slot name=i : int
+entry:
+  mem.store(&int %i.2, int 0)
+  br -> L3
+L3:
+  %t4 = mem.load(&int %i.2) : int
+  %t5 = num.cmp < (int %t4, int %a2) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  mem.store(&opt[str] %x.1, opt[str] %a0)
+  %t8 = mem.load(&opt[str] %x.1) : opt[str]
+  %t9 = ptr.cmp == (opt[str] %t8, None null) : bool
+  cbr(bool %t9) -> L10, L11
+L10:
+  mem.store(&opt[str] %x.1, opt[str] @s.1)
+  mem.store(&opt[str] %x.1, opt[str] %a1)
+  br -> L11
+L11:
+  %t12 = mem.load(&opt[str] %x.1) : opt[str]
+  ; expected-error {{rt operand 0 reads %t12 as str without a proof that it is not None}}
+  %t13 = rt entry=text.len (str %t12) : int
+  mem.store(&int %i.2, int %t13)
+  br -> L3
+L7:
+  ret(int 0)
 }

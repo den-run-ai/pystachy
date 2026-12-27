@@ -631,6 +631,8 @@ class UnionProof:
                 for j in range(len(i.a)):
                     if (i.a[j].v in self.narrowed and i.a[j].t in self.narrowed[i.a[j].v]) or (i.a[j].v in self.ureads and i.a[j].t in self.ureads[i.a[j].v]):
                         self.phireads[i.b[j]] = True
+        if len(self.raw) > 0:
+            self.tag_slots(fn)
         changed = True
         while changed:
             before = len(wanted) + len(self.raw) + len(self.rawslots) + len(self.bitsneeded) + len(self.bitsslots) + len(self.tagvals) + len(self.tagslots) + len(self.roots)
@@ -679,6 +681,85 @@ class UnionProof:
         # Retaining completed selectors at every later join multiplies unrelated work.
         # (gen_verify gives each proof of a function the same liveness, #1644)
         self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
+
+    def tag_slots(self, fn: IFn) -> None:
+        # The tag half of a union local that unionslots split holds a tag that only tests read
+        # where its box never leaves the local: no ubox names its loads, which is what makes a
+        # slot's loads tags above. A payload that the local was given from another union, an int
+        # that isinstance() narrowed stored into an int | float local, is then read after a test
+        # that no fact connects to it. So the loads of such a slot are tags too, by what the
+        # function does with it alone: a slot of ints that only its loads and stores name
+        # (private), where every value stored is a tag, a member's number (self.tags), the
+        # result of a union.tag, a load of such a slot or a phi of such values, and every use of
+        # its loads, and of those phis, is a test for equality with a member's number, a
+        # switch, a ubox's tag, a store into such a slot or such a phi. A tag fact says what
+        # number a value is, which is true of any int; what the rule keeps out is a value that
+        # may be no member's number, which a test against a number that is none would take for
+        # one (compare drops "?" where they differ), and the closure below from reaching ints
+        # that are no tags through a phi or a slot they share with one. The flag of a split
+        # int | None holds 0, no member's number, and is tested against it: it is no tag.
+        slots: dict[str, bool] = {}
+        for v in self.private:
+            if self.memtypes.get(v, "") == "int":
+                slots[v] = True
+        if len(slots) == 0:
+            return
+        loads: dict[str, str] = {}  # a load of such a slot -> the slot
+        needs: dict[str, list[str]] = {}  # a slot or an int phi -> those that must hold tags for it to
+        for v in slots:
+            needs[v] = []
+        for b in fn.blocks:
+            for i in b.code:
+                if i.op == "mem.load" and i.a[0].v in slots:
+                    loads[tmpname(i.r[0])] = i.a[0].v
+                elif i.op == "phi" and i.t == "int":
+                    needs[tmpname(i.r[0])] = []
+        if len(loads) == 0:
+            return
+        bad: dict[str, bool] = {}
+        for b in fn.blocks:
+            for i in b.code:
+                into = ""  # (the slot that i stores into, or the phi it is)
+                if i.op == "mem.store" and i.a[0].v in slots:
+                    into = i.a[0].v
+                elif i.op == "phi" and i.t == "int":
+                    into = tmpname(i.r[0])
+                for j in range(len(i.a)):
+                    v = i.a[j].v
+                    held = into != "" and (i.op == "phi" or j == 1)
+                    if held:
+                        # (a value that the slot or the phi holds)
+                        if v in loads:
+                            needs[into].append(loads[v])
+                        elif v in needs and v not in slots:
+                            needs[into].append(v)
+                        elif v not in self.tags and not (v in self.defs and self.defs[v].op == "union.tag"):
+                            bad[into] = True
+                    owner = loads[v] if v in loads else v if v in needs and v not in slots else ""
+                    if owner == "":
+                        continue
+                    # (a use of a load of the slot owner, or of the phi owner)
+                    if held:
+                        needs[owner].append(into)
+                    elif (i.op == "num.cmp" or i.op == "scalar.cmp") and (i.s == "==" or i.s == "!=" or i.s == "eq" or i.s == "ne") and len(i.a) == 2 and i.a[1 - j].v in self.tags:
+                        continue
+                    elif (i.op == "switch" and j == 0) or (i.op == "rt" and (i.s == "ubox" or i.s == "ubox_opt") and j == 0):
+                        continue
+                    else:
+                        bad[owner] = True
+        changed = len(bad) > 0
+        while changed:
+            changed = False
+            for v in needs:
+                if v not in bad:
+                    for w in needs[v]:
+                        if w in bad:
+                            bad[v] = True
+                            changed = True
+                            break
+        for v in loads:
+            if loads[v] not in bad:
+                self.tagvals[v] = True
 
     def transport_closure(self, i: Ins, vals: dict[str, bool], slots: dict[str, bool], bits: bool) -> None:
         r = tmpname(i.r[0]) if len(i.r) > 0 else ""
@@ -850,9 +931,13 @@ class UnionProof:
         k = pkey("U:", v)
         if v == "null":
             s.set(k, ["None"])
-        elif v.startswith("@") and not v.startswith("@g.") and k not in s.d:
+        elif v.startswith("@") and not v.startswith("@g.") and (k not in s.d or "None" in s.d[k]):
             # (a constant's symbol, a string's, a tuple's or a function's, is never None; a
-            # global's, @g., is its storage's address, which a load reads)
+            # global's, @g., is its storage's address, which a load reads. A string's key is
+            # in no state an edge carries, UnionState.needed; another's outlives the blocks
+            # that name it, so a join with a path that never named it, a loop's entry edge
+            # with its back edge, leaves the key with every tag, None too: what the symbol
+            # is does not depend on the path, so it is said again here)
             s.set(k, [t for t in self.full if t != "None"])
         return k
 
@@ -895,18 +980,31 @@ class UnionProof:
         # field of what the global holds, which a write of globals changes)
         d = self.defs[address] if address in self.defs else None
         c = d.a[0].t if d is not None and d.op == "field.addr" and d.a[0].t in self.kin else ""
-        for k in list(s.d):
+        # (the keys of what memory holds are the state's to name, UnionState.mem, where it knows
+        # them: every key otherwise. A block of many statements has a key for each value it has
+        # made, and a look at them all for each call that may write made the proof's time grow
+        # with the square of the block's length)
+        named = s.private is not None
+        keys = list(s.mem) if named else list(s.d)
+        for k in keys:
+            if k not in s.d:
+                # (mem may still name a key that the domains have no more)
+                del s.wmem()[k]
+                continue
+            gone = False
             if k.startswith("MF:"):
                 if c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True):
                     continue
-                if effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0):
-                    s.forget(k)
+                gone = effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0)
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
                     continue
                 root = self.roots.get(k[3:], "")
-                if written == "" or root == "" or root == written:
-                    s.forget(k)
+                gone = written == "" or root == "" or root == written
+            if gone:
+                s.forget(k)
+                if named:
+                    del s.wmem()[k]
 
     def field_key(self, s: UnionState, obj: str, index: int, cls: str) -> str:
         # Share facts between separate loads of the same private slot or global
@@ -996,6 +1094,9 @@ class UnionProof:
                         self.check_some(edges[j], i.a[i.b.index(label)], dests[j], "phi operand from " + label)
 
     def transfer(self, s: UnionState, i: Ins, b: str, checking: bool) -> None:
+        if s.private is None:
+            # (the worklist's first facts and a test's are made without it)
+            s.index(self.private)
         op = i.op
         a = i.a
         r = tmpname(i.r[0]) if len(i.r) > 0 else ""

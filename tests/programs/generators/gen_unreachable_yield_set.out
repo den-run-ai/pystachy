@@ -1,0 +1,11 @@
+TypeError set
+TypeError frozenset
+TypeError list
+TypeError sorted
+TypeError for
+0 set() False
+0 frozenset()
+2 True True
+1 False True
+[] []
+[exit 0]

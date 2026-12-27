@@ -65,12 +65,29 @@ compiling and running a small program. `warm(n)` readies `n` workers for `n` cal
 Imports still cost compile time on every call: `import json` adds about 50 ms.
 
 Each compile's memory is capped at 256 MiB, or `createCodeMode({ compileMemoryLimit })` bytes:
-past it the compile resolves with status 1 and `MemoryError`, and later calls are unaffected. A
-compile that imports `json` takes about 30 MiB, and one that imports `logging` about 160 MiB.
+past it the compile resolves with status 1 and an error in `stderr` that says the compiler ran
+out of memory and names that option, and later calls are unaffected. A program that outgrows
+its own `memoryLimit` ends with `MemoryError` alone. A compile that imports `json` takes about
+30 MiB, and one that imports `logging` about 160 MiB; long list and dict literals take far more
+than the same data read with `json.loads()`. The compiler also checks the typed code it builds,
+and that check alone exhausts the cap on a loop that narrows about 300 optional locals
+([#2264](https://github.com/den-run-ai/pystachy/issues/2264)):
+`createCodeMode({ compilerEnv: { PYSTACHY_IRCHECK: "0" } })` turns it off.
+
+A compiled program can be too large for the JavaScript engine, which compiles no function of
+more than 7,654,321 bytes of code: a very long list or dict literal is the usual cause. `execute`
+then resolves with status 1 and an error in `stderr` that says so, and later calls are
+unaffected. Load such data with `json.loads()` from a string, or pass it in through a tool or
+the `files` map.
 
 Each run starts with fresh memory, an empty environment and no files except the `files` map it
-is given. Serve `.wasm` files as `application/wasm` so browsers compile them while they download.
-`SHA256SUMS` lists each file's checksum.
+is given: a `Map` of absolute paths to `Uint8Array`s, each a file's bytes
+(`new TextEncoder().encode(text)` for text). Another array of single bytes reads the same: a
+`Buffer`, a `Uint8ClampedArray`, an `Int8Array` or a `Uint8Array` from another realm, such as
+an iframe's. The program reads them and may change them, and the map holds its changes when the
+run ends. A value of another type, such as a string or a `Uint16Array`, rejects the call with a
+`TypeError` that names its path. Serve `.wasm` files as `application/wasm` so
+browsers compile them while they download. `SHA256SUMS` lists each file's checksum.
 
 Pystachy compiles a typed subset of Python: see its
 [language guide](https://github.com/den-run-ai/pystachy/blob/main/docs/language.md). Opt-in

@@ -11,6 +11,7 @@ from src.pystachy_compiler.analysis import (
     chk_names,
     closure_free,
     deleted,
+    genexp_names,
     genexp_walrus,
     globals_in,
     lambda_def,
@@ -32,7 +33,7 @@ from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
@@ -383,14 +384,17 @@ def gen_deco_callee(self, x: Node, mod: str) -> Node:
         self.decoexprs[key] = e
     return self.decoexprs[key]
 
-def gen_cellvars(self, f: FnInfo, body: list[Node]) -> list[str]:
+def gen_cellvars(self, f: FnInfo, body: list[Node], late: bool = True) -> list[str]:
     # the variables of function f that the defs and lambdas in it take (closure_free): its
     # parameters and the names it binds, but those it declares global or nonlocal; and those that
-    # := in a generator expression made a value assigns (genexp_cells), whose closure takes them
+    # := in a generator expression made a value assigns (genexp_cells), whose closure takes them,
+    # and the parameters that such a generator reads late (genexp_late; not without late)
     ds: list[Node] = []
     for st in body:
         nested_defs(st, ds)
     wal = self.genexp_cells(f, body)
+    if late:
+        wal = wal + self.genexp_late(f, body)
     out: list[str] = []
     if len(ds) == 0 and len(wal) == 0:
         return out
@@ -422,6 +426,21 @@ def gen_genexp_cells(self, f: FnInfo, body: list[Node]) -> list[str]:
         return []
     own = self.fnkey(f) + "|:="
     return [x for x in found if self.hint(own + x) != ""]
+
+def gen_genexp_late(self, f: FnInfo, body: list[Node]) -> list[str]:
+    # the parameters of function f, the one being compiled, that a generator expression of its
+    # body, made a value, reads where f binds them again after the expression: an earlier pass
+    # found it (generators.py's late_read, the LATE fact), so f keeps each in a cell, which the
+    # generator's closure reads when it runs, as CPython's does (#2265). Not one that an Any
+    # value makes dynamic from f's first store (dyn_widen), which no cell is: the generator takes
+    # its value there, as before
+    found: dict[str, bool] = {}
+    for st in body:
+        genexp_names(st, found)
+    if len(found) == 0:
+        return []
+    own = self.fnkey(f) + LATE
+    return [x for x in f.params if x in found and self.hint(own + x) != "" and not self.dyn_widened(x)]
 
 def gen_qualname(self, f: FnInfo) -> str:
     # f's __qualname__: a method's is Class.name, a closure's outer.<locals>.name
