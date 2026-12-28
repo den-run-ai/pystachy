@@ -1,30 +1,22 @@
 ## Hosted compiler coverage
 
-Commit `6ec368fbf7d832634fb6ac8cdefa89749ded4088`: statements **94.2%** (73287 of 77834) and branches **90.0%** (37976 of 42202); 92.7% together, coverage.py's total. 5 suites, 12040 processes measured.
+Commit `47db185ced3ab685c46771344b1faa204b188acc`: statements **94.2%** (73287 of 77834) and branches **90.0%** (37976 of 42202); 92.7% together, coverage.py's total. 5 suites, 12040 processes measured.
 The statements and branches of `src/pystachy_compiler/`, run by CPython; not `runtime.c`, `runtime.py`, `lib/` or the compiled programs, which run as native code ([native runtime coverage](https://github.com/den-run-ai/pystachy/blob/badges/runtime-coverage.md)).
 
 | Suite | Runs | Checks | Processes | Time | Statements | Branches |
 |---|---|---|---:|---:|---:|---:|
-| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 11660 passed, 0 failed | 11676 | 8460 s | 91.9% | 87.3% |
-| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 304 s | 43.5% | 36.0% |
-| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 704 s | 32.7% | 24.3% |
-| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 796 tests, OK | 9 | 168 s | 48.5% | 41.8% |
-| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 123 programs | 123 | 489 s | 56.0% | 49.7% |
+| corpus | `tests/run.sh`, JIT and AOT (16 shards) | 11660 passed, 0 failed | 11676 | 10408 s | 91.9% | 87.3% |
+| ffi | `tests/ffi/run.sh`, JIT and AOT | 198 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 179 | 348 s | 43.5% | 36.0% |
+| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 648 s | 32.7% | 24.3% |
+| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 796 tests, OK | 9 | 215 s | 48.5% | 41.8% |
+| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 123 programs | 123 | 380 s | 56.0% | 49.7% |
 | **all** | | | **12040** | | **94.2%** | **90.0%** |
 
 The other suites run 1771 statements and 1149 branches that the corpus does not.
 
-### Changed since 15e511db47e39172e36f6a835d041f14267788fd (merge base `15e511db47e3`)
+### Changed since 6ec368fbf7d832634fb6ac8cdefa89749ded4088 (merge base `6ec368fbf7d8`)
 
-Changed statements: 336 of 343 run (98.0%); their branches: 244 of 258 taken (94.6%).
-
-| File | Statements not run | Branches not taken |
-|---|---|---|
-| `src/pystachy_compiler/class_proof.py` | 184 | 175->174, 183->184 |
-| `src/pystachy_compiler/emission.py` | - | 889->872, 890->889 |
-| `src/pystachy_compiler/functions.py` | - | 469->465 |
-| `src/pystachy_compiler/generators.py` | 1566, 1590, 1609, 1615, 1623, 1664 | 1565->1566, 1587->1590, 1588->1587, 1608->1609, 1614->1615, 1616->1623, 1663->1664, 1719->1728 |
-| `src/pystachy_compiler/union_proof.py` | - | 662->657 |
+Changed statements: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 
 | Module | Statements | Missed | Statements % | Branches | Missed | Branches % | Total | Corpus alone |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
