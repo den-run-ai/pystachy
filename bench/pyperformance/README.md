@@ -277,8 +277,16 @@ Six more files that stopped at an uninferred field now stop later: `bpe_tokenise
 `Counter()` without an element type, `go` at a missing attribute, `hexiom` at an empty
 list, `pyflate` at a `raise`, and `richards` and `richards_super` where a `Packet` field
 holds a `Packet`. `chaos` gets past `__rmul__ = __mul__` and stops at a class used as a
-value, and `mdp` imports `fractions` and stops at a dict display's value type. The tables
-below still record `299d12ad`.
+value, and `mdp` imports `fractions` and stops at a dict display's value type.
+
+### v0.13.0 to v0.14.0
+
+The v0.13.0 and v0.14.0 Linux x86-64 release binaries ran the census command on the
+pinned sdist on 28 December 2026. v0.13.0 compiled the same eleven files as on 18 December.
+v0.14.0 also compiles `hexiom`: the empty list that it passes to `Node()` takes its element
+type from a later `append` through the field. `go` stops at the same line with another
+message: the field `color` is read before the program assigns it. The other 39 first
+errors are unchanged. The tables below still record `299d12ad`.
 
 <a id="sources-without-a-delivered-port"></a>
 <a id="scope-and-remaining-candidates"></a>
