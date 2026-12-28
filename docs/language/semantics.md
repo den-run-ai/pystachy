@@ -387,10 +387,19 @@ then. A parameter may be bound once more, outside a loop. Where an assignment, a
 assignment or a `with ... as` after the expression binds it, the generator reads the parameter
 when it runs, as in CPython, if the parameter's type is known where the expression is written
 and is not `None`, no test has narrowed it there, and the binding does not make it a dynamic
-`Any` variable. In every other case, including a later `:=`, `match` capture, `except ... as`
-clause or `del`, the generator reads the value that the parameter has where the expression is
-written, which differs from CPython's result where the generator runs after the rebinding
-([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
+`Any` variable. Two more conditions apply. The expression holds no other generator expression
+that reads the parameter. And, for a parameter whose type a test can narrow (an optional, a
+union, a class with subclasses, a protocol), the generator's own test of it must still hold
+where the generator reads it: no `for` clause of the expression follows an `if` clause that
+names the parameter (such a loop runs again after the generator has yielded), and, where the
+enclosing function is a generator, the expression tests the parameter nowhere: not in an `if`
+clause, a conditional expression's condition or an operand of `and` or `or`. In every other
+case, including a later
+`:=`, `match` capture, `except ... as` clause or `del`, the generator reads the value that the
+parameter has where the expression is written, which differs from CPython's result where the
+generator runs after the rebinding
+([#2269](https://github.com/den-run-ai/pystachy/issues/2269),
+[deviation](../../tests/deviations/gen_expression_param_narrowed_early.py)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`

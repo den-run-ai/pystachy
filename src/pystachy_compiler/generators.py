@@ -1487,18 +1487,70 @@ def bound_before(kids: list[Node], x: str, g: Node) -> bool:
     return bound_before(n.kids, x, g)
 
 
-def late_read(self, f: FnInfo, fbody: list[Node], x: str, line: int) -> bool:
-    # does the generator expression being made a value read parameter x of f, which f binds again
+def filter_then_loop(g: Node, x: str) -> bool:
+    # does a for clause of generator expression g follow one of its if clauses that names x:
+    # that loop is in the filter's if statement (comp_clauses), so its body runs again, once the
+    # generator has yielded an item, with what the filter's test narrowed x to
+    filtered = False
+    for c in g.kids[3:]:
+        if c.kind != "compfor":
+            filtered = filtered or inner_genexp_reads(c, x, True)
+        elif filtered:
+            return True
+    return False
+
+
+def tests_name(n: Node, x: str, test: bool) -> bool:
+    # does code n name x in a test (or anywhere, test), whose outcome narrows x for the code
+    # that it guards: a comprehension's if clause, a conditional expression's condition, an
+    # operand of and or or. No other expression narrows a variable: a read that raises where
+    # it is None leaves it as it was
+    if n.kind == "name" and n.s == x:
+        return test
+    for j in range(len(n.kids)):
+        k = n.kids[j]
+        # (a comprehension's clause that is no for clause is its condition, with or without
+        # the parser's compif node: comp_clauses)
+        clause = n.kind == "listcomp" and j >= 3 and k.kind != "compfor"
+        if tests_name(k, x, test or clause or n.kind == "boolop" or (n.kind == "ifexp" and j == 0)):
+            return True
+    return False
+
+
+def inner_genexp_reads(n: Node, x: str, inside: bool) -> bool:
+    # does a generator expression in code n (or n itself, inside one) name x: made a value where
+    # its function runs, it would read x as a variable of a function around that one
+    if inside and n.kind == "name" and n.s == x:
+        return True
+    for k in n.kids:
+        if inner_genexp_reads(k, x, inside or (k.kind == "listcomp" and k.s == "gen")):
+            return True
+    return False
+
+
+def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
+    # does generator expression g, being made a value, read parameter x of f, which f binds again
     # once and not before the expression (bound_before), from f's cell of x where it runs, as
     # CPython's reads it (#2265). Where f has no cell of x yet, the next compile of f keeps it in
     # one (the LATE fact: genexp_late), and this one passes x's value, as every compile does
     # where a closure cannot read x as the expression does here: a del unbinds it, its type is
     # not known yet, a test narrowed it (the cell holds its declared type), an Any value makes it
-    # dynamic from f's first store (dyn_widen, which no cell is), or no pass follows this one
+    # dynamic from f's first store (dyn_widen, which no cell is), or no pass follows this one.
+    # So does one whose test of x in the generator may not hold where the generator reads x: a
+    # test narrows a variable the generator takes until its function binds it, and f runs
+    # between such a test and a read where the generator yields in between (only in a loop
+    # inside a filter that names x: filter_then_loop) or where f is a generator, which the
+    # expression's code may resume after any test of x (tests_name).
+    # And so does one that holds a generator expression which names x (inner_genexp_reads):
+    # that one, made a value, takes the variables of its own function only (genexp_value)
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
-    if x in dels or t == "" or t == NONEVAR or "?" in t or self.static_type(mk("name", x, line, [])) != t:
+    if x in dels or t == "" or t == NONEVAR or "?" in t or self.static_type(mk("name", x, g.line, [])) != t:
+        return False
+    if self.narrowable(x) and (filter_then_loop(g, x) or (f.gen and tests_name(g, x, False))):
+        return False
+    if inner_genexp_reads(g, x, False):
         return False
     if x in self.cells:
         return True
@@ -1553,7 +1605,7 @@ def gen_genexp_value(self, n: Node) -> Val:
             nb += binds(st, x, False)
         if nb > (0 if x in f.params and x not in self.assigned else 1) or x in self.nlw or maybe_unbound(n, x):
             self.err(f"a generator expression that reads '{x}' is not supported where {short(f.name)}() may bind it again, or it may be unbound, before the generator runs (a generator expression reads it then)")
-        if nb == 1 and x in f.params and self.drying == 0 and not bound_before(fbody, x, n) and late_read(self, f, fbody, x, line):
+        if nb == 1 and x in f.params and self.drying == 0 and not bound_before(fbody, x, n) and late_read(self, f, fbody, x, n):
             late.append(x)  # (not passed: its closure takes the cell, see below)
         else:
             caps.append(x)
