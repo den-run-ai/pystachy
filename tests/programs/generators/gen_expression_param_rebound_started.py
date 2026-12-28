@@ -60,9 +60,17 @@ def with_lambda(n: int | None, m: int | None) -> list[int]:
     return list(g)
 
 
+def iterable_lambda(n: str | None, m: str | None) -> list[str]:
+    # (the lambda is the function's own: the first iterable is evaluated where the expression is)
+    g = (n + str(y) for x in sorted([1], key=lambda k: k + len(n or "")) if n is not None for y in [1, 2])
+    n = m
+    return list(g)
+
+
 print(optional_loop(5, 10), optional_loop(None, 10), optional_loop(5, None))
 print(union_loop(5, 10), union_loop("a", 10), union_loop(5, "a"))
 print(class_loop(Leaf(1), Leaf(3)), class_loop(Node(1), Leaf(3)), class_loop(Leaf(1), Node(3)))
 print(after_statements(5, 1), after_statements(5, 3), after_statements(None, 3), after_statements(None, 1))
 print(list(generator_owner(5, 10)), list(generator_owner(None, 10)), list(generator_owner(5, None)))
 print(with_lambda(5, 10), with_lambda(None, 10), with_lambda(5, None))
+print(iterable_lambda("a", "b"), iterable_lambda(None, "b"), iterable_lambda("a", None))

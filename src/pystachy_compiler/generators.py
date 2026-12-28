@@ -1529,8 +1529,9 @@ def inner_genexp_reads(n: Node, x: str, inside: bool) -> bool:
 
 
 def lambda_names(n: Node, x: str) -> bool:
-    # does a lambda in code n name x: a closure of the generator's own, whose env takes the
-    # address the generator reads x at (closure), which must be x's cell then
+    # does a lambda in code n name x: where n is a generator expression's function, a closure
+    # that the generator makes, whose env takes the address the generator reads x at (closure),
+    # which must be x's cell then
     if n.kind == "lambda":
         return names_name(n, x)
     for k in n.kids:
@@ -1539,28 +1540,56 @@ def lambda_names(n: Node, x: str) -> bool:
     return False
 
 
+def walrus_binds(n: Node, x: str) -> bool:
+    # does a := anywhere in code n bind x, also in the functions, lambdas and classes it defines:
+    # one in a default, a decorator or a base binds x in the function around them, which
+    # neither binds nor bound_in counts
+    if n.kind == "walrus" and n.s == x:
+        return True
+    for k in n.kids:
+        if walrus_binds(k, x):
+            return True
+    return False
+
+
+def uses_name(n: Node, name: str) -> bool:
+    # may code n use variable name: it names it (names_name), or a decorator is it or an
+    # attribute of it (the parser keeps such a decorator's dotted name only)
+    if (n.kind == "name" or n.kind == "alias") and n.s == name:
+        return True
+    if n.kind == "deco" and (n.s == name or n.s.startswith(name + ".")):
+        return True
+    for k in n.kids:
+        if uses_name(k, name):
+            return True
+    return False
+
+
 def starts_after(fbody: list[Node], x: str, g: Node) -> bool:
     # can the generator of expression g only start once the function has bound parameter x for
     # the last time: a statement of the function's own body (so it runs once) assigns the
-    # expression to a name, which nothing else in the function names before the statement that
+    # expression to a name, which nothing else in the function uses before the statement that
     # binds x (binds counts 1: it runs at most once) has run. No code reaches the generator until
     # then, so x is what it stays where the generator's first test of it runs. Not where what
-    # binds counts not may bind x again: a := in a comprehension, a match statement's capture
+    # binds counts not may bind x again: a match statement's capture, a := in a comprehension
+    # (bound_in) or anywhere else (walrus_binds: in a nested def's default, say)
     hidden: dict[str, bool] = {}
     for st in fbody:
         bound_in(st, hidden)
+        if walrus_binds(st, x):
+            return False
     if x in hidden:
         return False
     for i in range(len(fbody)):
         st = fbody[i]
         if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and st.kids[len(st.kids) - 1] is g and st.kids[0].kind == "name":
             name = st.kids[0].s
-            if name == x or names_name(g, name):
+            if name == x or uses_name(g, name):
                 return False
             for k in range(len(fbody)):
                 if k == i:
                     continue
-                if names_name(fbody[k], name):
+                if uses_name(fbody[k], name):
                     return False
                 if k > i and binds(fbody[k], x, False) > 0:
                     return True
@@ -1620,7 +1649,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     # starts, where a test of it there might not hold otherwise (stale_test: the generator
     # starts once the parameter is bound, starts_after, so that is what each read finds; the
     # slot it reads it into is its own, which the typed-IR check can follow as it does a
-    # local's, but a lambda in the expression takes the cell, so that one reads the cell).
+    # local's, but a lambda that the generator makes takes the cell, so that one reads the cell).
     # Another variable (a comprehension's, one bound again) is an error
     line = n.line
     noann = mk("noann", "", line, [])
@@ -1661,7 +1690,7 @@ def gen_genexp_value(self, n: Node) -> Val:
             self.err(f"a generator expression that reads '{x}' is not supported where {short(f.name)}() may bind it again, or it may be unbound, before the generator runs (a generator expression reads it then)")
         if nb == 1 and x in f.params and self.drying == 0 and not bound_before(fbody, x, n) and late_read(self, f, fbody, x, n):
             late.append(x)  # (not passed: its closure takes the cell, see below)
-            if stale_test(self, f, x, n) and not lambda_names(n, x):
+            if stale_test(self, f, x, n) and not lambda_names(d, x):
                 once[x] = True
         else:
             caps.append(x)

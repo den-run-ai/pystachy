@@ -468,8 +468,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                 # into a slot of its own, which its tests narrow as they do a local's)
                 if cv in self.lreg:
                     t = self.ltype[cv]
+                    box = self.idbox.get(cv, "")
                     v = self.mem_load(Val(self.lreg[cv], "&" + t))
                     self.mem_store(Val(self.alloca(t, cv), "&" + t), v)
+                    if box != "":
+                        # (its number as an Any value stays the one object that the function
+                        # and its other closures see: the box beside the cell, not the slot's)
+                        self.idbox[cv] = box
     if f.ll.startswith("@init."):
         # a module's code runs once, when the first import of it runs (its done flag: $, which no
         # module name holds, keeps it apart from the initializer of a submodule named done)

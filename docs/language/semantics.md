@@ -392,8 +392,8 @@ that reads the parameter. And, for a parameter whose type a test can narrow (an 
 union, a class with subclasses, a protocol), the generator's own test of it must still hold
 where the generator reads it. It does where the generator cannot start before the parameter is
 bound: a statement of the function's own body assigns the expression to one name, nothing else
-in the function names that name until the statement that binds the parameter has run, and
-nothing else binds the parameter (a `:=` in a comprehension, a `match` capture). Elsewhere no
+in the function names that name until the statement that binds the parameter has run, and no
+`:=` or `match` capture in the function binds the parameter. Elsewhere no
 `for` clause of the expression may follow an `if` clause that names the parameter (such a loop
 runs again after the generator has yielded), and, where the enclosing function is a generator,
 the expression may test the parameter nowhere: not in an `if` clause, a conditional

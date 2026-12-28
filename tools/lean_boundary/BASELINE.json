@@ -117,6 +117,7 @@
   "tests/programs/containers/tuple_runtime_union_index.py": {"union": [["@main.init", "unsupported"]]},
   "tests/programs/containers/tuple_runtime_union_widen.py": {"union": [["@f.names", "unsupported"], ["@main.init", "unsupported"]]},
   "tests/programs/exceptions/exc_values.py": {"null": [["@main.init", "rejected"]]},
+  "tests/programs/generators/gen_expression_param_rebound_identity.py": {"union": [["@c.7", "rejected"], ["@f.union_first", "unsupported"]]},
   "tests/programs/generators/gen_expression_param_rebound_narrowed.py": {"union": [["@c.3", "rejected"], ["@f.tagged", "unsupported"]]},
   "tests/programs/generators/gen_expression_param_rebound_started.py": {"union": [["@c.2", "rejected"], ["@f.union_loop", "unsupported"]]},
   "tests/programs/generators/gen_yield_union_payload.py": {"union": [["@f.ints", "unsupported"], ["@f.steps", "unsupported"]]},

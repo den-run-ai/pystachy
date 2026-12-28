@@ -1,0 +1,8 @@
+['17.5True', '17.5True'] ['17.5True', '17.5True'] []
+[True, True] [True, True] []
+[True, True]
+[True, True]
+[True, True, True]
+[True, True, True, True] [5000000000000001, 5000000000000002, True, True] [7000000000000001, 7000000000000002, True, True]
+[[False], [True, True]]
+[exit 0]
