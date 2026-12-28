@@ -741,7 +741,12 @@ objects begin with their tag (`ClassInfo.tag`), and an exception's with its desc
 against `None` and the word a constructor stores narrow the domain. Private slots carry facts,
 and so does an object's field of a class, keyed by the slot the object was loaded from or its
 SSA value. A store to the field forgets the field facts it may change, and so does a call,
-unless its [effects](#effects) are known and write no object (no `wO`). A `ptr.cmp`
+unless its [effects](#effects) are known and write no object (no `wO`). The cell of a
+variable that closures take carries facts as well, keyed by the address that a `cast` makes
+of the cell's word, so that a nested function's `isinstance` test of the variable proves its
+read. Code the function does not show may store a cell: a store through any address that is
+no private slot's and no field's, a call that may write an object and a generator's op (where
+it suspends) forget every cell's facts. A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
 [`class_reads.tir`](../tools/fixtures/typed_ir/class_reads.tir) holds the cases each proof admits

@@ -309,3 +309,151 @@ L7:
 L8:
   ret(int 0)
 }
+
+; (the cells below: the cell of a variable that closures take is a word of its own, whose
+; address a cast makes, Gen.cells. A test of what it holds proves a later read of it until a
+; write that may change it: a store through another address that is no field's (a field is in
+; an object, which no cell is), a call that may write an object, and a generator's suspension,
+; during which the variable's function may store it)
+function @a_cell_read_after_a_test(p: %ptr) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_its_own_store(p: %ptr, b: Base) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t3 = mach.load(%ptr %a1) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  mem.store(&Base %t1, Base %a1)
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_store_through_another_address(p: %ptr, q: %ptr, b: Base) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  %t10 = cast bits (%ptr %a1) : &Base
+  mem.store(&Base %t10, Base %a2)
+  %t7 = mem.load(&Base %t1) : Base
+  ; expected-error {{field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf}}
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_store_to_a_field(p: %ptr, x: Ref, b: Base) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  %t10 = field.addr(Ref %a1) : &Base
+  mem.store(&Base %t10, Base %a2)
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_call_that_writes_no_object(p: %ptr) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  rt entry=write (str @s.0, int 1) : None
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_call_that_may_store_it(p: %ptr, x: Ref, b: Base) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  call callee=@a_store_to_a_field (Ref %a1, Base %a2) : None
+  %t7 = mem.load(&Base %t1) : Base
+  ; expected-error {{field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf}}
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_call_of_unknown_effects(p: %ptr) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  call callee=@a_function_without_a_summary : None
+  %t7 = mem.load(&Base %t1) : Base
+  ; expected-error {{field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf}}
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_suspension(p: %ptr) -> gen[int] coroutine {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  gen.start(str @s.0) -> L2
+L2:
+  %t3 = mem.load(&Base %t1) : Base
+  %t4 = mach.load(%ptr %t3) : int
+  %t5 = num.cmp == (int %t4, int 3) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  ~%t8 ~%t9 = gen.yield(%slot 1) -> L10
+L10:
+  %t11 = mem.load(&Base %t1) : Base
+  ; expected-error {{field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf}}
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ~%t14 ~%t15 = gen.yield(%slot %t13) -> L7
+L7:
+  ~%t16 ~%t17 = gen.ret
+}

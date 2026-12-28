@@ -21,8 +21,13 @@ SSA value, so that a test of x.f proves a later read of x.f. An object's class n
 once its word is stored, so calls leave the facts of SSA values and private slots alone; a
 call may store any field, unless its effects say that it writes no object (no wO: as the
 union proof reads them, UnionProof.calls), and a store to a field may store that field of any
-object, so they forget the field facts they may change. Loads from globals and escaped slots
-receive the static class's domain.
+object, so they forget the field facts they may change. The cell of a variable that closures
+take (Gen.cells) carries memory facts too, keyed by the address a cast makes of the cell's
+word, so that a nested function's test of the variable proves its read of it. Code that the
+function does not show may write a cell, and another address may name it: its facts last until
+a store through an address that is no private slot's and no field's, a call that may write an
+object and a generator op, where other code runs before the function goes on. Loads from globals and
+escaped slots receive the static class's domain.
 """
 from __future__ import annotations
 
@@ -150,6 +155,25 @@ class ClassProof:
                     v = i.a[j].v
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
+        # (each cell address's key, "C:" and the address: a cast of a machine word to the address
+        # of a class's object that only loads and stores use)
+        self.cells: dict[str, str] = {}
+        for b in fn.blocks:
+            for i in b.code:
+                if i.op == "cast" and i.s == "bits" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].t == "%ptr" and i.t.startswith("&") and len(self.domain(i.t[1:])) > 0:
+                    self.cells[tmpname(i.r[0])] = "C:" + tmpname(i.r[0])
+                    self.base[self.cells[tmpname(i.r[0])]] = self.domain(i.t[1:])
+        # (and the addresses of fields, field.addr's: each is in an object, which no cell is)
+        self.fieldaddrs: dict[str, bool] = {}
+        if len(self.cells) > 0:
+            for b in fn.blocks:
+                for i in b.code:
+                    if i.op == "field.addr" and len(i.r) == 1:
+                        self.fieldaddrs[tmpname(i.r[0])] = True
+                    for j in range(len(i.a)):
+                        v = i.a[j].v
+                        if v in self.cells and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
+                            del self.cells[v]
         # (the blocks that a phi reads a value from at a class that needs a proof: check_phis)
         self.phisources: dict[str, bool] = {}
         # (the blocks that may reach a read that needs a proof: a block with one, a block whose
@@ -235,6 +259,11 @@ class ClassProof:
         if found:
             for k in [k for k in s.d if k.startswith(prefix) and (index < 0 or k.endswith(suffix))]:
                 s.forget(k)
+
+    def forget_cells(self, s: UnionState) -> None:
+        # forget what every cell holds: a write that the proof cannot place may have changed it
+        for a in self.cells:
+            s.forget(self.cells[a])
 
     def word_index(self, t: str) -> int:
         # the index of the field that holds the class word of an object of type t (its tag's,
@@ -367,13 +396,22 @@ class ClassProof:
                 del s.wloaded()[v]
             if v in self.owners:
                 self.forget_fields(s, -1, v)
-        if len(self.owners) > 0 and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
+            if v in self.cells:
+                s.forget(self.cells[v])
+        if (len(self.owners) > 0 or len(self.cells) > 0) and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
             # (a call may store any field of any object, unless its effects are known and have
             # no write of an object, wO, which a store through an address that the IR does not
-            # show to be a field's has too: big.cmp between a test of x.f and its read, #2249)
+            # show to be a field's has too: big.cmp between a test of x.f and its read, #2249;
+            # and so a cell, which a nested function or the variable's own function stores)
             effects = self.calls[i.op][i.s][i.x] if i.op in self.calls and i.s in self.calls[i.op] and i.x in self.calls[i.op][i.s] else -1
             if effects < 0 or effects & FXBIT["wO"] != 0:
-                self.forget_fields(s, -1, "")
+                if len(self.owners) > 0:
+                    self.forget_fields(s, -1, "")
+                self.forget_cells(s)
+        elif len(self.cells) > 0 and i.op.startswith("gen."):
+            # (a generator's own op: where it suspends, the code that resumes it may have
+            # stored a cell meanwhile)
+            self.forget_cells(s)
         if r in self.words:
             s.copy(self.key(r), self.key(self.words[r]))
         elif (i.op == "mem.load" or i.op == "mach.load") and len(i.a) == 1 and i.a[0].v in self.private and r != "":
@@ -383,6 +421,8 @@ class ClassProof:
             key = self.field_of(s, i.a[0].v)
             if key in self.base:
                 s.copy(self.key(r), key)
+        elif i.op == "mem.load" and len(i.a) == 1 and i.a[0].v in self.cells and r != "" and self.tracked(r):
+            s.copy(self.key(r), self.cells[i.a[0].v])
         elif (i.op == "mem.store" or i.op == "mach.store") and len(i.a) == 2:
             addr = i.a[0].v
             v = i.a[1].v
@@ -405,6 +445,12 @@ class ClassProof:
                 key = self.field_of(s, addr)
                 if key in self.base:
                     s.copy(key, self.key(v))
+            if len(self.cells) > 0 and addr not in self.private and addr not in self.fieldaddrs:
+                # (any cell may be the one stored, as another address may name it; but for a
+                # field's address, which is in an object)
+                self.forget_cells(s)
+                if addr in self.cells and i.op == "mem.store":
+                    s.copy(self.cells[addr], self.key(v))
             # (an allocation's class word, which its constructor stores before any read)
             owner = self.wordfields[addr] if addr in self.wordfields else addr if i.op == "mach.store" and self.word_index(self.types.get(addr, "")) == 0 else ""
             if owner != "":
