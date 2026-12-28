@@ -35,6 +35,8 @@ from src.pystachy_compiler.specs import (
     GENTHROWC,
     GENVALP,
     LATE,
+    LATECELL,
+    LATEVALUE,
     NONEVAR,
     STANDIN_GENS,
     STANDIN_TYPES,
@@ -1518,12 +1520,15 @@ def tests_name(n: Node, x: str, test: bool) -> bool:
 
 
 def inner_genexp_reads(n: Node, x: str, inside: bool) -> bool:
-    # does a generator expression in code n (or n itself, inside one) name x: made a value where
-    # its function runs, it would read x as a variable of a function around that one
-    if inside and n.kind == "name" and n.s == x:
-        return True
-    for k in n.kids:
-        if inner_genexp_reads(k, x, inside or (k.kind == "listcomp" and k.s == "gen")):
+    # does a generator expression in code n (or n itself, inside one) name x in its own code,
+    # which is all of it but its first iterable (the code around it evaluates that one:
+    # genexp_value): made a value where its function runs, it would read x there as a variable of
+    # a function around that one
+    if n.kind == "name":
+        return inside and n.s == x
+    gen = n.kind == "listcomp" and n.s == "gen"
+    for j in range(len(n.kids)):
+        if inner_genexp_reads(n.kids[j], x, inside or (gen and j != 2)):
             return True
     return False
 
@@ -1565,10 +1570,32 @@ def uses_name(n: Node, name: str) -> bool:
     return False
 
 
+def first_of(top: Node, g: Node) -> bool:
+    # is g generator expression top, or the first iterable of top (or an argument of the zip()
+    # or enumerate() call that is top's first iterable), or of that one, and so on: the
+    # generator of such a one is held by the generator that iterates it alone (genexp_value
+    # passes it, or the call's arguments, as that one's arguments), so it starts no sooner than
+    # top's. (The call is known by its name: a function of the program's that has the name may
+    # start g sooner. g reads the parameter once, where it starts, so it then holds the value
+    # that it would have taken where it is written: gen_expression_param_rebound_mixed.py)
+    if top is g:
+        return True
+    if top.kind != "listcomp" or top.s != "gen":
+        return False
+    it = top.kids[2]
+    if it.kind == "call" and it.kids[0].kind == "name" and (it.kids[0].s == "zip" or it.kids[0].s == "enumerate"):
+        for j in range(1, len(it.kids)):
+            if first_of(it.kids[j], g):
+                return True
+        return False
+    return first_of(it, g)
+
+
 def starts_after(fbody: list[Node], x: str, g: Node) -> bool:
     # can the generator of expression g only start once the function has bound parameter x for
     # the last time: a statement of the function's own body (so it runs once) assigns the
-    # expression to a name, which nothing else in the function uses before the statement that
+    # expression (or one that g is the first iterable of: first_of) to a name, which nothing
+    # else in the function uses before the statement that
     # binds x (binds counts 1: it runs at most once) has run. No code reaches the generator until
     # then, so x is what it stays where the generator's first test of it runs. Not where what
     # binds counts not may bind x again: a match statement's capture, a := in a comprehension
@@ -1582,9 +1609,9 @@ def starts_after(fbody: list[Node], x: str, g: Node) -> bool:
         return False
     for i in range(len(fbody)):
         st = fbody[i]
-        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and st.kids[len(st.kids) - 1] is g and st.kids[0].kind == "name":
+        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and first_of(st.kids[len(st.kids) - 1], g) and st.kids[0].kind == "name":
             name = st.kids[0].s
-            if name == x or uses_name(g, name):
+            if name == x or uses_name(st.kids[len(st.kids) - 1], name):
                 return False
             for k in range(len(fbody)):
                 if k == i:
@@ -1603,7 +1630,9 @@ def stale_test(self, f: FnInfo, x: str, g: Node) -> bool:
     # generator takes until its function binds it, and f runs between such a test and a read
     # where the generator yields in between (only in a loop inside a filter that names x:
     # filter_then_loop) or where f is a generator, which the expression's code may resume after
-    # any test of x (tests_name)
+    # any test of x (tests_name). A generator expression that g holds yields no item of g's: a
+    # consumer that iterates it in place (sum(), list()) takes all its items before g's code
+    # goes on, and one that a for clause iterates is made a value, a generator of its own
     return self.narrowable(x) and (filter_then_loop(g, x) or (f.gen and tests_name(g, x, False)))
 
 
@@ -1619,8 +1648,15 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
     # (stale_test), unless the generator can only start once f has bound x (starts_after): each
     # test of x it makes then holds for good, and it reads the cell once, as it starts
     # (genexp_value).
-    # And so does one that holds a generator expression which names x (inner_genexp_reads):
-    # that one, made a value, takes the variables of its own function only (genexp_value)
+    # And so does one that holds a generator expression which an earlier pass made a value where
+    # that one's own code names x (inner_genexp_reads): such a one takes the variables of its own
+    # function only, so g's function has x as its parameter. Whether one is made a value shows
+    # only where g's function is compiled (a consumer that iterates it in place, sum() or
+    # sorted(), makes none, and its code reads x as g's does): genexp_value says so there, with
+    # the LATE fact's other value, and the next pass passes x's value to each generator
+    # expression of f, which then keeps no cell for it. The last pass, which no pass follows,
+    # reads the cell as the passes before it did: one that is the first to compile g's function
+    # reports such an expression, as v0.14.0-rc.1 did in every pass
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
@@ -1628,13 +1664,13 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
         return False
     if stale_test(self, f, x, g) and not starts_after(fbody, x, g):
         return False
-    if inner_genexp_reads(g, x, False):
+    key = self.fnkey(f) + LATE + x
+    if self.hint(key) == LATEVALUE:
         return False
     if x in self.cells:
         return True
-    key = self.fnkey(f) + LATE + x
     if self.hint(key) == "" and not self.last_pass() and not self.dyn_widened(x):
-        self.newhints[key] = "cell"
+        self.newhints[key] = LATECELL
     return False
 
 
@@ -1680,6 +1716,15 @@ def gen_genexp_value(self, n: Node) -> Val:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
         if not self.modlevel and x in self.ltype and not (x in self.assigned or x in f.params):
+            if f.clo >= 0 and x in self.closures[f.clo].late and not self.last_pass():
+                # (f is a generator expression's function that reads x late, and this expression,
+                # made a value in it, names x: the next pass gives f's expression x's value
+                # (late_read), which this one then takes as f's parameter. This pass's code,
+                # which no one runs, has what x holds here. So too where the expression is only
+                # typed (dry), which reports an error as a compile does)
+                self.newhints[self.closures[f.clo].late[x]] = LATEVALUE
+                caps.append(x)
+                continue
             self.err(f"a generator expression that reads '{x}', a variable of a function around {short(f.name)}(), is not supported")
         if self.modlevel or not (x in self.assigned or x in f.params):
             continue  # (a global, read where the generator runs)
@@ -1750,6 +1795,8 @@ def gen_genexp_value(self, n: Node) -> Val:
         c = self.closures[int(made.t[5 : made.t.find(":", 5)])]
         c.f.gfirst = own
         c.once = once
+        for x in late:
+            c.late[x] = self.fnkey(f) + LATE + x
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])
     g = self.declare_fn(d, "")
     g.ll = f"@f.genexpr.{self.ngenexp}"

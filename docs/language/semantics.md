@@ -387,11 +387,17 @@ then. A parameter may be bound once more, outside a loop. Where an assignment, a
 assignment or a `with ... as` after the expression binds it, the generator reads the parameter
 when it runs, as in CPython, if the parameter's type is known where the expression is written
 and is not `None`, no test has narrowed it there, and the binding does not make it a dynamic
-`Any` variable. Two more conditions apply. The expression holds no other generator expression
-that reads the parameter. And, for a parameter whose type a test can narrow (an optional, a
+`Any` variable. Two more conditions apply. No generator expression inside it that is itself
+made a value (yielded, passed to a function, iterated by a `for` clause) reads the parameter in
+its own code, which is all of it but its first iterable: where one does, each stored generator
+expression of the function takes that parameter's value. One that a consumer such as `sum()`
+or `sorted()` iterates in place reads the parameter as the expression around it does. And, for
+a parameter whose type a test can narrow (an optional, a
 union, a class with subclasses, a protocol), the generator's own test of it must still hold
 where the generator reads it. It does where the generator cannot start before the parameter is
-bound: a statement of the function's own body assigns the expression to one name, nothing else
+bound: a statement of the function's own body assigns the expression, or one that it is the
+first iterable of (or an argument of the `zip()` or `enumerate()` call that is), to one name,
+nothing else
 in the function names that name until the statement that binds the parameter has run, and
 neither a `match` capture nor a `:=` in the function, or in a function or lambda nested in it,
 has the parameter's name as its target. Elsewhere no
@@ -401,10 +407,14 @@ the expression may test the parameter nowhere: not in an `if` clause, a conditio
 expression's condition or an operand of `and` or `or`. In every other case, including a later
 `:=`, `match` capture, `except ... as` clause or `del`, the generator reads the value that the
 parameter has where the expression is written, which differs from CPython's result where the
-generator runs after the rebinding
+generator runs after the rebinding. Each expression decides for itself, and for each
+parameter, so one that reads a parameter when it runs may iterate one that took its value
 ([#2269](https://github.com/den-run-ai/pystachy/issues/2269); deviations:
 [the test may be out of date](../../tests/deviations/gen_expression_param_narrowed_early.py),
-[the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py)).
+[the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py),
+[an inner generator expression is made a value](../../tests/deviations/gen_expression_param_inner_stored.py),
+[also among a display's items](../../tests/deviations/gen_expression_param_inner_stored_dynamic.py),
+[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`
