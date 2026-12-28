@@ -715,8 +715,15 @@ None`, is a field of the object that a parameter, a local's slot or a global sti
 `field.addr` of that field reads one storage key (`UnionProof.field_key`), which a store to the
 slot or the global forgets, as a store to a field of an object of a class that may be the same
 object, or a call that writes objects, does. A call writes a global's storage only with the
-`wG` effect, and an object's only with `wO`. The verifier runs the general solver for every
-function with such a read.
+`wG` effect, and an object's only with `wO`. The cell of a variable that closures take is a
+word of the function's environment, read through the address that a `cast` makes of it: a
+nested function's test of the variable proves its later read until a store through another
+address, or a call that may write an object, which a store of a cell is. A call that writes a
+list alone, and a store to a slot that only loads and stores name (a loop's index), leave it;
+so does a store of the address itself, which the environment of a function nested deeper takes.
+In a generator each of them still forgets it: no rule forgets a fact where the generator
+suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). The verifier runs the
+general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
 from private slots. A successful null test marks the slot on its nonnull edge, a
 store replaces the mark, and a join retains it only on every incoming path. The marks are one
@@ -727,7 +734,8 @@ short-circuit Boolean phis when the incoming branch decides their value. Escaped
 field and global reads, and control flow it cannot certify go through the general solver.
 
 [`optional.tir`](../tools/fixtures/typed_ir/optional.tir) holds the cases the proof admits and
-those it rejects.
+those it rejects, and [`cell_reads.tir`](../tools/fixtures/typed_ir/cell_reads.tir) those of a
+closure's cell.
 
 <a id="reads-at-narrower-classes"></a>
 An operand that reads an object at a class that its value's class need not derive from (the
@@ -745,8 +753,8 @@ unless its [effects](#effects) are known and write no object (no `wO`). The cell
 variable that closures take carries facts as well, keyed by the address that a `cast` makes
 of the cell's word, so that a nested function's `isinstance` test of the variable proves its
 read. Code the function does not show may store a cell: a store through any address that is
-no private slot's and no field's, a call that may write an object and a generator's op (where
-it suspends) forget every cell's facts. A `ptr.cmp`
+no field's and no slot's that only loads and stores name, a call that may write an object and
+a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
 [`class_reads.tir`](../tools/fixtures/typed_ir/class_reads.tir) holds the cases each proof admits

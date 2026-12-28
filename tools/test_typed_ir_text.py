@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -688,6 +688,7 @@ L1:
     OPTIONAL = FIXTURES / "optional.tir"
     STRUCTURE = FIXTURES / "structure.tir"
     CLASS_READS = FIXTURES / "class_reads.tir"
+    CELL_READS = FIXTURES / "cell_reads.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
     STORES = FIXTURES / "container_stores.tir"
@@ -911,7 +912,7 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (15, 14))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (17, 15))
         # (the two functions that the cases about calls call read no object at a narrower class)
         callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
         admitted = [a for a in admitted if a not in callees]
@@ -1069,6 +1070,36 @@ L4:
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@a_reload_of_a_stored_str"))
         for problem in problems:
             self.assertRegex(problem, r"reads %\w+ as str without a proof that it is not None$")
+
+    def test_a_closures_cell_keeps_its_test_until_a_write_that_may_store_it(self):
+        # A nested function that tests a captured variable, then builds a list or runs a loop,
+        # then reads the variable: the cell is a word of the function's environment, which a
+        # call that writes no object and a store to a slot of the function's own leave as it
+        # was (UnionProof.killmem). The default check warned of such a function.
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        source = self.CELL_READS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 9))
+        for found in expected:
+            for e in found:
+                self.assertEqual(e["message"], "rt operand 0 reads %t10 as str without a proof that it is not None")
+        # (without its test, each read it admitted is an error; the two callees read nothing)
+        untested = re.sub(r"ptr\.cmp != \(opt\[str\] (%\w+), None null\)", r"ptr.cmp != (opt[str] \1, opt[str] \1)", source)
+        self.assertNotIn("None null", untested)
+        problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
+        callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a not in callees))
+        # (the rule as it was, with no word taken for a cell: the call that writes a list
+        # forgets what the test showed, as every call with a raw write did)
+        with patch.object(UnionProof, "env_word", lambda proof, v: False):
+            wider = text.verify_errors(source)
+        self.assertEqual(len(wider), 2)
+        for problem, name in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_whose_address_a_store_takes_as_its_value"), strict=True):
+            self.assertEqual(problem, "@" + name + ": unexpected error in block L8: rt operand 0 reads %t10 as str without a proof that it is not None")
 
     def test_a_constant_stored_in_a_loop_is_not_none_on_its_back_edge(self):
         # A constant's symbol is never None (UnionProof.box). Its fact stays in the proof's states

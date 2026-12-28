@@ -437,6 +437,66 @@ L6:
   ret(int 0)
 }
 
+; (a store to a slot of the function that only loads and stores name, as a loop's index is
+; stored, is no cell's: no other address names the slot. One whose address another op takes
+; may be named by an address that the proof cannot place)
+function @a_cell_read_after_a_store_to_a_slot_of_the_function(p: %ptr) -> int {
+  %h.10 = slot : int
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  mach.store(%ptr %h.10, int 0)
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_store_to_a_slot_that_another_op_names(p: %ptr) -> int {
+  %h.10 = slot : int
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  %t11 = mach.addr element=int inbounds=1 (%ptr %h.10, int 0) : %ptr
+  mach.store(%ptr %h.10, int 0)
+  %t7 = mem.load(&Base %t1) : Base
+  ; expected-error {{field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf}}
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+; (and the cell's address may be the value of a store, as the environment of a function nested
+; deeper takes it)
+function @a_cell_read_after_a_store_of_its_address(p: %ptr, q: %ptr) -> int {
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  mach.store(%ptr %a1, %ptr %t1)
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
 function @a_cell_read_after_a_suspension(p: %ptr) -> gen[int] coroutine {
 entry:
   %t1 = cast bits (%ptr %a0) : &Base

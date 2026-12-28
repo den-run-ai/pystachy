@@ -156,24 +156,34 @@ class ClassProof:
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
         # (each cell address's key, "C:" and the address: a cast of a machine word to the address
-        # of a class's object that only loads and stores use)
+        # of a class's object that only loads and stores use, or a store takes as its value, as
+        # the environment of a function nested deeper holds the cell's address: that function
+        # stores the cell in a call, and a store through the address read back forgets cells)
         self.cells: dict[str, str] = {}
         for b in fn.blocks:
             for i in b.code:
                 if i.op == "cast" and i.s == "bits" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].t == "%ptr" and i.t.startswith("&") and len(self.domain(i.t[1:])) > 0:
                     self.cells[tmpname(i.r[0])] = "C:" + tmpname(i.r[0])
                     self.base[self.cells[tmpname(i.r[0])]] = self.domain(i.t[1:])
-        # (and the addresses of fields, field.addr's: each is in an object, which no cell is)
+        # (and the addresses of fields, field.addr's: each is in an object, which no cell is;
+        # and the slots that only loads and stores name, machine ones too, as a loop's index is
+        # read and stored: no other address names such a slot, so a store to it stores no cell)
         self.fieldaddrs: dict[str, bool] = {}
+        self.direct: dict[str, bool] = {}
         if len(self.cells) > 0:
+            for i in fn.slots:
+                if i.k != 2:
+                    self.direct[slot_register(i)] = True
             for b in fn.blocks:
                 for i in b.code:
                     if i.op == "field.addr" and len(i.r) == 1:
                         self.fieldaddrs[tmpname(i.r[0])] = True
                     for j in range(len(i.a)):
                         v = i.a[j].v
-                        if v in self.cells and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
+                        if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
                             del self.cells[v]
+                        if v in self.direct and (j != 0 or (i.op != "mem.load" and i.op != "mem.store" and i.op != "mach.load" and i.op != "mach.store")):
+                            del self.direct[v]
         # (the blocks that a phi reads a value from at a class that needs a proof: check_phis)
         self.phisources: dict[str, bool] = {}
         # (the blocks that may reach a read that needs a proof: a block with one, a block whose
@@ -445,9 +455,10 @@ class ClassProof:
                 key = self.field_of(s, addr)
                 if key in self.base:
                     s.copy(key, self.key(v))
-            if len(self.cells) > 0 and addr not in self.private and addr not in self.fieldaddrs:
+            if len(self.cells) > 0 and addr not in self.private and addr not in self.fieldaddrs and addr not in self.direct:
                 # (any cell may be the one stored, as another address may name it; but for a
-                # field's address, which is in an object)
+                # field's address, which is in an object, and a slot's that no other address
+                # names)
                 self.forget_cells(s)
                 if addr in self.cells and i.op == "mem.store":
                     s.copy(self.cells[addr], self.key(v))

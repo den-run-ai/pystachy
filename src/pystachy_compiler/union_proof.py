@@ -502,6 +502,23 @@ class UnionProof:
         self.tagvals: dict[str, bool] = {}
         self.tagslots: dict[str, bool] = {}
         self.private: dict[str, bool] = {}
+        # (the slots that only loads and stores name, machine ones too, as a loop's index is read
+        # and stored: no other address names such a slot, so a store to it changes no other
+        # storage. And the cells of variables that closures take, Gen.cells: an address that a
+        # cast makes of a word loaded from the function's environment and that only loads and
+        # stores use, or a store takes as its value: the environment of a function nested
+        # deeper holds the cell's address. The variable's function and its nested functions
+        # store a cell, through an address that gives each of them every raw write effect
+        # (Gen.opfx: RAWW), so a call whose effects are known and have no write of an object,
+        # wO, stores none: killmem. The word itself may go nowhere else but into a store as its
+        # value and into a call of compiled code: a runtime entry's effects name no write
+        # through a raw address, memcpy's.
+        # Neither in a generator: where it suspends, the variable's function may store the
+        # cell, and no rule here forgets a fact at a yield (#2276), so its facts keep the
+        # earlier, wider rule, which forgets them at the loop or the call that such code has)
+        self.direct: dict[str, bool] = {}
+        self.cells: dict[str, bool] = {}
+        suspends = False
         self.roots: dict[str, str] = {}
         self.addresses: dict[str, bool] = {}
         self.bad: list[str] = []
@@ -555,6 +572,7 @@ class UnionProof:
             # would replace the local's storage type)
             v = slot_register(i)
             self.private[v] = True
+            self.direct[v] = True
             self.roots[v] = v
             self.memtypes[v] = i.t
             self.typebase(pkey("MU:", v), i.t)
@@ -595,6 +613,12 @@ class UnionProof:
                     v = i.a[j].v
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
+                    if v in self.direct and (j != 0 or (i.op != "mem.load" and i.op != "mem.store" and i.op != "mach.load" and i.op != "mach.store")):
+                        del self.direct[v]
+                if i.op == "cast" and i.s == "bits" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].t == "%ptr" and i.t.startswith("&"):
+                    self.cells[tmpname(i.r[0])] = True
+                if i.op.startswith("gen.") and i.op != "gen.resume":
+                    suspends = True
                 if (i.op == "union.tag" or i.op == "union.payload" or i.op == "union.raw"):
                     wanted[pkey("U:", i.a[0].v)] = True
                     if i.op == "union.tag":
@@ -618,6 +642,34 @@ class UnionProof:
                         self.tagvals[i.a[0].v] = True
                     if i.s == "ubox" and i.a[1].v.startswith("%"):
                         self.bitsneeded[i.a[1].v] = True
+        if suspends:
+            self.direct = {}
+            self.cells = {}
+        for v in list(self.cells):
+            if not self.env_word(self.defs[v].a[0].v):
+                del self.cells[v]
+        if len(self.cells) > 0:
+            words: dict[str, bool] = {}
+            for v in self.cells:
+                words[self.defs[v].a[0].v] = True
+            for b in fn.blocks:
+                for i in b.code:
+                    for j in range(len(i.a)):
+                        v = i.a[j].v
+                        if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
+                            del self.cells[v]
+                        elif v in words and i.op != "cast" and i.op != "call" and i.op != "icall" and i.op != "init":
+                            if j == 0 or (i.op != "mem.store" and i.op != "mach.store"):
+                                words[v] = False
+            # (each cast of a cell's word must be such an address: another one's uses are not
+            # the cell's to answer for)
+            for b in fn.blocks:
+                for i in b.code:
+                    if i.op == "cast" and len(i.a) == 1 and i.a[0].v in words and (len(i.r) != 1 or tmpname(i.r[0]) not in self.cells):
+                        words[i.a[0].v] = False
+            for v in list(self.cells):
+                if not words[self.defs[v].a[0].v]:
+                    del self.cells[v]
         for b in fn.blocks:
             for i in b.code:
                 if (i.op == "rt" and len(i.r) == 1) or i.op == "list.load":
@@ -1004,11 +1056,22 @@ class UnionProof:
             s.set(k, [self.tags[v] if v in self.tags else "?"])
         return k
 
+    def env_word(self, v: str) -> bool:
+        # is v a word loaded from the function's environment: a machine load at an address that
+        # mach.addr makes in a value of type env (a closure's captured cells are such words)
+        d = self.defs[v] if v in self.defs else None
+        if d is None or d.op != "mach.load" or len(d.a) != 1 or d.a[0].v not in self.defs:
+            return False
+        e = self.defs[d.a[0].v]
+        return e.op == "mach.addr" and len(e.a) > 0 and self.native.get(e.a[0].v, "") == "env"
+
     def killmem(self, s: UnionState, address: str = "", effects: int = -1) -> None:
         # forget what storage that a write may change held: a store's to address (whose root, if
         # known, limits it), or a call's whose effects give the storage classes it writes (-1:
         # any). A global's storage changes only by a write of globals (wG), a field's that a
-        # field key names only by one of objects (wO)
+        # field key names only by one of objects (wO), and a cell's by one of objects too
+        # (cells). A store to a slot that only loads and stores name (direct) changes that
+        # slot alone
         if effects == -1 or effects & FXBIT["wG"] != 0:
             for v in list(s.loaded):
                 if s.loaded[v].startswith("@g."):
@@ -1038,8 +1101,10 @@ class UnionProof:
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
                     continue
+                if address == "" and effects != -1 and effects & FXBIT["wO"] == 0 and k[3:] in self.cells:
+                    continue
                 root = self.roots.get(k[3:], "")
-                gone = written == "" or root == "" or root == written
+                gone = root == written if address in self.direct else written == "" or root == "" or root == written
             if gone:
                 s.forget(k)
                 if named:

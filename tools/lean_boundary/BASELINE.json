@@ -176,6 +176,7 @@
   "tests/programs/inference/union_unbound_payload.py": {"union": [["@f.pick", "rejected"], ["@f.pick_text", "rejected"]]},
   "tests/programs/inference/union_value_loops.py": {"union": [["@f.main", "unsupported"], ["@f.show", "rejected"]]},
   "tests/programs/inference/union_value_methods.py": {"union": [["@f.call", "rejected"], ["@f.main", "unsupported"]]},
+  "tests/programs/language/closure_narrowed_then_loop.py": {"union": [["@c.13", "rejected"]]},
   "tests/programs/language/flow_locals_deferred_read.py": {"union": [["@f.f", "rejected"]]},
   "tests/programs/language/match_protocol_class.py": {"null": [["@f.select", "rejected"]]},
   "tests/programs/language/match_protocol_narrow_inferred.py": {"null": [["@f.label", "rejected"]]},
