@@ -222,11 +222,11 @@ The baseline's only such method is the unseeded
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`; add another only with runs that
 show it varying.
 
-The [v0.13.0 baseline](core-baseline.txt) holds 739 `PASS`, 26 `DIFFERS` and one `UNSTABLE`
-method. Its gate passes the v0.13.0 census report and fails those of v0.12.0 and v0.12.0-rc.2
-(exit status 3), which lack the 38 field-inference matches. The
-[v0.12.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.13.0/tests/upstream/core-baseline.txt)
-held 701 `PASS` methods; its gate passed v0.13.0.
+The [v0.14.0 baseline](core-baseline.txt) holds 742 `PASS`, 25 `DIFFERS` and one `UNSTABLE`
+method. Its gate passes the census reports of v0.14.0 and its two candidates and fails
+v0.13.0's (exit status 3), which lacks the three gains. The
+[v0.13.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.14.0/tests/upstream/core-baseline.txt)
+held 739 `PASS` methods; its gate passed v0.14.0.
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
@@ -463,6 +463,35 @@ of their first fill or store ([#2136](https://github.com/den-run-ai/pystachy/pul
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891` matched with promoting integers
 on v0.12.0 and differed on this run. A build of the release's sources at `85e2b673` gave
 the same outcome for every method before the release.
+
+### v0.13.0 to v0.14.0
+
+The checksum-verified Linux x86-64 release binaries at `d3f771c4` (v0.13.0) and
+`47db185c` (v0.14.0), each with its shipped library, ran in JIT mode with LLVM 18.1.3
+on the extractor, selection and qualification file of the v0.12.0 to v0.13.0 census.
+Both reproduced all 5,905 methods, which still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.13.0 | v0.14.0 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 739 | 742 |
+| Matching only with promoting integers | 7 | 8 |
+| Compile rejection | 5,140 | 5,138 |
+| Runtime difference | 26 | 25 |
+| Timeout | 0 | 0 |
+
+No method stopped matching or started to differ. v0.13.0 rejected two of the three gains:
+`TestCounter.test_conversions` in `test_collections` calls `dict()` on a `Counter`
+([#2263](https://github.com/den-run-ai/pystachy/pull/2263)), and
+`ApproxEqualExactTest.test_exactly_equal_absolute_decimals` in `test_statistics` passes a
+`Decimal` to `math.isnan()` ([#2246](https://github.com/den-run-ai/pystachy/pull/2246)).
+The third, `BytesTest.test_empty_sequence` in `test_bytes`, was one of the 26 runtime
+differences: with promoting integers a subscript past 64 bits now raises CPython's
+`IndexError` ([#2251](https://github.com/den-run-ai/pystachy/pull/2251)). The other 25
+differences are unchanged. The unseeded
+`MersenneTwister_TestBasicOps.test_randrange_bug_1590891` differed with promoting integers
+in every run here. The release binaries of v0.14.0-rc.1 (`15e511db`) and v0.14.0-rc.2
+(`6ec368fb`) gave v0.14.0's outcome for every method, and so did a build of rc.2's sources
+before its release.
 
 ### Delivered programs
 
