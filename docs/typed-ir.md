@@ -715,16 +715,27 @@ None`, is a field of the object that a parameter, a local's slot or a global sti
 `field.addr` of that field reads one storage key (`UnionProof.field_key`), which a store to the
 slot or the global forgets, as a store to a field of an object of a class that may be the same
 object, or a call that writes objects, does. A call writes a global's storage only with the
-`wG` effect, and an object's only with `wO`. The verifier runs the general solver for every
-function with such a read.
+`wG` effect, and an object's only with `wO`. The cell of a variable that closures take is a
+word of the function's environment, read through the address that a `cast` makes of it: a
+nested function's test of the variable proves its later read until a store through another
+address, or a call that may write an object, which a store of a cell is. A call that writes a
+list alone, and a store to a slot that only loads and stores name (a loop's index), leave it;
+so does a store of the address itself, which the environment of a function nested deeper takes.
+In a generator each of them still forgets it: no rule forgets a fact where the generator
+suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). The verifier runs the
+general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
-from up to 62 private slots. A successful null test marks the slot on its nonnull edge, a
-store replaces the mark, and a join retains it only on every incoming path. The check follows
+from private slots. A successful null test marks the slot on its nonnull edge, a
+store replaces the mark, and a join retains it only on every incoming path. The marks are one
+bit for each slot, in as many words as the slots need, so the number of slots has no limit
+(`tools/scaling.py`'s `looplocals`); the check gives up after 64 visits for each block.
+The check follows
 short-circuit Boolean phis when the incoming branch decides their value. Escaped slots,
 field and global reads, and control flow it cannot certify go through the general solver.
 
 [`optional.tir`](../tools/fixtures/typed_ir/optional.tir) holds the cases the proof admits and
-those it rejects.
+those it rejects, and [`cell_reads.tir`](../tools/fixtures/typed_ir/cell_reads.tir) those of a
+closure's cell.
 
 <a id="reads-at-narrower-classes"></a>
 An operand that reads an object at a class that its value's class need not derive from (the
@@ -738,7 +749,12 @@ objects begin with their tag (`ClassInfo.tag`), and an exception's with its desc
 against `None` and the word a constructor stores narrow the domain. Private slots carry facts,
 and so does an object's field of a class, keyed by the slot the object was loaded from or its
 SSA value. A store to the field forgets the field facts it may change, and so does a call,
-unless its [effects](#effects) are known and write no object (no `wO`). A `ptr.cmp`
+unless its [effects](#effects) are known and write no object (no `wO`). The cell of a
+variable that closures take carries facts as well, keyed by the address that a `cast` makes
+of the cell's word, so that a nested function's `isinstance` test of the variable proves its
+read. Code the function does not show may store a cell: a store through any address that is
+no field's and no slot's that only loads and stores name, a call that may write an object and
+a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
 [`class_reads.tir`](../tools/fixtures/typed_ir/class_reads.tir) holds the cases each proof admits
@@ -763,6 +779,13 @@ of its block: a block of N statements costs the proof N steps, not N squared
 (`tools/scaling.py`'s `rows`). The values still read at a block's start are bits of a table
 that numbers only the values some block reads before defining them, or a phi takes: a value
 that only its own block reads has none.
+A slot that only its own loads and stores name is still read only where a load may come before
+the next store: a store gives the slot its contents without reading them, except on the edge
+to its block's handler, which an earlier op of the block may take. The facts of a local that
+each turn of a loop stores before reading it therefore stay out of the loop's other blocks,
+and N such locals cost the proof N steps, not N squared (`tools/scaling.py`'s `loopunions`).
+The fixpoint follows, for each edge, the words of the target's bits that hold one, not every
+word of its row.
 These operations preserve the previous LLVM loads and conservative `rL rD rO` effects.
 Canonicalization retains the equivalence of repeated reads of the same immutable union
 payload, so narrowing a dictionary key still permits the existing lookup fusion. This

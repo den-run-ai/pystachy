@@ -107,23 +107,24 @@ export function compilerDiagnostics(text) {
 const outOfRange = (message) => Object.assign(new RangeError(message), { code: "ERR_OUT_OF_RANGE" });
 
 // A host's cap on a guest's linear memory, in bytes: undefined (none) or a positive integer up
-// to wasm32's 4 GiB.
-export function checkMemoryLimit(memoryLimit) {
+// to wasm32's 4 GiB. option: the host's option that sets it, which the error names.
+export function checkMemoryLimit(memoryLimit, option = "memoryLimit") {
   if (memoryLimit === undefined) return;
   if (!Number.isSafeInteger(memoryLimit) || memoryLimit <= 0 || memoryLimit > 2 ** 32) {
-    throw outOfRange("memoryLimit must be a positive integer number of bytes, at most 2 ** 32");
+    throw outOfRange(`${option} must be a positive integer number of bytes, at most 2 ** 32`);
   }
 }
 
 // Give the cap to the module that owns the memory (a command or the reactor), before its
 // constructors run: past it the C library's malloc fails (wasi_stubs.c's sbrk). A module built
-// before caps, or one whose memory starts larger, is refused.
-function capMemory(instance, memoryLimit) {
+// before caps, or one whose memory starts larger, is refused: the error names the host's option
+// that set the cap and whose memory it is (memoryLimitOf, below).
+function capMemory(instance, memoryLimit, [option, owner]) {
   if (memoryLimit === undefined) return;
   const cap = instance.exports.pys_wasi_memory_cap;
   if (typeof cap !== "function") throw new Error("this module cannot cap its memory: rebuild it with wasm/build.sh");
   const size = instance.exports.memory.buffer.byteLength;
-  if (size > memoryLimit) throw outOfRange(`memoryLimit is below the guest's initial memory of ${size} bytes`);
+  if (size > memoryLimit) throw outOfRange(`${option} is below the ${owner}'s initial memory of ${size} bytes`);
   cap(Math.floor(memoryLimit / 65536));
 }
 
@@ -135,7 +136,9 @@ function missingDispatcher(name) {
 // "pystachy.data" section asks for), and return its exit status. wasi has node:wasi's start()
 // and initialize(); io is its preview1 import object, whose proc_exit a reactor's run replaces.
 // writeError(text) reports what ends a run early: an engine trap (status 134) or no room for
-// the program's data (status 1). memoryLimit optionally caps the guest's memory in bytes.
+// the program's data (status 1). memoryLimit optionally caps the guest's memory in bytes;
+// memoryLimitOf, [the host's option that sets it, whose memory it caps], words its errors
+// (default: a program's own memoryLimit; web.mjs's compiles give compileMemoryLimit).
 export function runProgram(module, runtimeModule, options) {
   const steps = linked(module, runtimeModule, options);
   let step = steps.next();
@@ -154,8 +157,8 @@ export async function runProgramAsync(module, runtimeModule, options) {
 
 // runProgram's steps: each instantiation it needs it yields as [module, imports], and resumes
 // with the instance.
-function* linked(module, runtimeModule, { wasi, io, tools, writeError, memoryLimit }) {
-  checkMemoryLimit(memoryLimit);
+function* linked(module, runtimeModule, { wasi, io, tools, writeError, memoryLimit, memoryLimitOf = ["memoryLimit", "guest"] }) {
+  checkMemoryLimit(memoryLimit, memoryLimitOf[0]);
   const [section] = WebAssembly.Module.customSections(module, "pystachy.data");
   const imports = { wasi_snapshot_preview1: io };
   const trap = (error) => {
@@ -168,7 +171,7 @@ function* linked(module, runtimeModule, { wasi, io, tools, writeError, memoryLim
       codemode: toolImports(tools, () => command.exports.memory),
       pystachy: traceImports(module, () => command.exports.memory),
     }];
-    capMemory(command, memoryLimit);
+    capMemory(command, memoryLimit, memoryLimitOf);
     try {
       return wasi.start(command);
     } catch (error) {
@@ -215,7 +218,7 @@ function* linked(module, runtimeModule, { wasi, io, tools, writeError, memoryLim
       pys_obj_repr: missingDispatcher("pys_obj_repr"),
     },
   }];
-  capMemory(runtime, memoryLimit);
+  capMemory(runtime, memoryLimit, memoryLimitOf);
   wasi.initialize(runtime);
   const size = reader(section)();
   const data = runtime.exports.malloc(Math.max(size, 8)) >>> 0;

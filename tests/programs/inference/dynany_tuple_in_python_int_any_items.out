@@ -1,0 +1,8 @@
+True True True False True True
+False True False
+1 1 2
+Two.__eq__ 2
+Two.__eq__ 3
+Two.__eq__ 1180591620717411303424
+True False True
+[exit 0]

@@ -1,0 +1,306 @@
+; Reads of what the cell of a variable that closures take holds (Gen.cells), at a type that a
+; test of it shows: the cell is a word of its own, whose address a cast makes of a word of the
+; function's environment. The closed-union proof (UnionProof.killmem) keeps what a test showed
+; of it until a write that may store it: a store through another address, a call of unknown
+; effects and one that may write an object, as a store of a cell has every raw write effect
+; (Gen.opfx). A call that writes a list alone and a store to a slot that only loads and stores
+; name leave it (a nested function that tests a captured variable, builds a list or runs a
+; loop, and reads the variable). Not in a generator, where no rule forgets a fact at a
+; suspension (#2276): there every such write still forgets it. Each function without an
+; expected error verifies; tools/test_typed_ir_text.py reads the rule away to see them fail.
+
+module version=4 {
+  class Node tag=1 fields=[" class":int name:opt[str]]
+  const @s.0 kind=string text=g
+}
+
+function @a_store_to_a_field(n: Node, s: opt[str]) -> None effects=wO {
+entry:
+  %t1 = field.addr index=1 (Node %a0) : &opt[str]
+  mem.store(&opt[str] %t1, opt[str] %a1)
+  ret
+}
+
+function @a_function_without_a_summary() -> None {
+entry:
+  ret
+}
+
+function @a_cell_read_after_a_test(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_that_writes_a_list(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_to_a_slot_of_the_function(.env: env) -> int {
+  %h.12 = slot : int
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  mach.store(%ptr %h.12, int 0)
+  %t13 = mach.load(%ptr %h.12) : int
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_to_a_slot_that_another_op_names(.env: env) -> int {
+  %h.12 = slot : int
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  %t14 = mach.addr element=int inbounds=1 (%ptr %h.12, int 0) : %ptr
+  mach.store(%ptr %h.12, int 0)
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_that_may_write_an_object(.env: env, n: Node, s: opt[str]) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  call callee=@a_store_to_a_field (Node %a1, opt[str] %a2) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_of_unknown_effects(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  call callee=@a_function_without_a_summary : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_through_another_address(.env: env, q: %ptr, s: opt[str]) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  %t12 = cast bits (%ptr %a1) : &opt[str]
+  mem.store(&opt[str] %t12, opt[str] %a2)
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+; (the environment of a function nested deeper takes the cell's address, the cast itself: a
+; store of it as a value writes no cell, and the nested function stores the cell only in a
+; call. A runtime entry that takes the address may write through it)
+function @a_cell_whose_address_a_store_takes_as_its_value(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t12 = rt entry=alloc (int 8) : %ptr
+  %t13 = mach.addr element=int inbounds=1 (%ptr %t12, int 0) : %ptr
+  mach.store(%ptr %t13, %ptr %t5)
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_whose_address_a_runtime_entry_takes(.env: env, xs: list[int], q: %ptr) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=memcpy (%ptr %t5, %ptr %a2, int 8, %i1 0) : None
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_whose_word_a_runtime_entry_takes(.env: env, xs: list[int], q: %ptr) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=memcpy (%ptr %t4, %ptr %a2, int 8, %i1 0) : None
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_whose_word_has_another_cast(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t12 = cast bits (%ptr %t4) : list[opt[str]]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=list.append (list[opt[str]] %t12, *opt[str] null) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_word_of_no_environment_read_after_a_call_that_writes_a_list(p: %ptr, xs: list[int]) -> int {
+entry:
+  %t5 = cast bits (%ptr %a0) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_generators_cell_read_after_a_call_that_writes_a_list(.env: env, xs: list[int]) -> gen[int] coroutine {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  gen.start(str @s.0) -> L12
+L12:
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ~%t13 ~%t14 = gen.yield(%slot %t11) -> L9
+L9:
+  ~%t15 ~%t16 = gen.ret
+}

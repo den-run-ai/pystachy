@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -688,6 +688,7 @@ L1:
     OPTIONAL = FIXTURES / "optional.tir"
     STRUCTURE = FIXTURES / "structure.tir"
     CLASS_READS = FIXTURES / "class_reads.tir"
+    CELL_READS = FIXTURES / "cell_reads.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
     STORES = FIXTURES / "container_stores.tir"
@@ -911,7 +912,7 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 10))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (17, 15))
         # (the two functions that the cases about calls call read no object at a narrower class)
         callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
         admitted = [a for a in admitted if a not in callees]
@@ -935,9 +936,13 @@ entry:
 
         with patch.object(ircheck, "call_table", return_value={}):
             unknown = text.verify_errors(source)
-        self.assertEqual(len(unknown), 1)
+        # (and what it showed of a cell, the word of a variable that closures take, which a
+        # nested function or the variable's own function stores: such a store has wO too)
+        self.assertEqual(len(unknown), 2)
         self.assertRegex(unknown[0], r"^@a_field_read_after_a_call_that_writes_no_object: unexpected error in block L7: "
                                      r"field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf$")
+        self.assertRegex(unknown[1], r"^@a_cell_read_after_a_call_that_writes_no_object: unexpected error in block L5: "
+                                     r"field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf$")
 
     def test_a_union_read_at_a_union_without_its_members_needs_a_test_of_its_tag(self):
         def errors(source, utags):
@@ -1053,7 +1058,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 9))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (13, 14))
         for found in expected:
             for e in found:
                 self.assertRegex(e["message"], r"^(rt operand 0|phi operand from \w+) reads %\w+ as str without a proof that it is not None$")
@@ -1065,6 +1070,36 @@ L4:
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a != "@a_reload_of_a_stored_str"))
         for problem in problems:
             self.assertRegex(problem, r"reads %\w+ as str without a proof that it is not None$")
+
+    def test_a_closures_cell_keeps_its_test_until_a_write_that_may_store_it(self):
+        # A nested function that tests a captured variable, then builds a list or runs a loop,
+        # then reads the variable: the cell is a word of the function's environment, which a
+        # call that writes no object and a store to a slot of the function's own leave as it
+        # was (UnionProof.killmem). The default check warned of such a function.
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        source = self.CELL_READS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 9))
+        for found in expected:
+            for e in found:
+                self.assertEqual(e["message"], "rt operand 0 reads %t10 as str without a proof that it is not None")
+        # (without its test, each read it admitted is an error; the two callees read nothing)
+        untested = re.sub(r"ptr\.cmp != \(opt\[str\] (%\w+), None null\)", r"ptr.cmp != (opt[str] \1, opt[str] \1)", source)
+        self.assertNotIn("None null", untested)
+        problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
+        callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a not in callees))
+        # (the rule as it was, with no word taken for a cell: the call that writes a list
+        # forgets what the test showed, as every call with a raw write did)
+        with patch.object(UnionProof, "env_word", lambda proof, v: False):
+            wider = text.verify_errors(source)
+        self.assertEqual(len(wider), 2)
+        for problem, name in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_whose_address_a_store_takes_as_its_value"), strict=True):
+            self.assertEqual(problem, "@" + name + ": unexpected error in block L8: rt operand 0 reads %t10 as str without a proof that it is not None")
 
     def test_a_constant_stored_in_a_loop_is_not_none_on_its_back_edge(self):
         # A constant's symbol is never None (UnionProof.box). Its fact stays in the proof's states
@@ -1200,6 +1235,192 @@ L4:
         self.assertTrue(results["@a_loop_that_tests_in_its_head"])
         self.assertFalse(results["@a_reload_after_a_store"])
         self.assertFalse(results["@a_field_read_after_a_store_to_the_field"])
+
+    @staticmethod
+    def loop_of_locals(n, plain=(), reads=None):
+        # `for ...: y0 = x; if y0 is not None: t = len(y0); y1 = x; ...`: one loop of n locals that
+        # may be None, each stored, tested and read in its own statement (#2264). The statements
+        # of plain branch on the function's flag in place of the test, and statement k of reads
+        # then reads local reads[k] too, in a block of its own after every statement's, so that
+        # the certificate numbers the locals in their order; the result also gives the block
+        # and the value of each statement's read, of that other local where it has one.
+        number = [n + 2]
+
+        def new():
+            number[0] += 1
+            return number[0]
+
+        local = [f"%y{k}.{3 + k}" for k in range(n)]
+        head, out, back = new(), new(), new()
+        first = [new() for _ in range(n)]
+        then = [new() for _ in range(n)]
+        lines = ["function @a_loop_of_locals(s: opt[str], c: bool) -> int {", "  %x.1 = slot name=x : opt[str]", "  %t.2 = slot name=t : int"]
+        lines += [f"  {local[k]} = slot name=y{k} : opt[str]" for k in range(n)]
+        lines += ["entry:", "  mem.store(&opt[str] %x.1, opt[str] %a0)", "  mem.store(&int %t.2, int 0)", f"  br -> L{head}",
+                  f"L{head}:", f"  cbr(bool %a1) -> L{first[0]}, L{out}"]
+        value = new()
+        lines += [f"L{out}:", f"  %t{value} = mem.load(&int %t.2) : int", f"  ret(int %t{value})"]
+        read = []
+        others = []
+        for k in range(n):
+            a, b, c, d, e = new(), new(), new(), new(), new()
+            after = first[k + 1] if k + 1 < n else back
+            other = new() if reads is not None and k in reads else after
+            lines += [f"L{first[k]}:", f"  %t{a} = mem.load(&opt[str] %x.1) : opt[str]", f"  mem.store(&opt[str] {local[k]}, opt[str] %t{a})",
+                      f"  %t{b} = mem.load(&opt[str] {local[k]}) : opt[str]", f"  %t{c} = ptr.cmp != (opt[str] %t{b}, None null) : bool",
+                      f"  cbr(bool {'%a1' if k in plain else f'%t{c}'}) -> L{then[k]}, L{after}",
+                      f"L{then[k]}:", f"  %t{d} = mem.load(&opt[str] {local[k]}) : opt[str]", f"  %t{e} = rt entry=text.len (str %t{d}) : int",
+                      f"  mem.store(&int %t.2, int %t{e})", f"  br -> L{other}"]
+            read.append((f"L{then[k]}", f"%t{d}"))
+            if other != after:
+                d, e = new(), new()
+                others += [f"L{other}:", f"  %t{d} = mem.load(&opt[str] {local[reads[k]]}) : opt[str]", f"  %t{e} = rt entry=text.len (str %t{d}) : int",
+                           f"  mem.store(&int %t.2, int %t{e})", f"  br -> L{after}"]
+                read[k] = (f"L{other}", f"%t{d}")
+        lines += [f"L{back}:", f"  br -> L{head}"] + others + ["}"]
+        return "\n".join(lines) + "\n", read
+
+    @staticmethod
+    def unproved(read, k):
+        block, value = read[k]
+        return [f"@a_loop_of_locals: unexpected error in block {block}: rt operand 0 reads {value} as str without a proof that it is not None"]
+
+    def test_a_loop_of_locals_keeps_the_facts_of_those_a_load_may_still_read(self):
+        # Each local is stored before its loads in every turn of the loop, so no block reads what
+        # it held at the block's start, and no edge keeps its facts (dataflow.live_values): a
+        # block starts with at most two keys, x's and a tested value's, whatever the number of
+        # locals, and the back edge brings the loop's head nothing new, so the proof visits the
+        # loop once. Kept where the slot's address was still named, as they were, each block of
+        # the loop started with every local's, n + 1 keys in each of 2n + 4 blocks visited
+        # twice: the proof's time and memory grew with the square of n, 229 MiB for 400 locals
+        # natively and more than the Wasm compiler's memory held (#2264).
+        from src.pystachy_compiler import dataflow, ircheck
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        flow = UnionProof.flow
+
+        def visits(source, expected=()):
+            # the general proof's visits of the function's blocks, and the most keys a block started with
+            seen = []
+            keys = [0]
+
+            def counted(proof, b, s, dests, edges):
+                seen.append(b.label)
+                keys[0] = max(keys[0], len(s.d))
+                flow(proof, b, s, dests, edges)
+
+            with patch.object(UnionProof, "flow", counted), patch.object(ircheck, "private_optional_reads", return_value=False):
+                self.assertEqual(text.verify_errors(source), list(expected))
+            return len(seen), keys[0]
+
+        for n in (5, 20, 40):
+            with self.subTest(locals=n):
+                self.assertEqual(visits(self.loop_of_locals(n)[0]), (2 * n + 7, 2))
+        with patch.object(dataflow, "slot_registers", side_effect=lambda fn: {}):
+            self.assertEqual([visits(self.loop_of_locals(n)[0]) for n in (5, 20, 40)], [(24, 6), (84, 21), (164, 41)])
+        # (a read without its test is reported, with each rule, and so is one of a later local,
+        # which holds what an earlier turn stored. An earlier local of the same turn holds what
+        # the tested one does, x's value, so a read of it is proved, with each rule)
+        for n, k, other in ((5, 2, None), (40, 0, None), (40, 39, None), (40, 7, 30), (40, 7, 3), (40, 39, 0)):
+            with self.subTest(locals=n, statement=k, reads=other):
+                source, read = self.loop_of_locals(n, plain=(k,) if other is None else (), reads=None if other is None else {k: other})
+                expected = self.unproved(read, k) if other is None or other > k else []
+                visits(source, expected)
+                with patch.object(dataflow, "slot_registers", side_effect=lambda fn: {}):
+                    visits(source, expected)
+
+    def test_private_optional_certificate_takes_more_slots_than_one_word_has_bits(self):
+        # The certificate's facts are a bit for each slot, 32 to a word (#2264: one int of 62
+        # bits once, past which every function went to the general proof). Each slot keeps its
+        # own bit: a read that no test covers is refused whichever word its slot's bit is in,
+        # and so is one that another slot's test covers, also a slot 32 or 64 bits away. The
+        # general proof then reports the read, unless the slot read is an earlier local of the
+        # same turn, which holds what the tested one does.
+        from src.pystachy_compiler import ircheck
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        certify = ircheck.private_optional_reads
+        results = []
+        proofs = []
+        run = UnionProof.run
+
+        def checked(fn, narrowed, at, successors):
+            results.append(certify(fn, narrowed, at, successors))
+            return results[-1]
+
+        def counted(proof):
+            proofs.append(proof.fn.f.ll)
+            run(proof)
+
+        def verify(source):
+            results.clear()
+            proofs.clear()
+            with patch.object(ircheck, "private_optional_reads", checked), patch.object(UnionProof, "run", counted):
+                return text.verify_errors(source)
+
+        for n in (1, 2, 31, 32, 33, 62, 63, 64, 65, 96, 97, 130):
+            with self.subTest(locals=n):
+                self.assertEqual(verify(self.loop_of_locals(n)[0]), [])
+                self.assertEqual((results, proofs), ([True], []))
+        for n, k in ((1, 0), (33, 32), (100, 0), (100, 31), (100, 32), (100, 33), (100, 63), (100, 64), (100, 95), (100, 96), (100, 99)):
+            with self.subTest(locals=n, untested=k):
+                source, read = self.loop_of_locals(n, plain=(k,))
+                self.assertEqual(verify(source), self.unproved(read, k))
+                self.assertEqual((results, proofs), ([False], ["@a_loop_of_locals"]))
+        for k, other in ((0, 32), (32, 0), (0, 64), (64, 0), (33, 65), (99, 67), (5, 37), (37, 5), (31, 32), (64, 63), (3, 99), (99, 3)):
+            with self.subTest(statement=k, reads=other):
+                source, read = self.loop_of_locals(100, reads={k: other})
+                self.assertEqual(verify(source), self.unproved(read, k) if other > k else [])
+                self.assertEqual((results, proofs), ([False], ["@a_loop_of_locals"]))
+
+    def test_private_optional_certificate_leaves_many_rounds_to_the_general_proof(self):
+        # Each turn of the loop moves every local's value to the next local, the last first, and
+        # stores None in the first: None reaches local k in turn k, so the certificate's facts
+        # of the loop's head lose one local in each round, and it visits the loop's blocks once
+        # for each. It gives up after 64 visits for each of the function's blocks, as many as
+        # one int of facts allowed (62 slots), and the general proof decides. The loop's read is
+        # of the parameter's own slot, which holds no None in any turn.
+        from src.pystachy_compiler import ircheck
+
+        def chain(n):
+            lines = ["function @a_chain_of_locals(s: opt[str], c: bool) -> int {", "  %s.1 = slot name=s : opt[str]"]
+            lines += [f"  %y{k}.{2 + k} = slot name=y{k} : opt[str]" for k in range(n)]
+            number = [n + 10]
+
+            def new():
+                number[0] += 1
+                return number[0]
+
+            lines += ["entry:", "  mem.store(&opt[str] %s.1, opt[str] %a0)", "  %t3000 = mem.load(&opt[str] %s.1) : opt[str]",
+                      "  %t3001 = ptr.cmp != (opt[str] %t3000, None null) : bool", "  cbr(bool %t3001) -> L3002, L3003",
+                      "L3003:", "  ret(int 0)", "L3002:"]
+            for k in range(n):
+                v, w = new(), new()
+                lines += [f"  %t{v} = mem.load(&opt[str] %s.1) : opt[str]", f"  mem.store(&opt[str] %y{k}.{2 + k}, opt[str] %t{v})",
+                          f"  %t{w} = mem.load(&opt[str] %y{k}.{2 + k}) : opt[str]", f"  %t{new()} = rt entry=text.len (str %t{w}) : int"]
+            lines += ["  br -> L3004", "L3004:", "  cbr(bool %a1) -> L3005, L3006", "L3005:"]
+            for k in range(n - 1, 0, -1):
+                v = new()
+                lines += [f"  %t{v} = mem.load(&opt[str] %y{k - 1}.{1 + k}) : opt[str]", f"  mem.store(&opt[str] %y{k}.{2 + k}, opt[str] %t{v})"]
+            v = new()
+            lines += ["  mem.store(&opt[str] %y0.2, opt[str] null)", f"  %t{v} = mem.load(&opt[str] %s.1) : opt[str]",
+                      f"  %t{new()} = rt entry=text.len (str %t{v}) : int", "  br -> L3004", "L3006:", "  ret(int 1)", "}"]
+            return "\n".join(lines) + "\n"
+
+        certify = ircheck.private_optional_reads
+        results = []
+
+        def checked(fn, narrowed, at, successors):
+            results.append(certify(fn, narrowed, at, successors))
+            return results[-1]
+
+        with patch.object(ircheck, "private_optional_reads", checked):
+            # (6 blocks: 384 visits, two for each round)
+            for n, accepted in ((20, True), (150, True), (250, False), (400, False)):
+                with self.subTest(locals=n):
+                    results.clear()
+                    self.assertEqual(text.verify_errors(chain(n)), [])
+                    self.assertEqual(results, [accepted])
 
     def test_a_modules_classes_are_the_ones_its_class_view_relates(self):
         source = self.CLASSES.read_text()

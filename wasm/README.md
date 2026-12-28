@@ -240,7 +240,11 @@ other work on that thread goes on while a tool's promise is pending. Both runner
 APIs accept an optional positive integer `executionTimeoutMs` per call. Expiry
 during instantiation, execution or a tool call, a pending promise's too, rejects the promise with
 `ERR_SCRIPT_EXECUTION_TIMEOUT` and ends the guest's thread. Source compilation, linking and module
-compilation occur before the timer starts. A tool may already have performed external work.
+compilation occur before the timer starts, and no option times them. The compiler's work is held
+to grow no faster than its source for the program shapes of `tools/scaling.py`, which
+`tests/verify.sh` checks, among them defs nested in one another
+([#2267](https://github.com/den-run-ai/pystachy/issues/2267)), and a compile's memory is capped
+(`compileMemoryLimit`). A tool may already have performed external work.
 A hard deadline over the complete request requires a separately supervised
 process. The Node host has no fuel accounting or suspend/resume API.
 
@@ -343,8 +347,8 @@ one importing `re` in about 560 ms. Each compile's memory is capped at `compileM
 (256 MiB by default). A compiler past it writes `MemoryError` alone, as a program past its
 `memoryLimit` does, so the host reports that compile's failure (status 1) in its own words: that
 the compiler ran out of memory, which option raises its limit and what needs less memory.
-The typed-IR check can exhaust the cap on its own: a loop that narrows about 300 optional
-locals does ([#2264](https://github.com/den-run-ai/pystachy/issues/2264)), and
+The typed-IR check takes memory of its own on a long function
+([#2275](https://github.com/den-run-ai/pystachy/issues/2275)), and
 `PYSTACHY_IRCHECK=0` in `compilerEnv` turns the check off.
 In a process that compiles once, V8's optimizing compiler takes more
 memory than the compile itself: `node --liftoff-only` lowered such a process's peak for

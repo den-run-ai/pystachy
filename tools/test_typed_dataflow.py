@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler import dynamic_proof, union_proof
-from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, live_values_by_block
+from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, live_values_by_block, stored_slots
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
-from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Val
+from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Val, slot_register
 from src.pystachy_compiler.syntax import Node
 from src.pystachy_compiler.union_proof import UnionProof
 
@@ -44,6 +44,19 @@ class Fn:
         self.fn.n += results
         self.b.code.append(i)
         return "%t" + str(i.r[-1]) if i.r else ""
+
+    def slot(self, name, t="int"):
+        i = Ins("slot", t, name)
+        self.fn.n += 1
+        i.r = [self.fn.n]
+        self.fn.slots.append(i)
+        return slot_register(i)
+
+    def load(self, slot, t="int"):
+        return self.op("mem.load", t, a=[(slot, "&" + t)], results=1)
+
+    def store(self, slot, v, t="int"):
+        self.op("mem.store", a=[(slot, "&" + t), (v, t)])
 
     def positions(self):
         return {b.label: j for j, b in enumerate(self.fn.blocks)}
@@ -180,10 +193,10 @@ class Liveness(unittest.TestCase):
             c.op("ret", a=[(i, "int")])
             return c
         for c in (diamond()[0], loop()):
-            self.assertEqual(sets(live_values(c.fn, c.positions())), live_values_by_block(c.fn, c.positions()))
+            self.assertEqual(sets(live_values(c.fn, c.positions())), live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
         twice = loop()
         twice.fn.blocks[3].code[0].r = [9]  # (done defines %t9 too)
-        self.assertEqual(sets(live_values(twice.fn, twice.positions())), live_values_by_block(twice.fn, twice.positions()))
+        self.assertEqual(sets(live_values(twice.fn, twice.positions())), live_values_by_block(twice.fn, twice.positions(), stored_slots(twice.fn)))
         self.assertNotIn("%t9", sets(live_values(twice.fn, twice.positions()))["done"])
 
     def test_values_past_one_word_of_bits_keep_their_own_bits(self):
@@ -197,7 +210,7 @@ class Liveness(unittest.TestCase):
             c.op("scalar.bin", "int", "add", [(v, "int"), ("1", "int")], results=1)
         c.op("ret.none")
         live = live_values(c.fn, c.positions())
-        self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions()))
+        self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
         self.assertEqual(sorted(sets(live)["next"]), sorted(made[::3]))
         self.assertGreater(len(live["next"].index), 32)
         self.assertEqual(sets(live)["entry"], {"%a1": True})
@@ -226,7 +239,7 @@ class Liveness(unittest.TestCase):
         unread = c.op("phi", "int", a=[("%a2", "int")] * 201, b=["entry"] + [f"b{k}" for k in range(200)], results=1)
         c.op("ret.none")
         live = live_values(c.fn, c.positions())
-        self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions()))
+        self.assertEqual(sets(live), live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
         at = live["b7"]
         self.assertEqual(len(at.index), 202)
         self.assertEqual(len(at.words), 202 * 7)
@@ -239,11 +252,15 @@ class Liveness(unittest.TestCase):
 
     def test_liveness_is_each_blocks_table_for_any_blocks_and_reads(self):
         # (random functions: blocks that read values before, after and without their definitions,
-        # phis that take and are taken, loops, handlers and blocks that nothing reaches)
+        # phis that take and are taken, loops, handlers and blocks that nothing reaches. The last
+        # 60 have 20 to 40 blocks, whose values take several words of bits: an edge is followed
+        # by the words of its target that hold a bit and those its phis' operands are in, which
+        # must be every word that the edge reads something from)
         rng = random.Random(11)
         compared = 0
-        for case in range(300):
-            n = rng.randrange(1, 9)
+        words = 0
+        for case in range(360):
+            n = rng.randrange(1, 9) if case < 300 else rng.randrange(20, 41)
             labels = ["entry"] + [f"b{k}" for k in range(1, n)]
             ends = []
             preds = {label: [] for label in labels}
@@ -275,13 +292,232 @@ class Liveness(unittest.TestCase):
                 else:
                     c.op("cbr", a=[(rng.choice(names), "bool")], b=ends[k])
             live = live_values(c.fn, c.positions())
-            tables = live_values_by_block(c.fn, c.positions())
+            tables = live_values_by_block(c.fn, c.positions(), stored_slots(c.fn))
             self.assertEqual(sets(live), tables, case)
             for label in labels:
                 for v in names:
                     self.assertEqual(live[label].has(v), v in tables[label], (case, label, v))
                     compared += 1
+            words = max(words, (len(live["entry"].index) + 31) >> 5)
         self.assertGreater(compared, 20000)
+        self.assertGreater(words, 2)
+
+
+def slot_is_read(c, slot, label):
+    """Does a path from the start of block label load slot before it stores it? A search of the
+    paths, as live_values says of a slot that only its loads and stores name: an op of a block
+    may raise into the block's landing block before any store of the block."""
+    at = c.positions()
+    seen = set()
+    work = [label]
+    while work:
+        b = c.fn.blocks[at[work.pop()]]
+        if b.label in seen:
+            continue
+        seen.add(b.label)
+        if b.handler in at:
+            work.append(b.handler)
+        stored = False
+        for i in b.code:
+            if i.op == "mem.load" and i.a[0].v == slot:
+                return True
+            if i.op == "mem.store" and i.a[0].v == slot:
+                stored = True
+                break
+        if not stored:
+            work.extend(t for t in flow_targets(c.fn, b) if t in at)
+    return False
+
+
+def address_is_named(c, slot, label):
+    """Does a path from the start of block label reach an op that names slot?"""
+    at = c.positions()
+    seen = set()
+    work = [label]
+    while work:
+        b = c.fn.blocks[at[work.pop()]]
+        if b.label in seen:
+            continue
+        seen.add(b.label)
+        if any(a.v == slot for i in b.code for a in i.a):
+            return True
+        work.extend(t for t in flow_targets(c.fn, b) if t in at)
+    return False
+
+
+class SlotContents(unittest.TestCase):
+    """A slot that only its loads and stores name is read where a load may still read what it
+    holds (#2264): the proofs' facts of it say what it holds."""
+
+    def loop(self):
+        # entry stores kept and seen; each turn of the loop stores local and loads it, loads seen
+        # and stores it; the block after the loop loads kept
+        c = Fn()
+        kept, seen, local = c.slot("kept"), c.slot("seen"), c.slot("local")
+        c.store(kept, "%a1")
+        c.store(seen, "%a2")
+        c.op("br", b=["head"])
+        c.block("head")
+        c.op("cbr", a=[("%a0", "bool")], b=["body", "done"])
+        c.block("body")
+        c.store(local, "%a1")
+        v = c.load(local)
+        w = c.load(seen)
+        c.store(seen, v)
+        c.op("scalar.bin", "int", "add", [(v, "int"), (w, "int")], results=1)
+        c.op("br", b=["head"])
+        c.block("done")
+        c.op("ret", a=[(c.load(kept), "int")])
+        return c, kept, seen, local
+
+    def test_a_slot_is_read_where_a_load_may_come_before_the_next_store(self):
+        c, kept, seen, local = self.loop()
+        live = sets(live_values(c.fn, c.positions()))
+        # (local is stored before each load of it: no block reads what it held at its start;
+        # seen is loaded in the next turn, and kept after the loop)
+        self.assertEqual(live["entry"], {"%a0": True, "%a1": True, "%a2": True})
+        self.assertEqual(live["head"], {"%a0": True, "%a1": True, kept: True, seen: True})
+        self.assertEqual(live["body"], {"%a0": True, "%a1": True, kept: True, seen: True})
+        self.assertEqual(live["done"], {kept: True})
+        self.assertEqual(live, live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
+        self.assertEqual(stored_slots(c.fn), {kept: True, seen: True, local: True})
+
+    def test_a_slot_that_another_op_names_is_read_wherever_it_is_named(self):
+        # (its address may be read anywhere: by a machine load, a call or a phi)
+        for op in ("mach.load", "call", "phi"):
+            with self.subTest(op=op):
+                c, kept, seen, local = self.loop()
+                c.block("after")
+                if op == "phi":
+                    c.op("phi", "%ptr", a=[(local, "%ptr")], b=["nowhere"], results=1)
+                else:
+                    c.op(op, "int", a=[("%a1", "int"), (local, "%ptr")] if op == "call" else [(local, "%ptr")], results=1)
+                c.op("ret.none")
+                live = sets(live_values(c.fn, c.positions()))
+                self.assertEqual(stored_slots(c.fn), {kept: True, seen: True})
+                self.assertEqual(live["head"], {"%a0": True, "%a1": True, kept: True, seen: True, local: True})
+                self.assertEqual(live["body"], {"%a0": True, "%a1": True, kept: True, seen: True, local: True})
+                self.assertEqual(live, live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
+
+    def test_a_blocks_store_keeps_nothing_from_its_landing_block(self):
+        # (body's first op may raise before its store: the landing block then loads what the slot
+        # held at body's start. Without a landing block nothing reads that. The same holds of a
+        # slot whose bit is past the first word of bits, after 40 slots that every block reads,
+        # and where the landing block starts with a phi)
+        for handler in ("landing", ""):
+            for pad in (0, 40):
+                for phi in (False, True):
+                    with self.subTest(handler=handler, pad=pad, phi=phi):
+                        c = Fn()
+                        others = [c.slot(f"p{k}") for k in range(pad)]
+                        s = c.slot("s")
+                        for o in others:
+                            c.store(o, "%a1")
+                        c.store(s, "%a1")
+                        c.op("br", b=["body"])
+                        c.block("body", handler=handler)
+                        c.op("call", "int", "@g", a=[("%a1", "int")], results=1)
+                        c.store(s, "%a2")
+                        c.op("br", b=["after"])
+                        c.block("after")
+                        for o in others:
+                            c.load(o)
+                        c.op("ret", a=[(c.load(s), "int")])
+                        c.block("landing")
+                        if phi:
+                            c.op("phi", "int", a=[("%a1", "int")], b=["body"], results=1)
+                        for o in others:
+                            c.load(o)
+                        c.op("ret", a=[(c.load(s), "int")])
+                        table = live_values(c.fn, c.positions())
+                        live = sets(table)
+                        self.assertEqual(table["entry"].index[s] >= 32, pad > 0)
+                        self.assertEqual(s in live["body"], handler != "")
+                        self.assertEqual(live["after"], dict.fromkeys([s] + others, True))
+                        self.assertEqual({v for v in live["landing"] if v != "%a1"}, set([s] + others))
+                        self.assertEqual(live, live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
+
+    def test_slots_past_one_word_of_bits_keep_their_own_bits(self):
+        # (each of 100 slots is stored in entry; the next block stores every third again, and the
+        # last block loads them all)
+        c = Fn()
+        slots = [c.slot(f"s{k}") for k in range(100)]
+        for s in slots:
+            c.store(s, "%a1")
+        c.op("br", b=["next"])
+        c.block("next")
+        for s in slots[::3]:
+            c.store(s, "%a2")
+        c.op("br", b=["last"])
+        c.block("last")
+        for s in slots:
+            c.load(s)
+        c.op("ret.none")
+        live = sets(live_values(c.fn, c.positions()))
+        self.assertEqual(sorted(live["last"]), sorted(slots))
+        self.assertEqual(sorted(live["next"]), sorted(set(slots) - set(slots[::3]) | {"%a2"}))
+        self.assertEqual(live["entry"], {"%a1": True, "%a2": True})
+        self.assertEqual(live, live_values_by_block(c.fn, c.positions(), stored_slots(c.fn)))
+
+    def test_slots_are_read_as_a_search_of_the_paths_finds(self):
+        # (random functions of loads and stores of slots, some named by another op too, with
+        # loops, landing blocks, phis and blocks that nothing reaches; every fourth has 33 to 70
+        # slots, whose bits take more than one word)
+        rng = random.Random(2264)
+        compared = [0, 0, 0]
+        landed = [0, 0]
+        for case in range(400):
+            wide = case % 4 == 3
+            n = rng.randrange(1, 9)
+            labels = ["entry"] + [f"b{k}" for k in range(1, n)]
+            c = Fn()
+            slots = [c.slot(f"s{k}") for k in range(rng.randrange(33, 71) if wide else rng.randrange(1, 5))]
+            values = ["%a1", "%a2"]
+            for k, label in enumerate(labels):
+                if k > 0:
+                    c.block(label, handler=rng.choice(labels) if rng.randrange(4) == 0 else "")
+                    if rng.randrange(3) == 0:
+                        values.append(c.op("phi", "int", a=[(rng.choice(values), "int")], b=[rng.choice(labels)], results=1))
+                for _ in range(rng.randrange(40 if wide else 5)):
+                    kind = rng.randrange(8)
+                    if kind < 3:
+                        values.append(c.load(rng.choice(slots)))
+                    elif kind < 6:
+                        c.store(rng.choice(slots), rng.choice(values))
+                    elif kind == 6 and rng.randrange(3) == 0:
+                        c.op("call", "int", "@g", a=[(rng.choice(slots), "%ptr")], results=1)
+                    else:
+                        values.append(c.op("scalar.bin", "int", "add", [(rng.choice(values), "int"), ("1", "int")], results=1))
+                kind = rng.randrange(4)
+                if kind == 0:
+                    c.op("ret.none")
+                elif kind == 1:
+                    c.op("br", b=[rng.choice(labels)])
+                else:
+                    c.op("cbr", a=[("%a0", "bool")], b=[rng.choice(labels), rng.choice(labels)])
+            live = live_values(c.fn, c.positions())
+            tables = live_values_by_block(c.fn, c.positions(), stored_slots(c.fn))
+            self.assertEqual(sets(live), tables, case)
+            stored = stored_slots(c.fn)
+            at = c.positions()
+            for label in labels:
+                b = c.fn.blocks[at[label]]
+                for s in slots:
+                    named = any(a.v == s for b2 in c.fn.blocks for i in b2.code for a in i.a)
+                    expected = slot_is_read(c, s, label) if s in stored else address_is_named(c, s, label)
+                    self.assertEqual(live[label].has(s), expected, (case, label, s))
+                    compared[0 if not named else 1 if s in stored else 2] += 1
+                    # (a slot that its block stores first and that only the landing block still
+                    # reads: by the bit's word, the first or a later one)
+                    if expected and s in stored and b.handler in at and live["entry"].index.get(s, -1) >= 0:
+                        first = next((i.op for i in b.code if i.op in ("mem.load", "mem.store") and i.a[0].v == s), "")
+                        if first == "mem.store":
+                            landed[live["entry"].index[s] >= 32] += 1
+        # (slots that nothing names, that only loads and stores name, and that another op names)
+        self.assertGreater(compared[1], 3000)
+        self.assertGreater(compared[2], 300)
+        self.assertGreater(landed[0], 20)
+        self.assertGreater(landed[1], 20)
 
 
 class Recorder:

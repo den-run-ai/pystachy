@@ -168,6 +168,11 @@ JOINS = 8  # the passes after the first that a program's joins may take (driver.
 # generator expression made a value reads that parameter after the function binds it again: the
 # function keeps it in a cell (generators.py's late_read, Gen.genexp_late). No local's name holds ":"
 LATE = "|late:"
+# That fact's values: the function keeps the parameter in a cell, or a later pass found that it
+# cannot (a generator expression which that one holds, made a value, reads it: genexp_value), so
+# the expression takes the parameter's value
+LATECELL = "cell"
+LATEVALUE = "value"
 # the type of an int in a module that opts in to promoting ints (# pystachy: python-int): two words,
 # an LLVM {i64, ptr} (bigints.py). Its "+" keeps it apart from every class name
 BIG = "int+"

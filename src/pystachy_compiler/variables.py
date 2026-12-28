@@ -33,7 +33,7 @@ from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, LATECELL, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
@@ -433,14 +433,15 @@ def gen_genexp_late(self, f: FnInfo, body: list[Node]) -> list[str]:
     # found it (generators.py's late_read, the LATE fact), so f keeps each in a cell, which the
     # generator's closure reads when it runs, as CPython's does (#2265). Not one that an Any
     # value makes dynamic from f's first store (dyn_widen), which no cell is: the generator takes
-    # its value there, as before
+    # its value there, as before. Nor one that a later pass found an expression cannot read so
+    # (LATEVALUE)
     found: dict[str, bool] = {}
     for st in body:
         genexp_names(st, found)
     if len(found) == 0:
         return []
     own = self.fnkey(f) + LATE
-    return [x for x in f.params if x in found and self.hint(own + x) != "" and not self.dyn_widened(x)]
+    return [x for x in f.params if x in found and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
 
 def gen_qualname(self, f: FnInfo) -> str:
     # f's __qualname__: a method's is Class.name, a closure's outer.<locals>.name

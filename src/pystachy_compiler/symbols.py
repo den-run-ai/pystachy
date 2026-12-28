@@ -218,6 +218,12 @@ class Closure:
         # the variables it takes that a closure assigns (nonlocal), which a test does not narrow: a
         # call may change them
         self.nlw: dict[str, bool] = {}
+        # a stored generator expression's: the variables it takes that it reads once, as it
+        # starts, into slots of its own (no code binds them again once it may run: genexp_value)
+        self.once: dict[str, bool] = {}
+        # and those it reads late, each with the key of the fact that had the function it is
+        # made in keep the variable in a cell (LATE)
+        self.late: dict[str, str] = {}
 
 
 class ClassInfo:

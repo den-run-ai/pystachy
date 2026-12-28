@@ -244,6 +244,11 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
 
     This certificate only accepts reads of SSA values whose own load already had
     a nonnull slot. Unfamiliar origins, control flow or bounds use UnionProof.
+
+    Each slot has a number, and a block's facts are the slots known to hold no None: a bit
+    for each, 32 to a word, in words of the block's own. (One int held them once, and so 62
+    slots at most: a function with a 63rd local that may be None went to UnionProof, whose
+    time and memory then grew with the square of a loop's locals, #2264.)
     """
     if fn.n < 0 or fn.n > 262144 or len(fn.blocks) == 0:
         return False
@@ -271,9 +276,7 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
                         return False
                     slot = i.a[0].v
                     if slot not in slots:
-                        if len(slots) >= 62:
-                            return False
-                        slots[slot] = 1 << len(slots)
+                        slots[slot] = len(slots)
                     loads[v] = slot
                     origin[v] = k
     if len(loads) != len(narrowed):
@@ -307,17 +310,22 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
     edges: list[list[int]] = []
     guards: list[int] = []
     orders: list[bool] = []
+    # (each block's steps, in order: (-1, slot) reads a value loaded from the slot where it is
+    # known to hold no None; (slot, source) stores into the slot what was loaded from source,
+    # -1 for any other value. Its guard is the slot that its branch tests, -1 for none)
     steps: list[list[tuple[int, int]]] = []
-    starts = [-1] * len(fn.blocks)
-    starts[0] = 0
-    # (each block's loaded values and their slots' bits, and its definitions of narrowed values:
+    # (the blocks whose facts are known so far: the entry block and each landing block, which
+    # start with none)
+    pending = [False] * len(fn.blocks)
+    pending[0] = True
+    # (each block's loaded values and their slots, and its definitions of narrowed values:
     # one table of each, emptied for each block, #1644)
     current: dict[str, int] = {}
     localdefs: dict[str, bool] = {}
     for k in range(len(fn.blocks)):
         b = fn.blocks[k]
         if b.handler != "":
-            starts[at[b.handler]] = 0
+            pending[at[b.handler]] = True
         last = b.code[-1]
         branch = last.a[0].v if last.op == "cbr" or last.op == "check" else ""
         if len(current) > 0:
@@ -325,7 +333,7 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
         if len(localdefs) > 0:
             localdefs.clear()
         ops: list[tuple[int, int]] = []
-        guard = 0
+        guard = -1
         first = False
         for i in b.code:
             for j in range(len(i.a)):
@@ -344,22 +352,22 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
                         return False
             if i.op == "mem.load" and i.a[0].v in slots:
                 v = tmpname(i.r[0])
-                bit = slots[i.a[0].v]
-                current[v] = bit
+                slot = slots[i.a[0].v]
+                current[v] = slot
                 if v in narrowed:
                     localdefs[v] = True
-                    ops.append((0, bit))
+                    ops.append((-1, slot))
             elif i.op == "mem.store" and i.a[0].v in slots:
-                bit = slots[i.a[0].v]
-                ops.append((bit, current.get(i.a[1].v, 0)))
-                if bit == guard:
-                    guard = 0
+                slot = slots[i.a[0].v]
+                ops.append((slot, current.get(i.a[1].v, -1)))
+                if slot == guard:
+                    guard = -1
                 for old in list(current):
-                    if current[old] == bit:
+                    if current[old] == slot:
                         del current[old]
             elif i.op == "ptr.cmp" and (i.s == "==" or i.s == "!=") and tmpname(i.r[0]) == branch:
                 if i.a[0].v == "null" or i.a[1].v == "null":
-                    guard = current.get(i.a[0].v if i.a[1].v == "null" else i.a[1].v, 0)
+                    guard = current.get(i.a[0].v if i.a[1].v == "null" else i.a[1].v, -1)
                     first = (i.s == "!=") == (last.op == "cbr")
         out: list[int] = []
         for j in range(len(successors[k])):
@@ -391,28 +399,59 @@ def private_optional_reads(fn: IFn, narrowed: dict[str, dict[str, bool]], at: di
         guards.append(guard)
         orders.append(first)
         steps.append(ops)
-    todo = [k for k in range(len(starts)) if starts[k] >= 0]
-    while len(todo) > 0:
-        k = todo.pop()
-        facts = starts[k]
+    # Facts only shrink, as each edge into a block leaves those every edge so far brought, so
+    # a read that fails with a block's facts so far fails with its final ones, and the answer
+    # does not depend on the order of the visits. The pending block that comes first in the
+    # function is visited next: most blocks come after those that branch to them, which have
+    # then all brought their facts, where the last block reached was visited first and again
+    # for each later edge with fewer facts, as were the blocks after it. A function that still
+    # needs more visits than the single int's 62 slots allowed each block goes to UnionProof.
+    width = (len(slots) + 31) >> 5
+    starts = [0] * (len(fn.blocks) * width)
+    reached = [pending[k] for k in range(len(pending))]
+    facts = [0] * width
+    budget = 64 * len(fn.blocks)
+    low = 0
+    while True:
+        while low < len(pending) and not pending[low]:
+            low += 1
+        if low == len(pending):
+            return True
+        k = low
+        pending[k] = False
+        budget -= 1
+        if budget < 0:
+            return False
+        for w in range(width):
+            facts[w] = starts[k * width + w]
         for action in steps[k]:
-            bit = action[0]
+            slot = action[0]
             source = action[1]
-            if bit == 0:
-                if facts & source == 0:
+            known = source >= 0 and (facts[source >> 5] >> (source & 31)) & 1 != 0
+            if slot < 0:
+                if not known:
                     return False
-            elif facts & source != 0:
-                facts |= bit
+            elif known:
+                facts[slot >> 5] |= 1 << (slot & 31)
             else:
-                facts &= ~bit
+                facts[slot >> 5] &= ~(1 << (slot & 31))
         for j in range(len(edges[k])):
             d = edges[k][j]
-            give = facts | guards[k] if (j == 0) == orders[k] else facts
-            joined = give if starts[d] < 0 else starts[d] & give
-            if starts[d] != joined:
-                starts[d] = joined
-                todo.append(d)
-    return True
+            guard = guards[k] if (j == 0) == orders[k] else -1
+            changed = not reached[d]
+            for w in range(width):
+                give = facts[w]
+                if guard >= 0 and guard >> 5 == w:
+                    give |= 1 << (guard & 31)
+                joined = give if not reached[d] else starts[d * width + w] & give
+                if starts[d * width + w] != joined:
+                    starts[d * width + w] = joined
+                    changed = True
+            if changed:
+                reached[d] = True
+                pending[d] = True
+                if d < low:
+                    low = d
 
 
 class UnionProof:
@@ -463,6 +502,23 @@ class UnionProof:
         self.tagvals: dict[str, bool] = {}
         self.tagslots: dict[str, bool] = {}
         self.private: dict[str, bool] = {}
+        # (the slots that only loads and stores name, machine ones too, as a loop's index is read
+        # and stored: no other address names such a slot, so a store to it changes no other
+        # storage. And the cells of variables that closures take, Gen.cells: an address that a
+        # cast makes of a word loaded from the function's environment and that only loads and
+        # stores use, or a store takes as its value: the environment of a function nested
+        # deeper holds the cell's address. The variable's function and its nested functions
+        # store a cell, through an address that gives each of them every raw write effect
+        # (Gen.opfx: RAWW), so a call whose effects are known and have no write of an object,
+        # wO, stores none: killmem. The word itself may go nowhere else but into a store as its
+        # value and into a call of compiled code: a runtime entry's effects name no write
+        # through a raw address, memcpy's.
+        # Neither in a generator: where it suspends, the variable's function may store the
+        # cell, and no rule here forgets a fact at a yield (#2276), so its facts keep the
+        # earlier, wider rule, which forgets them at the loop or the call that such code has)
+        self.direct: dict[str, bool] = {}
+        self.cells: dict[str, bool] = {}
+        suspends = False
         self.roots: dict[str, str] = {}
         self.addresses: dict[str, bool] = {}
         self.bad: list[str] = []
@@ -516,6 +572,7 @@ class UnionProof:
             # would replace the local's storage type)
             v = slot_register(i)
             self.private[v] = True
+            self.direct[v] = True
             self.roots[v] = v
             self.memtypes[v] = i.t
             self.typebase(pkey("MU:", v), i.t)
@@ -556,6 +613,12 @@ class UnionProof:
                     v = i.a[j].v
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
+                    if v in self.direct and (j != 0 or (i.op != "mem.load" and i.op != "mem.store" and i.op != "mach.load" and i.op != "mach.store")):
+                        del self.direct[v]
+                if i.op == "cast" and i.s == "bits" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].t == "%ptr" and i.t.startswith("&"):
+                    self.cells[tmpname(i.r[0])] = True
+                if i.op.startswith("gen.") and i.op != "gen.resume":
+                    suspends = True
                 if (i.op == "union.tag" or i.op == "union.payload" or i.op == "union.raw"):
                     wanted[pkey("U:", i.a[0].v)] = True
                     if i.op == "union.tag":
@@ -579,6 +642,34 @@ class UnionProof:
                         self.tagvals[i.a[0].v] = True
                     if i.s == "ubox" and i.a[1].v.startswith("%"):
                         self.bitsneeded[i.a[1].v] = True
+        if suspends:
+            self.direct = {}
+            self.cells = {}
+        for v in list(self.cells):
+            if not self.env_word(self.defs[v].a[0].v):
+                del self.cells[v]
+        if len(self.cells) > 0:
+            words: dict[str, bool] = {}
+            for v in self.cells:
+                words[self.defs[v].a[0].v] = True
+            for b in fn.blocks:
+                for i in b.code:
+                    for j in range(len(i.a)):
+                        v = i.a[j].v
+                        if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
+                            del self.cells[v]
+                        elif v in words and i.op != "cast" and i.op != "call" and i.op != "icall" and i.op != "init":
+                            if j == 0 or (i.op != "mem.store" and i.op != "mach.store"):
+                                words[v] = False
+            # (each cast of a cell's word must be such an address: another one's uses are not
+            # the cell's to answer for)
+            for b in fn.blocks:
+                for i in b.code:
+                    if i.op == "cast" and len(i.a) == 1 and i.a[0].v in words and (len(i.r) != 1 or tmpname(i.r[0]) not in self.cells):
+                        words[i.a[0].v] = False
+            for v in list(self.cells):
+                if not words[self.defs[v].a[0].v]:
+                    del self.cells[v]
         for b in fn.blocks:
             for i in b.code:
                 if (i.op == "rt" and len(i.r) == 1) or i.op == "list.load":
@@ -965,11 +1056,22 @@ class UnionProof:
             s.set(k, [self.tags[v] if v in self.tags else "?"])
         return k
 
+    def env_word(self, v: str) -> bool:
+        # is v a word loaded from the function's environment: a machine load at an address that
+        # mach.addr makes in a value of type env (a closure's captured cells are such words)
+        d = self.defs[v] if v in self.defs else None
+        if d is None or d.op != "mach.load" or len(d.a) != 1 or d.a[0].v not in self.defs:
+            return False
+        e = self.defs[d.a[0].v]
+        return e.op == "mach.addr" and len(e.a) > 0 and self.native.get(e.a[0].v, "") == "env"
+
     def killmem(self, s: UnionState, address: str = "", effects: int = -1) -> None:
         # forget what storage that a write may change held: a store's to address (whose root, if
         # known, limits it), or a call's whose effects give the storage classes it writes (-1:
         # any). A global's storage changes only by a write of globals (wG), a field's that a
-        # field key names only by one of objects (wO)
+        # field key names only by one of objects (wO), and a cell's by one of objects too
+        # (cells). A store to a slot that only loads and stores name (direct) changes that
+        # slot alone
         if effects == -1 or effects & FXBIT["wG"] != 0:
             for v in list(s.loaded):
                 if s.loaded[v].startswith("@g."):
@@ -999,8 +1101,10 @@ class UnionProof:
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
                     continue
+                if address == "" and effects != -1 and effects & FXBIT["wO"] == 0 and k[3:] in self.cells:
+                    continue
                 root = self.roots.get(k[3:], "")
-                gone = written == "" or root == "" or root == written
+                gone = root == written if address in self.direct else written == "" or root == "" or root == written
             if gone:
                 s.forget(k)
                 if named:
