@@ -41,8 +41,9 @@ for its outward actions: merging, dispatching workflows and publishing.
 
 7. On the merge commit, require **CI** (both architecture aggregates), **Installation**,
    **Lint** and **Packages**; the Release workflow waits only for these four. Also record
-   **Performance smoke** from the push, and dispatch **Variants** and **Coverage** with
-   `base` set to the previous release's commit. Read every job page (`per_page=100`) and
+   **Performance smoke** from the push, and dispatch **Coverage** with `base` set to the
+   previous release's commit. **Variants** takes no input and runs by itself only when the
+   push changes its paths: dispatch it otherwise. Read every job page (`per_page=100`) and
    tell expected conditional skips from missing or cancelled jobs.
    For a candidate or stable version, also run the CPython method census on the release
    archive and [gate it on the baseline](../../../tests/upstream/core-sweep.md#gate-a-release-on-the-baseline);
@@ -54,7 +55,8 @@ for its outward actions: merging, dispatching workflows and publishing.
    `off`. It publishes the GitHub release, archives, `SHA256SUMS` and Docker tags; a
    prerelease never moves `latest`.
 9. Dispatch **Release** again from a ref the `pypi` environment allows (so far
-   `release/pypi-v0.2.0`), with the same `version` and `pypi` set to `publish`.
+   `release/pypi-v0.2.0`, whose workflow has no `npm` input: leave it out), with the same
+   `version` and `pypi` set to `publish`.
    Dispatch it once more from `main` with `npm` set to `verify`, then `stage` or `publish`,
    for code mode's `pystachy` npm package; a maintainer approves a staged version on npmjs.com.
 
