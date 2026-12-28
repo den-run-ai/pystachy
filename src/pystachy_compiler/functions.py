@@ -461,6 +461,15 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
     self.none_ends()
     if f.gen:
         self.gen_begin(f)  # (a generator: a call makes it, and runs none of the code below)
+        if f.clo >= 0:
+            for cv in sorted(self.closures[f.clo].once):
+                # (a stored generator expression's parameter of the function around it, which
+                # that function has bound for the last time: read here, as the generator starts,
+                # into a slot of its own, which its tests narrow as they do a local's)
+                if cv in self.lreg:
+                    t = self.ltype[cv]
+                    v = self.mem_load(Val(self.lreg[cv], "&" + t))
+                    self.mem_store(Val(self.alloca(t, cv), "&" + t), v)
     if f.ll.startswith("@init."):
         # a module's code runs once, when the first import of it runs (its done flag: $, which no
         # module name holds, keeps it apart from the initializer of a submodule named done)

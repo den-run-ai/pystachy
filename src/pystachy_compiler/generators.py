@@ -11,7 +11,7 @@ throw() give it a command or a value there before they resume it. See
 docs/internals.md#generators.
 """
 from __future__ import annotations
-from src.pystachy_compiler.analysis import closure_free, comp_shared, comp_unbound, deleted, globals_in, loads_name, walrus_names
+from src.pystachy_compiler.analysis import bound_in, closure_free, comp_shared, comp_unbound, deleted, globals_in, loads_name, names_name, walrus_names
 from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
 from src.pystachy_compiler.ir import Blk, Ins, Try, Val, tmpname
@@ -1528,6 +1528,56 @@ def inner_genexp_reads(n: Node, x: str, inside: bool) -> bool:
     return False
 
 
+def lambda_names(n: Node, x: str) -> bool:
+    # does a lambda in code n name x: a closure of the generator's own, whose env takes the
+    # address the generator reads x at (closure), which must be x's cell then
+    if n.kind == "lambda":
+        return names_name(n, x)
+    for k in n.kids:
+        if lambda_names(k, x):
+            return True
+    return False
+
+
+def starts_after(fbody: list[Node], x: str, g: Node) -> bool:
+    # can the generator of expression g only start once the function has bound parameter x for
+    # the last time: a statement of the function's own body (so it runs once) assigns the
+    # expression to a name, which nothing else in the function names before the statement that
+    # binds x (binds counts 1: it runs at most once) has run. No code reaches the generator until
+    # then, so x is what it stays where the generator's first test of it runs. Not where what
+    # binds counts not may bind x again: a := in a comprehension, a match statement's capture
+    hidden: dict[str, bool] = {}
+    for st in fbody:
+        bound_in(st, hidden)
+    if x in hidden:
+        return False
+    for i in range(len(fbody)):
+        st = fbody[i]
+        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and st.kids[len(st.kids) - 1] is g and st.kids[0].kind == "name":
+            name = st.kids[0].s
+            if name == x or names_name(g, name):
+                return False
+            for k in range(len(fbody)):
+                if k == i:
+                    continue
+                if names_name(fbody[k], name):
+                    return False
+                if k > i and binds(fbody[k], x, False) > 0:
+                    return True
+            return False
+    return False
+
+
+def stale_test(self, f: FnInfo, x: str, g: Node) -> bool:
+    # may generator expression g's own test of f's parameter x, whose type a test can narrow, not
+    # hold where the generator reads x from f's cell: a test narrows a variable that the
+    # generator takes until its function binds it, and f runs between such a test and a read
+    # where the generator yields in between (only in a loop inside a filter that names x:
+    # filter_then_loop) or where f is a generator, which the expression's code may resume after
+    # any test of x (tests_name)
+    return self.narrowable(x) and (filter_then_loop(g, x) or (f.gen and tests_name(g, x, False)))
+
+
 def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
     # does generator expression g, being made a value, read parameter x of f, which f binds again
     # once and not before the expression (bound_before), from f's cell of x where it runs, as
@@ -1536,11 +1586,10 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
     # where a closure cannot read x as the expression does here: a del unbinds it, its type is
     # not known yet, a test narrowed it (the cell holds its declared type), an Any value makes it
     # dynamic from f's first store (dyn_widen, which no cell is), or no pass follows this one.
-    # So does one whose test of x in the generator may not hold where the generator reads x: a
-    # test narrows a variable the generator takes until its function binds it, and f runs
-    # between such a test and a read where the generator yields in between (only in a loop
-    # inside a filter that names x: filter_then_loop) or where f is a generator, which the
-    # expression's code may resume after any test of x (tests_name).
+    # So does one whose test of x in the generator may not hold where the generator reads x
+    # (stale_test), unless the generator can only start once f has bound x (starts_after): each
+    # test of x it makes then holds for good, and it reads the cell once, as it starts
+    # (genexp_value).
     # And so does one that holds a generator expression which names x (inner_genexp_reads):
     # that one, made a value, takes the variables of its own function only (genexp_value)
     dels: dict[str, bool] = {}
@@ -1548,7 +1597,7 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
     t = self.ltype[x] if x in self.ltype else ""
     if x in dels or t == "" or t == NONEVAR or "?" in t or self.static_type(mk("name", x, g.line, [])) != t:
         return False
-    if self.narrowable(x) and (filter_then_loop(g, x) or (f.gen and tests_name(g, x, False))):
+    if stale_test(self, f, x, g) and not starts_after(fbody, x, g):
         return False
     if inner_genexp_reads(g, x, False):
         return False
@@ -1567,8 +1616,12 @@ def gen_genexp_value(self, n: Node) -> Val:
     # hold when it runs: each is a parameter never bound again, or bound once before the
     # expression, or a local bound once (outside any loop), surely assigned here. A parameter
     # bound once that is not bound before the expression is read where the generator runs, from
-    # the cell this function keeps it in (late_read); another variable (a comprehension's, one
-    # bound again) is an error
+    # the cell this function keeps it in (late_read): at each read, or once, as the generator
+    # starts, where a test of it there might not hold otherwise (stale_test: the generator
+    # starts once the parameter is bound, starts_after, so that is what each read finds; the
+    # slot it reads it into is its own, which the typed-IR check can follow as it does a
+    # local's, but a lambda in the expression takes the cell, so that one reads the cell).
+    # Another variable (a comprehension's, one bound again) is an error
     line = n.line
     noann = mk("noann", "", line, [])
     body = comp_clauses(n, [mk("expr", "", line, [mk("yield", "", line, [n.kids[0]])])], False)
@@ -1593,6 +1646,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     fbody = f.node.kids[2].kids if f.node.kind == "def" else f.node.kids
     caps: list[str] = []
     late: list[str] = []
+    once: dict[str, bool] = {}
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1607,6 +1661,8 @@ def gen_genexp_value(self, n: Node) -> Val:
             self.err(f"a generator expression that reads '{x}' is not supported where {short(f.name)}() may bind it again, or it may be unbound, before the generator runs (a generator expression reads it then)")
         if nb == 1 and x in f.params and self.drying == 0 and not bound_before(fbody, x, n) and late_read(self, f, fbody, x, n):
             late.append(x)  # (not passed: its closure takes the cell, see below)
+            if stale_test(self, f, x, n) and not lambda_names(n, x):
+                once[x] = True
         else:
             caps.append(x)
     caps.sort()
@@ -1664,6 +1720,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         made = self.closure(d)
         c = self.closures[int(made.t[5 : made.t.find(":", 5)])]
         c.f.gfirst = own
+        c.once = once
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])
     g = self.declare_fn(d, "")
     g.ll = f"@f.genexpr.{self.ngenexp}"

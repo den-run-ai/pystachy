@@ -390,16 +390,20 @@ and is not `None`, no test has narrowed it there, and the binding does not make 
 `Any` variable. Two more conditions apply. The expression holds no other generator expression
 that reads the parameter. And, for a parameter whose type a test can narrow (an optional, a
 union, a class with subclasses, a protocol), the generator's own test of it must still hold
-where the generator reads it: no `for` clause of the expression follows an `if` clause that
-names the parameter (such a loop runs again after the generator has yielded), and, where the
-enclosing function is a generator, the expression tests the parameter nowhere: not in an `if`
-clause, a conditional expression's condition or an operand of `and` or `or`. In every other
-case, including a later
+where the generator reads it. It does where the generator cannot start before the parameter is
+bound: a statement of the function's own body assigns the expression to one name, nothing else
+in the function names that name until the statement that binds the parameter has run, and
+nothing else binds the parameter (a `:=` in a comprehension, a `match` capture). Elsewhere no
+`for` clause of the expression may follow an `if` clause that names the parameter (such a loop
+runs again after the generator has yielded), and, where the enclosing function is a generator,
+the expression may test the parameter nowhere: not in an `if` clause, a conditional
+expression's condition or an operand of `and` or `or`. In every other case, including a later
 `:=`, `match` capture, `except ... as` clause or `del`, the generator reads the value that the
 parameter has where the expression is written, which differs from CPython's result where the
 generator runs after the rebinding
-([#2269](https://github.com/den-run-ai/pystachy/issues/2269),
-[deviation](../../tests/deviations/gen_expression_param_narrowed_early.py)).
+([#2269](https://github.com/den-run-ai/pystachy/issues/2269); deviations:
+[the test may be out of date](../../tests/deviations/gen_expression_param_narrowed_early.py),
+[the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`
