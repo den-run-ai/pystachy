@@ -883,6 +883,14 @@ def settle_run(self, s: Settling) -> None:
                 if fills(s.types[v], t, s.rt(v), s.classes):
                     s.define(v, t)
                     break
+        if i.op == "mem.load" and placeholder(s.types[v]) and len(i.a) == 1 and i.a[0].v in decided and i.a[0].v not in s.defs:
+            # (a load from the cell of a variable that closures take, Gen.cells: a word the
+            # runtime allocated, which is no slot whose type its loads would follow)
+            for x in [decided[i.a[0].v], unopt(decided[i.a[0].v])]:
+                if fills(s.types[v], x, False, s.classes):
+                    s.operand(i, 0, "&" + x)
+                    s.define(v, x)
+                    break
     if len(s.closed) > 0:
         types: dict[str, str] = {}
         makers: dict[str, str] = {}
