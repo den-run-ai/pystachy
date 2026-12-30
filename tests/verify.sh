@@ -1172,15 +1172,16 @@ step annotation-widening "$r" "$s" "$L" "$fields"
 fi
 
 # The contracts group's steps share no output file and read only the bootstrap's files, so on CI's
-# four vCPUs (two cores, two threads each) they run side by side, in three phases (run below, after
-# their definitions; lanes of about equal CI time, run 40719438561): check-ir and rt-abi, as each
-# uses every CPU itself; compile-limits, whose compilers must stay under ten CPU seconds
-# (a busy sibling thread would add to their CPU time), beside one lane
-# only, so each has a core; then four lanes. In the last two phases the shell runs one lane itself and
-# the others are background jobs: a background job of a shell without job control starts with SIGINT
-# and SIGQUIT ignored (POSIX), and so would every program it runs, so the steps that take SIGINT
-# (ffi's py_sigint and side_sigint, selectprobe's pending SIGINT) are in the shell's lane,
-# contracts_fg. In a lane, step keeps each step's record for the shell, which appends them to the
+# four vCPUs (two cores, two threads each) they run side by side, in four phases (run below, after
+# their definitions; lanes of about equal CI time, PR run 52829965355): check-ir and rt-abi, as each
+# uses every CPU itself; the SIGINT lane, beside which rtcheck's lane, the longest (rtcheck alone took
+# 389 s), starts and runs on through the next phase; three more lanes beside it; then compile-limits
+# alone, whose compilers must stay under ten CPU seconds (a busy sibling thread would add to their
+# CPU time). In the middle phases the shell runs one lane itself and the others are background jobs:
+# a background job of a shell without job control starts with SIGINT and SIGQUIT ignored (POSIX), and
+# so would every program it runs, so the steps that take SIGINT (ffi's py_sigint and side_sigint,
+# selectprobe's pending SIGINT, jitfdprobe's dispositions) are in the shell's lanes, contracts_fg and
+# contracts_d. In a lane, step keeps each step's record for the shell, which appends them to the
 # report in the plan's order once every lane has ended: the same steps, results and fields as one
 # after another, each with its own duration. Without bgjobs (no ps to list what a job starts), the
 # lanes and the runtime builds before them run in the foreground, one after another.
@@ -1212,6 +1213,14 @@ L=$V/inherited-ast.log; s=$(now); r=fail
 $PY tools/inheritprobe.py "$V/pystachy2" > "$L" 2>&1 && r=pass
 step inherited-ast $r "$s" "$L" ', "sizes": [80, 160, 320], "native_size": 800, "address_space_mib": 256'
 fi
+
+# ---- AOT dead code: the runtime's opt-in code in the executables, by symbol, without a size threshold
+if want aot-dead-code; then
+L=$V/aot-dead-code.log; s=$(now); r=fail
+$PY tools/aotprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" > "$L" 2>&1 && r=pass
+step aot-dead-code $r "$s" "$L" ', "opt_in_symbols": 12, "programs": ["plain", "python-int", "dynamic-any", "python-int-import", "dynamic-any-import"], "compilers": ["CPython-hosted", "stage2"]'
+fi
+
 }
 
 contracts_b() {
@@ -1267,13 +1276,6 @@ $PY tools/jitprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" > "$L
 $PY tools/jitfdprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" >> "$L" 2>&1 &&
 $PY tools/test_lljit.py >> "$L" 2>&1 && r=pass
 step jit-dead-code $r "$s" "$L" ', "unused_functions": 35, "compilers": ["CPython-hosted", "stage2"], "runners": ["lljit", "lli"]'
-fi
-
-# ---- AOT dead code: the runtime's opt-in code in the executables, by symbol, without a size threshold
-if want aot-dead-code; then
-L=$V/aot-dead-code.log; s=$(now); r=fail
-$PY tools/aotprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" > "$L" 2>&1 && r=pass
-step aot-dead-code $r "$s" "$L" ', "opt_in_symbols": 12, "programs": ["plain", "python-int", "dynamic-any", "python-int-import", "dynamic-any-import"], "compilers": ["CPython-hosted", "stage2"]'
 fi
 
 # ---- dict-probes: table slots per dict lookup for colliding keys, sequential keys the control
@@ -1428,14 +1430,14 @@ if [ -n "$(for n in $(plan contracts); do [ "$n" = bootstrap ] || ! want "$n" ||
   fi
   lane="cpus"; contracts_cpus
   [ -z "${warmpid:-}" ] || wait "$warmpid"; warmpid=
-  bg limits
+  bg c
   lane="fg"; contracts_fg
-  for l in $lanepids; do wait "$l"; done
-  lanepids=
-  bg a b c
+  bg a b
   lane="d"; contracts_d
   for l in $lanepids; do wait "$l"; done
-  lane=; lanepids=
+  lanepids=
+  lane="limits"; contracts_limits
+  lane=
   for n in $(plan contracts); do
     [ "$n" != bootstrap ] && want "$n" || continue
     if [ -f "$V/lanes/$n.result" ] && [ -f "$V/lanes/$n.json" ]; then
