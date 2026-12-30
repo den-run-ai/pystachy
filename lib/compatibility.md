@@ -2076,11 +2076,20 @@ it is closed, at the end of a `with` statement (also after an exception), never 
 `encoding` and `newline` are `open()`'s, with CPython's errors
 ([test](../tests/programs/library/lib_tempfile_named.py),
 [`TemporaryFile()` and `gettempdir()`](../tests/programs/library/lib_tempfile_temporary.py)).
+`mkstemp()`, and `mkdtemp()` with arguments (without, it is the builtin's), are CPython's, for `str`
+arguments: a name's 8 characters come from `os.urandom()`'s bytes, each of the 37 as likely, and
+`mkstemp()` opens its file as `_mkstemp_inner()` does (the runtime's `pys_open_excl`, which
+`tools/fileprobe.c` checks), returning its descriptor, for `os.write()` and `os.close()`, and its
+absolute name; `mkdtemp()` makes the directory with mode `0o700` and returns its absolute name
+([test](../tests/programs/library/lib_tempfile_mkstemp.py)). Bytes arguments, whose names CPython
+gives as bytes, are a compile-time error
+([error test](../tests/errors/library/lib_tempfile_mkstemp_bytes.py)).
 
 - A mode that is not a literal is a compile-time error, as it decides whether the file is a text
   or a binary one ([error test](../tests/errors/library/lib_tempfile_mode_variable.py)), as are
   the functions as values and calls through an import in a function. `SpooledTemporaryFile`,
-  `TemporaryDirectory`, `mkstemp()` and the module's other names remain unsupported.
+  `TemporaryDirectory` (whose cleanup needs `weakref.finalize`) and the module's other names
+  remain unsupported.
 - `TemporaryFile()`'s file is named by the absolute path of the file it made and deleted at once,
   where CPython's is named by its descriptor, an int
   ([deviation](../tests/deviations/lib_tempfile_name.py)).

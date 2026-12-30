@@ -421,10 +421,12 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
     if name.startswith("__pys_tempfile_"):
         # lib/_pystachy_tempfile.py's temporary files, in that module only: a new file made as
         # tempfile's _mkstemp_inner() makes it (runtime.c's pys_mkstemp), named by a directory,
-        # a prefix and a suffix, whose name the module opens
+        # a prefix and a suffix, whose name the module opens; and mkstemp()'s exclusive open of a
+        # name (pys_open_excl), its descriptor or -1 where the name exists
         if self.curfn.mod != "_pystachy_tempfile" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_tempfile.py"):
             self.err(f"name '{name}' is not defined")
-        if name != "__pys_tempfile_mkstemp" or len(args) != 3 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        count = 3 if name == "__pys_tempfile_mkstemp" else 1 if name == "__pys_tempfile_open" else -1
+        if len(args) != count or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
             self.err(f"name '{name}' is not defined")
         tvs: list[str] = []
         for a in args:
@@ -432,7 +434,21 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             if v.t != "str":
                 self.err(f"invalid argument to private temporary file primitive {name}: expected str, got {typestr(v.t)}")
             tvs.append("ptr " + v.v)
+        if name == "__pys_tempfile_open":
+            return Val(self.rt("pys_open_excl", "i64", tvs), "int")
         return Val(self.rt("pys_mkstemp", rtt("str"), tvs), "str")
+    if name == "__pys_urandom":
+        # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
+        # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled
+        randfiles = {"secrets": "secrets.py", "_pystachy_tempfile": "_pystachy_tempfile.py"}
+        if self.curfn.mod not in randfiles or not lib_source(self.curfn.node.line, self.libdir, randfiles[self.curfn.mod]):
+            self.err(f"name '{name}' is not defined")
+        if len(args) != 1 or args[0].kind in ["kw", "starred", "dstar"]:
+            self.err(f"name '{name}' is not defined")
+        v = self.expr(args[0], "int")
+        if v.t != "int":
+            self.err(f"invalid argument to private random primitive {name}: expected int, got {typestr(v.t)}")
+        return Val(self.rt("pys_urandom", rtt("bytes"), ["i64 " + v.v]), "bytes")
     if name.startswith("__pys_complex_"):
         # lib/_pystachy_complex.py's primitives, in that module only: runtime.c's division, power,
         # absolute value and hash of complex numbers, each given as its two floats

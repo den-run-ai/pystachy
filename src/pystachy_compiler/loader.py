@@ -2573,7 +2573,8 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
     # (tempfile_calls) the TEMPCALLS name for call n of the builtin tempfile's TemporaryFile() or
     # NamedTemporaryFile() through a name of mods (tempfile.TemporaryFile(...)) or funcs (bound by
     # from tempfile import ...), whose mode is a literal or which gives none (a binary file's
-    # "w+b"), or of gettempdir() without arguments; else ""
+    # "w+b"), of gettempdir() without arguments, of mkstemp(), or of mkdtemp() with arguments (the
+    # builtin's takes none), without a star argument; else ""
     if n.kind != "call" or len(n.kids) == 0:
         return ""
     f = n.kids[0]
@@ -2584,6 +2585,8 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
         what = funcs[f.s]
     if what == "gettempdir":
         return "_pys_tempfile_gettempdir" if len(n.kids) == 1 else ""
+    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1):
+        return "" if any([a.kind == "starred" or a.kind == "dstar" for a in n.kids[1:]]) else "_pys_tempfile_" + what
     if what != "TemporaryFile" and what != "NamedTemporaryFile":
         return ""
     mode = mk("str", "w+b", n.line, [])
@@ -2618,9 +2621,18 @@ def name_reads(n: Node, name: str) -> int:
     return c
 
 
+def bare_calls(n: Node, name: str) -> int:
+    # (tempfile_calls) how many calls in tree n call name without arguments
+    c = 1 if n.kind == "call" and len(n.kids) == 1 and n.kids[0].kind == "name" and n.kids[0].s == name else 0
+    for k in n.kids:
+        c += bare_calls(k, name)
+    return c
+
+
 def tempfile_calls(n: Node) -> None:
     # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
-    # mode is a literal or which give none, and of gettempdir(), through a name that a top-level
+    # mode is a literal or which give none, of gettempdir() and mkstemp(), and of mkdtemp() with
+    # arguments (without, it is the builtin's, as the compiler's own call is), through a name that a top-level
     # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
     # tempfile import NamedTemporaryFile as N), where tempfile is the builtin module (no module of
     # the program's own replaces it): each is made a call of the TEMPCALLS name for its
@@ -2637,7 +2649,7 @@ def tempfile_calls(n: Node) -> None:
             if a.kind != "alias" or len(a.kids) == 0:
                 continue
             mod = st.s == "" and a.kids[0].s == "tempfile"
-            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir"]
+            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp"]
             if (not mod and not fn) or bind_count(n.kids, a.s) != 2 or local_binds(n, a.s):
                 continue
             if mod:
@@ -2648,8 +2660,12 @@ def tempfile_calls(n: Node) -> None:
         return
     sites: list[Node] = []
     tempfile_sites(n, mods, funcs, sites)
+    bare: dict[str, int] = {}
     for nm in list(funcs):
-        if name_reads(n, nm) != len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]):
+        # (a from import of mkdtemp whose name is also called without arguments keeps the builtin
+        # for those calls, and stays bound)
+        bare[nm] = bare_calls(n, nm) if funcs[nm] == "mkdtemp" else 0
+        if name_reads(n, nm) != bare[nm] + len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]):
             del funcs[nm]  # (named other than by a call that can be made: tempfile's name, rejected as before)
     sites = [c for c in sites if c.kids[0].kind == "attr" or c.kids[0].s in funcs]
     if len(sites) == 0:
@@ -2662,7 +2678,7 @@ def tempfile_calls(n: Node) -> None:
             used[name] = c.line
     for st in n.kids:
         if st.kind == "import" and st.s == "from":
-            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or len(a.kids) != 2 or a.kids[1].s != "tempfile"]
+            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or bare[a.s] > 0 or len(a.kids) != 2 or a.kids[1].s != "tempfile"]
     n.kids = [st for st in n.kids if st.kind != "import" or st.s != "from" or len(st.kids) > 0]
     at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
     while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):

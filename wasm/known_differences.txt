@@ -34,6 +34,7 @@ lib_ast_serialize_errors errno
 lib_glob errno
 lib_pathlib errno
 lib_shutil_copyfile_dir errno
+lib_tempfile_mkstemp errno
 lib_tempfile_named errno
 lib_traceback errno
 os_environ_invalid errno

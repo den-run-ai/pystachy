@@ -137,11 +137,12 @@ BOPENS: dict[str, str] = {"_pys_bfile_reader": "open_reader", "_pys_bfile_writer
                           "_pys_bfile_random": "open_random", "_pys_bfile_raw": "open_raw"}
 BFILE = "_pystachy_bfile$BinaryIO"  # (the type of each: its objects are of the class open() makes, which derives from it)
 # temporary files (lib/_pystachy_tempfile.py): the names the loader binds a module's calls of the builtin
-# tempfile's TemporaryFile(), NamedTemporaryFile() and gettempdir() to (tempfile_calls), each to the
-# function for the call and, for a file, whether its mode is binary or text
+# tempfile's TemporaryFile(), NamedTemporaryFile(), gettempdir(), mkstemp() and mkdtemp() with arguments
+# to (tempfile_calls), each to the function for the call and, for a file, whether its mode is binary or text
 TEMPCALLS: dict[str, str] = {"_pys_tempfile_temporary_binary": "temporary_binary", "_pys_tempfile_temporary_text": "temporary_text",
                              "_pys_tempfile_named_binary": "named_binary", "_pys_tempfile_named_text": "named_text",
-                             "_pys_tempfile_gettempdir": "gettempdir"}
+                             "_pys_tempfile_gettempdir": "gettempdir", "_pys_tempfile_mkstemp": "mkstemp",
+                             "_pys_tempfile_mkdtemp": "mkdtemp"}
 
 
 # the kinds of nodes whose code calls no function or method of the program (Loader.raises_in())
@@ -1623,7 +1624,7 @@ RUNTIME: dict[str, str] = {
     "islink": "bool:str|I|", "lexists": "bool:str|I|", "samefile": "bool:str,str|R A I|", "stat_mode": "int:str,int|R A I|",
     "touch": "None:str,int,int|R A I|", "copyfile": "None:str,str|R A I|", "copymode": "None:str,str|R A I|", "rmtree": "None:str,int|R A I|",
     "getsize": "int:str|R A I|", "getmtime": "float:str|R A I|", "getctime": "float:str|R A I|",
-    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
+    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
     "process_time": "float:|I|", "process_time_ns": "int:|I|", "sleep": "None:float|R I|", "sleep_int": "None:int|R I|",
     "select": "tuple[list[int],list[int],list[int]]:list[int],list[int],list[int],float,int|R A I rL wL|",
     "setrecursionlimit": "None:int|R I|", "getrecursionlimit": "int:|I|",

@@ -6626,6 +6626,34 @@ Str *pys_mkstemp(Str *dir, Str *pre, Str *suf) {
   }
   pys_fail("FileExistsError: [Errno 17] No usable temporary file name found");
 }
+/* tempfile's os.open(file, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600), whose descriptor is not
+   inheritable, as os.open() makes it (O_CLOEXEC), for lib/_pystachy_tempfile.py's mkstemp(): the
+   descriptor, or -1 where the name exists (CPython's FileExistsError, after which it tries another
+   name); any other failure raises CPython's OSError, with the name */
+I pys_open_excl(Str *path) {
+  if (nul(path)) pys_fail("ValueError: embedded null byte");
+  int fd;
+  do fd = open(path->s, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600); while (fd < 0 && errno == EINTR);
+  if (fd < 0 && errno == EEXIST) return -1;
+  if (fd < 0) oserr(path->s);
+  return fd;
+}
+/* os.urandom(n), for lib/secrets.py and lib/_pystachy_tempfile.py alone (Pystachy's os has none): n
+   bytes of getentropy(), 256 at a time, as CPython's os.urandom() reads getrandom(). A negative n
+   raises CPython's ValueError, and a system without entropy to give its OSError (never a weaker
+   source) */
+Str *pys_urandom(I n) {
+  if (n < 0) pys_fail("ValueError: negative argument not allowed");
+  Buf b = {0};
+  unsigned char r[256];
+  for (I at = 0; at < n;) {
+    I k = n - at < 256 ? n - at : 256;
+    if (getentropy(r, (size_t)k)) ioerr(errno);
+    put(&b, (const char *)r, k);
+    at += k;
+  }
+  return done(&b);
+}
 
 /* ---------- tables ---------- */
 /* BEGIN GENERATED UNICODE CLASSIFICATION */

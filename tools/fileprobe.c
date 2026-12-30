@@ -4,7 +4,8 @@
    byte and collection counts, no RSS or timing thresholds. Like listprobe, this includes the
    real runtime and links runtime.py's IR; malloc and free are wrapped to see the buffers
    themselves (runtime.c mallocs nothing else). Last, tempfile's file (runtime.c's pys_mkstemp, with
-   getentropy() scripted) never takes the name of a file that exists, and has mode 0600.
+   getentropy() scripted) never takes the name of a file that exists, and has mode 0600; mkstemp()'s
+   open (pys_open_excl) neither, nor follows a link; and pys_urandom reads 256 bytes at a time.
    usage: make fileprobe (build/fileprobe [--lib]: started as pystachy ext starts a module) */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -315,6 +316,31 @@ int main(int argc, char **argv) {
   if (stat(kept, &ts) || ts.st_size != 4) bad("pys_mkstemp took the name of a file that exists");
   if (stat(made, &ts) || (ts.st_mode & 0777) != 0600 || ts.st_size) bad("pys_mkstemp's file is not new, empty and of mode 0600");
   unlink(kept); unlink(made);
+  /* 9. mkstemp()'s open (pys_open_excl): -1 for a name that exists, whose bytes it keeps, also for a
+     symbolic link, which it does not follow; else a new, empty file of mode 0600, open for writing,
+     whose descriptor is closed on exec. And os.urandom() (pys_urandom): getentropy()'s bytes, 256 at
+     a time (two scripted calls give 300), and none for 0 */
+  snprintf(kept, sizeof kept, "%s/excl.x", dir->s);
+  k = fopen(kept, "w");
+  if (!k || fputs("keep", k) < 0 || fclose(k)) bad("cannot make the file whose name pys_open_excl must not take");
+  if (pys_open_excl(cstr(kept)) != -1 || stat(kept, &ts) || ts.st_size != 4) bad("pys_open_excl opened a file that exists");
+  snprintf(made, sizeof made, "%s/excl.link", dir->s);
+  char target[4200]; snprintf(target, sizeof target, "%s/excl.target", dir->s);
+  if (symlink(target, made)) bad("cannot make the symbolic link that pys_open_excl must not follow");
+  if (pys_open_excl(cstr(made)) != -1 || !lstat(target, &ts)) bad("pys_open_excl followed a symbolic link");
+  unlink(made);
+  snprintf(made, sizeof made, "%s/excl.y", dir->s);
+  I efd = pys_open_excl(cstr(made));
+  if (efd < 0 || stat(made, &ts) || (ts.st_mode & 0777) != 0600 || ts.st_size || !(fcntl((int)efd, F_GETFD) & FD_CLOEXEC))
+    bad("pys_open_excl's file is not new, empty, of mode 0600 and closed on exec");
+  if (write((int)efd, "ab", 2) != 2 || close((int)efd) || stat(made, &ts) || ts.st_size != 2) bad("pys_open_excl's descriptor does not write the file");
+  unlink(kept); unlink(made);
+  entropy = 7;
+  Str *u = pys_urandom(300);
+  entropy = -1;
+  if (u->len != 300) bad("pys_urandom gave another count of bytes");
+  for (I i = 0; i < 300; i++) if ((unsigned char)u->s[i] != (i < 256 ? 7 : 8)) bad("pys_urandom read other than 256 bytes at a time");
+  if (pys_urandom(0)->len != 0) bad("pys_urandom gave bytes for a count of 0");
   printf("fileprobe: 128 files dropped with 136314880 bytes of buffers ran %lld collections, %lld bytes at most outstanding"
          " (limit %lld); opens, closes, collections and the exit balance; standard streams aside\n",
          (long long)runs, (long long)most, (long long)(GC_MIN + 4 * big));
