@@ -4019,6 +4019,10 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
         # compiled so far, see a null pointer, dynamic.py)
         self.err(f"field '{name}' of {shown(ci.name)} holds None until it is given an Any value here; annotate it (self.{name}: Any = None)")
     root = self.field_root(ci, name)
+    if "pending " + root.name + "." + name in self.nonereads:
+        # (code compiled before read the field provisionally, none_field: the next pass declares
+        # it t from the start, as a join does, and compiles that code again; #2283)
+        self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
             self.set_ftype(c, name, t)
@@ -4653,11 +4657,7 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     t = self.optional(v.t)
     if t == "":
         self.err(f"field '{name}' is assigned None and {typestr(v.t)}, and None/Optional is only supported for {OPTTYPES}")
-    if "pending " + key in self.nonereads:
-        # (code compiled before this store read the field provisionally, none_field: the next
-        # pass declares it T | None from the start, as a join does, and compiles that code again)
-        self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
-    self.refine_field(ci, name, t)
+    self.refine_field(ci, name, t)  # (and a provisional read's hint: refine_field)
 
 def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
     if is_clsval(unopt(o.t)):

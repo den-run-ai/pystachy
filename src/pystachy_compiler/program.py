@@ -30,6 +30,7 @@ from src.pystachy_compiler.specs import (
     LIBS,
     LINKDL,
     MODATTRS,
+    NONEVAR,
     OBJECTS,
     PURE,
     PYBUILTINS,
@@ -3535,6 +3536,16 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
     # terminal). Finish these even if earlier fields used the ordinary join budget.
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
+    for k in [k[8:] for k in self.nonereads if k.startswith("pending ")]:
+        # (a field read provisionally, declarations.none_field, whose type a store gave it since,
+        # by whatever path: the next pass declares it so, as refine_field asks, and compiles
+        # the read again. No provisional read stays where its field has a type; none is made
+        # on the last pass; #2283)
+        owner_cls = k[: k.rfind(".")]
+        fname = k[k.rfind(".") + 1 :]
+        ft = self.classes[owner_cls].ftypes.get(fname, "") if owner_cls in self.classes else ""
+        if ft != "" and ft != NONEVAR and f"field:{self.stable(owner_cls)}.{fname}" not in self.newhints:
+            self.newhints[f"field:{self.stable(owner_cls)}.{fname}"] = ft
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
 
