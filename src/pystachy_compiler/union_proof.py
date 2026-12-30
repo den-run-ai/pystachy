@@ -582,6 +582,15 @@ class UnionProof:
             self.roots[v] = v
             self.memtypes[v] = i.t
             self.typebase(pkey("MU:", v), i.t)
+        # (the int words that a slot.unpack reads as a slot of another type: an int's domain, int,
+        # would say it holds a box of a union's int member, where it holds no box that a type says:
+        # its domain is "%int", a machine word's, of no union, until memory's facts that a type
+        # declares give it theirs, as a generator promise's first word's do, #2280)
+        unpacked: dict[str, bool] = {}
+        for b in fn.blocks:
+            for i in b.code:
+                if i.op == "slot.unpack" and len(i.a) == 1 and i.t != "int":
+                    unpacked[i.a[0].v] = True
         for bn in range(len(fn.blocks)):
             b = fn.blocks[bn]
             if blocks is None:
@@ -612,7 +621,10 @@ class UnionProof:
                     # (an address, or the packed slot of a list read or a runtime call; a packed
                     # slot that another op makes is a value, as its %slot type made it)
                     held = i.t.startswith("&") or (i.t.startswith("*") and (i.op == "list.load" or i.op == "rt"))
-                    self.typebase(pkey("MU:" if held else "U:", tmpname(i.r[0])), i.t[1:] if held else i.t)
+                    if not held and i.t == "int" and tmpname(i.r[0]) in unpacked:
+                        self.base[pkey("U:", tmpname(i.r[0]))] = ["%int"]
+                    else:
+                        self.typebase(pkey("MU:" if held else "U:", tmpname(i.r[0])), i.t[1:] if held else i.t)
                     if held and i.op != "rt":
                         self.memtypes[tmpname(i.r[0])] = i.t[1:]
                 for j in range(len(i.a)):

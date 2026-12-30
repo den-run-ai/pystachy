@@ -1212,7 +1212,7 @@ L4:
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
         self.assertEqual(admitted, ["@a_yielded_float_or_bool_read_after_its_tag_test", "@a_yielded_int_or_str_read_after_its_tag_test"])
-        self.assertEqual([e["message"] for found in expected for e in found], ["union.payload needs tag float for %t3"] * 3)
+        self.assertEqual([e["message"] for found in expected for e in found], ["union.payload needs tag float for %t3"] * 3 + ["union.payload needs tag int for %t3"] * 2)
         # (without its test, each read it admitted is an error)
         untested = re.sub(r"num\.cmp == \(int %t4, int (\d)\)", r"num.cmp == (int %t4, int %t4)", source)
         self.assertEqual(untested.count("(int %t4, int %t4)"), 4)
@@ -1229,6 +1229,22 @@ L4:
         with patch.object(UnionProof, "typebase", untyped):
             wider = [p for p in text.verify_errors(source) if ": unexpected error" in p]
         self.assertEqual(wider, ["@a_yielded_float_or_bool_read_after_its_tag_test: unexpected error in block L7: union.payload needs tag float for %t3"])
+        # (an int word unpacked as a union had its own type's domain, int: a union[int,str] then
+        # held an int's box as far as the proof knew, and its payload read as an int needed no
+        # test of its tag)
+        init = UnionProof.__init__
+
+        def int_domain(proof, *args, **kwargs):
+            init(proof, *args, **kwargs)
+            for key in proof.base:
+                if proof.base[key] == ["%int"]:
+                    proof.base[key] = ["int"]
+
+        with patch.object(UnionProof, "__init__", int_domain):
+            missed = text.verify_errors(source)
+        self.assertEqual([p.split(":")[0] for p in missed], ["@a_word_that_no_type_declares_read_as_an_int_member", "@another_word_of_the_promise_read_as_an_int_member"])
+        for problem in missed:
+            self.assertTrue(problem.endswith("expected error {{union.payload needs tag int for %t3}} was not reported"), problem)
 
     def test_a_constant_stored_in_a_loop_is_not_none_on_its_back_edge(self):
         # A constant's symbol is never None (UnionProof.box). Its fact stays in the proof's states
