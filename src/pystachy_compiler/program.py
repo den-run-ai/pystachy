@@ -7,7 +7,7 @@ from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
-from src.pystachy_compiler.coroutines import has_async
+from src.pystachy_compiler.coroutines import has_async, is_async
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.module import Mod
@@ -1889,7 +1889,9 @@ def gen_class_problem(self, m: Mod, st: Node, exc: bool) -> str:
     if len(st.kids) > 2 or (len(st.kids) > 1 and (dc_args(st.kids[1]).startswith("!") or self.imported(st.kids[1].s) != "dataclasses.dataclass")):
         return f"its decorator @{short(st.kids[1].s)} is not supported"
     props: dict[str, bool] = {}  # (its properties, and their setters and deleters: x.setter)
-    for b in st.kids[0].kids:
+    for b0 in st.kids[0].kids:
+        # (an async def's async marker, its first "decorator", is none: coroutines.is_async)
+        b = mk(b0.kind, b0.s, b0.line, b0.kids[:3] + b0.kids[4:]) if is_async(b0) else b0
         if b.kind == "def":
             ps = b.kids[0].kids
             deco = b.kids[3].s if len(b.kids) == 4 and len(b.kids[3].kids) == 0 else ""
