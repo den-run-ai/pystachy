@@ -1,0 +1,3 @@
+chunk
+b'The quick brown fox.\r\n\x00\x01\x02\r\nHello world.\n' 40 abb 14 14 3.0
+[exit 0]

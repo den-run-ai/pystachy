@@ -1261,6 +1261,8 @@ def class_binds(body: list[Node]) -> dict[str, int]:
             n[st.kids[0].s] = n.get(st.kids[0].s, 0) + 1
         elif st.kind == "def":
             n[st.s] = n.get(st.s, 0) + 1
+        elif st.kind == "augassign" and st.kids[0].kind == "name":
+            n[st.kids[0].s] = n.get(st.kids[0].s, 0) + 1  # (x += v binds x again: class_fields' fold_aug)
         elif st.kind != "annassign" and st.kind != "pass" and st.kind != "expr":
             return {}
     return n
@@ -2364,8 +2366,11 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
     kwmode = ci.kwonly  # (@dataclass(kw_only=True), or after _: KW_ONLY)
     kwseen = False
     flines: dict[str, int] = {}  # (a dataclass's fields its body declares, and where)
+    prev: Node | None = None  # (the statement before: one that binds a name to a value is what x += v may fold into)
     for st in ci.node.kids[0].kids:
         self.line = st.line
+        before = prev if prev is not None and prev.kind == "annassign" and len(prev.kids) == 3 and prev.kids[0].kind == "name" else None
+        prev = st
         binds: dict[str, bool] = {}
         stmt_walrus(st, binds)
         if has_kind(st, "walrus") or len(binds) > 0:
@@ -2465,6 +2470,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         elif st.kind == "class" or st.kind == "subclass":
             # (Loader's nested_classes made the others classes of the module)
             self.err(f"class {short(ci.name)}.{st.s} is not supported: a class nests classes in the body of a class statement of a module's body (not of an if or try statement), but not of an enum class or a generic class of PEP 695")
+        elif st.kind == "augassign" and before is not None and not self.is_dc(ci.name) and fold_aug(self, ci, before, st):
+            prev = before  # (folded into the statement that binds the name, which the next x += v may fold into too)
         elif st.kind != "def" and st.kind != "pass" and not (st.kind == "expr" and (st.kids[0].kind == "str" or st.kids[0].kind == "ellipsis")):
             what = "an assignment to anything but one name (x = v)" if st.kind == "assign" else "an expression statement" if st.kind == "expr" else f"a{'n' if st.kind[0] in 'aeiou' else ''} {st.kind} statement"
             self.err(f"a class body may only contain fields, methods, a docstring, pass and ..., not {what}")
@@ -2674,6 +2681,29 @@ def class_none_type(self, ci: ClassInfo, name: str, cbase: str) -> str:
             if (st.kind == "def" and st.s == name) or ((st.kind == "assign" or st.kind == "annassign") and st.kids[0].kind == "name" and st.kids[0].s == name and st.kids[-1].kind != "None"):
                 return ""  # (a class deriving from ci binds it again, to a value guess does not type)
     return "" if self.set_elsewhere(ci, name) else NONEVAR
+
+def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
+    # x op= w in class ci's body right after statement b, which binds class attribute x to a value
+    # v of type t (b: x = v, as class_fields leaves it): b binds x = v op w instead, and st does
+    # nothing, where t is a str, bytes, int or float, which has no in-place operation, and w a
+    # value of a builtin type for which v op w has type t (bytes + bytes, int - int, float * int):
+    # CPython computes the same value, in the same order, as nothing runs between the two
+    x = st.kids[0]
+    if x.kind != "name" or x.s != b.kids[0].s or x.s not in ci.fdefault or ci.fdefault[x.s] is not b.kids[2] or x.s not in ci.ftypes or x.s in ci.methods:
+        return False
+    t = ci.ftypes[x.s]
+    w = st.kids[1]
+    made = w.kind == "call" and w.kids[0].kind == "name" and w.kids[0].s == "bytes" and not self.bound("bytes")
+    wt = "bytes" if made else self.guess(w, FnInfo("", "", ci.node, ""))
+    op = st.s
+    if not ((t == "str" or t == "bytes") and op == "+" and wt == t) and not (t == "int" and (op == "+" or op == "-" or op == "*") and (wt == "int" or wt == "bool") and not self.int_policy(st.line)) and not (t == "float" and (op == "+" or op == "-" or op == "*") and (wt == "int" or wt == "bool" or wt == "float")):
+        return False
+    v = mk("binop", op, st.line, [b.kids[2], w])
+    put_kid(b, 2, v)
+    ci.fdefault[x.s] = v
+    put_kind(st, "pass")
+    put_kids(st, [])
+    return True
 
 def none_fill(self, t: str) -> bool:
     # (class_none_type) is t, which guess gives a value stored to a class attribute that its class
