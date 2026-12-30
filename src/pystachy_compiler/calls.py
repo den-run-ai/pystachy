@@ -1033,8 +1033,8 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
     # fmt.format(*args, **kwargs) of a str fmt that only the run time knows, fmt evaluated already:
     # lib's _pystachy_format formats it, with CPython's errors, each field parsed and formatted in
     # turn. The arguments are evaluated here in order, the positional ones boxed as object values
-    # into a list (a sole star's items taken once the keywords are evaluated, as CPython takes
-    # them), the keyword ones (also of ** of a **kwargs record or a dict display with str keys)
+    # into a list (a star's items taken where it is evaluated, but a sole star's once the keywords
+    # are evaluated, as CPython takes them), the keyword ones (also of ** of a **kwargs record or a dict display with str keys)
     # into a dict; a name given twice is CPython's TypeError once all are evaluated. An attribute
     # or item field raises NotImplementedError where the formatter reaches it
     # (tests/deviations/str_format_runtime_fields.py). An attempt that gets here before lib's
@@ -1051,11 +1051,17 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
     kws = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
     sole = len(given) == 1 and given[0].kind == "starred" and len(kws) > 0
     pos: list[Node] = []
-    for a in given:
+    for j in range(len(given)):
+        a = given[j]
         if a.kind == "starred":
             v = self.expr(a.kids[0], "")
             for t in format_item_types(self, v.t):
                 format_boxable(self, t)
+            if j + 1 < len(given) and not is_tuple(v.t) and not is_vtuple(v.t) and v.t != "str" and v.t != RANGEC:
+                # (its items taken here, before a later argument runs, as CPython's call extends
+                # its list of them: a new list of their object values, which nothing else reaches;
+                # an immutable sequence's stay as they are)
+                v = self.expr(mk("list", "", a.line, [mk("starred", "", a.line, [self.vnode(v)])]), fn.ptypes[1])
             pos.append(mk("starred", "", a.line, [self.vnode(v)]))
         else:
             pos.append(self.vnode(format_boxable_value(self, self.expr(a, held), held)))
