@@ -932,7 +932,9 @@ checks their places, operands and metadata; lowering alone emits the `llvm.coro.
 In identity-tracking code, scalar and optional numeric `gen.yield` has three operands: its raw
 `%slot`, a `%ptr` high word (null unless the channel holds promoting ints), and a
 nullable `dyn` identity companion. The verifier requires that shape for those
-channels and rejects a nonnull placeholder when no high word exists. Lowering
+channels and rejects a nonnull placeholder when no high word exists. An async generator's
+`await` suspends with the constant slot 0 alone; where its items carry more words, the verifier
+takes a one-word `gen.yield` for that await and refuses any other slot. Lowering
 stores the companion immediately after the existing five/seven/nine-word promise;
 it never writes the high placeholder outside that frame. A consumer copies the
 companion into its private result slot before another resume. Isolated ordinary

@@ -476,6 +476,40 @@ class ShapeCheckTests(unittest.TestCase):
                     Gen().verify(fn, False)
                 self.assertIn(f"{op} with finished {k}, where it is 0, or 1 in a generator outside any handler", errors.getvalue())
 
+    def test_an_async_generators_one_word_suspension_is_an_await_of_slot_zero(self):
+        # An async generator's await suspends it with the slot 0 alone; where its items carry more
+        # words (an identity companion, or a promoting int's pointer), a one-word gen.yield is
+        # that await, and an item that lost its other words is refused rather than passed for one
+        from src.pystachy_compiler import ircheck
+
+        def items(slot, words):
+            fn = IFn(FnInfo("items", "@items", Node("def", "items", 1), ""))
+            fn.n, fn.coro, fn.f.agen, fn.f.ret = 8, True, True, "coro[int,None,None]"
+            fn.f.ptypes, fn.ps = ["int", "dyn"], [0, 1]
+            start, step, end = Ins("gen.start", "", ""), Ins("gen.yield", "", ""), Ins("gen.ret", "", "")
+            start.a, start.b = [Val("null", "str")], ["body"]
+            step.a = [Val(slot, "%slot")] + [Val("null", "%ptr"), Val("%a1", "dyn")][:words - 1]
+            step.b, step.r, end.r = ["next"], [2, 3], [4, 5]
+            fn.blocks[0].code = [start]
+            fn.blocks += [Blk("body"), Blk("next")]
+            fn.blocks[1].code, fn.blocks[2].code = [step], [end]
+            return fn
+
+        for identity, promoting, slot, words, refused in ((True, False, "0", 1, False), (True, False, "%a0", 3, False),
+                                                           (True, False, "%a0", 1, True), (True, False, "1", 1, True),
+                                                           (False, True, "%a0", 1, True), (False, True, "%a0", 2, False),
+                                                           (False, False, "%a0", 1, False)):
+            with self.subTest(identity=identity, promoting=promoting, slot=slot, words=words):
+                errors = StringIO()
+                with patch.object(Gen, "fn_identity", lambda gen, f, tracked=identity: tracked), patch.object(ircheck, "int_program", lambda opted=promoting: opted), redirect_stderr(errors):
+                    if refused:
+                        with self.assertRaises(SystemExit):
+                            Gen().verify(items(slot, words), False)
+                    else:
+                        Gen().verify(items(slot, words), False)
+                found = f"an async generator's await suspends with the slot 0 alone, and an item with all its words, not slot {slot} alone"
+                self.assertEqual(found in errors.getvalue(), refused)
+
     def test_verifier_rejects_an_operand_that_names_a_lowering_temporary(self):
         for temporary, value in (("%t3", "%t4"), ("%t5", "%t4")):
             with self.subTest(temporary=temporary):

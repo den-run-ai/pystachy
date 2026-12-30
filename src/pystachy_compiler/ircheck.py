@@ -1568,6 +1568,11 @@ def gen_verify_gen(self, fn: IFn, b: Blk, i: Ins, j: int) -> None:
     # async for that steps it reads the item and its companion only where GENRET says it yielded)
     if i.op == "gen.yield" and ((not pair and not (fn.f.agen and len(i.a) == 1)) if companion else len(i.a) != 1 and not hi):
         self.bad_ir(fn, b, "gen.yield needs the value's slot and the block where it resumes")
+    # (so the one-word suspension of an async generator whose items carry more words, an identity
+    # companion or a promoting int's pointer, is an await, and an await's slot is the constant 0:
+    # an item that lost those words would otherwise pass for one)
+    if i.op == "gen.yield" and fn.f.agen and len(i.a) == 1 and (companion or (int_program() and gelem(fn.f.ret) == "int")) and i.a[0].v != "0":
+        self.bad_ir(fn, b, f"an async generator's await suspends with the slot 0 alone, and an item with all its words, not slot {i.a[0].v} alone")
     if i.op == "gen.ret" and len(i.a) > 1 and not hi and not (len(i.a) == 3 and promise_identity(fn.f, self.fn_identity(fn.f))):
         self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any, and a number's identity box")
     if i.op == "gen.start" and j != len(b.code) - 1:
