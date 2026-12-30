@@ -140,6 +140,11 @@ even a function's local, binds its name. It supports `s r a d i u x X o e E f F 
 widths and precisions, but not `*` widths or precisions, or integer precisions. A dict, or an
 object with `__getitem__`, on the right takes conversions that name keys, `"%(name)s: %(count)d"
 % row`: each key is looked up as its conversion comes, and a missing one raises `KeyError`.
+As in CPython, any right operand but a tuple or a str that has `__getitem__` (a list, a `bytes`,
+a dict) is such a mapping, so a format without conversions uses none of it and raises nothing
+(`"a" % ["x"]` is `"a"`); a closed union or an `| None` value that may be one still raises
+`TypeError` there
+([test](../../tests/programs/strings/percent_mapping_argument.py)).
 Every conversion of such a format names a key. A variable format string such as `fmt % value` is rejected. A literal format of
 only `%s`, `%r` and `%a` conversions, whose widths and precisions have at most two digits,
 applied to a tuple display with one item for each, is evaluated as CPython 3.11+ compiles it,

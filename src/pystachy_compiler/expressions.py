@@ -2375,6 +2375,10 @@ def gen_percent(self, fmt: str, rhs: Node, lit: bool) -> Val:
         elif (is_dict(v.t) or (v.t in self.classes and "__getitem__" in self.classes[v.t].methods)) and ("%(" in fmt.replace("%%", "") or "%" not in fmt.replace("%%", "")):
             # (a mapping: its conversions name keys; one that none uses is no error, as in CPython)
             return self.percent_map(fmt, v)
+        elif (is_list(v.t) or v.t == "bytes") and "%" not in fmt.replace("%%", ""):
+            # (a list's or a bytes' __getitem__ makes it a mapping to CPython, as for any argument
+            # but a tuple or a str that has one: a format without conversions uses none of it)
+            return self.percent_map(fmt, v)
         elif is_dict(unopt(v.t)) and "%(" in fmt.replace("%%", ""):
             self.err("% formatting with a mapping (%(name)s) is not supported for a mapping that may be None")
         else:

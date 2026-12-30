@@ -1,0 +1,15 @@
+list0 'a'
+list1 "<['x']>"
+list2 TypeError not enough arguments for format string
+listpct '100%'
+dict0 'b'
+bytes0 'c'
+range0 'd'
+barr0 'e'
+cls0 'f'
+str0 TypeError not all arguments converted during string formatting
+int0 TypeError not all arguments converted during string formatting
+set0 TypeError not all arguments converted during string formatting
+tuple0 TypeError not all arguments converted during string formatting
+tuple_empty 'k'
+[exit 0]
