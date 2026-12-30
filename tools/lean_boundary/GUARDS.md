@@ -415,10 +415,37 @@ any generator body).
 Within a function, a global loaded and stored only directly is a location, which an
 operation that may write globals (`check_lean_effects`) may change to a value of its domain.
 
+A field's "is assigned" flag (`class_layouts`' flags, which the compiler tests to raise
+`AttributeError`) stands for its field where every compiled store of true in it follows a store
+of that field of the same object (`field_flags`: `def_flags`'s dominance, the object one SSA
+value), and no operation uses the flag's address but to load or store it whole, nor a raw
+address of an object of its class family (a `mach.addr` of one, or a field address used but to
+load or store its word). A load of such a flag is a location of `defined` or `undefined` that its
+branches test, and a location beside it holds what the field held then: null or a value of its
+domain. Where the flag is `defined`, that value is in the domain. A load of the field of the same
+object that the flag's load leads to (one block after another, each the only predecessor of the
+next, no exception edge, no operation between that may write an object or store but to a
+private slot) copies it, as `Square.area` reads `self.s` after its test; one in the flag's block,
+before a branch there on the flag, is narrowed by that branch, as a `select` of the field and
+the class default reads it (`Counter.add`).
+
+A local that may be unbound has a definition flag, a private slot (`%NAME.def.N`) the compiler
+tests to raise `UnboundLocalError`. `local_flags` gives, by the same dominance, the private
+slots each store of true in it follows. The flag is a location that lowering makes `undefined` and
+each store of a literal sets; each union slot (or split pair's virtual box) it follows holds
+`unbound` until stored, and where the flag is `defined` none holds it. No value carries `unbound`:
+a load that may find it (by the certificate, which Lean checks; normalize redoes the graph with
+those loads made unknown) is unknown there, and a test of a loaded value keeps `unbound` on both
+edges of its slot.
+
 This rests, by induction over the writes of a run, on immutable boxes (`box_writes`), on the
 runtime passing compiled callbacks values of their parameters' types and copying container
 words whole, on `list.load` reading below its list's length (`check_lean_access.py`), on the
-field checker's own trust and on the adapter's dominance and call-graph analyses.
+field checker's own trust and on the adapter's dominance and call-graph analyses. A field's
+flag adds no trust: the adapter checks that a flag is set only after its field (`setfield`'s
+order, which the field checker takes on trust for complete objects); it relies, as field words
+do, on typed memory: an object's flag word is written only through its field address, and a new
+object's flags are false. A local's flag relies on lowering creating it false (`lowering.py`).
 [`examples/union_memory.py`](examples/union_memory.py) and
 [`examples/union_defaults.py`](examples/union_defaults.py) (a dynamic program, which stores
 union defaults once) read fields, globals, list and tuple items, parameters, defaults and
@@ -426,12 +453,16 @@ chained conditions; [`test_lean_union_memory.py`](../test_lean_union_memory.py) 
 a field store, pack or argument outside its union (also one after a `None` parameter), a
 list item that is a str's raw word rather than its box, an uninitialized field, a default read
 before its class statement, and swapped branches of a chained join must each be rejected. It
-also compiles five small programs into its temporary directory: an indirect call through a
+also compiles seven small programs into its temporary directory: an indirect call through a
 Callable constant that passes null, an unboxed int, or calls no Callable value; a function
 that runs only as a Callable, called before the global it reads is stored; the compiled form of
 that call inside a `try`, with its definition check removed; a definition flag set through
 a `mach.addr` of it before the global's store; and a `dict.get` whose null default is read as a
-plain union, without its None test. Lean must reject each.
+plain union, without its None test. Lean must reject each. In the other two, a field read
+after its flag's test (and a `select` by the flag) must be rejected when the test is removed or
+reversed, the select's arms swapped, the flag set before its field's store, without one or
+through a raw address, or null stored into the field between test and read; a local's read when
+its definition check is removed or reversed, or its flag set before its store.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,

@@ -193,6 +193,7 @@ def class_relatives(context, cls):
 
 
 DEFINED, UNDEFINED = "defined", "undefined"  # (what a definition flag witness location holds)
+UNBOUND = "unbound"  # (what a local that a local definition flag follows holds until stored)
 _FLAGS = [None, None]
 
 
@@ -234,6 +235,38 @@ def dominators(fn):
     return dominated
 
 
+def store_order(fn):
+    """before(label, offset, stored): the keys stored before operation offset of block label on
+    every path within fn (stored: block -> [(offset, key)]): earlier in its block, or anywhere in a
+    block that dominates its block and that no exception leaves for a path to it (an exception may
+    skip the store); only earlier in its block where its block is a handler."""
+    handlers = {block["handler"] for block in fn["blocks"] if block["handler"]}
+    handler_of = {block["label"]: block["handler"] for block in fn["blocks"]}
+    dominated, reached = [], {}
+    def reach(label):
+        # (the blocks reachable from label, an exception's path from a block it covers)
+        if label not in reached:
+            successors = block_successors(fn)
+            seen, pending = {label}, [label]
+            while pending:
+                for target in successors.get(pending.pop(), ()):
+                    if target not in seen:
+                        seen.add(target)
+                        pending.append(target)
+            reached[label] = seen
+        return reached[label]
+    def before(label, offset, stored):
+        found = {key for position, key in stored.get(label, []) if position < offset}
+        if label not in handlers:
+            if not dominated:
+                dominated.append(dominators(fn))
+            for other in dominated[0][label] - {label}:
+                if not handler_of[other] or label not in reach(handler_of[other]):
+                    found.update(key for _, key in stored.get(other, []))
+        return found
+    return before
+
+
 def def_flags(snapshot):
     """Each "is defined" flag (a word @g.NAME.def, of a module global, function or class, which the
     compiler checks before a use that may precede the definition: NameError) and the words each
@@ -244,21 +277,7 @@ def def_flags(snapshot):
         return _FLAGS[1]
     covered, refused = {}, set()
     for fn in snapshot["functions"]:
-        dominated = None
-        handlers = {block["handler"] for block in fn["blocks"] if block["handler"]}
-        reached = {}
-        def reach(label, fn=fn, reached=reached):
-            # (the blocks reachable from label, an exception's path from a block it covers)
-            if label not in reached:
-                successors = block_successors(fn)
-                seen, pending = {label}, [label]
-                while pending:
-                    for target in successors.get(pending.pop(), ()):
-                        if target not in seen:
-                            seen.add(target)
-                            pending.append(target)
-                reached[label] = seen
-            return reached[label]
+        order = store_order(fn)
         stored = {}  # block -> [(offset, address)] of whole-word stores to a module or class word
         for block in fn["blocks"]:
             for offset, op in enumerate(block["operations"]):
@@ -284,17 +303,102 @@ def def_flags(snapshot):
                     refused.add(flag)
                 if value != "true":
                     continue
-                if dominated is None:
-                    dominated = dominators(fn)
-                before = {address for position, address in stored.get(block["label"], []) if position < offset}
-                if block["label"] not in handlers:
-                    for other in dominated[block["label"]] - {block["label"]}:
-                        handler = next(b for b in fn["blocks"] if b["label"] == other)["handler"]
-                        if not handler or block["label"] not in reach(handler):
-                            before.update(address for _, address in stored.get(other, []))
+                before = order(block["label"], offset, stored)
                 covered[flag] = covered[flag] & before if flag in covered else before
     flags = {flag: frozenset(words) for flag, words in covered.items() if flag not in refused and words}
     _FLAGS[:] = [snapshot, flags]
+    return flags
+
+
+def local_flags(fn):
+    """Each "is defined" flag of fn's own (a private slot %NAME.def.N, which lowering creates false
+    and the compiler checks before a read of a local that may be unbound: UnboundLocalError) and
+    the private slots each store of true in it follows (store_order, as def_flags's words). A flag
+    whose slot is used but to load or store it whole, or that is stored anything but a literal,
+    follows nothing."""
+    flags = {slot_name(op) for op in fn["slots"] if op["immediate"] == 1}
+    private = {slot_name(op) for op in fn["slots"] if op["immediate"] != 2}
+    order, stored, sets, refused = store_order(fn), {}, [], set()
+    for block in fn["blocks"]:
+        for offset, op in enumerate(block["operations"]):
+            for position, operand in enumerate(op["operands"]):
+                if operand["value"] in flags and not (position == 0 and op["op"] in {"mem.load", "mem.store"}):
+                    refused.add(operand["value"])
+            if op["op"] == "mem.store" and len(op["operands"]) == 2 and op["operands"][0]["value"] in private:
+                slot, value = op["operands"][0]["value"], op["operands"][1]["value"]
+                stored.setdefault(block["label"], []).append((offset, slot))
+                if slot in flags and value not in {"true", "false"}:
+                    refused.add(slot)
+                elif slot in flags and value == "true":
+                    sets.append((slot, block["label"], offset))
+    covered = {}
+    for slot, label, offset in sets:
+        before = order(label, offset, stored) - flags
+        covered[slot] = covered[slot] & before if slot in covered else before
+    return {slot: frozenset(words) for slot, words in covered.items() if slot not in refused and words}
+
+
+_FIELD_FLAGS = [None, None]
+
+
+def field_flags(snapshot):
+    """Each "is assigned" flag of a field (class_layouts' flags: a word of the object that the
+    compiler tests before a read of a field that may be unassigned, AttributeError) by its word
+    (field_word), and the word of the field it stands for: where every compiled store of true in it
+    follows, by store_order, a store of that field of the same object (setfield's order), and every
+    use of its address but a whole load or store is none. A flag stored anything but a literal, one
+    whose views name different fields, and the flags of a class family an object of which a raw
+    address may reach (a mach.addr of one, or any use of one's field address but to load or store
+    its word) stand for nothing."""
+    if _FIELD_FLAGS[0] is snapshot:
+        return _FIELD_FLAGS[1]
+    context = snapshot_context(snapshot)
+    found, refused = {}, set()
+    if context is not None:
+        classes, layouts = context["classes"], context["layouts"]
+        for cls, layout in layouts.items():
+            for name, index in layout["flags"].items():
+                flag = field_word(classes, layouts, cls, index)
+                word = field_word(classes, layouts, cls, layout["fields"].index(name)) if name in layout["fields"] else None
+                if word is None or found.setdefault(flag, word) != word:
+                    refused.add(flag)
+        for fn in snapshot["functions"]:
+            producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+            types = value_types(fn)
+            def word_of(address, producers=producers):
+                op = producers.get(address)
+                if op is None or op["op"] != "field.addr" or len(op["operands"]) != 1 or op["operands"][0]["type"] not in layouts:
+                    return None
+                return op["operands"][0]["value"], field_word(classes, layouts, op["operands"][0]["type"], op["immediate"])
+            order, stored, sets = store_order(fn), {}, []
+            for block in fn["blocks"]:
+                for offset, op in enumerate(block["operations"]):
+                    whole = op["op"] in {"mem.load", "mem.store", "mach.load", "mach.store"} and direct_access(op)
+                    for position, operand in enumerate(op["operands"]):
+                        address = word_of(operand["value"]) if operand["value"].startswith("%t") else None
+                        if address is not None and not (position == 0 and whole):
+                            # (a field address used but to load or store its word: what uses it
+                            # may reach any word of its object, a flag too)
+                            cls = producers[operand["value"]]["operands"][0]["type"]
+                            refused.update(flag for flag in found if flag[0] in class_relatives(context, cls))
+                    if op["op"] == "mach.addr" and op["operands"]:
+                        for cls in {op["operands"][0]["type"], types.get(op["operands"][0]["value"], "")} & set(layouts):
+                            refused.update(flag for flag in found if flag[0] in class_relatives(context, cls))
+                    if op["op"] in {"mem.store", "mach.store"} and whole and len(op["operands"]) == 2:
+                        address = word_of(op["operands"][0]["value"])
+                        if address is None:
+                            continue
+                        stored.setdefault(block["label"], []).append((offset, address))
+                        value = op["operands"][1]["value"]
+                        if address[1] in found and value not in {"true", "false"}:
+                            refused.add(address[1])
+                        elif address[1] in found and value == "true":
+                            sets.append((address, block["label"], offset))
+            for (obj, flag), label, offset in sets:
+                if (obj, found[flag]) not in order(label, offset, stored):
+                    refused.add(flag)
+    flags = {flag: word for flag, word in found.items() if flag not in refused}
+    _FIELD_FLAGS[:] = [snapshot, flags]
     return flags
 
 
@@ -1239,7 +1343,8 @@ def removed_checks(record):
 
 
 def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, returns=None,
-              obligate_returns=False, domains=None, obligate_writes=False, initialized=frozenset()):
+              obligate_returns=False, domains=None, obligate_writes=False, initialized=frozenset(),
+              unbinding=frozenset()):
     """Conservative CFG translation; all facts are checked by Lean afterwards.
 
     With immutable_boxes (box_writes found no compiled store that may write a union box),
@@ -1252,7 +1357,9 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
     a key's loads, parameters and results are assumed in its domain, and a parameter whose key
     is not there in none. obligate_writes makes fn's writes of those keys the obligations. A field
     of an initialized class (initialized_classes) that its view reads unflagged is assigned where
-    loaded; another field or a global may be unassigned (null)."""
+    loaded; another field or a global may be unassigned (null). unbinding: the loads of slots that a
+    local definition flag follows whose values are unknown where the slot may hold UNBOUND (each
+    other such load, by the certificate, finds none: normalize adds those it finds and redoes)."""
     null_mode = null_obligations is not None
     context = snapshot_context(snapshot)
     boundary.require(not obligate_writes or (domains is not None and not null_mode and not obligate_returns),
@@ -1361,6 +1468,99 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
     def witnessed(address):
         """The witness locations of loads of flags that address follows."""
         return sorted(f"%def.{value}" for value, flag in flag_loads.items() if address in flag_words[flag])
+    # Local definition flags (local_flags): a flag slot is a location of DEFINED or UNDEFINED, which
+    # lowering makes UNDEFINED and each store of a literal sets; each private slot (or split pair's
+    # virtual box) its stores of true follow holds UNBOUND until stored. A load of the flag is a
+    # condition, where it is DEFINED none of those holds UNBOUND (decide); a load of one that may
+    # hold UNBOUND is unknown there (no value carries UNBOUND).
+    flagged_locals = {}
+    if not null_mode:
+        for flag, words in local_flags(fn).items():
+            if flag not in slots or flag in escapes or flag in immutable:
+                continue
+            guarded = frozenset(word for word in words if (word in layout and layout[word][0] in words) or (
+                word in slots and word not in escapes and word not in immutable and word not in halves
+                and union_members(slots[word]) is not None))
+            if guarded:
+                flagged_locals[flag] = guarded
+    unbound = set().union(*flagged_locals.values())
+    local_flag_loads = {f"%t{op['results'][0]}": op["operands"][0]["value"] for block in fn["blocks"]
+                        for op in block["operations"] if op["op"] == "mem.load" and len(op["results"]) == 1
+                        and op["operands"][0]["value"] in flagged_locals}
+    # Field flags (field_flags): a load of one is a location of DEFINED or UNDEFINED, what it read,
+    # and a condition. Where it is DEFINED, the field it stands for was stored first on the same
+    # object, each such store proved in the field's domain: a load of that field which the flag's
+    # load leads to (leads) is in the domain where the flag is DEFINED, and one in the flag's block
+    # is narrowed so by a later branch there on the flag (decide).
+    field_flag_loads, flag_reads = {}, {}  # flag load -> (object, field word, site); field load -> (flag, key)
+    assigned = {}  # flag load -> the key of its field, whose content there %assigned.FLAG holds
+    if typed:
+        word_flags = field_flags(snapshot)
+        sites = {f"%t{op['results'][0]}": (block["label"], offset) for block in fn["blocks"]
+                 for offset, op in enumerate(block["operations"]) if op["results"]}
+        for value, op in producers.items():
+            address = producers.get(op["operands"][0]["value"]) if op["operands"] else None
+            if (op["op"] not in {"mem.load", "mach.load"} or not direct_access(op) or len(op["results"]) != 1
+                    or address is None or address["op"] != "field.addr" or len(address["operands"]) != 1):
+                continue
+            obj, key = canonical(address["operands"][0]["value"]), memory_key(context, producers, op["operands"][0]["value"])
+            if key is not None and key[1] in word_flags and op["type"] == "bool":
+                field_flag_loads[value] = (obj, word_flags[key[1]], sites[value])
+                if ("field", word_flags[key[1]]) in domains and NULL not in domains[("field", word_flags[key[1]])]:
+                    assigned[value] = ("field", word_flags[key[1]])
+        def harmless(op):
+            """Whether op neither writes an object nor stores but to a private slot."""
+            kind = op["op"]
+            if kind in {"mem.store", "mach.store", "tuple.store", "list.store"}:
+                return kind == "mem.store" and op["operands"][0]["value"] in slots and op["operands"][0]["value"] not in escapes
+            if kind == "call":
+                return not access.kills(effects.get(op["text"]))[3]
+            if kind == "rt":
+                return not access.kills(access.runtime_effects(op["text"], op["descriptor"]))[3]
+            return kind not in {"icall", "init", "gen.start", "gen.resume", "gen.drop", "gen.yield", "landing"}
+        predecessors = {}  # (along every edge, a phi's incoming labels none)
+        for block in fn["blocks"]:
+            for op in block["operations"]:
+                targets = set(op["targets"]) if op["op"] != "phi" else set()
+                if op["op"] == "check":
+                    targets.add(fn["check_targets"].get(op["descriptor"] or op["text"], ""))
+                if block["handler"]:
+                    targets.add(block["handler"])
+                for target in targets:
+                    predecessors.setdefault(target, set()).add(block["label"])
+        handled = {block["handler"] for block in fn["blocks"] if block["handler"]}
+        operations = {block["label"]: block["operations"] for block in fn["blocks"]}
+        def leads(start, end):
+            """Whether every path to site end passes site start and then only harmless operations:
+            back from end within its block, then into the one block before it (by no exception
+            edge), until start."""
+            label, offset, seen = end[0], end[1], set()
+            while True:
+                for position in range(offset - 1, -1, -1):
+                    if (label, position) == start:
+                        return True
+                    if not harmless(operations[label][position]):
+                        return False
+                seen.add(label)
+                if len(predecessors.get(label, ())) != 1 or label in handled:
+                    return False
+                label = next(iter(predecessors[label]))
+                if label in seen:
+                    return False
+                offset = len(operations[label])
+        for value, op in producers.items():
+            address = producers.get(op["operands"][0]["value"]) if op["operands"] else None
+            if (op["op"] not in {"mem.load", "mach.load"} or not direct_access(op) or len(op["results"]) != 1
+                    or address is None or address["op"] != "field.addr" or len(address["operands"]) != 1):
+                continue
+            key = memory_key(context, producers, op["operands"][0]["value"])
+            if key is None or key not in domains or NULL in domains[key] or union_members(op["type"]) is None:
+                continue
+            obj = canonical(address["operands"][0]["value"])
+            for flag, (owner, word, site) in field_flag_loads.items():
+                if flag in assigned and owner == obj and word == key[1] and leads(site, sites[value]):
+                    flag_reads[value] = (flag, key)
+                    break
     def writes_globals(op):
         kind = op["op"]
         if kind == "call":
@@ -1555,6 +1755,10 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         if value in flag_loads:
             # (true where the definition flag it loaded was set: def_flags's words are stored)
             conditions[value] = ("flag", value)
+            return conditions[value]
+        if value in local_flag_loads or value in field_flag_loads:
+            # (the flag it loaded, a location of DEFINED or UNDEFINED)
+            conditions[value] = ("atom", value, (DEFINED,))
             return conditions[value]
         if op["op"] == "ptr.cmp" and op["text"] in {"==", "!="} and len(args) == 2:
             vals = [a["value"] for a in args]
@@ -1785,6 +1989,7 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
     stop = ("node", {"op": "stop"})
     payload_checks = not null_mode and not obligate_returns and not obligate_writes
     write_of = {}  # id of a write obligation node -> its typed memory key
+    loaded = {}  # id of a load's copy from a slot that may hold UNBOUND -> (its site, the slot)
     marked = []
 
     def mark(table, node, value):
@@ -1919,6 +2124,15 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         emit(dict(op, next=len(nodes) + 1))
     def assume(value, tags):
         emit({"op": "guard", "value": value, "tags": tags, "yes": len(nodes) + 1, "no": stop})
+    def unbind(value, slot):
+        """After value's load from slot: where it may find UNBOUND (unbinding), value is unknown
+        there, never UNBOUND, as no value is; elsewhere the certificate must show none."""
+        if tuple(current) not in unbinding:
+            mark(loaded, nodes[-1], (tuple(current), slot))
+            return
+        after = len(nodes) + 1
+        emit({"op": "guard", "value": value, "tags": [UNBOUND], "yes": ("node", {"op": "havoc", "dst": value, "next": after}),
+              "no": after})
     def decide(test, yes, no):
         if test[0] == "constant":
             return yes if test[1] else no
@@ -1943,8 +2157,23 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
             return decide(test[1], yes, decide(test[2], yes, no))
         slot_names = sorted(slot for value, slot in active_pairs if value == test[1])
         yes_path, no_path = yes, no
+        if test[2] == (DEFINED,) and test[1] in local_flag_loads:
+            # (each slot the flag follows was stored before it was set: none holds UNBOUND)
+            for slot in sorted(flagged_locals[local_flag_loads[test[1]]]):
+                yes_path = ("node", {"op": "guard", "value": slot, "tags": [UNBOUND], "yes": stop, "no": yes_path})
+        if test[2] == (DEFINED,) and test[1] in assigned:
+            # (its field was stored first, in its domain: what the field held at the flag's load,
+            # and a load of it since in this block, before here, are in the domain)
+            here, there = current, field_flag_loads[test[1]][2]
+            for read, (flag, key) in sorted(flag_reads.items()):
+                if flag == test[1] and sites[read][0] == there[0] == here[0] and sites[read][1] < here[1]:
+                    yes_path = ("node", {"op": "guard", "value": read, "tags": domains[key], "yes": yes_path, "no": stop})
+            yes_path = ("node", {"op": "guard", "value": f"%assigned.{test[1]}", "tags": domains[assigned[test[1]]],
+                                 "yes": yes_path, "no": stop})
         for slot in slot_names:
-            yes_path = ("node", {"op": "guard", "value": slot, "tags": list(test[2]), "yes": yes_path, "no": stop})
+            # (a slot that may hold UNBOUND, its content no value has, keeps it on both edges)
+            tags = sorted(set(test[2]) | {UNBOUND}) if slot in unbound else list(test[2])
+            yes_path = ("node", {"op": "guard", "value": slot, "tags": tags, "yes": yes_path, "no": stop})
             no_path = ("node", {"op": "guard", "value": slot, "tags": list(test[2]), "yes": stop, "no": no_path})
         return ("node", {"op": "guard", "value": test[1], "tags": list(test[2]), "yes": yes_path, "no": no_path})
     def edge(source, target, known=None, path=None):
@@ -1987,6 +2216,13 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
     for value in flag_loads:
         follow({"op": "havoc", "dst": f"%def.{value}"})
         assume(f"%def.{value}", [UNDEFINED])
+    for flag in flagged_locals:
+        follow({"op": "havoc", "dst": flag})
+        assume(flag, [UNDEFINED])
+    for slot in sorted(unbound):
+        follow({"op": "havoc", "dst": slot})
+        assume(slot, [UNBOUND])
+    current = ["", 0]  # (the operation being translated: decide's site)
     def writes_of(op):
         """fn's writes of typed union memory at op: (value, key, its domain) of each."""
         kind, args = op["op"], op["operands"]
@@ -2035,6 +2271,7 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         active_pairs = entry_pairs.get(label, frozenset())
         for offset, op in enumerate(block["operations"]):
             kind, args, results = op["op"], op["operands"], [f"%t{n}" for n in op["results"]]
+            current[:] = [label, offset]
             if block["handler"] and block["handler"] in {b["label"] for b in fn["blocks"]}:
                 emit({"op": "choice", "yes": len(nodes) + 1, "no": into(label, block["handler"])})
             if null_mode and (label, offset) in null_obligations:
@@ -2056,6 +2293,8 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                                                            (label, offset, "split union payload"))})
                 elif split is not None:
                     follow({"op": "copy", "dst": split[2], "src": split[1]})
+                    if split[1] in unbound:
+                        unbind(split[2], split[1])
                 active_pairs = pairing(active_pairs, op)
                 continue
             if payload_checks:
@@ -2128,7 +2367,13 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                     obligations += 1
                 emit({"op": "stop"})
             else:
-                if kind == "mem.store" and args[0]["value"] in slots and args[0]["value"] not in escapes:
+                if kind == "mem.store" and args[0]["value"] in flagged_locals:
+                    # (a local definition flag set or cleared: local_flags's stores are literals)
+                    after = len(nodes) + 1
+                    emit({"op": "jump", "next": ("node", {"op": "havoc", "dst": args[0]["value"], "next": (
+                        "node", {"op": "guard", "value": args[0]["value"], "yes": after, "no": stop,
+                                 "tags": [DEFINED if args[1]["value"] == "true" else UNDEFINED]})})})
+                elif kind == "mem.store" and args[0]["value"] in slots and args[0]["value"] not in escapes:
                     if args[1]["value"] == "null" and not null_mode:
                         # (an unbound or None local: the slot holds null, not an unknown value)
                         emit({"op": "jump", "next": assign(args[0]["value"], "null", len(nodes) + 1)})
@@ -2158,12 +2403,23 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                         domain(results[0])  # (unsupported unless reconstructed)
                         follow({"op": "copy", "dst": results[0], "src": reconstructed(tag, payload)})
                         copied.add(results[0])
+                if results and results[0] in local_flag_loads:
+                    follow({"op": "copy", "dst": results[0], "src": args[0]["value"]})
+                elif results and results[0] in field_flag_loads:
+                    follow({"op": "havoc", "dst": results[0]})
+                    assume(results[0], [DEFINED, UNDEFINED])
+                    if results[0] in assigned:
+                        # (what its field holds now: unassigned, null, or a write proved in the domain)
+                        follow({"op": "havoc", "dst": f"%assigned.{results[0]}"})
+                        assume(f"%assigned.{results[0]}", sorted(set(domains[assigned[results[0]]]) | {NULL}))
                 for result in results:
                     tags = domain(result)
                     if not tags or result in aliases or result in copied:
                         continue
                     if kind == "mem.load" and args[0]["value"] in slots and args[0]["value"] not in escapes:
                         follow({"op": "copy", "dst": result, "src": args[0]["value"]})
+                        if args[0]["value"] in unbound:
+                            unbind(result, args[0]["value"])
                     elif kind in {"mem.load", "mach.load"} and args and args[0]["value"] in tracked and direct_access(op):
                         follow({"op": "copy", "dst": result, "src": args[0]["value"]})
                     elif (kind in {"mem.load", "mach.load"} and args and witnessed(args[0]["value"])
@@ -2179,6 +2435,9 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                                 "node", {"op": "guard", "value": result, "tags": tags, "yes": after, "no": stop}),
                                 "no": target})
                         emit({"op": "jump", "next": target})
+                    elif result in flag_reads and NULL in (assumed(op, result) or [NULL]):
+                        # (what the field held at its flag's load, unchanged since: leads)
+                        follow({"op": "copy", "dst": result, "src": f"%assigned.{flag_reads[result][0]}"})
                     elif assumed(op, result) is not None:
                         # (typed union memory, a packed word or a result: each write proved there)
                         follow({"op": "havoc", "dst": result})
@@ -2237,6 +2496,13 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
     checked_payloads = sum(site[2] in PAYLOAD_OBLIGATIONS for site in located.values())
     candidate = {"schema_version": 2, "program": {"entry": 0, "nodes": nodes},
                  "certificate": boundary.infer_certificate(nodes)}
+    unbound_loads = {loaded[id(node)] for index, node in enumerate(nodes) if id(node) in loaded
+                     and UNBOUND in dict(candidate["certificate"][index]).get(loaded[id(node)][1], [UNBOUND])}
+    if unbound_loads:
+        # (where a load may find UNBOUND, its value is unknown instead: Lean checks the facts that
+        # each remaining load finds none)
+        return normalize(snapshot, fn, null_obligations, immutable_boxes, returns, obligate_returns, domains,
+                         obligate_writes, initialized, unbinding | {site for site, _ in unbound_loads})
     return candidate, {"function": fn["symbol"], "obligations": obligations, "nodes": len(nodes),
                        "payloads": payloads, "payload_obligations": checked_payloads,
                        "omitted_unreachable_obligations": obligations + checked_payloads - payloads,
