@@ -915,9 +915,16 @@ def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     else:
         v = self.from_word(s, r)
     # (and a number's identity box, which gen.ret kept: utils.return_identity)
-    identity = self.mload("dyn", self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False)))) if return_identity(r, self.idhere()) else ""
+    ia = self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False))) if return_identity(r, self.idhere()) else ""
+    identity = self.mload("dyn", ia) if ia != "" else ""
     if not keep:
         self.gen_forget(pr, identity != "")
+    elif identity != "":
+        # read again (a task's result()): a new number gets its box at the first read, which the
+        # promise keeps, so that every read gives that object, as CPython's task its one result
+        box = self.dyn_id_box(yield_snapshot(self, v, identity))
+        self.mstore("dyn", box.v, ia)
+        identity = box.v
     return yield_snapshot(self, v, identity)
 
 
