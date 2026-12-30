@@ -1,0 +1,9 @@
+NameError cannot access free variable 'n' where it is not associated with a value in enclosing scope
+[6, 7, 8]
+NameError cannot access free variable 'n' where it is not associated with a value in enclosing scope
+[6]
+[6, 7]
+NameError cannot access free variable 'n' where it is not associated with a value in enclosing scope
+NameError cannot access free variable 'n' where it is not associated with a value in enclosing scope
+[[0], []]
+[exit 0]

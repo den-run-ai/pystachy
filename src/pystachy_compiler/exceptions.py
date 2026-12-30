@@ -616,7 +616,9 @@ def gen_unbind(self, x: Exit) -> None:
     name = x.name
     if x.imported != "":
         self.mstore('bool', 'false', self.imp_flag(x.imported, True))
-    if name in self.ltype and name in self.lflag:
+    if name in self.ltype and name in self.fn.build.delflags:
+        self.mem_store(Val(self.lflag[name], "&bool"), Val("false", "bool"))  # (its cell's flag)
+    elif name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name != "" and name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')

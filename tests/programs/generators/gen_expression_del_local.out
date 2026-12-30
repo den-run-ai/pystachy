@@ -1,0 +1,3 @@
+NameError cannot access free variable 'k' where it is not associated with a value in enclosing scope
+[1, 2, 11, 12]
+[exit 0]

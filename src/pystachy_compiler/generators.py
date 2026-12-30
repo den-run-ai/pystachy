@@ -1762,7 +1762,9 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
-    if x in dels or t == "" or t == NONEVAR or "?" in t:
+    if t == "" or t == NONEVAR or "?" in t:
+        return ""
+    if x in dels and not unbound_late(self, f, fbody, x, g):
         return ""
     if narrowed_at(self, x, g) != t and not seedable(self, f, x, g):
         return ""
@@ -1777,6 +1779,30 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
         self.newhints[key] = LATECELL
         return "ask"
     return ""
+
+
+def unbound_late(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
+    # may generator expression g read x, which a del of f unbinds, from f's cell where it runs:
+    # f keeps x's "is bound" flag in the cell (FnBuild.delflags, where an earlier pass asked for
+    # the cell), which each read in g's own code tests, raising CPython's NameError where x is
+    # unbound (Closure.dflags). Not where an except clause binds x (its clause may make a
+    # variable of its own, which the generator would not read), a lambda in g names x (it reads
+    # the cell without the flag) or g reads x once, as it starts (stale_test)
+    if except_binds(fbody, x) or lambda_names(g, x) or stale_test(self, f, x, g):
+        return False
+    return x not in self.cells or x in self.fn.build.delflags
+
+
+def except_binds(body: list[Node], x: str) -> bool:
+    # does an except clause of code body bind x (except E as x), not in the functions it defines
+    pending = list(body)
+    while len(pending) > 0:
+        n = pending.pop()
+        if n.kind == "except" and n.s == x:
+            return True
+        if n.kind != "def" and n.kind != "class" and n.kind != "subclass" and n.kind != "lambda":
+            pending.extend(n.kids)
+    return False
 
 
 def narrowed_at(self, x: str, g: Node) -> str:
@@ -1837,6 +1863,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     late: list[str] = []
     once: dict[str, bool] = {}
     seed: dict[str, str] = {}
+    dflags: dict[str, bool] = {}
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1870,6 +1897,8 @@ def gen_genexp_value(self, n: Node) -> Val:
             how = LATECELL if self.drying > 0 else late_read(self, f, fbody, x, n)
         if how == LATECELL and self.drying == 0:
             late.append(x)  # (not passed: its closure takes the cell, see below)
+            if x in self.fn.build.delflags:
+                dflags[x] = True  # (its reads test the cell's flag: unbound_late)
             nt = narrowed_at(self, x, n)
             if nt != self.ltype[x]:
                 seed[x] = nt  # (a test narrowed it here: seedable)
@@ -1938,6 +1967,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         c.f.gfirst = own
         c.once = once
         c.seed = seed
+        c.dflags = dflags
         for x in late:
             c.late[x] = self.fnkey(f) + LATE + x
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])

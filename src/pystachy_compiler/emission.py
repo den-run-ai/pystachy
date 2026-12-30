@@ -1714,7 +1714,9 @@ def gen_alloca(self, t: str, name: str) -> str:
         self.ltype[name] = t
         self.lreg[name] = self.cells[name]
         self.anyopt = self.anyopt or is_opt(t) or is_union(t) or t == "dyn" or t in self.classes
-        if name in self.uflags:
+        if name in self.fn.build.delflags:
+            self.lflag[name] = self.fn.build.delflags[name]  # (in the cell: a generator reads it too)
+        elif name in self.uflags:
             self.n += 1
             self.lflag[name] = f"%{name}.def.{self.n}"
             i = Ins("slot", "bool", name)
