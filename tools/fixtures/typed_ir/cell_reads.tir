@@ -413,3 +413,88 @@ L21:
   %t11 = rt entry=text.len (str %t10) : int
   ret(int %t11)
 }
+
+; (the exception's slot, which a landing op names, stored on the path of a raise that joins the
+; handler: the slot is the function's frame memory, no cell; without the list read's fast path,
+; listget, the read's edge into the handler gives the slot its landing op, #2284's alpha.1)
+function @a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8: handler=L20
+  rt entry=list.set (list[int] %a1, int 0, *int 10) : None
+  %t30 = rt entry=exc.new (str @s.0, str @s.0, str null) : exc
+  mach.store(%ptr %h.24, %ptr %t30)
+  br -> L21
+L9:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+}
+
+; (and an op that ends its block with explicit targets, an invoke, whose unwind target is a
+; landing block: its edges take the facts after the op, as its handler edge would)
+function @a_cell_read_in_a_landing_block_after_an_invoke_that_reads_a_list(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  %t30 = rt entry=list.get (list[int] %a1, int 0) -> L31, L20 : *int
+L31:
+  br -> L9
+L9:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+}
+
+function @a_cell_read_in_a_landing_block_after_an_invoke_that_may_write_an_object(.env: env, n: Node, d: opt[str]) -> int {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  call callee=@a_raising_store_to_a_field (Node %a1, opt[str] %a2) -> L31, L20 : None
+L31:
+  br -> L9
+L9:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+}
