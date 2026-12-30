@@ -3906,7 +3906,7 @@ def gen_index(self, n: Node, want: str = "") -> Val:
         # os.environ[name]: the variable's value, or KeyError (the mapping itself is no value)
         name = self.coerce(self.expr(n.kids[1], "str"), "str", "the name in os.environ[...]")
         return Val(self.rt("pys_environ_get", "ptr", [f"ptr {name.v}"]), "str")
-    if c.kind == "name" and c.s in self.galias and c.s not in self.ltype:
+    if c.kind == "name" and c.s not in self.ltype and self.galias_class(c.s):
         self.err(GALIASSUB.replace("NAME", short(c.s)))
     f = c.kids[0] if c.kind == "call" else c
     if c.kind == "call" and n.kids[1].kind == "int" and n.kids[1].s == "0" and f.kind == "attr" and f.s == "split" and len(c.kids) <= 3 and plain_args(c.kids[1:]) and self.dotted(f) == "" and (f.kids[0].kind != "name" or self.static_type(f.kids[0]) == "str") and not is_super(f.kids[0]):

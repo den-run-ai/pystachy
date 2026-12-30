@@ -4066,10 +4066,12 @@ class Loader:
             k = self.mods[b[2:]].kinds.get(x.s, "") if b.startswith("m:") and b[2:] in self.mods else ""
         return k == "b:" + TYPESMOD + ".GenericAlias"
 
-    def generic_class(self, b: Node) -> bool:
+    def generic_class(self, b: Node, galias: bool = False) -> bool:
         # is b (a name, an alias such as an imported class's, or a user module's attribute, that
         # names a class) a class whose one base is typing.Generic[...], or whose body binds
-        # __class_getitem__ = classmethod(GenericAlias), which makes its subscripts types too
+        # __class_getitem__ = classmethod(GenericAlias), which makes its subscripts types too, or
+        # whose one base is such a class of the idiom, which its body does not bind again
+        # (CPython finds the base's classmethod). galias: by the idiom alone, its own or a base's
         m = self.dm
         name = b.s
         k = self.kind_of(b)
@@ -4087,6 +4089,19 @@ class Loader:
         if name in m.cgetitem and self.galias_of(m, m.cgetitem[name]):
             return True  # (CPython's idiom for a generic class, __class_getitem__ = classmethod(GenericAlias))
         base = m.cbases.get(name, None)
+        if base is not None and (base.kind == "name" or base.kind == "attr") and m.q + name not in self.gvisit:
+            # (class S(C), whose body binds no __class_getitem__, of a class C of the idiom: not of a
+            # Generic[...] class, whose subclass without type parameters CPython does not subscript)
+            self.gvisit[m.q + name] = True
+            dm = self.dm
+            self.dm = m
+            inherited = self.generic_class(base, True)
+            self.dm = dm
+            del self.gvisit[m.q + name]
+            if inherited:
+                return True
+        if galias:
+            return False
         if base is not None and base.kind == "typeparams":
             return True  # (class C[T])
         if m.q + name in self.gvisit:

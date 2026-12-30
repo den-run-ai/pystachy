@@ -773,6 +773,7 @@ from src.pystachy_compiler.conversions import (
 )
 from src.pystachy_compiler.declarations import (
     gen_add_field as declarations_add_field,
+    gen_galias_class as declarations_galias_class,
     gen_alias_ann as declarations_alias_ann,
     gen_alias_args as declarations_alias_args,
     gen_alias_arity as declarations_alias_arity,
@@ -5082,6 +5083,9 @@ class Gen:
 
     def plain(self, e: Node, local: dict[str, str]) -> str:
         return program_plain(self, e, local)
+
+    def galias_class(self, c: str) -> bool:
+        return declarations_galias_class(self, c)
 
     def body_names(self, c: Node) -> dict[str, bool]:
         return program_body_names(self, c)
