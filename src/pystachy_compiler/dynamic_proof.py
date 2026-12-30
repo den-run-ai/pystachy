@@ -23,7 +23,7 @@ not the table.
 from __future__ import annotations
 
 from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
-from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, slot_register, tmpname
+from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, owned_cell_casts, slot_register, tmpname
 from src.pystachy_compiler.specs import FXBIT
 from src.pystachy_compiler.union_proof import proof_number
 from src.pystachy_compiler.union_state import LiveAt, UnionState, pkey, union_join
@@ -271,6 +271,12 @@ class DynamicProof:
                         v = i.a[j].v
                         if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
                             del self.cells[v]
+        # (of those, the cells that no call this function makes stores: IFn.ownedcells)
+        owned = owned_cell_casts(fn)
+        self.calm: dict[str, bool] = {}
+        for v in self.cells:
+            if v in owned:
+                self.calm[v] = True
         # (gen_verify gives each proof of a function the same liveness, #1644)
         self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
@@ -299,10 +305,14 @@ class DynamicProof:
             return effects < 0 or effects & FXBIT["wO"] != 0
         return i.op.startswith("gen.")
 
-    def forget_cells(self, s: UnionState) -> None:
-        # forget what every cell holds: a write that the proof cannot place may have changed it
+    def forget_cells(self, s: UnionState, i: Ins | None = None) -> None:
+        # forget what every cell holds: a write that the proof cannot place may have changed it;
+        # a call's (op i), but what a cell holds that only its owner stores, which does not run
+        # then (calm)
+        call = i is not None and (not i.op.startswith("gen.") or i.op == "gen.resume")
         for a in self.cells:
-            s.forget("M:" + a)
+            if not (call and a in self.calm):
+                s.forget("M:" + a)
 
     def compare(self, s: UnionState, result: str, value: str, member: str, equal: bool) -> None:
         yes = s.clone()
@@ -325,7 +335,7 @@ class DynamicProof:
             if v in self.cells:
                 s.forget("M:" + v)
         if len(self.cells) > 0 and self.writes_cells(i):
-            self.forget_cells(s)
+            self.forget_cells(s, i)
         if len(self.cells) > 0 and (i.op == "mem.store" or i.op == "mach.store") and len(i.a) == 2 and i.a[0].v not in self.private and i.a[0].v not in self.fieldaddrs and i.a[0].v not in self.slots:
             # (any cell may be the one stored, as another address may name it; the cell stored
             # holds the value it is given)
@@ -493,7 +503,7 @@ class DynamicProof:
         # before the op, s, but for the cells a call may have stored before it raised
         ex = s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()
         if len(self.cells) > 0 and self.writes_cells(i):
-            self.forget_cells(ex)
+            self.forget_cells(ex, i)
         return ex
 
     def flow(self, b: Blk, s: UnionState, targets: list[str], edges: list[UnionState]) -> None:

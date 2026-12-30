@@ -916,7 +916,7 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (21, 17))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (22, 18))
         # (the functions that the cases about calls call read no object at a narrower class)
         callees = ["@a_store_to_a_field", "@a_function_without_a_summary", "@a_raising_store_to_a_field", "@a_raising_call_that_writes_no_object"]
         admitted = [a for a in admitted if a not in callees]
@@ -926,7 +926,8 @@ entry:
         # (a test of a class word against itself, or a switch on a constant, tells the proof
         # nothing: without their tests, the reads it admitted are errors, but for the one whose
         # class word the function stores)
-        untested = re.sub(r"\((int|%ptr) (%t\d+), (int|%ptr) (\d+|@x\.\w+)\)", r"(\1 \2, \1 \2)", source)
+        # (not an environment's word's address, mach.addr's)
+        untested = "\n".join(line if "mach.addr" in line else re.sub(r"\((int|%ptr) (%t\d+), (int|%ptr) (\d+|@x\.\w+)\)", r"(\1 \2, \1 \2)", line) for line in source.split("\n"))
         untested = untested.replace("switch(int %t1,", "switch(int 7,")
         self.assertNotIn("@x.F)", untested)
         problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
@@ -1100,7 +1101,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 12))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (13, 14))
         for found in expected:
             for e in found:
                 self.assertEqual(e["message"], "rt operand 0 reads %t10 as str without a proof that it is not None")
@@ -1114,10 +1115,11 @@ L4:
         # forgets what the test showed, as every call with a raw write did)
         with patch.object(UnionProof, "env_word", lambda proof, v: False):
             wider = text.verify_errors(source)
-        self.assertEqual(len(wider), 5)
+        self.assertEqual(len(wider), 7)
         for problem, name, block in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_read_after_a_store_to_a_slot_that_another_op_names", "a_cell_whose_address_a_store_takes_as_its_value",
-                                                "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list", "a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot"),
-                                        ("L8", "L8", "L8", "L21", "L21"), strict=True):
+                                                "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list", "a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot",
+                                                "an_owned_cell_read_after_a_call_of_unknown_effects", "an_owned_cell_read_in_a_landing_block_after_a_call_of_unknown_effects"),
+                                        ("L8", "L8", "L8", "L21", "L21", "L8", "L21"), strict=True):
             self.assertEqual(problem, "@" + name + ": unexpected error in block " + block + ": rt operand 0 reads %t10 as str without a proof that it is not None")
         # (the landing block's edge as it was, which forgot every storage fact: the read in the
         # landing block after a call that writes a list is an error, #2277)
@@ -1130,7 +1132,29 @@ L4:
 
         with patch.object(UnionProof, "handler_facts", forgetting):
             self.assertEqual(text.verify_errors(source), ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None",
-                                                          "@a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None"])
+                                                          "@a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None",
+                                                          "@an_owned_cell_read_in_a_landing_block_after_a_call_of_unknown_effects: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None"])
+
+    def test_a_cell_that_only_its_owner_stores_keeps_its_facts_across_a_call(self):
+        # A closure's cell that no nested function assigns, of a function that is no generator a
+        # call may resume, changes during no call the closure makes (IFn.ownedcells, #2277): the
+        # proofs keep what a test showed of it across a call of unknown effects. Taken away, the
+        # rule admits none of those reads; a store through another address and a call where the
+        # attribute names another word still forget the cell.
+        from src.pystachy_compiler import class_proof, dynamic_proof, union_proof
+
+        files = (self.CELL_READS, self.CLASS_READS, self.DYNAMIC_CELL_READS)
+        owned = {"@an_owned_cell_read_after_a_call_of_unknown_effects", "@an_owned_cell_read_in_a_landing_block_after_a_call_of_unknown_effects"}
+        for path in files:
+            self.assertEqual(text.verify_errors(path.read_text()), [])
+        with patch.object(union_proof, "owned_cell_casts", lambda fn: {}), patch.object(class_proof, "owned_cell_casts", lambda fn: {}), patch.object(dynamic_proof, "owned_cell_casts", lambda fn: {}):
+            found = [[p.split(":")[0] for p in text.verify_errors(path.read_text())] for path in files]
+        self.assertEqual(found, [sorted(owned), ["@an_owned_cell_read_after_a_call_of_unknown_effects"], ["@an_owned_cell_read_after_a_call_of_unknown_effects"]])
+        # (the attribute's words, read back as the printer wrote them)
+        source = self.CELL_READS.read_text()
+        record = [r for r in text.parse_functions(source) if r["symbol"] == "@a_cell_read_after_a_call_where_another_word_is_owned"][0]
+        self.assertEqual(record["attributes"]["ownedcells"], [1])
+        self.assertEqual(text.to_ifn(record).ownedcells, [1])
 
     def test_a_closures_cell_keeps_its_dynamic_test_until_a_write_that_may_store_it(self):
         # A nested function that tests the DynType of a captured Any, then reads it as that type
@@ -1144,7 +1168,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (9, 9))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (10, 10))
         for found in expected:
             for e in found:
                 self.assertEqual(e["message"], "dyn.payload of str needs tag @pys_dyntype_str for %t11")
@@ -1239,9 +1263,9 @@ L4:
                     current[0] = ""
             return run
 
-        def kept(proof, s, address="", effects=-1):
+        def kept(proof, s, address="", effects=-1, call=False):
             if current[0] not in gens:
-                killmem(proof, s, address, effects)
+                killmem(proof, s, address, effects, call)
 
         with patch.object(UnionProof, "transfer", tracked(transfer)), patch.object(UnionProof, "killmem", kept):
             union = text.verify_errors(source)

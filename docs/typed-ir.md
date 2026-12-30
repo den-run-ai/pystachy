@@ -729,7 +729,12 @@ address, or a call that may write an object, which a store of a cell is. A call 
 list alone or a result's identity box (`wB`), and a store to a slot of the function (a loop's
 index, the buffer of a result's identity box), which is its frame's memory, leave it;
 so does a store of the address itself, which the environment of a function nested deeper takes.
-In a generator each of them still forgets it. Where a generator suspends (`gen.yield`,
+So does any call where the function's `ownedcells` attribute names the cell's word of its
+environment: only the function that owns the variable stores the cell (no nested function
+assigns it), and that one does not run during the call (it is no generator that the call may
+resume), so a call of a `Callable` keeps a closure's test of the variable
+([#2277](https://github.com/den-run-ai/pystachy/issues/2277); the class and dynamic guard proofs
+take the attribute alike). In a generator each of them still forgets it. Where a generator suspends (`gen.yield`,
 `gen.start`) or drops another (`gen.drop`, whose `finally` code may run), the proofs forget what
 they knew of globals, fields and memory an escaped slot's address went to, but not of its own
 private slots or its closure's cells: the frontend tests a captured variable again after a yield
@@ -770,8 +775,8 @@ unless its [effects](#effects) are known and write no object (no `wO`). The cell
 variable that closures take carries facts as well, keyed by the address that a `cast` makes
 of the cell's word, so that a nested function's `isinstance` test of the variable proves its
 read. Code the function does not show may store a cell: a store through any address that is
-no field's and no slot's of the function, a call that may write an object and
-a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
+no field's and no slot's of the function, a call that may write an object (but not of a cell
+that `ownedcells` names) and a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
 [`class_reads.tir`](../tools/fixtures/typed_ir/class_reads.tir) holds the cases each proof admits
@@ -793,7 +798,8 @@ object or a generator op
 ([#2273](https://github.com/den-run-ai/pystachy/issues/2273),
 [`dynamic_cell_reads.tir`](../tools/fixtures/typed_ir/dynamic_cell_reads.tir)). Only a word of the
 function's environment that goes nowhere but into such casts, a store as its value and a call of
-compiled code is a cell's.
+compiled code is a cell's. A call keeps what it knows of a cell that `ownedcells` names, as the
+union proof does.
 This proof and the dynamic guard proof share `dataflow.py`: one definition of a block's
 outgoing edges (terminator, handler and cold check block), of the values still read at each
 block's start, and of the first-in, first-out worklist. Each proof supplies only its
@@ -1412,6 +1418,12 @@ What the check takes from the frontend without proving it:
   captured variable again after a yield where its owner may bind it
   ([`specs.py`'s `STALE`](../src/pystachy_compiler/specs.py), `variables.py`'s `cell_stale`;
   [#2276](https://github.com/den-run-ai/pystachy/issues/2276)).
+- A closure's `ownedcells` attribute (`IFn.ownedcells`): that only the owner of each named cell's
+  variable stores it, and that the owner does not run during the closure's calls. The frontend
+  names a word where no nested function assigns the variable (`nonlocal`) and the owner is no
+  generator or coroutine that a call may resume (`Closure.nlw`, `Closure.resumed`); the proofs
+  then keep the cell's facts across any call
+  ([#2277](https://github.com/den-run-ai/pystachy/issues/2277)).
 
 See the [testing guide](testing.md) for the full workflow. Historical corpus sizes and
 self-compile timings in the design log are not current test totals or performance claims.

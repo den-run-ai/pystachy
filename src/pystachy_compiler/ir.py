@@ -483,6 +483,12 @@ class IFn:
         # out with them (IRModule.erase_casts); n less these counts what it would have numbered had it
         # made no cast (real_n)
         self.casts: list[int] = []
+        # a closure's: the words of its environment that hold the address of a cell which only
+        # the function that owns the variable stores (no nested function assigns it, nonlocal)
+        # and whose owner cannot run during a call that the closure makes (it is no generator
+        # that the call may resume): a call keeps what the proofs know of such a cell
+        # (owned_cell_casts; docs/typed-ir.md#what-the-check-trusts)
+        self.ownedcells: list[int] = []
         self.fa: dict[str, bool] = {}  # the values that are addresses of an object's field or flag (Gen.fgep)
         # a generator function's (FnInfo.gen): a presplitcoroutine, whose gen.start op ends its entry
         # block. With exceptions on (Gen.eh): gpad, the landing block around its body (it finishes
@@ -534,6 +540,38 @@ def real_ops(code: list[Ins]) -> int:
         if i.op == "cast":
             n -= 1
     return n
+
+
+def owned_cell_casts(fn: IFn) -> dict[str, bool]:
+    # the casts of fn that make the address of a cell whose word fn.ownedcells names: of the
+    # word that a mach.load reads at a mach.addr of fn's environment at one of those indexes
+    out: dict[str, bool] = {}
+    if len(fn.ownedcells) == 0:
+        return out
+    envs: dict[str, bool] = {}
+    for i in fn.slots:
+        if i.t == "env" and len(i.r) == 1:
+            envs[slot_register(i)] = True
+    loaded: dict[str, bool] = {}
+    addrs: dict[str, bool] = {}
+    words: dict[str, bool] = {}
+    for b in fn.blocks:
+        for i in b.code:
+            if i.op == "mem.load" and len(i.a) == 1 and i.a[0].v in envs and i.t == "env":
+                loaded[tmpname(i.r[0])] = True
+    for b in fn.blocks:
+        for i in b.code:
+            if i.op == "mach.addr" and len(i.a) == 2 and i.a[0].v in loaded and i.a[1].v.isdigit() and int(i.a[1].v) in fn.ownedcells:
+                addrs[tmpname(i.r[0])] = True
+    for b in fn.blocks:
+        for i in b.code:
+            if i.op == "mach.load" and len(i.a) == 1 and i.a[0].v in addrs:
+                words[tmpname(i.r[0])] = True
+    for b in fn.blocks:
+        for i in b.code:
+            if i.op == "cast" and len(i.a) == 1 and i.a[0].v in words and len(i.r) == 1:
+                out[tmpname(i.r[0])] = True
+    return out
 
 
 def value_definitions(fn: IFn, types: dict[str, str], makers: dict[str, str], with_makers: bool = True) -> None:

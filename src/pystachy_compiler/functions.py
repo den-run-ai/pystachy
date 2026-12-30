@@ -457,6 +457,11 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             # (its env's word holds the address of the variable's cell)
             self.lreg[c.caps[i]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&" + c.ctypes[i], "bits").v
             self.ltype[c.caps[i]] = c.ctypes[i]
+            if c.caps[i] not in c.nlw and c.caps[i] not in c.resumed:
+                # (only the function that owns it stores the cell, and that one does not run
+                # during a call this one makes: a call keeps the narrowing of a test here, as the
+                # typed-IR check's proofs then do, IFn.ownedcells)
+                self.fn.ownedcells.append(i)
             if numeric_identity(c.ctypes[i]) and cell_boxes() and self.fn_identity(f):
                 self.idbox[c.caps[i]] = self.cast(Val(self.maddr('int', self.lreg[c.caps[i]], '2' if int_program() else '1', True), "%ptr"), "&dyn", "bits").v
         for j in range(len(c.iflags)):

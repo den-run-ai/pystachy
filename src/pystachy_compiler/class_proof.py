@@ -32,7 +32,7 @@ escaped slots receive the static class's domain.
 from __future__ import annotations
 
 from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, truth_read
-from src.pystachy_compiler.ir import Blk, IFn, Ins, slot_register, tmpname
+from src.pystachy_compiler.ir import Blk, IFn, Ins, owned_cell_casts, slot_register, tmpname
 from src.pystachy_compiler.specs import FXBIT
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
@@ -183,6 +183,12 @@ class ClassProof:
                         v = i.a[j].v
                         if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
                             del self.cells[v]
+        # (of those, the cells that no call this function makes stores: IFn.ownedcells)
+        owned = owned_cell_casts(fn)
+        self.calm: dict[str, bool] = {}
+        for v in self.cells:
+            if v in owned:
+                self.calm[v] = True
         # (the blocks that a phi reads a value from at a class that needs a proof: check_phis)
         self.phisources: dict[str, bool] = {}
         # (the blocks that may reach a read that needs a proof: a block with one, a block whose
@@ -269,10 +275,13 @@ class ClassProof:
             for k in [k for k in s.d if k.startswith(prefix) and (index < 0 or k.endswith(suffix))]:
                 s.forget(k)
 
-    def forget_cells(self, s: UnionState) -> None:
-        # forget what every cell holds: a write that the proof cannot place may have changed it
+    def forget_cells(self, s: UnionState, call: bool = False) -> None:
+        # forget what every cell holds: a write that the proof cannot place may have changed it;
+        # a call's, but what a cell holds that only its owner stores, which does not run then
+        # (calm)
         for a in self.cells:
-            s.forget(self.cells[a])
+            if not (call and a in self.calm):
+                s.forget(self.cells[a])
 
     def word_index(self, t: str) -> int:
         # the index of the field that holds the class word of an object of type t (its tag's,
@@ -568,7 +577,7 @@ class ClassProof:
             if effects < 0 or effects & FXBIT["wO"] != 0:
                 if len(self.owners) > 0:
                     self.forget_fields(s, -1, "")
-                self.forget_cells(s)
+                self.forget_cells(s, True)
         elif i.op.startswith("gen."):
             if len(self.owners) > 0 and (i.op == "gen.yield" or i.op == "gen.start" or i.op == "gen.drop"):
                 self.forget_fields(s, -1, "")
