@@ -58,7 +58,10 @@ literal-sized runtime allocation's words within the n + 1 bytes it holds) or thr
 `%idret` where every direct call passes a slot of its caller there: none changes state
 that existed when the function was called. Inside the function, such a store may
 change only that new memory's cells; a box payload read and a closure cell, the
-function's own or one its environment names, are cells as well. A write of one class's field keeps the fields of
+function's own or one its environment names, are cells as well, as is a whole word that a
+machine load reads at a constant offset of a protocol value (the table, object and environment
+words of an interface class's box, which only raw stores and code that may write objects
+change, never a list or dict write, by `RUNTIME`'s effects). A write of one class's field keeps the fields of
 classes that the snapshot's `classes` table relates to it in no way, by base, secondary
 base or overlap through a common subclass (`Gen.disjoint`'s rule; `writeField`'s
 `unrelated` list). Lean refuses a write that lists its own class,
@@ -74,7 +77,10 @@ through a related or unknown class view, object-writing and unknown calls, raw a
 unknown stores, global writes, cell writes (directly or through an environment) and
 callbacks, a reversed test, an exception edge around it and an escaped parameter slot. Lean must reject every one,
 while writes of another field, global or unrelated class and a store to an escaped
-slot of the function keep the proof.
+slot of the function keep the proof. A small program compiled in its temporary directory
+matches a protocol value against a class pattern with two fields, which reloads the box's object
+word: the removal is proved, a raw store or an unknown call between the loads refutes it, and a
+list write keeps it.
 
 ### Two alpha.1 removals through globals
 

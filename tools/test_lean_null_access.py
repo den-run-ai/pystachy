@@ -377,5 +377,92 @@ class NullAccessTests(unittest.TestCase):
         self.assertEqual(result["attempts"][0]["status"], "error", result)
 
 
+PROTOCOL = """from typing import Protocol
+
+
+class HasValue(Protocol):
+    def value(self) -> int: ...
+
+
+class Point:
+    __match_args__ = ("x", "y")
+
+    def __init__(self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+    def value(self) -> int:
+        return self.x + self.y
+
+
+def select(p: HasValue | None) -> int:
+    match p:
+        case Point(x, y=0):
+            return x
+    return -2
+
+
+print(select(Point(3, 0)), select(Point(1, 2)), select(None))
+"""
+
+
+class ProtocolWordTests(unittest.TestCase):
+    """A match on a protocol value reads the object word of its box (word 1) once per class pattern
+    field, and nullcheck removes the second load's check: the box's words are cells of it, which a
+    raw store or code that may write objects kills, and a list write does not."""
+
+    setUp = NullAccessTests.setUp
+    record = NullAccessTests.record
+    prove = NullAccessTests.prove
+    block = staticmethod(NullAccessTests.block)
+    insert = NullAccessTests.insert
+    assert_proved = NullAccessTests.assert_proved
+    assert_refuted = NullAccessTests.assert_refuted
+
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        source = Path(temporary.name) / "protocol_match.py"
+        source.write_text(PROTOCOL)
+        output = Path(temporary.name) / "inspection"
+        env = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
+        env["PYSTACHY_HOME"] = str(ROOT)
+        result = subprocess.run([sys.executable, str(ROOT / "tools/inspect_compiler.py"), str(source),
+                                 "--output", str(output), "--typed-after-only", "--guard-evidence"],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+        cls.snapshot = boundary.read_snapshot((output / "typed-after.json"), boundary.MAX_PROGRAM_BYTES)[0]
+
+    def reload_case(self):
+        """select's before-pass graph, its removed check and the block of the object word's reload."""
+        record = self.record("select")
+        fn = copy.deepcopy(record["before"])
+        removed = guards.removed_checks(record)
+        self.assertEqual(len(removed), 1)
+        return fn, removed, removed[0][0]
+
+    def test_the_reloaded_object_word_of_a_protocol_value_is_proved(self):
+        fn, removed, _ = self.reload_case()
+        self.assert_proved(fn, removed)
+
+    def test_a_raw_store_or_an_unknown_call_between_the_loads_refutes(self):
+        for name, operations in (
+                ("raw store", [op("mach.store", [("%a0", "%ptr"), ("null", "%ptr")])]),
+                ("unknown call", [op("call", text="@nosuch")])):
+            with self.subTest(name=name):
+                fn, removed, label = self.reload_case()
+                removed = self.insert(fn, removed, label, 0, operations)
+                self.assert_refuted(fn, removed)
+
+    def test_a_list_write_between_the_loads_keeps_the_proof(self):
+        fn, removed, label = self.reload_case()
+        made = op("rt", [("1", "int")], [9100], text="list.new_atomic", typ="list[int]")
+        removed = self.insert(fn, removed, label, 0, [made, op("rt", [("%t9100", "list[int]"), ("2", "int")],
+                                                               text="list.append")])
+        self.assert_proved(fn, removed)
+
+
 if __name__ == "__main__":
     unittest.main()
