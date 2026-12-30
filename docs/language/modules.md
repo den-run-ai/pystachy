@@ -136,7 +136,10 @@ class as its type argument, as mypy's `class TypeTranslator(TypeVisitor[Type])` 
 then. In a program that uses such a class, the imported modules' class statements read their
 bases when they run: a function's import that runs a module earlier, before a base's statement,
 raises `AttributeError`
-([test](../../tests/programs/imports/import_cycle_base_early.py)). A class declared below that
+([test](../../tests/programs/imports/import_cycle_base_early.py)). So does a class statement
+whose base another module's code declares below statements that may import the class's module,
+as a call of a function whose import runs it does
+([test](../../tests/programs/imports/import_cycle_base_call.py)). A class declared below that
 import is no base there ([test](../../tests/errors/imports/import_cycle_base_below.py)).
 
 When a template is compiled before module code has assigned a global it reads, Pystachy
