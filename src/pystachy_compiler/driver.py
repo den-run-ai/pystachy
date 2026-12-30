@@ -1890,10 +1890,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     # stored interface of X (ITERFIELDS, #1404), and that compilation reports what it finds; a
     # program that compiles without it compiles as before.
     # By default the IR of each attempt is verified (PYSTACHY_IRCHECK, diagnostics.ircheck_mode),
-    # and what the verifier finds is no error, in a trial or out of one: it changes no attempt's
-    # outcome, and is a warning once the compilation has its result (check_warnings), of that
-    # result's IR and of the attempts that were discarded before it (diagnostics.CHECKPAST): the
-    # compiler built bad IR for this program either way.
+    # and what the verifier finds changes no attempt's outcome, in a trial or out of one: once the
+    # compilation has its result, it is reported (check_warnings), of that result's IR and of the
+    # attempts that were discarded before it (diagnostics.CHECKPAST), as an error that ends the
+    # compilation, or with PYSTACHY_IRCHECK=warn as a warning: the compiler built bad IR for
+    # this program either way.
     # With PYSTACHY_IRCHECK=1, where a finding is an error, a trial's internal error (the verifier's
     # among them), or an exception that is not its own failure (Untried), ends the compilation as
     # it would without the trial (diagnostics.STRICT_TRIALS, #2107): otherwise a compiler bug that

@@ -40,10 +40,11 @@ class PipelineState:
         # diagnostics.ircheck_mode's, an error or a warning for what the verifier finds)
         self.checks = False
         self.checkmode = IRCHECK_OFF
-        # where a finding warns (IRCHECK_WARN, the default): the functions, by their IR's names,
-        # that a pass, eh_ir or keep_bindings changed after analysis verified them. Finalizing
-        # verifies each of them once more, as it then is for lowering; where a finding is an
-        # error, each change is verified as it is made instead (gen_finalize_program)
+        # where a finding is reported once the compilation has its result (IRCHECK_WARN, the
+        # default, as an error, or as a warning with PYSTACHY_IRCHECK=warn): the functions, by
+        # their IR's names, that a pass, eh_ir or keep_bindings changed after analysis verified
+        # them. Finalizing verifies each of them once more, as it then is for lowering; with
+        # PYSTACHY_IRCHECK=1 each change is verified as it is made instead (gen_finalize_program)
         self.changed: dict[str, bool] = {}
         self.dump = False
 

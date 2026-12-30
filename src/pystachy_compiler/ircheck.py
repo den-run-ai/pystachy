@@ -1124,7 +1124,8 @@ def gen_checked(self, fn: IFn, eh: bool, mode: int) -> None:
     # Gen.verify of fn as PYSTACHY_IRCHECK asks for it (mode: diagnostics.ircheck_mode's, which is
     # not IRCHECK_OFF). Where a finding is an error (IRCHECK_ERROR), it is verify's own report. By
     # default (IRCHECK_WARN) a finding, or an exception the verifier raises, is kept for the
-    # driver's warning (diagnostics.check_found) and the compilation goes on as it does unverified:
+    # driver's report once the compilation has its result (diagnostics.check_found, an error or,
+    # with PYSTACHY_IRCHECK=warn, a warning) and the compilation goes on as it does unverified:
     # the verifier changes nothing of fn or of the program, so stopping it where it found
     # something leaves both as they were. A function with a finding is not verified again
     if mode == IRCHECK_ERROR:

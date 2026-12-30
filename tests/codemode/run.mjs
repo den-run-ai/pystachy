@@ -31,7 +31,7 @@ export function fixtureTools() {
 // { name, verdict, status, error, warnings, findings, ms }, where verdict is "match" (status 0 and
 // CPython's output), "differs" (status 0 and other output) or "fails", error is the last line of
 // stderr, warnings counts the compiler's retries and findings what its check of the IR it built
-// warned of (PYSTACHY_IRCHECK: a compiler bug to report, whatever the snippet printed).
+// found (PYSTACHY_IRCHECK: a compiler bug to report, whatever the snippet printed).
 export async function runSnippets(codeMode, { prefix = "" } = {}) {
   const tools = fixtureTools();
   const rows = [];
@@ -48,7 +48,10 @@ export async function runSnippets(codeMode, { prefix = "" } = {}) {
       verdict: result.status !== 0 ? "fails" : result.stdout === expected ? "match" : "differs",
       error: result.status === 0 ? "" : result.stderr.trimEnd().split("\n").at(-1),
       warnings: lines.filter((line) => line.startsWith("pystachy: warning: retrying with ")).length,
-      findings: lines.filter((line) => line.startsWith("pystachy: warning: internal check failed in ")).length,
+      // (by default what the check finds fails the compile, an error on stderr; a warning with
+      // PYSTACHY_IRCHECK=warn in compilerEnv)
+      findings: lines.concat((result.stderr ?? "").split("\n"))
+        .filter((line) => /^pystachy: (warning|error): internal check failed in /.test(line)).length,
     });
   }
   return rows;
@@ -75,10 +78,10 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   const matched = rows.filter((row) => row.verdict === "match").length;
   process.stdout.write(`${matched} of ${rows.length} snippets compile and print what CPython prints\n`);
   const found = rows.filter((row) => row.findings > 0).map((row) => row.name);
-  if (found.length > 0) process.stdout.write(`the compiler's internal check warned in: ${found.join(", ")}\n`);
+  if (found.length > 0) process.stdout.write(`the compiler's internal check found bad IR in: ${found.join(", ")}\n`);
   const others = rows.filter((row) => row.verdict !== "match").map((row) => row.name);
   const plain = fallback && prefix === "";
   const wrong = rows.some((row) => row.verdict === "differs") || (plain && JSON.stringify(others) !== JSON.stringify(expectedRejections()));
   if (wrong && plain) process.stderr.write(`expected to reject exactly: ${expectedRejections().join(", ") || "none"}\n`);
-  process.exit(wrong || found.length > 0 ? 1 : 0); // (a warning of the check is a compiler bug)
+  process.exit(wrong || found.length > 0 ? 1 : 0); // (what the check finds is a compiler bug)
 }
