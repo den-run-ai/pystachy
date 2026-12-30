@@ -1,0 +1,4 @@
+x:boom x none
+12 p? -
+i! 5
+[exit 0]

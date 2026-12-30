@@ -683,7 +683,14 @@ without an explicit optional type. Its tag and payload reads need a nonnull proo
 number beside scalars uses the scalar union representation. A box read through an indexed machine slot of a tuple whose items are all of one
 union type (a loop over a `tuple[U, U]` or `tuple[U, ...]`, also one that may be `None`, where
 it is not) has that union's members, as a list item read has its list's declared element type:
-container typing is its own contract. Tests cover missing/wrong guards, different boxes, joins, loop backedges,
+container typing is its own contract. So does a box read from the first word of a generator's
+promise, where the loop that resumed it reads the value it yielded: it has the generator's yield
+type's members ([#2280](https://github.com/den-run-ai/pystachy/issues/2280),
+[`promise_values.tir`](../tools/fixtures/typed_ir/promise_values.tir)); another word of the
+promise, or of storage that no type declares, holds no box of it. The edge from an op that may
+raise to its block's landing block carries the facts after the op, whose effects have forgotten
+what it may write ([#2277](https://github.com/den-run-ai/pystachy/issues/2277)).
+Tests cover missing/wrong guards, different boxes, joins, loop backedges,
 nullable values, aliasing stores, calls and exception edges. Writes discard mutable storage
 facts; previously loaded immutable boxes retain their facts. Non-escaping local slots and
 provably disjoint fresh storage retain facts across unrelated writes.
@@ -722,8 +729,9 @@ address, or a call that may write an object, which a store of a cell is. A call 
 list alone, and a store to a slot that only loads and stores name (a loop's index), leave it;
 so does a store of the address itself, which the environment of a function nested deeper takes.
 In a generator each of them still forgets it: no rule forgets a fact where the generator
-suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). The verifier runs the
-general solver for every function with such a read.
+suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). A read in an `except`
+clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs
+the general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
 from private slots. A successful null test marks the slot on its nonnull edge, a
 store replaces the mark, and a join retains it only on every incoming path. The marks are one
@@ -769,6 +777,14 @@ is, never `None`, is said at each use and carried by no edge, so a chain of bran
 each store their own string leaves its joins the same facts (`tools/scaling.py`'s
 `strelifs`). Type-name domains have no machine-word tag limit. The proof modules are `union_proof.py` and `union_state.py`;
 `tools/test_typed_union_proofs.py` checks malformed IR without lowering or executing it.
+The dynamic guard proof keeps, as the class proof does, the facts of a closure's cell of a captured
+`Any`: a nested function's test of the box's `DynType` proves its payload read, until a store
+through an address that is no private slot's, no field's and no slot's that only loads and stores
+name, a call that may write an object or a generator op
+([#2273](https://github.com/den-run-ai/pystachy/issues/2273),
+[`dynamic_cell_reads.tir`](../tools/fixtures/typed_ir/dynamic_cell_reads.tir)). Only a word of the
+function's environment that goes nowhere but into such casts, a store as its value and a call of
+compiled code is a cell's.
 This proof and the dynamic guard proof share `dataflow.py`: one definition of a block's
 outgoing edges (terminator, handler and cold check block), of the values still read at each
 block's start, and of the first-in, first-out worklist. Each proof supplies only its
@@ -778,7 +794,9 @@ equal to each (`UnionState.others`), so that a call or a store reads those and n
 of its block: a block of N statements costs the proof N steps, not N squared
 (`tools/scaling.py`'s `rows`). The values still read at a block's start are bits of a table
 that numbers only the values some block reads before defining them, or a phi takes: a value
-that only its own block reads has none.
+that only its own block reads has none. A block's phis that are read take their operands on an
+edge together, before any of them has its value, so that one phi's operand that is another's
+result stays read ([#2274](https://github.com/den-run-ai/pystachy/issues/2274)).
 A slot that only its own loads and stores name is still read only where a load may come before
 the next store: a store gives the slot its contents without reading them, except on the edge
 to its block's handler, which an earlier op of the block may take. The facts of a local that

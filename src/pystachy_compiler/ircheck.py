@@ -1332,6 +1332,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     if dynamic_proofs:
         live = live_values(fn, at)
         dynamic = DynamicProof(fn, DynTypes(self.consts, self.dyntypes, self.dynfnt), live, at)
+        if len(dynamic.cells) > 0:
+            calls = call_table(self, fn)
+            dynamic.calls = calls
         dynamic.run()
         for j in range(len(dynamic.bad)):
             self.bad_ir(fn, fn.blocks[at[dynamic.badblocks[j]]], dynamic.bad[j])

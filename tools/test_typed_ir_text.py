@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -689,6 +689,8 @@ L1:
     STRUCTURE = FIXTURES / "structure.tir"
     CLASS_READS = FIXTURES / "class_reads.tir"
     CELL_READS = FIXTURES / "cell_reads.tir"
+    DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
+    PROMISE_VALUES = FIXTURES / "promise_values.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
     STORES = FIXTURES / "container_stores.tir"
@@ -1083,23 +1085,102 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (6, 9))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (8, 11))
         for found in expected:
             for e in found:
                 self.assertEqual(e["message"], "rt operand 0 reads %t10 as str without a proof that it is not None")
-        # (without its test, each read it admitted is an error; the two callees read nothing)
+        # (without its test, each read it admitted is an error; the three callees read nothing)
         untested = re.sub(r"ptr\.cmp != \(opt\[str\] (%\w+), None null\)", r"ptr.cmp != (opt[str] \1, opt[str] \1)", source)
         self.assertNotIn("None null", untested)
         problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
-        callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
+        callees = ["@a_store_to_a_field", "@a_raising_store_to_a_field", "@a_function_without_a_summary"]
         self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a not in callees))
         # (the rule as it was, with no word taken for a cell: the call that writes a list
         # forgets what the test showed, as every call with a raw write did)
         with patch.object(UnionProof, "env_word", lambda proof, v: False):
             wider = text.verify_errors(source)
-        self.assertEqual(len(wider), 2)
-        for problem, name in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_whose_address_a_store_takes_as_its_value"), strict=True):
-            self.assertEqual(problem, "@" + name + ": unexpected error in block L8: rt operand 0 reads %t10 as str without a proof that it is not None")
+        self.assertEqual(len(wider), 3)
+        for problem, name, block in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_whose_address_a_store_takes_as_its_value", "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list"), ("L8", "L8", "L21"), strict=True):
+            self.assertEqual(problem, "@" + name + ": unexpected error in block " + block + ": rt operand 0 reads %t10 as str without a proof that it is not None")
+        # (the landing block's edge as it was, which forgot every storage fact: the read in the
+        # landing block after a call that writes a list is an error, #2277)
+        facts = UnionProof.handler_facts
+
+        def forgetting(proof, s, i):
+            ex = facts(proof, s, i)
+            proof.killmem(ex)
+            return ex
+
+        with patch.object(UnionProof, "handler_facts", forgetting):
+            self.assertEqual(text.verify_errors(source), ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None"])
+
+    def test_a_closures_cell_keeps_its_dynamic_test_until_a_write_that_may_store_it(self):
+        # A nested function that tests the DynType of a captured Any, then reads it as that type
+        # (#2273): the cell is a word of the function's environment, whose facts DynamicProof keeps
+        # as ClassProof keeps a cell's, until a write that may store it. Before, only private slots
+        # had facts, and the default check warned of such a function.
+        from src.pystachy_compiler import dynamic_proof
+
+        source = self.DYNAMIC_CELL_READS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (9, 9))
+        for found in expected:
+            for e in found:
+                self.assertEqual(e["message"], "dyn.payload of str needs tag @pys_dyntype_str for %t11")
+        callees = ["@a_store_to_a_field", "@a_raising_store_to_a_field", "@a_function_without_a_summary"]
+        # (without its test, each read it admitted is an error; the two callees read nothing)
+        untested = source.replace("dyntype @pys_dyntype_str)", "dyntype %t7)")
+        self.assertNotIn("@pys_dyntype_str)", untested)
+        problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(a for a in admitted if a not in callees))
+        # (the rule as it was, with no word taken for a cell: every read the cell's facts admitted
+        # is an error)
+        with patch.object(dynamic_proof, "env_word", lambda defs, v: False):
+            wider = [p for p in text.verify_errors(source) if ": unexpected error" in p]
+        self.assertEqual(sorted(p.split(":")[0] for p in wider), sorted(a for a in admitted if a not in callees))
+        # (the edge to a landing block takes the facts before the op that raised: without
+        # forgetting the cells a call may have stored, the reads in the landing blocks after a call
+        # that may write an object and after one of unknown effects would be admitted)
+        with patch.object(dynamic_proof.DynamicProof, "handler_facts", lambda proof, s, i: s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()):
+            missed = text.verify_errors(source)
+        self.assertEqual([p.split(":")[0] for p in missed], ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_may_write_an_object", "@a_cell_read_in_a_landing_block_after_a_call_of_unknown_effects"])
+        for problem in missed:
+            self.assertTrue(problem.endswith("expected error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}} was not reported"), problem)
+
+    def test_a_generators_yielded_union_has_its_yield_types_members(self):
+        # A union read from the first word of a generator's promise, as a loop over the generator
+        # reads each item (#2280): a box of the generator's yield type, which a test of its tag
+        # narrows, as an item slot's union. Before, the word had no type, and the union took the
+        # word's own int type for its members; another word of the promise and a word that no type
+        # declares still hold none of the union's.
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        source = self.PROMISE_VALUES.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual(admitted, ["@a_yielded_float_or_bool_read_after_its_tag_test", "@a_yielded_int_or_str_read_after_its_tag_test"])
+        self.assertEqual([e["message"] for found in expected for e in found], ["union.payload needs tag float for %t3"] * 3)
+        # (without its test, each read it admitted is an error)
+        untested = re.sub(r"num\.cmp == \(int %t4, int (\d)\)", r"num.cmp == (int %t4, int %t4)", source)
+        self.assertEqual(untested.count("(int %t4, int %t4)"), 4)
+        problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(admitted))
+        # (the rule as it was, with no box in the promise's word: the float's read is an error, as
+        # the default check warned of it)
+        typebase = UnionProof.typebase
+
+        def untyped(proof, k, t):
+            if not (k.startswith("MU:") and k[3:] in proof.defs and proof.defs[k[3:]].op == "gen.promise"):
+                typebase(proof, k, t)
+
+        with patch.object(UnionProof, "typebase", untyped):
+            wider = [p for p in text.verify_errors(source) if ": unexpected error" in p]
+        self.assertEqual(wider, ["@a_yielded_float_or_bool_read_after_its_tag_test: unexpected error in block L7: union.payload needs tag float for %t3"])
 
     def test_a_constant_stored_in_a_loop_is_not_none_on_its_back_edge(self):
         # A constant's symbol is never None (UnionProof.box). Its fact stays in the proof's states
