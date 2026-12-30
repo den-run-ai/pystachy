@@ -56,6 +56,12 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
 # puts the list's items in the tuple of their *args, which a tuple of run-time length cannot be
 # here where they are coroutines (asyncio.gather(*coros): calls.gen_star_list)
 STAR_LISTS: dict[str, str] = {"asyncio.tasks.gather": "_pystachy_gather_list"}
+# lib/'s asyncio.gather(a1, ..., aN) of awaitables that its loop over one type cannot take, of
+# different types (a task beside a coroutine) or of one that is no future (shields, gatherings):
+# the helper of its module that this names with N appended, for N up to MIXED_GATHER_MAX, which
+# takes them made futures at their own types (calls.gen_mixed_gather)
+MIXED_GATHERS: dict[str, str] = {"asyncio.tasks.gather": "_pystachy_gather_mixed"}
+MIXED_GATHER_MAX = 8
 # lib/'s module-level functions whose CPython counterpart is no Python function, by module and
 # name: a builtin (operator.add, which _operator implements in C) or a class (argparse's
 # ArgumentParser), neither of which binds to an object it is read through, as a def does (#2117).

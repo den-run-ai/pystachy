@@ -1,0 +1,13 @@
+[20, 10, 30] True ['start 1', 'start 2', 'start 3', 'end 1', 'end 2', 'end 3']
+[20, 10, 30, 0]
+[40, 50] ['start 4', 'start 5', 'end 4', 'end 5']
+[200, 210]
+[60, 70, 60, 70] ['start 6', 'start 7', 'end 6', 'end 7']
+[90, 80] ['start 8', 'end 8', 'start 9', 'end 9']
+[[100, 110], [12, 13]] ['start 10', 'start 11', 'pair 12', 'end 10', 'end 11']
+[[130], [140]]
+first error: bad 16 True
+15 ['fail 16', 'start 17', 'end 17', 'slow 15 done']
+cancel: True
+gather cancelled True ['start 19', 'slow 18 cancelled']
+[exit 0]
