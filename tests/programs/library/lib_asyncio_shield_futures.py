@@ -1,6 +1,6 @@
 # A shield and a gathering where asyncio takes a future: ensure_future() gives each as it is (as
-# CPython's shield() and gather() return futures), wait() takes them in its set, and
-# as_completed() yields them, and coroutines of their results, as they finish.
+# CPython's shield() and gather() return futures), shield() shields each, wait() takes them in
+# its set, and as_completed() yields them, and coroutines of their results, as they finish.
 import asyncio
 
 
@@ -17,6 +17,11 @@ async def main() -> None:
     g = asyncio.gather(work(2), work(1))
     h = asyncio.ensure_future(g)
     print("ensure_future(gather):", h is g, await h)
+    print("shield(shield):", await asyncio.shield(asyncio.shield(work(2))))
+    print("shield(gather):", await asyncio.shield(asyncio.gather(work(1), work(2))))
+    done_shield = asyncio.shield(work(1))
+    await done_shield
+    print("shield(done shield):", await asyncio.shield(done_shield))
 
     shields = [asyncio.shield(work(3)), asyncio.shield(work(1))]
     done, pending = await asyncio.wait(shields)

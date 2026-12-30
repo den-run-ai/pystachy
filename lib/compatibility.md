@@ -2522,8 +2522,9 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
 - **`shield()` gives an object of its own**, which awaits as CPython's outer future does
   ([test](../tests/programs/library/lib_asyncio_shield.py)), also for a finished task, where
   CPython gives the task itself ([deviation](../tests/deviations/lib_asyncio_shield_done.py)).
-  `ensure_future()` gives it as it is, as it gives what `gather()` returns, and `wait()` and
-  `as_completed()` take both ([test](../tests/programs/library/lib_asyncio_shield_futures.py)).
+  `ensure_future()` gives it as it is, as it gives what `gather()` returns, and `shield()`,
+  `wait()` and `as_completed()` take both
+  ([test](../tests/programs/library/lib_asyncio_shield_futures.py)).
 - **Not supported:** `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));

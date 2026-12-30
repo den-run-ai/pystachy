@@ -1131,10 +1131,12 @@ def shield(arg):
     inner = ensure_future(arg)
     # Pystachy port: no shortcut that gives inner itself where it is done, as shield() gives one
     # type: the outer then finishes as inner did, at once (below)
-    loop = futures._get_loop(inner)
+    loop = inner.get_loop()  # Pystachy port: also of a shield's or a gathering's (futures._get_loop)
     outer = loop.create_future()
 
-    def _inner_done_callback(inner: futures.Future) -> None:  # Pystachy port: annotated
+    # Pystachy port: the callback reads inner itself, which CPython's is given: a shield's or a
+    # gathering's callback is given its outer future, and inner may be one
+    def _inner_done_callback(done: futures.Future) -> None:  # Pystachy port: annotated
         if outer.cancelled():
             if not inner.cancelled():
                 # Mark inner's result as retrieved.
@@ -1155,7 +1157,7 @@ def shield(arg):
             inner.remove_done_callback(_inner_done_callback)
 
     if inner.done():
-        _inner_done_callback(inner)  # Pystachy port: (see above)
+        _inner_done_callback(outer)  # Pystachy port: (see above: its argument is not read)
     else:
         inner.add_done_callback(_inner_done_callback)
         outer.add_done_callback(_outer_done_callback)
