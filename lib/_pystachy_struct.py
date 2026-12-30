@@ -408,6 +408,10 @@ class Struct:
         self.format = format
         self.size = calcsize(format)
 
+    def __repr__(self) -> str:
+        # (s_repr: the class's name and the format's repr)
+        return "%s(%r)" % (type(self).__name__, self.format)
+
     def pack(self, *v):
         """S.pack(v1, v2, ...) -> bytes
 

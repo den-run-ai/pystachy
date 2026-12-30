@@ -1,0 +1,13 @@
+2
+3
+slow 3 cancelled
+wait_for timed out
+timeout 0
+6
+slow 6 cancelled
+timeout() expired
+8 False
+False
+9
+True
+[exit 0]

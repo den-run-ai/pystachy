@@ -440,20 +440,21 @@ def gen_genexp_cells(self, f: FnInfo, body: list[Node]) -> list[str]:
     return [x for x in found if self.hint(own + x) != ""]
 
 def gen_genexp_late(self, f: FnInfo, body: list[Node]) -> list[str]:
-    # the parameters of function f, the one being compiled, that a generator expression of its
-    # body, made a value, reads where f binds them again after the expression: an earlier pass
-    # found it (generators.py's late_read, the LATE fact), so f keeps each in a cell, which the
-    # generator's closure reads when it runs, as CPython's does (#2265). Not one that an Any
-    # value makes dynamic from f's first store (dyn_widen), which no cell is: the generator takes
-    # its value there, as before. Nor one that a later pass found an expression cannot read so
-    # (LATEVALUE)
+    # the variables of function f, the one being compiled (its parameters, then its locals), that
+    # a generator expression of its body, made a value, reads where f may bind them again after
+    # the expression: an earlier pass found it (generators.py's late_read, the LATE fact), so f
+    # keeps each in a cell, which the generator's closure reads when it runs, as CPython's does
+    # (#2265, #2269). Not one that an Any value makes dynamic from f's first store (dyn_widen),
+    # which no cell is: the generator takes its value there, as before. Nor one that a later
+    # pass found an expression cannot read so (LATEVALUE)
     found: dict[str, bool] = {}
     for st in body:
         genexp_names(st, found)
     if len(found) == 0:
         return []
     own = self.fnkey(f) + LATE
-    return [x for x in f.params if x in found and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
+    out = [x for x in f.params if x in found and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
+    return out + [x for x in found if x not in f.params and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
 
 def gen_qualname(self, f: FnInfo) -> str:
     # f's __qualname__: a method's is Class.name, a closure's outer.<locals>.name
@@ -1119,12 +1120,17 @@ def stale_raise(self, ok: str, v: Val, nt: str, name: str, attr: str) -> None:
         self.place(good)
         return
     shown = "int" if nt == DYNINT else typestr(nt)
-    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(name)}' is no {shown} here: the function that owns it bound it again after this closure's test")
+    # (a stored generator expression's variable that a test narrowed where the expression is
+    # written: that test, Closure.seed)
+    c = self.curfn.clo
+    test = "the test where this generator expression was made" if c >= 0 and name in self.closures[c].seed else "this closure's test"
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(name)}' is no {shown} here: the function that owns it bound it again after {test}")
 
 
 def stale_test(self, v: Val, nt: str) -> str:
     # i1: does v, a value of a variable's own type, hold one of the type nt a test narrowed it to
-    # (narrow_val's cases), or "" where no test of its type is made here
+    # (narrow_val's cases), or "" where no test of its type is made here (stale_testable says
+    # which, without the code: keep the two alike)
     t = v.t
     m = unopt(t)
     null = Val("null", "None")
@@ -1171,6 +1177,27 @@ def stale_test(self, v: Val, nt: str) -> str:
     return ""
 
 
+def gen_stale_testable(self, t: str, nt: str) -> bool:
+    # does stale_test make a test of a value of type t, a variable's own, for the type nt that
+    # a test narrowed it to (its cases, without the code: a stored generator expression's
+    # variable that a test narrowed where the expression is written, generators.py's late_read)
+    m = unopt(t)
+    if t == DYN:
+        return False
+    if nt == "None" and is_opt(t):
+        return True
+    if is_opt(t) and not is_union(m):
+        return nt == m or (m in self.classes and nt in self.classes and self.classes[m].tag > 0 and self.derives(nt, m))
+    if is_union(m):
+        nm = unopt(nt)
+        ms = umembers(nm) if is_union(nm) else [nm]
+        return len([x for x in ms if x not in umembers(m)]) == 0
+    if t in self.classes and self.classes[t].tag > 0:
+        ms = umembers(nt) if is_union(nt) else [nt]
+        return len([x for x in ms if x not in self.classes or not (self.derives(x, t) or x in self.classes[t].overlaps)]) == 0
+    return False
+
+
 def class_tag_test(self, v: Val, ms: list[str]) -> str:
     # i1: is v's object (not None) of a class that derives from one of classes ms, by its tag
     tag = self.mload("int", v.v)
@@ -1195,6 +1222,14 @@ def gen_modchk(self, n: Node) -> None:
             # After a fresh import a bare read would return the module, not
             # the exception. Modules are not first-class values.
             self.guard(self.mload("bool", self.imp_flag(p[0], True)), f"NotImplementedError: module '{p[1]}' cannot be used as a value")
+            continue
+        if p[2] == "D":
+            # (from m import x of function or class x, which a circular import runs while m's code has
+            # not run x's def or class statement yet: its flag, which that statement sets, Loader.early_take)
+            if p[0] in self.gflag:
+                f = self.mfile[owner(p[0])]
+                where = os.path.realpath(f) if f.endswith(".py") else "unknown location"
+                self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{p[0]}.def'), 'bool'), Val('true', 'bool')]), f"ImportError: cannot import name '{p[1]}' from '{owner(p[0])}' ({where})")
             continue
         if p[2] == "C":
             # (a submodule that imports this code's module, read as its package's attribute while

@@ -1,0 +1,8 @@
+<sys>:0: DeprecationWarning: Parsing dates involving a day of month without a year specified is ambiguious
+and fails to parse leap day. The default behavior will change in Python 3.15
+to either always raise an exception or to use a different default year (TBD).
+To avoid trouble, add a specific year to the input & format.
+See https://github.com/python/cpython/issues/70647.
+datetime.datetime(1900, 3, 4, 0, 0)
+datetime.datetime(2024, 3, 4, 0, 0)
+[exit 0]

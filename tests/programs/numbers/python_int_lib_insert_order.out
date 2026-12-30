@@ -1,0 +1,8 @@
+item
+overflow
+item
+overflow
+item
+item
+bytearray(b'a\x07b') deque([1, 7, 2])
+[exit 0]

@@ -1,0 +1,5 @@
+False True
+guarded was cancelled True
+caught by except BaseException: CancelledError False
+except BaseException caught it: direct
+[exit 0]

@@ -163,6 +163,18 @@ def callable_ints(t: str) -> str:
     return out + t[i:]
 
 
+def promoting_arg(self, v: Node) -> bool:
+    # (builtins' args_first, calls' int_args_first) is argument v (int_arg) a promoting int: a call of
+    # a function of the program that annotates its return, by that type, else as dry() types it.
+    # (Drying such a call nested in another's first argument once for each call around it took
+    # time quadratic in their depth, #2236)
+    if v.kind == "call" and v.kids[0].kind == "name" and v.kids[0].s in self.funcs and v.kids[0].s not in self.ltype:
+        f = self.funcs[v.kids[0].s]
+        if f.node.kind == "def" and f.node.kids[1].kind != "noann" and not f.generic and not f.gen and f.bad == "" and f.ret != "" and "?" not in f.ret:
+            return f.ret == BIG
+    return self.dry(v) == BIG
+
+
 def narrow_type(t: str) -> str:
     # type t with its promoting ints 64-bit ints, as ctype makes the item type of a container of it:
     # but for those that a Callable in it takes and returns, in a program whose Callables take
@@ -1457,8 +1469,10 @@ def gen_big_binop(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == "float" or b.t == "float":
         # (the int converted to float first, as CPython does; OverflowError past the float range)
         return self.arith(op, self.as_float(a), self.as_float(b), shown)
-    if a.t == BIGOPT or b.t == BIGOPT:
-        return Val("", "")  # (an int | None's TypeError for None, or its promoting int: Gen.arith)
+    if a.t == BIGOPT or b.t == BIGOPT or is_opt(a.t) or is_opt(b.t):
+        # (an operand that may be None, as a list's int | None item, a 64-bit one: its TypeError for
+        # None, else its value, which Gen.arith passes back here, before any narrowing, #2234)
+        return Val("", "")
     # (another operand: a sequence's repetition count, or an object's operator method, take a 64-bit int)
     return self.arith(op, self.big_narrow(a), self.big_narrow(b), shown)
 
@@ -1539,6 +1553,15 @@ def gen_big_method(self, v: Val, m: str) -> Val:
     return Val("", "")
 
 
+def big_log(self, v: Val, kind: int) -> Val:
+    # (big_builtin) math.log (kind 0), log2 (1) or log10 (2) of v as CPython's loghelper takes it:
+    # an int past what a float holds too, as its fraction's logarithm plus its exponent's (pys_big_log)
+    if v.t == "float":
+        return Val(self.rt("pys_m_log" if kind == 0 else "pys_m_log2" if kind == 1 else "pys_m_log10", "double", [f"double {v.v}"]), "float")
+    x = self.to_big(v)
+    return Val(self.rt("pys_big_log", "double", [f"i64 {self.big_lo(x).v}", f"ptr {self.big_hi(x).v}", f"i64 {kind}"]), "float")
+
+
 def gen_big_builtin(self, name: str, vals: list[Val]) -> Val:
     # builtin name(vals) where a value is a promoting int, or int() in a module that opts in: the
     # result, or Val("", "") where the builtin takes 64-bit ints (Gen.builtin narrows them)
@@ -1559,6 +1582,13 @@ def gen_big_builtin(self, name: str, vals: list[Val]) -> Val:
         return self.big_parse(vals[0], self.as_int(vals[1]))
     if name == "float" and n == 1 and t == BIG:
         return self.big_float(vals[0])
+    if (name == "math.log" or name == "math.log2" or name == "math.log10") and n == 1 and t == BIG:
+        return big_log(self, vals[0], 0 if name == "math.log" else 1 if name == "math.log2" else 2)
+    if name == "math.log" and n == 2 and BIG in [t, vals[1].t] and all([v.t in nums or v.t == "float" for v in vals]):
+        # log(x, base): x's logarithm, with its domain check, then base's, then their quotient
+        # (ZeroDivisionError for a base of 1), as math_log_impl takes them
+        num = big_log(self, vals[0], 0)
+        return self.arith("/", num, big_log(self, vals[1], 0))
     if (name == "str" or name == "repr") and n == 1 and t == BIG:
         return self.big_str(vals[0])
     if name == "hash" and n == 1 and t == BIG:
