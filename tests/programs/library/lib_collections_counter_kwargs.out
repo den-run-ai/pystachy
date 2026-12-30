@@ -1,0 +1,4 @@
+Counter({'apples': 3, 'pears': 2, 'plums': 0}) 3 0
+[('apples', 3)] 5 ['apples', 'apples', 'apples', 'pears', 'pears']
+[('a', 2), ('apples', 3), ('b', 1), ('pears', 3), ('plums', 0)]
+[exit 0]

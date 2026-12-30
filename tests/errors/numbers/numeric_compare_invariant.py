@@ -1,4 +1,4 @@
-# error: expected int, got float
+# error: expected int, got float: 'ints' holds int items; annotate it with their union (ints: list[int | float] = ...)
 ints = [1, 2]
 floats = [1.0, 2.0]
 print(ints == floats)

@@ -1,4 +1,4 @@
-# error: recursion_falls_off.py:5: error: cannot infer what f() returns: it calls itself before a return statement does; annotate its return type
+# error: recursion_falls_off.py:5: error: cannot infer what f() returns: it calls itself before a return statement does; annotate its return type (-> int | None)
 # (it may end without a return, which returns None: what the recursion returns is not one type)
 def f(n):
     if n > 0:

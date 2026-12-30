@@ -1,0 +1,7 @@
+True Tags tags:a,b 2
+True ['a', 'b', 'c'] Tags tags:a,b,c
+True Key 3 Key({1, 2})
+100 1 100 True Counted
+True set ['p', 'q']
+True frozenset [6]
+[exit 0]

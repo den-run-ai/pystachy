@@ -224,7 +224,7 @@ FUNCTION_ATTRIBUTES = (("name", "atom", ""), ("class", "atom", ""), ("decorator"
                        ("nullable", "flag", False), ("module", "atom", ""),
                        ("kind", "atom", "def"), ("export", "flag", False), ("pyexport", "flag", False),
                        ("extern", "flag", False), ("gret", "atom", ""), ("rdepth", "atom", ""),
-                       ("casts", "ints", []), ("closed", "flag", False), ("tupleret", "int", 0),
+                       ("casts", "ints", []), ("ownedcells", "ints", []), ("closed", "flag", False), ("tupleret", "int", 0),
                        ("tupleconst", "flag", False), ("tuplecalls", "list", []), ("line", "int", 0))
 MODULE_KEYS = ["attributes"] + [table for table, _, _ in DECLARATIONS.values()] + ["functions"]
 # the tables of a module's declarations that a typed-after snapshot's lowering record holds
@@ -1065,6 +1065,7 @@ def to_ifn(record):
     fn.coro = record["coroutine"]
     fn.rdepth = a["rdepth"]
     fn.casts = list(a["casts"])
+    fn.ownedcells = list(a["ownedcells"])
     if record["effects"] is not None:
         fn.fx = utils.fxmask(record["effects"])
 
@@ -1113,7 +1114,7 @@ def function_attributes(fn, gen=None):
     attributes = default_attributes()
     attributes.update({"name": f.name, "class": f.cls, "decorator": f.deco, "nullable": f.nullable_self, "module": f.mod,
                        "kind": f.node.kind, "export": f.export, "pyexport": f.pyexport, "extern": f.extern,
-                       "gret": f.gret, "rdepth": fn.rdepth, "casts": list(fn.casts)})
+                       "gret": f.gret, "rdepth": fn.rdepth, "casts": list(fn.casts), "ownedcells": list(fn.ownedcells)})
     if gen is not None:
         prefix = f.ll + " "
         attributes.update({"closed": f.ll in gen.rdpass, "tupleret": gen.vrets.get(f.ll, 0), "tupleconst": f.ll in gen.vconst,

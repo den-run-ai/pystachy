@@ -392,6 +392,30 @@ def _siftup_max(heap, pos):
     # Bubble it up to its final resting place (by sifting its parents down).
     _siftdown_max(heap, startpos, pos)
 
+def _merge_heapify(h, reverse):
+    # Pystachy port: (merge()'s _heapify)
+    if reverse:
+        _heapify_max(h)
+    else:
+        heapify(h)
+
+
+def _merge_pop(h, reverse):
+    # Pystachy port: (merge()'s _heappop)
+    if reverse:
+        _heappop_max(h)
+    else:
+        heappop(h)
+
+
+def _merge_replace(h, item, reverse):
+    # Pystachy port: (merge()'s _heapreplace)
+    if reverse:
+        _heapreplace_max(h, item)
+    else:
+        heapreplace(h, item)
+
+
 def merge(*iterables, key=None, reverse=False):
     '''Merge multiple sorted inputs into a single sorted output.
 
@@ -410,67 +434,69 @@ def merge(*iterables, key=None, reverse=False):
 
     '''
 
+    # Pystachy port: the heap holds (value, order) tuples, or (key, order) ones with the values in
+    # a dict by order, and the iterators are in a dict by order, where CPython's heap holds lists of
+    # a value, its order and its iterator's __next__ (and of its key): a list holds items of one
+    # type. Each stream gives its first value and each next one in CPython's order, with key()
+    # called after each, and the orders break ties as CPython's do
     h = []
-    h_append = h.append
+    its = {}
 
-    if reverse:
-        _heapify = _heapify_max
-        _heappop = _heappop_max
-        _heapreplace = _heapreplace_max
-        direction = -1
-    else:
-        _heapify = heapify
-        _heappop = heappop
-        _heapreplace = heapreplace
-        direction = 1
+    # Pystachy port: _merge_heapify(), _merge_pop() and _merge_replace() choose the min-heap or
+    # the max-heap function, where CPython binds one of each to a name (each function is a type)
+    direction = -1 if reverse else 1
 
     if key is None:
-        for order, it in enumerate(map(iter, iterables)):
+        for order, iterable in enumerate(iterables):
+            it = iter(iterable)
             try:
-                next = it.__next__
-                h_append([next(), order * direction, next])
+                h.append((next(it), order * direction))
             except StopIteration:
-                pass
-        _heapify(h)
+                continue
+            its[order] = it
+        _merge_heapify(h, reverse)
         while len(h) > 1:
             try:
                 while True:
-                    value, order, next = s = h[0]
+                    value, order = h[0]
                     yield value
-                    s[0] = next()           # raises StopIteration when exhausted
-                    _heapreplace(h, s)      # restore heap condition
+                    # raises StopIteration when exhausted
+                    _merge_replace(h, (next(its[order * direction]), order), reverse)  # restore heap condition
             except StopIteration:
-                _heappop(h)                 # remove empty iterator
+                _merge_pop(h, reverse)      # remove empty iterator
         if h:
             # fast case when only a single iterator remains
-            value, order, next = h[0]
+            value, order = h[0]
             yield value
-            yield from next.__self__
+            yield from its[order * direction]
         return
 
-    for order, it in enumerate(map(iter, iterables)):
+    values = {}
+    for order, iterable in enumerate(iterables):
+        it = iter(iterable)
         try:
-            next = it.__next__
-            value = next()
-            h_append([key(value), order * direction, value, next])
+            value = next(it)
         except StopIteration:
-            pass
-    _heapify(h)
+            continue
+        h.append((key(value), order * direction))
+        its[order] = it
+        values[order] = value
+    _merge_heapify(h, reverse)
     while len(h) > 1:
         try:
             while True:
-                key_value, order, value, next = s = h[0]
+                key_value, order = h[0]
+                value = values[order * direction]
                 yield value
-                value = next()
-                s[0] = key(value)
-                s[2] = value
-                _heapreplace(h, s)
+                value = next(its[order * direction])
+                values[order * direction] = value
+                _merge_replace(h, (key(value), order), reverse)
         except StopIteration:
-            _heappop(h)
+            _merge_pop(h, reverse)
     if h:
-        key_value, order, value, next = h[0]
-        yield value
-        yield from next.__self__
+        key_value, order = h[0]
+        yield values[order * direction]
+        yield from its[order * direction]
 
 
 # Algorithm notes for nlargest() and nsmallest()

@@ -1,0 +1,11 @@
+3 Ids({1, 2, 5}) 5 Ids 3 True set 1 False 3 -1
+Frozen [3, 4] True frozenset [1] True
+True True True True True True
+True True True True True True True True
+True True True
+True True False
+True False True
+TypeError: unhashable type: 'Ids'
+[5, 7] 1
+Ids({1, 2, 5, 9}) [1, 2, 5, 9]
+[exit 0]

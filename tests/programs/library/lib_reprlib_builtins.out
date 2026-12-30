@@ -1,0 +1,6 @@
+b'xxxxxxxxxxx...xxxxxxxxxxxxx' b'short' bytearray(b'y...yyyyyyyyyyyy')
+range(0, 100) (1+2j) 3.5 None
+True CCCCCCCCCCCCC...CCCCCCCCCCCCCC frozenset({0, 1, 2, 3, 4, 5, ...})
+[b'aaaaaaaaaaa...aaaaaaaaaaaaa', b'b'] (b'ccccccccccc...ccccccccccccc',) {1: b'ddddddddddd...ddddddddddddd'}
+b'0...def' CCC...CCCC 2.5j
+[exit 0]

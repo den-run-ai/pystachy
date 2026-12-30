@@ -50,7 +50,7 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
                             "abc": "_pystachy_abc", "_struct": "_pystachy_struct", "_thread": "_pystachy_thread",
                             "_io": "_pystachy__io",
                             "unicodedata": "_pystachy_unicodedata", "itertools": "_pystachy_itertools",
-                            "_weakref": "_pystachy_weakref", "gc": "_pystachy_gc"}
+                            "_weakref": "_pystachy_weakref", "gc": "_pystachy_gc", "array": "_pystachy_array"}
 # lib/'s functions that a call with one starred list for its positional arguments calls as the
 # function of their module that this names, with the list (and the call's keywords): CPython's *
 # puts the list's items in the tuple of their *args, which a tuple of run-time length cannot be
@@ -141,12 +141,19 @@ OPAQUE: dict[str, bool] = {"_weakref": True, "_pystachy_mappingproxy": True, "_p
 # io defines is the C module _io's in CPython, as are the binary files of _pystachy_bfile),
 # mappingproxy, a builtin type, and enum's FlagBoundary and EnumCheck (lib/_pystachy_enum.py)
 TYPEMODS: dict[str, str] = {"_weakref": "weakref", "io": "_io", "_pystachy_mappingproxy": "builtins", "_pystachy_bfile": "_io", "_pystachy_enum": "enum",
-                            "_pystachy_collections_abc": "collections.abc"}
+                            "_pystachy_collections_abc": "collections.abc", "_pystachy_tempfile": "tempfile"}
 # binary files (lib/_pystachy_bfile.py): the names the loader binds a module's open() of a literal binary
 # mode to (binary_opens), each to the factory of the class CPython's open() makes for that mode, and their type
 BOPENS: dict[str, str] = {"_pys_bfile_reader": "open_reader", "_pys_bfile_writer": "open_writer",
                           "_pys_bfile_random": "open_random", "_pys_bfile_raw": "open_raw"}
 BFILE = "_pystachy_bfile$BinaryIO"  # (the type of each: its objects are of the class open() makes, which derives from it)
+# temporary files (lib/_pystachy_tempfile.py): the names the loader binds a module's calls of the builtin
+# tempfile's TemporaryFile(), NamedTemporaryFile(), gettempdir(), mkstemp() and mkdtemp() with arguments
+# to (tempfile_calls), each to the function for the call and, for a file, whether its mode is binary or text
+TEMPCALLS: dict[str, str] = {"_pys_tempfile_temporary_binary": "temporary_binary", "_pys_tempfile_temporary_text": "temporary_text",
+                             "_pys_tempfile_named_binary": "named_binary", "_pys_tempfile_named_text": "named_text",
+                             "_pys_tempfile_gettempdir": "gettempdir", "_pys_tempfile_mkstemp": "mkstemp",
+                             "_pys_tempfile_mkdtemp": "mkdtemp"}
 
 
 # the kinds of nodes whose code calls no function or method of the program (Loader.raises_in())
@@ -621,6 +628,8 @@ READ_HELPERS: list[str] = [ITERS, "heapq", "bisect"]
 INT_HELPERS: dict[str, list[str]] = {"collections": ["Counter", "_count", "_count_elements"], "copy": ["_deepcopy_list"]}
 TEXTVIEW = "re"  # lib's regex engine, which reads a str whose every byte is a code point in place (__pys_text_bytes)
 RANGES = "_pystachy_range"  # lib's module of the class of range objects, range() as a value (Loader.program)
+ZIPS = "_pystachy_zip"  # lib's module of zip(*rows) of a run-time number of iterables (Loader.program)
+FORMATS = "_pystachy_format"  # lib's str.format() of a format string computed at run time (Loader.program, Facts.formats)
 RANGEC = "_pystachy_range$range"  # (that class)
 OBJECTS = "_pystachy_object"  # lib's module of the class of the objects object() makes, sentinels (Loader.program)
 OBJECTC = "_pystachy_object$object"  # (that class)
@@ -713,7 +722,14 @@ FROZENERR = "dataclasses.FrozenInstanceError"
 FROZENUSE = "dataclasses.FrozenInstanceError is only supported in an except clause, which catches what assigning a field of a frozen dataclass raises"
 
 
-# the hidden fields an exception class's objects begin with (see Gen.declare_fields), with their types
+# lib's modules whose exception classes' args differ from CPython's: configparser's, smtplib's,
+# http.client's and urllib.error's, whose CPython __init__ assigns self.args, which their ports do
+# not, and decimal's signals, whose CPython args hold a list of signal classes. In a program that
+# reads an exception's args, those of such a class, or of one deriving from it, raise
+# NotImplementedError where they are read (exceptions.args_unknown_module)
+EXCARGS_UNKNOWN = ["configparser", "smtplib", "http.client", "urllib.error", "decimal"]
+# the hidden fields an exception class's objects begin with (see Gen.declare_fields), with their types;
+# in a program that reads an exception's args, argv:vtuple[dyn] follows args (runtime.c's pys_exc_oargs)
 EXCFIELDS = "cls:str str:str args:str code:int hc:bool"
 # the attributes of builtin exception classes that their str(), repr() or exit status read: an
 # exception class's field of that name would be theirs (not supported)
@@ -751,10 +767,17 @@ def exc_derives(c: str, base: str) -> bool:
 
 # the attributes hasattr() finds on values of the builtin types ("seq": str, list, tuple, dict), and
 # on every value; other attribute names are not decided
+# the attributes of CPython 3.13's TextIOWrapper (a text file, sys.stdout) but HASATTR["any"]'s: hasattr()
+# of one that Pystachy's file does not have (HASATTR["file"]) is not supported (Gen.has)
+FILE_ATTRS = ("__del__ __dict__ __enter__ __exit__ __iter__ __module__ __next__ _CHUNK_SIZE _checkClosed _checkReadable _checkSeekable "
+              "_checkWritable _finalizing buffer close closed detach encoding errors fileno flush isatty line_buffering mode name newlines "
+              "read readable readline readlines reconfigure seek seekable tell truncate writable write write_through writelines")
 HASATTR: dict[str, str] = {
     "any": "__class__ __delattr__ __dir__ __doc__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ "
            "__init_subclass__ __le__ __lt__ __ne__ __new__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ __subclasshook__",
     "obj": "__dict__ __firstlineno__ __module__ __static_attributes__ __weakref__",
+    # (a text file's: those of CPython 3.13's TextIOWrapper that Pystachy's file has, FILE_ATTRS)
+    "file": "__enter__ __exit__ __iter__ __next__ close closed fileno flush mode name read readline readlines write writelines",
     "generator": "__class_getitem__ __del__ __iter__ __name__ __next__ __qualname__ close gi_code gi_frame gi_running "
                  "gi_suspended gi_yieldfrom send throw",
     "int": "__abs__ __add__ __and__ __bool__ __ceil__ __divmod__ __float__ __floor__ __floordiv__ __getnewargs__ __index__ __int__ "
@@ -1097,7 +1120,7 @@ TYPE_VIEWS: dict[str, str] = {
     "class": "a class read as a class derived from it, as one of its bases or as a class derived from a base that has a common derived class with it; a closed union read as one with a common member",
     "runtime bool": "an rt op's bool result, which the runtime ABI passes as an int, read as an int; an int read as an rt op's bool operand",
     "method": "a bound method fn[m:C.f] or fn[d:f:C] read as its receiver C, and back; a closure fn[c:...] read as its env",
-    "builtin base": "an object of a class deriving from list or dict read as that container, list[T] or dict[K, V] as Gen.bview reads it, and back",
+    "builtin base": "an object of a class deriving from list, dict, set or frozenset read as that container, list[T], dict[K, V], set[T] or frozenset[T] as Gen.bview reads it, and back",
 }
 
 
@@ -1325,8 +1348,12 @@ DISPATCH_INLINE = 8
 # collection closes the open files nothing refers to any more (and reports a failed close on
 # stderr), which A stands for, not I, rF or wF: when a dropped file is closed is unspecified (README:
 # at a collection or at exit, not at once as in CPython), so moving an A op may change it, as any
-# change to the program's allocations does.
-FX: list[str] = "R N A U I rL wL rD wD rO wO rG wG rF wF".split()
+# change to the program's allocations does. wB writes the identity box of a numeric result
+# through %idret, which each call passes as a slot of its caller (ircheck.identity_buffer_error):
+# it changes that slot alone, so the proofs keep what they know of cells, fields and globals
+# across it; optimizations take it as a write of lists, dicts and objects, as before it had a
+# letter (RAWW).
+FX: list[str] = "R N A U I rL wL rD wD rO wO rG wG rF wF wB".split()
 FXBIT: dict[str, int] = {}
 for _j in range(len(FX)):
     FXBIT[FX[_j]] = 1 << _j
@@ -1366,7 +1393,7 @@ RUNTIME: dict[str, str] = {
     "big.cmp_float": "int:int,%ptr,float|R A|", "big.str": "str:int,%ptr|R A|",
     "big.from_str": "int+:str,int|R A|", "big.from_float": "int+:float|R A|", "big.hash": "int:int,%ptr||",
     "big.round": "int+:float|R A|", "big.round_int": "int+:int,%ptr,int|R A|",
-    "big.float": "float:int,%ptr|R|", "big.truediv": "float:int,%ptr,int,%ptr|R A|",
+    "big.float": "float:int,%ptr|R|", "big.truediv": "float:int,%ptr,int,%ptr|R A|", "big.log": "float:int,%ptr,int|R|",
     "big.bit_length": "int:int,%ptr||", "big.mod_keeps": "int:int,%ptr,int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
     "big.powmod": "int+:int,%ptr,int,%ptr,int,%ptr|R A|", "big.sum": "int+:list[T],int,%ptr|R A rL|",
     "big.box": "opt[int+]:int,%ptr|A|",
@@ -1636,7 +1663,7 @@ RUNTIME: dict[str, str] = {
     "islink": "bool:str|I|", "lexists": "bool:str|I|", "samefile": "bool:str,str|R A I|", "stat_mode": "int:str,int|R A I|",
     "touch": "None:str,int,int|R A I|", "copyfile": "None:str,str|R A I|", "copymode": "None:str,str|R A I|", "rmtree": "None:str,int|R A I|",
     "getsize": "int:str|R A I|", "getmtime": "float:str|R A I|", "getctime": "float:str|R A I|",
-    "mkdtemp": "str:|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
+    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
     "process_time": "float:|I|", "process_time_ns": "int:|I|", "sleep": "None:float|R I|", "sleep_int": "None:int|R I|",
     "select": "tuple[list[int],list[int],list[int]]:list[int],list[int],list[int],float,int|R A I rL wL|",
     "setrecursionlimit": "None:int|R I|", "getrecursionlimit": "int:|I|",
@@ -1654,6 +1681,8 @@ RUNTIME: dict[str, str] = {
     "exc.user": "exc:%ptr|A|", "exc.obj": "R:exc||", "exc.id": "%ptr:exc||", "exc.ostr": "str:%ptr|U|", "exc.orepr": "str:%ptr|U|",
     "exc.brepr": "str:%ptr,str|A|", "exc.cls": "str:%ptr|A|", "exc.name": "str:exc|A|", "exc.qualname": "str:exc|A|", "exc.type": "str:exc|A|",
     "exc.setcause": "None:exc,opt[exc]|wO|", "exc.cause": "opt[exc]:exc|rO|", "exc.errcls": "str:int|A|",
+    "exc.setargv": "None:exc,vtuple[dyn]|wO|", "exc.args": "vtuple[dyn]:exc|R A rO|",
+    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.args_on": "None:int|I|",
     # exception classes as values: class objects (runtime.c's exceptions)
     "exc.proto": "exc:str,%ptr|A I|", "exc.canon": "exc:exc|A I|", "exc.sub": "int:exc,exc,str||", "exc.module": "str:exc|A|", "exc.setmodule": "None:%ptr,str|R I|",
     "exc.ctor": "%ptr:exc,%ptr||", "exc.make": "exc:exc,int,str,str,int,int|R A|",
@@ -1699,6 +1728,10 @@ RUNTIME: dict[str, str] = {
 CONTAINER_HEADERS: dict[str, list[str]] = {
     "list": ["int", "int", "str", "str"],
     "dict": ["int", "int", "int", "int", "str", "str", "str", "str", "int", "int", "str", "str"],
+    # (runtime.c's Set, a set's or a frozenset's: len, kind, fill, mask, finger, then the
+    # scanned pointers to its key, hash and big-int arrays)
+    "set": ["int", "int", "int", "int", "int", "str", "str", "str"],
+    "frozenset": ["int", "int", "int", "int", "int", "str", "str", "str"],
 }
 CLASSREC_LL = rt_record_ll("ReflRec")
 DYNTYPE_LL = rt_record_ll("DynType")
@@ -1711,12 +1744,17 @@ for _k in RUNTIME:
     RTSYM[_s if _s != "" else "pys_" + _k.replace(".", "_")] = _k
 
 
-FXALL = (1 << len(FX)) - 1 - FXBIT["N"]
+# every letter (U's, and an unknown callee's), but N, an op's own, and wB, which the raw writes
+# stand for: a store of a result's identity box writes no more than they do
+FXALL = (1 << len(FX)) - 1 - FXBIT["N"] - FXBIT["wB"]
 # what a memory op that loads or stores through an address other than a slot's, a global's or a
 # field's may read or write: a list's or a dict's header or items (or a tuple's items, which need
 # no letter); and an object's fields, for an address the IR does not show to be a field's
 RAWR = FXBIT["rL"] | FXBIT["rD"] | FXBIT["rO"]
 RAWW = FXBIT["wL"] | FXBIT["wD"] | FXBIT["wO"]
+# what optimizations take as a write of lists, dicts and objects: those, and the store of a
+# result's identity box (wB), whose letter only the proofs read
+OPTW = RAWW | FXBIT["wB"]
 
 
 SPECSHOW: dict[str, str] = {}

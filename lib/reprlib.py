@@ -13,6 +13,7 @@ from itertools import islice
 from _thread import get_ident
 from functools import update_wrapper as _update_wrapper  # Pystachy port: (recursive_repr)
 from collections import deque as _deque  # Pystachy port: (repr1)
+from array import array as _array  # Pystachy port: (repr1)
 
 def recursive_repr(fillvalue='...'):
     'Decorator to make a repr function return fillvalue for a recursive call'
@@ -79,7 +80,7 @@ class Repr:
     def repr1(self, x, level) -> str:  # Pystachy port: (the return annotated, as it recurses)
         # Pystachy port: CPython calls getattr(self, 'repr_' + the name of x's type), checks that
         # the type is of the module that _lookup names, and else calls repr_instance(). Here a value
-        # of a builtin type that _lookup names (but array) is written by its method, which
+        # of a builtin type that _lookup names is written by its method, which
         # isinstance() chooses as the program compiles and the exact type as it runs: a subclass
         # of Repr may override those methods. Every other value is written by repr_instance(): a
         # method that a subclass of Repr defines for another type's name (repr_C for the objects
@@ -97,14 +98,20 @@ class Repr:
             return self.repr_dict(x, level)
         if isinstance(x, _deque) and type(x) is _deque:
             return self.repr_deque(x, level)
+        if isinstance(x, _array) and type(x) is _array:
+            return self.repr_array(x, level)
         if isinstance(x, str) and type(x) is str:
             return self.repr_str(x, level)
         if isinstance(x, int) and not isinstance(x, bool) and type(x) is int:
             return self.repr_int(x, level)
-        if isinstance(x, (tuple, list, set, frozenset, dict, _deque)):
+        if isinstance(x, (tuple, list, set, frozenset, dict, _deque, _array)):
             # Pystachy port: an object of a subclass of one of those types (a NamedTuple, a class
             # deriving from list or dict, a collections mapping), which CPython writes as below where
             # no subclass of Repr has a method of its type's name: that method is not looked for
+            return self._repr_subclass(x, level)
+        if isinstance(x, bytes):
+            # Pystachy port: repr_instance() of a bytes object, whose repr() does not raise, without
+            # its id(), as a bytes value cannot become an Any value
             return self._repr_subclass(x, level)
         return self.repr_instance(x, level)
 
@@ -253,8 +260,8 @@ class Repr:
 
     def _repr_subclass(self, x, level):
         # Pystachy port: repr_instance() of an object of a subclass of tuple, list, set, frozenset,
-        # dict or deque (repr1()), which compiles for those types too, whose id() is not supported: an
-        # exception that its repr() raises propagates
+        # dict, deque or array (repr1()), which compiles for those types too, whose id() is not
+        # supported: an exception that its repr() raises propagates
         s = builtins.repr(x)
         if len(s) > self.maxother:
             i = max(0, (self.maxother-3)//2)

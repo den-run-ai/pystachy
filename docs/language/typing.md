@@ -474,7 +474,12 @@ determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
 uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
 `evens, odds = [], []`, each name gets its own empty container, which its own first fill types
-([test](../../tests/programs/containers/empty_tuple_targets.py)).
+([test](../../tests/programs/containers/empty_tuple_targets.py)). A fill whose object is a
+conditional expression, `(evens if i % 2 == 0 else odds).append(i)`, fills each variable that it
+may give (not an arm that the types leave out); where the other arm already holds items of
+another type, the arms do not join
+([test](../../tests/programs/containers/empty_ifexp_receiver.py),
+[rejection](../../tests/errors/containers/empty_ifexp_receiver_typed.py)).
 
 A dict whose first fill stores an empty container as an item, `d[k] = []` (also `{}`, `set()`,
 or `d.setdefault(k, [])` on its own), takes its type from the first later use that shows what
@@ -494,7 +499,14 @@ items, whose optional form is a box; annotate it then.
 Before inference succeeds, length and truth tests are allowed. A read earlier in the source
 may obtain its type from a later operation when that operation's item type is known.
 In a template, only code that runs for the selected argument types contributes to inference.
-If a local container is never filled, its use context may supply its type.
+If a local container is never filled, its use context may supply its type. One that nothing
+fills, in a function or the main module's code, that only empty displays bind, and that is read
+only where what it would hold cannot matter compiles as CPython runs it. Those reads are
+`print()` and one-argument `len()`, `str()`, `repr()` and `bool()`, a truth test, `==` or `!=`
+with an empty display of its kind, `is` or `is not None`, and a `for` loop whose variable
+nothing reads ([test](../../tests/programs/containers/empty_never_filled.py)). With any
+other read, such as an alias, an argument of another call or a nested function's read, the
+rules above apply ([rejection](../../tests/errors/containers/empty_never_filled_passed.py)).
 
 A field of a class, of the main module or an imported one, works the same way when the class
 assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
@@ -537,7 +549,11 @@ arm of a value that reads the global itself (`n = 1 if n is None else n + 1`); f
 the class's `self.x = v` assignments, typed as `__init__`'s are. Otherwise a function or method
 that assigns it, unless it is a template (a parameter without an annotation), is compiled
 first; `self.x = v` in a method of an unrelated class assigns that class's own field, not this
-one. A comparison with `None` by `is` needs no type. A global or field that no code gives
+one. Where none of these finds it, as for a class template's method that only its call compiles,
+the read is provisional: once the store that gives the field its type is compiled, the program is
+compiled again with the field's `T | None` from the start, so no code reads it as `None` alone
+([test](../../tests/programs/classes/none_field_template_bool.py)). A comparison with `None` by
+`is` needs no type, and a test of such a field for `None` narrows nothing until its type is known. A global or field that no code gives
 another value reads as `None`. If a later compiled store reveals a global's type, inference
 revisits its earlier reads and copies, including across calls to template setters. This
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:
@@ -776,8 +792,11 @@ print(mean([1.5, 2.5]), half(4), half(5))  # 2.0 2 2.5
 ```
 
 `total` is an `int | float` here, which holds the int `0` and then floats, and `half()`
-returns an `int | float`. The members are `int`, `float`, `bool` and `str`, with `None`
-([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
+returns an `int | float`. So does a conditional expression whose arms are two of `int`,
+`float` and `str`, where nothing expects a type (`return 1 if n == 0 else n / 2`); where an
+annotation or a parameter expects one, each arm must have it
+([test](../../tests/programs/inference/ifexp_scalar_union.py)). The members are `int`,
+`float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a
 `list[tuple[str, int | float]]`. Tuples of other lengths join into a
@@ -787,7 +806,14 @@ makes a `list[tuple[str, tuple[int, ...]]]` (each a new tuple, as
 [conversions](compatibility.md#deviations-from-cpython) make; `(1,)` and `("a", "b")` do not join). A display whose items no inferred union holds, such as a
 list or an object among scalars, is an error that names the two remedies: an annotation with
 a [union that holds them](#mixed-scalar-and-container-unions), or the module's
-[dynamic `Any`](../dynamic-any.md) opt-in. A list made by a call of a function without a return
+[dynamic `Any`](../dynamic-any.md) opt-in. A list's or dict's items are not joined after the
+fact: one whose items have a type already, from its display or its first fill, given a scalar of
+another type later (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`) is an error
+that names the union to annotate it with (`xs: list[int | float] = ...`;
+[rejection](../../tests/errors/containers/items_union_append.py)), where the variable or field
+holds a container of its own, one that a display or comprehension of its binding made and that
+nothing else is given ([rejection](../../tests/errors/containers/items_union_alias.py)).
+A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a
 method called on a variable (`ops.scale(u, 0.5)`, `self.scale(...)`) whose class no other
@@ -911,7 +937,11 @@ parameter is [for an `int`](#int-arguments-for-float-parameters); its `-> int` o
 result is then what its returns give. A variable, a field or a return annotated `int` or `str`
 that is given a member becomes an `int | Color` (or a `str | Shade`), as an
 [`int` makes a `float` location](#int-values-in-float-locations) a union, in the same places
-and passes. Tests: [parameters](../../tests/programs/library/lib_enum_int_param.py),
+and passes. This holds for the same calls as for `float`, a hierarchy's methods and an
+exception class's constructor among them
+([methods](../../tests/programs/classes/enum_int_hierarchy.py),
+[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)). Tests:
+[parameters](../../tests/programs/library/lib_enum_int_param.py),
 [stores](../../tests/programs/library/lib_enum_int_store.py),
 [records](../../tests/programs/library/lib_enum_int_records.py) and
 [`StrEnum`](../../tests/programs/library/lib_enum_str_store.py).
@@ -921,7 +951,9 @@ a method of `int` or `str` it lacks is an error that names the call or the store
 method call on the union, which needs narrowing first. Its `.value` there compiles the code as
 annotated. Items of containers (`list[int]`), a conditional expression of a member and an
 `int`, unions such as `int | None`, parameter defaults and the cases listed above for `float`
-still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), and so does
+still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
+`object` or `Any` location, whose value would lose that the member is an `int`
+([test](../../tests/errors/library/lib_enum_intenum_object_list.py)), and so does
 an `int` location in a module that opts in to
 [promoting ints](../python-int.md#storage-boundaries).
 
@@ -1507,14 +1539,20 @@ the type of its returns that do not depend on the recursion: its base case, or t
 conditional expression that does not recurse (`return n if n < 2 else fib(n - 1) + fib(n - 2)`).
 Those values must have one type, read only variables whose types are known at the recursive
 call, and none may be `None`; the function must end in a return on every path. Through
-another function of its module (mutual recursion), only literal values count. The first
+another function of its module (mutual recursion), only literal values count. A function
+whose every return returns `None`, or what its own call returns, returns `None`
+([test](../../tests/programs/inference/recursion_void_returns.py)). The first
 return compiled keeps to that type, as for an annotation. A generator function that
 delegates to itself before its first yield takes its items' type from its other yields the
 same way ([tests](../../tests/programs/inference/recursion_base_after.py),
 [generator](../../tests/programs/generators/gen_recursive_first.py),
 [rejection](../../tests/errors/inference/recursion_none_base.py)). Otherwise its recursive
 calls can retain the existing `None` signature, and value-returning recursion before a result
-type is known requires an explicit return annotation.
+type is known requires an explicit return annotation. The error names that annotation where
+the other returns show it: the union of their types, with `None` where one returns `None` or
+the function may end without a return (`-> int | None`). Each recursive return must return the
+call's value, or the result of arithmetic on it and an int or a float that the union holds
+([remedies applied](../../tests/programs/containers/items_union_remedies.py)).
 Unsupported code becomes an error when that specialization needs it; syntax errors are
 checked regardless of use.
 
@@ -1670,9 +1708,11 @@ rejected such calls at compile time
 ([deviation](../../tests/deviations/int_for_float_int_ops.py)). A `float` argument, as in
 `10.0`, computes in floats.
 
-This applies to direct calls of module-level functions, of ordinary methods of classes
-outside inheritance hierarchies and of hand-written constructors (but an exception class's),
-whose fields then hold the `int` too. Other special methods, properties, static and class
+This applies to direct calls of module-level functions, of ordinary methods and of
+hand-written constructors, an exception class's included, whose fields then hold the `int` too.
+A method of an inheritance hierarchy is compiled so for each override that the object's class
+selects, inherited or its own ([test](../../tests/programs/numbers/int_for_float_override.py)).
+Other special methods, properties, static and class
 methods, closures, generators, cached functions, `*args`, methods and constructors of class
 templates, values called through a `Callable` and methods called through a
 [protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the
@@ -1685,7 +1725,29 @@ Tuple arguments and list or tuple displays can be unpacked into any callable:
 `fn(*args)` or `fn(*[a, b])`. `print()` additionally accepts a list, string or dict through `*`.
 In dynamic-`Any` modules, a callable held in `Any` also accepts
 [runtime argument packs](../dynamic-any.md#runtime-argument-unpacking) for fixed signatures.
-Other runtime list unpacking remains unsupported.
+
+A pack whose length only the run time knows (a list, a `tuple[T, ...]`, a range, a str, a dict's
+keys, a set or a generator) can be unpacked into a function, lambda, closure, bound method,
+an object's method or an ordinary class's constructor: `f(*xs)`, `f(0, *xs, k=v)`,
+`obj.m(*xs)`, `Point(*coords)`. The arguments are evaluated first, in order: each pack is
+taken where it stands, except a sole one, which is taken once the keyword arguments are
+evaluated, as CPython takes it. The items then fill the positional parameters, and a count
+that the signature does not take raises CPython's `TypeError` at the call (a missing argument,
+too many, a keyword given twice); a callee with `*args` receives the items past its positional
+parameters as a `tuple[T, ...]`, whose item type must be one a
+[runtime-length tuple](#supported-types) holds. The calls with each count compile apart and must
+return one type. `max(*xs)` and `min(*xs)` take the items as CPython's do, for items that are
+numbers, strs or objects of classes that do not iterate.
+
+`zip(*rows)` of a run-time number of rows, which are lists, strs or tuples of one item type,
+is supported where `zip()` is: as a for loop's or a comprehension's iterable, the first
+iterable of a generator expression, and the argument of a consumer (`[sum(c) for c in
+zip(*m)]`, `list(zip(*m))`). Its items are runtime-length tuples, made by lib's
+`_pystachy_zip` generator from a new list of the rows taken at the call. `a, b = zip(*pairs)`
+unpacks the columns into names, also of rows that are tuples of different item types, with
+CPython's `ValueError` where the rows are empty or the counts differ. Unpacking a run-time
+pack into a builtin other than `print()`, `max()`, `min()` and `zip()`, or into a decorated
+function or a property, remains unsupported.
 
 `**kwargs` has a fixed set of keyword names and value types for each call. It supports
 indexing, `get()`, membership, length, truth tests, iteration and `keys()`. If its values
@@ -1824,7 +1886,9 @@ class in a hierarchy takes as a parameter (`Checker(errors: Errors)`, not `*args
 or not, so each field its `__init__` assigns needs a type. Calls whose fields have
 the same types share a specialization: `Box(1)` and `Box(2)` share one, while `Box("s")`
 uses another. Methods compile when needed; non-template special methods compile when the
-specialization is created.
+specialization is created. The template's `__name__`, `__qualname__` and `__module__` are its own
+names, as are those of `type(x)` of its objects
+([test](../../tests/programs/classes/template_class_qualname.py)).
 
 An empty `[]` or `{}` argument for an unannotated parameter that `__init__` only stores, in a
 top-level `self.x = p`, is made by that statement instead, so the field takes its type from its
@@ -2401,10 +2465,14 @@ module code ([subclasses](../../tests/programs/classes/class_attr_none_subclass.
 [stores](../../tests/programs/classes/class_attr_none_store.py),
 [class methods](../../tests/programs/classes/class_attr_none_classmethod.py)). Objects read their
 own class's value until they assign their own, as for an annotated attribute
-([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). A store through another object
-(`box.item = v`) types nothing
-([rejection](../../tests/errors/classes/class_attr_none_other_object.py)), and a class body that
-binds a value of another type is rejected
+([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). Where only stores of its objects
+give it values that guess does not type (`self.owner = owner` of an unannotated parameter,
+`a.nxt = b`), the first of them that the program compiles types it, as it types a field that
+`__init__` sets to `None` ([test](../../tests/programs/classes/class_attr_none_instance_fill.py),
+[another object](../../tests/programs/classes/class_attr_none_other_object.py)); a store through
+the class of such a value is rejected
+([rejection](../../tests/errors/classes/class_attr_none_class_store.py)), as is a class body that
+binds a value of another type
 ([rejection](../../tests/errors/classes/class_attr_none_types.py)). Where no code gives it another
 value, it holds `None` ([test](../../tests/programs/classes/class_attr_none_only.py)). A special
 method's name bound to `None` (`__hash__ = None`), which CPython reads as the absence of the
@@ -2432,7 +2500,11 @@ other operand's builtin type keeps that type: these types have no in-place opera
 computes the same value, in the same order
 ([test](../../tests/programs/classes/class_body_augassign.py); in a module whose ints promote, an
 int's result is a promoting int:
-[test](../../tests/programs/classes/class_body_augassign_python_int.py)). Others, such as a list's, which
+[test](../../tests/programs/classes/class_body_augassign_python_int.py)). The name stays bound
+once: later class-body values and defaults read the result, and the augmented value reads the
+class's earlier names ([test](../../tests/programs/classes/class_body_augassign_reads.py)), but not
+the name itself, `x += x`
+([rejection](../../tests/errors/classes/class_body_augassign_self.py)). Others, such as a list's, which
 extends it in place, and one after another statement are rejected
 ([rejection](../../tests/errors/classes/class_body_augassign_list.py),
 [rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
@@ -2576,6 +2648,19 @@ enum class or an exception class, and other classes may derive from it
 class attribute, so `self.Inner(...)` makes one; an enum class, and a class nested in a
 dataclass or `NamedTuple`, is no class attribute, so its outer class's objects do not read it
 ([test](../../tests/errors/classes/class_nested_enum_attr.py)), though `hasattr()` finds it.
+A nested [class template](#class-templates-and-generic-classes), whose `__init__` has
+unannotated parameters, has no class object that is a value, so no class attribute holds it;
+`Outer.Inner(...)`,
+`self.Inner(...)` and `cls.Inner(...)` make its objects as `Inner(...)` makes them at module
+level, also through a class deriving from the outer one or from another module, and
+`hasattr()` finds it ([test](../../tests/programs/classes/class_nested_template.py)). So do an
+alias the outer body binds (`Alias = Inner`), and a class can derive from it
+([test](../../tests/programs/classes/class_nested_template_names.py)). Reading
+it as a value ([test](../../tests/errors/classes/class_nested_template_value.py)), through an
+object whose class may be a subclass that binds the name otherwise
+([test](../../tests/errors/classes/class_nested_template_override.py)), and an instance
+attribute of its name ([test](../../tests/errors/classes/class_nested_template_attr.py)) are
+errors.
 Pystachy makes a nested class before the class around it, so a call that CPython runs first,
 in that class's decorators, bases or body before the nested class, is an error
 ([test](../../tests/errors/classes/class_nested_after_call.py)), as is one whose decorators or
@@ -2947,10 +3032,57 @@ conversion is reported instead of silently erasing the stored object's class.
 Other conversions into a declared base-container layout, dynamic `Any` storage, and
 `copy.copy()` or `copy.deepcopy()` remain rejected; `list(x)` and `dict(x)` explicitly copy
 the items. Ordinary compatible parameter annotations keep the subclass, and a helper that
-returns its specialized parameter returns that original object. Other builtin bases
-(`set`, `str`, `int`, `tuple`, ...), a class
+returns its specialized parameter returns that original object. `issubclass(C, list)` and
+`issubclass(C, dict)` hold ([test](../../tests/programs/classes/builtin_subclass_issubclass.py)).
+Other builtin bases than these and [`set` and `frozenset`](#subclasses-of-set-and-frozenset)
+(`str`, `int`, `tuple`, ...), a class
 deriving from such a class, such a class in multiple inheritance or with a decorator, a
 `TypeVar` item type, `__new__`, `C.fromkeys()`, special methods called through `super()` other
 than `__init__`, `__getitem__`, `__setitem__`, `__delitem__`, `__contains__`, `__len__`,
 `__repr__` and `__str__` (`__iter__`, `__eq__`, ...), slices of an object whose class defines
 `__getitem__`, and sequence patterns in `match` on such an object are unsupported.
+
+### Subclasses of set and frozenset
+
+A class may name `set`, `set[T]`, `frozenset` or `frozenset[T]` as its one base. Its objects
+begin with a set's header, as those of a [list or dict subclass](#subclasses-of-list-and-dict)
+begin with theirs, and are sets or frozensets to every operation the class does not define:
+`len()`, truth, `in`, iteration and the builtins that iterate, the comparisons (subset tests,
+also against a frozenset or a set), the operators `|`, `&`, `-` and `^`, and the builtin's
+methods ([set](../../tests/programs/classes/builtin_set_basic.py),
+[frozenset](../../tests/programs/classes/builtin_frozenset_basic.py),
+[methods](../../tests/programs/classes/builtin_set_methods.py)). The operators, `copy()` and
+`union()` make a plain set, or a plain frozenset where the left operand is a frozenset or derives
+from one, as in CPython; `frozenset(x)` and `x.copy()` of a frozenset subclass's object make a new
+frozenset. `set(x)`, `frozenset(x)`, `update()`, `union()`, `|=` and the other operators and
+methods read the object's own elements also where its class defines `__iter__`, as CPython's do;
+`in`, `len()`, iteration and `isdisjoint()` call the class's `__contains__`, `__len__` and
+`__iter__` ([test](../../tests/programs/classes/builtin_set_override.py)). `|=`, `&=`, `-=` and
+`^=` change a set subclass's object in place and keep it. `repr()` and `str()` name the class,
+`Tags({1, 2})` or `Tags()`, as CPython's do for any object that is not exactly a set.
+
+A set subclass is made by `C()` or `C(items)` where it defines no `__init__`; its own `__init__`
+may call `super().__init__(items)`, which clears the object and adds the items, or not call it
+([test](../../tests/programs/classes/builtin_set_init.py)). A frozenset subclass takes its items
+from the constructor's first argument, as `frozenset.__new__` does, before its own `__init__`
+receives the same arguments; `super().__init__()` there takes no arguments
+([test](../../tests/programs/classes/builtin_frozenset_init.py)). A bare base takes its element
+type from the first element stored by `add()`, `update()`, `|=`, `C(items)` or
+`super().__init__(items)` ([test](../../tests/programs/classes/builtin_set_bare.py)).
+A set subclass's objects are unhashable unless the class defines `__hash__`; a frozenset
+subclass's objects hash as frozensets do, so they serve as dict keys and set elements, unless the class
+defines `__eq__` alone ([test](../../tests/programs/classes/builtin_frozenset_hash.py)).
+`isinstance()`, `issubclass()` and the `collections.abc` classes answer as for the builtin, and a
+`set[T]` or `frozenset[T]` parameter compiles for the subclass's object
+([test](../../tests/programs/classes/builtin_set_params.py)); a function that returns that
+parameter returns the object itself
+([test](../../tests/programs/classes/builtin_set_returned.py)), but not where another of its
+returns is a plain set ([test](../../tests/errors/classes/builtin_set_returned_mixed.py)). Objects are collected as a set's
+are ([test](../../tests/programs/classes/builtin_set_gc.py)).
+
+Storing or passing such an object where a plain set, a frozenset or a dynamic `Any` value is
+expected, `copy.copy()`, `copy.deepcopy()`, a class
+deriving from such a class, multiple inheritance, a decorator, `__new__`, class patterns in
+`match`, an in-place operator on a frozenset subclass's object (CPython rebinds the variable to a
+new frozenset), `super().__init__(items)` in a frozenset subclass (CPython raises `TypeError`)
+and a frozenset subclass whose `__init__` has unannotated parameters are rejected at compile time.

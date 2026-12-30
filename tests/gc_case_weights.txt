@@ -68,7 +68,7 @@ default rejection 398
 498 tests/deviations/exc_class_module_builtins.py
 533 tests/deviations/exc_overflow.py
 803 tests/deviations/exc_syntax_error_truth.py
-513 tests/deviations/format_spec_unicode_digits.py
+513 tests/programs/strings/format_spec_unicode_digits.py
 574 tests/deviations/from_import_unbound.py
 549 tests/deviations/gen_finalization.py
 597 tests/deviations/gen_genexp_close_timing.py
@@ -564,8 +564,6 @@ default rejection 398
 394 tests/errors/generators/gen_close_value.py
 394 tests/errors/generators/gen_dict.py
 398 tests/errors/generators/gen_expression_comprehension.py
-398 tests/errors/generators/gen_expression_loop.py
-394 tests/errors/generators/gen_expression_rebound.py
 394 tests/errors/generators/gen_len.py
 398 tests/errors/generators/gen_mixed_yields.py
 398 tests/errors/generators/gen_print.py

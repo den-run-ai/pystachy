@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     RTSYM,
     builtin_standin,
 )
-from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, put_s
+from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, has_kind, put_s
 
 
 def generator_identity(t: str, tracking: bool) -> bool:
@@ -865,6 +865,56 @@ def pure_arg(e: Node) -> bool:
     # constant or an empty display (Gen.star_call leaves it for its parameter to type)
     k = e.kind
     return k in INERT or ((k == "list" or k == "dict" or k == "tuple") and len(e.kids) == 0)
+
+
+def still_arg(n: Node) -> int:
+    # (builtins' args_first, calls' int_args_first) 1 for an argument that runs nothing (pure_arg: a
+    # constant or an empty display; a negative number; a name, whose read runs no code) or a value
+    # computed already (vnode), 2 for another display or a lambda, which stay as they are, typed by
+    # what takes them; else 0
+    if pure_arg(n) or n.kind == "val" or n.kind == "name" or (n.kind == "unary" and n.s == "-" and n.kids[0].kind in INERT):
+        return 1
+    if n.kind in ["list", "tuple", "dict", "set", "listcomp", "setcomp", "dictcomp", "nestedcomp", "lambda"]:
+        return 2
+    return 0
+
+
+def int_arg(n: Node, funcs: dict[str, FnInfo]) -> bool:
+    # (builtins' args_first, calls' int_args_first) may argument n be a promoting int, which dry()
+    # types wherever it stands: a name, a number, or an operator, an attribute, a subscript or a call
+    # of a function of the program (funcs) on such operands. (dry() of an argument that only some
+    # calls take, map() or an empty display, would report what another position does not take)
+    k = n.kind
+    if k == "name" or k == "int":
+        return True
+    if k == "unary" or k == "binop" or k == "index" or k == "attr":
+        return all([int_arg(x, funcs) for x in n.kids])
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in funcs:
+        return all([int_arg(x, funcs) for x in n.kids[1:]])
+    return False
+
+
+def typed_alike(n: Node, funcs: dict[str, FnInfo]) -> bool:
+    # (builtins' args_first) is argument n typed the same whatever type is expected of it, so that it
+    # may be compiled before the method that takes it: a name, a constant, an f-string, an operator,
+    # a comparison, an attribute or a subscript of such operands, or a call of a function of the
+    # program with such arguments. Not a conditional expression, a boolean operator, a display, a
+    # comprehension or a lambda, nor a method's or a builtin's call: the type the method expects may
+    # type them (an empty display in them, list()), so they stay where the method compiles them
+    k = n.kind
+    if k == "name" or k == "val" or k == "fstr" or (k in INERT and k != "None" and k != "ellipsis"):
+        return True
+    if k == "unary" or k == "binop" or k == "cmp" or k == "index" or k == "attr":
+        return all([typed_alike(x, funcs) for x in n.kids])
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in funcs:
+        return all([typed_alike(x.kids[0] if x.kind == "kw" else x, funcs) for x in n.kids[1:]])
+    return False
+
+
+def walrus_args(vs: list[Node]) -> bool:
+    # (builtins' args_first, calls' int_args_first) does an argument bind a name with :=, which a dry
+    # run of the arguments does not bind (bmethod compiles such arguments in order itself, #1381)
+    return any([has_kind(v, "walrus") for v in vs])
 
 
 def has_method(base: str, m: str) -> bool:

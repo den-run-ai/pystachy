@@ -22,7 +22,7 @@ ctypes_schema.SCALARS ctypes_schema.MARKERS analysis.STALE_CALLS analysis.STALE_
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
 containers.SEARCH_SCALARS specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BITEM builtin_bases.BSTORE
 builtin_bases.BDEL builtin_bases.BLEN builtin_bases.BTRUTH builtin_bases.BIN builtin_bases.BSHOW
-builtin_bases.BREPR builtin_bases.BARITH builtin_bases.BCMP builtin_bases.BITERATE
+builtin_bases.BREPR builtin_bases.BARITH builtin_bases.BSETARITH builtin_bases.BCMP builtin_bases.BITERATE
 cached_run.BUILD_ENV cached_run.CPU_FIELDS cached_run.KEYED_ENV
 declarations.LATEHOOKS diagnostics.PRAGMAS
 cache_toolchain.SYSTEM_INPUTS
@@ -45,13 +45,13 @@ reflection.BUILTIN_TYPES reflection.CALLABLE_KINDS reflection.CLASS_BUILTINS ref
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
-specs.ABSTRACT_DECOS specs.STANDINS specs.NOBIND specs.STAR_LISTS specs.PYFUNCS specs.PYQUALNAMES specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.NOCALL
+specs.ABSTRACT_DECOS specs.STANDINS specs.NOBIND specs.STAR_LISTS specs.PYFUNCS specs.PYQUALNAMES specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.TEMPCALLS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
 specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
 specs.CTYPES specs.MODATTRS specs.OSCONST specs.FLOATINFO specs.VERSIONINFO
 specs.TYPING specs.TYPEARGS specs.ABCS specs.ABCSMORE specs.ABC_BASES specs.ABC_TYPING specs.ABC_METHODS specs.ABC_NOMINAL specs.RANGE_TAKERS specs.RANGE_METHODS
-specs.FUTURE specs.DEFAULTS specs.EXCEPTIONS specs.EXCBASES specs.PLAIN_EXC_BASES specs.EXCATTRS specs.EXCINIT
+specs.FUTURE specs.DEFAULTS specs.EXCEPTIONS specs.EXCBASES specs.PLAIN_EXC_BASES specs.EXCATTRS specs.EXCINIT specs.EXCARGS_UNKNOWN
 specs.EXCKW specs.HASATTR specs.HOLE_FILLS specs.NONEARG specs.OPTARG specs.NONERET specs.OPTCALLS specs.PROTOCOL_MATH
 specs.NOREF specs.UNSUPPORTED specs.INERT_DECOS specs.IDENTITY_DECOS specs.INERT specs.PURE specs.RAISERS
 specs.CODECS specs.ARITY specs.METHODS specs.TEXT_OPS specs.PYMETHODS specs.UCALLS
@@ -92,6 +92,8 @@ RETAINED = {
     "diagnostics.CAPTURED": "opt-in observer records; inspection worker clears before its request and exits after it, not compiler restart state",
     "diagnostics.FORCEDYN": "fallback opt-ins (#1529): compile_program clears them as it starts and adds one per Fallback, kept across the attempts that follow",
     "diagnostics.FORCEJSON": "the fallback's second level: files whose untyped json.loads() results are Any values; compile_program clears them as it starts and adds one per JSON Fallback, kept across the attempts that follow",
+    "diagnostics.FORMATTED": "whether lib's formatter of run-time format strings is loaded: compile_program clears it as it starts and sets it at a NeedFormats, kept across the attempts that follow",
+    "diagnostics.EXCARGS": "whether the program's exceptions keep their arguments as object values for e.args: compile_program clears it as it starts and sets it at a NeedArgs, kept across the attempts that follow",
     "diagnostics.JSONTYPED": "files where the attempt under way compiled an untyped json.loads() result as a JSONValue (what the JSON fallback may change), outside dry runs; compile_program clears them as each attempt starts, json_typed() adds one while FALLBACK is set",
     "diagnostics.BAREANN": "whether a bare container annotation of a module that compiles Any as dynamic values is the container of Any items: compile_program sets it for each attempt, 3 for those of the compilation that a Bare began, and clears it after each and before a backend runs; gen_ann makes 1 a 2 at the first one that an attempt reads",
     "diagnostics.BAREOFF": "how many reads of a type that is no annotation (typing.cast()'s) are under way, where a bare container keeps BAREANN as it is: typing_cast adds one and takes it back, compile_program zeroes it as each attempt starts",
@@ -156,6 +158,8 @@ WRITERS = {
     "diagnostics.CAPTURED": {"diagnostics.fail"},
     "diagnostics.FORCEDYN": {"driver.compile_program"},
     "diagnostics.FORCEJSON": {"driver.compile_program"},
+    "diagnostics.FORMATTED": {"driver.compile_program"},
+    "diagnostics.EXCARGS": {"driver.compile_program"},
     "diagnostics.JSONTYPED": {"driver.compile_program", "diagnostics.json_typed"},
     "diagnostics.BAREANN": {"driver.compile_program", "declarations.gen_ann"},
     "diagnostics.BAREOFF": {"driver.compile_program", "builtins.typing_cast"},
@@ -208,7 +212,7 @@ WRITERS = {
     "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.rewind_globals", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec", "interfaces.gen_iface_of"},
-    "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},
+    "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_modules"},
     "source_lines.PROGRAM": {"driver.main"},
     "ir.TMPNAMES": {"ir.tmpname"},
     "ir.LABELNAMES": {"ir.labelname"},
