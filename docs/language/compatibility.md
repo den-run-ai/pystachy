@@ -634,7 +634,9 @@ See [generator semantics](semantics.md#generators).
   raises `RuntimeError` ([test](../../tests/programs/generators/genexp_first_size.py)). Over
   `d.keys()`, `d.values()` or `d.items()`, or over `enumerate()`, `zip()` or `reversed()` of a
   set or a dict, the size is taken when the generator first runs: a change in between raises
-  nothing ([deviation](../../tests/deviations/genexp_first_view_size.py)).
+  nothing. Over an `OrderedDict`, a `defaultdict` or a `Counter`, whose iteration is a snapshot,
+  the keys are those where the expression is made, and a later change raises nothing either
+  ([deviation](../../tests/deviations/genexp_first_view_size.py)).
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound. A variable that the function may bind
   again after the expression is [read when the generator runs](semantics.md#generators), from the

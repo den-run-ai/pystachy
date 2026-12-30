@@ -1,3 +1,6 @@
 keys_view [1, 2]
 enum_set []
+ordered ['a']
+default ['a']
+counter ['a', 'b']
 [exit 0]
