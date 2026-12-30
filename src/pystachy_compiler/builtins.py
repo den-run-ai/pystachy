@@ -1216,6 +1216,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # above (copied): CPython takes each item as it comes, so they stay unsupported here; nor a
         # bool start's, which stays unsupported below
         return self.dyn_stream(name, self.vnode(vals[0]), self.vnode(vals[1]) if len(vals) == 2 else None)
+    wide = len([v for v in vals if v.t == BIG or v.t == BIGOPT]) > 0  # (promoting ints, narrowed below)
     if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum" or name == "round") and self.int_policy(self.line)):
         if name == "sum" and len(vals) == 2 and (vals[1].t == "int" or vals[1].t == BIG) and (is_tuple(vals[0].t) or is_dict(vals[0].t) or (vals[0].t in self.classes and not self.iter_object(vals[0].t))):
             vals[0] = self.as_list(vals[0], name)  # (as below: sum(o, start) iterates o once start is evaluated)
@@ -1609,7 +1610,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.err(f"'{tname(t)}' object is not iterable")
     elif name == "min" or name == "max":
         for b in vals[1:]:
-            t = t if self.join(t, b.t) == "" else self.join(t, b.t)  # (T and T | None: the comparison raises for None)
+            wj = self.join(t, b.t)
+            if wj == "" and not wide and t != b.t and all([m == "int" or m == "float" for m in (umembers(t) if is_union(t) else [t]) + (umembers(b.t) if is_union(b.t) else [b.t])]):
+                wj = self.union_type([t, b.t])  # (an int and a float, or an int | float: the one that wins, compared exactly, as their union)
+            t = t if wj == "" else wj  # (T and T | None: the comparison raises for None)
         v = self.coerce(v, t)
         for b in vals[1:]:
             b = self.coerce(b, t)

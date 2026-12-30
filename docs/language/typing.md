@@ -741,6 +741,11 @@ first float, then floats with CPython's compensated sum, and later ints as float
 is an `int`, a `float`, or an `int | float` where both are possible. `math.fsum()` and
 `math.dist()` take each item's float. A union with `str` still needs narrowing for these.
 
+`min()` and `max()` of an int and a float, or of either beside an `int | float`, with no union
+declared, compare them exactly and give the argument that wins as an `int | float`: `max(1, 2.5)` prints `2.5`, `max(3, 2.5)`
+prints `3`, and of equal values the first is kept (`max(3, 3.0)` is `3`). In a module that opts
+in to [promoting ints](../python-int.md), a promoting int beside a float is still rejected.
+
 These operations select the existing native operation by the tag. A concrete value
 keeps its native representation until it enters a union; widening a union reuses
 its box. A concrete equality/search operand may allocate a temporary box. The boxes
