@@ -1718,6 +1718,8 @@ from src.pystachy_compiler.variables import (
     gen_none_type as variables_none_type,
     gen_none_values as variables_none_values,
     gen_only_empties as variables_only_empties,
+    gen_own_binding as variables_own_binding,
+    gen_own_field_stores as variables_own_field_stores,
     gen_qchain as variables_qchain,
     gen_qtype as variables_qtype,
     gen_qualname as variables_qualname,
@@ -4579,6 +4581,12 @@ class Gen:
 
     def items_remedy(self, target: Node, container: str, vt: str) -> None:
         return variables_items_remedy(self, target, container, vt)
+
+    def own_binding(self, name: str) -> bool:
+        return variables_own_binding(self, name)
+
+    def own_field_stores(self, field: str) -> bool:
+        return variables_own_field_stores(self, field)
 
     def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
         return declarations_field_default_typed(self, c, x, args)

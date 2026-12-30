@@ -810,7 +810,10 @@ a [union that holds them](#mixed-scalar-and-container-unions), or the module's
 fact: one whose items have a type already, from its display or its first fill, given a scalar of
 another type later (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`) is an error
 that names the union to annotate it with (`xs: list[int | float] = ...`;
-[rejection](../../tests/errors/containers/items_union_append.py)). A list made by a call of a function without a return
+[rejection](../../tests/errors/containers/items_union_append.py)), where the variable or field
+holds a container of its own, one that a display or comprehension of its binding made and that
+nothing else is given ([rejection](../../tests/errors/containers/items_union_alias.py)).
+A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a
 method called on a variable (`ops.scale(u, 0.5)`, `self.scale(...)`) whose class no other
