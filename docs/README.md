@@ -26,6 +26,7 @@ program you can also run under CPython, then check the APIs your application use
 | Handle I/O readiness or weak references | [POSIX select](select.md), [weak references](weakref.md) |
 | Package a library or deploy an application | [Packages and deployment](packages.md), [package tutorial](../examples/package/README.md) |
 | Run work in parallel | [Concurrency](concurrency.md) |
+| Compile to WebAssembly, or run snippets with host tools in Node or a browser | [WebAssembly backend](../wasm/README.md), [code mode package](../wasm/package/README.md) |
 | Run pytest-style tests natively | [Native pytest runner](pytest-native.md): an experimental, bounded pytest dialect, checked against CPython pytest |
 
 ## Measure and improve performance
