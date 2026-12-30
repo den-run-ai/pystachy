@@ -35,7 +35,7 @@ their own contracts; [interoperability](ffi.md) covers C, embedded CPython and e
 | Area | Status | Supported | 🔴 Major gaps | 🟠 Minor gaps |
 |---|---|---|---|---|
 | [Numbers](language/compatibility.md#numbers) | 🟢 Native<br>🧪 Big ints | Checked 64-bit `int`, `float` and `bool`; [`complex`](language/semantics.md#complex-numbers); unbounded `int` with [promoting ints](python-int.md) or explicit [`mpz`](mpz.md) | — | `int` overflow raises `OverflowError` unless the module opts in; numeric identity follows the [typed/dynamic boundary](dynamic-any.md#the-typeddynamic-contract) |
-| [Text and bytes](language/compatibility.md#text-and-file-positions) | 🟡 Bounded | `str` with code-point lengths, indexing and slicing; `bytes` and `bytearray`; f-strings, `%` and `str.format()`; UTF-8, Latin-1 and ASCII codecs; [binary files](../lib/compatibility.md#binary-files) | `memoryview` | `%` and `str.format()` need a constant format; no `\N{...}` escapes; library functions take `bytes`, not a `bytearray` |
+| [Text and bytes](language/compatibility.md#text-and-file-positions) | 🟡 Bounded | `str` with code-point lengths, indexing and slicing; `bytes` and `bytearray`; f-strings, `%` and `str.format()`; UTF-8, Latin-1 and ASCII codecs; [binary files](../lib/compatibility.md#binary-files) | `memoryview` | `%` needs a constant format; `str.format()` of a computed format reads no attribute or item fields; no `\N{...}` escapes; library functions take `bytes`, not a `bytearray` |
 | [Containers](language/semantics.md#operators-and-containers) | 🟢 Native<br>🟡 Union items | `list`, `dict`, `set`, `frozenset`, fixed-shape and runtime-length `tuple`; displays, comprehensions, slices with steps, unpacking | Slice objects | Keys and set elements are ints, strs, bytes, objects, frozensets or tuples (no floats); fixed tuples hold up to nine items; dict views are snapshots |
 | [Static typing](language/typing.md) | 🟢 Native<br>🟡 Unions | Inferred locals, returns and per-call specializations; closed unions; `T \| None` narrowing; `Callable`; generic functions and classes, including PEP 695; type aliases | General object unions | Mutable containers are invariant; empty containers need a type; recursive value aliases are a prototype |
 | [`Any` values](dynamic-any.md) | 🟢 Native<br>🧪 Dynamic | `Any` annotations specialize to concrete types; with `# pystachy: dynamic-any`, runtime-typed values with lazy iteration, comparisons and numeric protocols | Runtime-typed values in modules that do not opt in | Unsupported cross-type comparison bodies raise `TypeError`; some typed boundaries lose numeric identity |
@@ -251,7 +251,7 @@ program's classes (`__enter__` and `__exit__`), and `lib/contextlib` provides
 |---|---|
 | Arithmetic and comparisons | Checked integer arithmetic, floating point, bitwise operations, chained comparisons |
 | Assignment expressions | `x := v` in conditions, comprehensions, arguments and other expressions, binding `x` as `x = v` does |
-| Text formatting | F-strings, and `%` formatting and `str.format()` of a literal format string |
+| Text formatting | F-strings, `%` formatting of a literal format string, and `str.format()` |
 | Containers | List, dictionary, set and tuple displays, `*` items in list and tuple displays; list, set and dict comprehensions with any number of `for` and `if` clauses |
 | Indexing and slicing | Negative indices; string, list and tuple slices with optional steps; list slice assignment and `del` |
 | Iterator-like expressions | `range`, `enumerate`, `zip`, `reversed` in supported loops and consumers |

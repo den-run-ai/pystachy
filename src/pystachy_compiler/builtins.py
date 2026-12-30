@@ -3780,7 +3780,9 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         return Val("null", "None")
     if is_dict(o.t) and m == "update":
         return self.update(o, args)
-    if o.t == "str" and (m == "format" or m == "format_map"):
+    if o.t == "str" and m == "format":
+        return self.runtime_str_format(o, args, "")  # (of a format computed at run time: calls.py)
+    if o.t == "str" and m == "format_map":
         self.err(runtime_format(m))
     if (is_tuple(o.t) or is_vtuple(o.t)) and (m == "index" or m == "count"):
         tm = self.tmethod(o, m, args)

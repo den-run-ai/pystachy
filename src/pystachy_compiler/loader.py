@@ -96,6 +96,7 @@ from src.pystachy_compiler.specs import (
     BYTEARRAYS,
     RANGES,
     ZIPS,
+    FORMATS,
     STANDINS,
     TYPESMOD,
     IOMOD,
@@ -2893,6 +2894,7 @@ class Loader:
         self.keeps: dict[str, int] = {}
         self.nokeep = False
         self.newkeeps: dict[str, int] = {}
+        self.formats = False  # (whether to load lib's formatter of run-time formats: Facts.formats)
         # what raises() found for a module, where that does not depend on the modules whose code was
         # running (rcyc: a result that did); the function fn_raises() found, "?" before it looks
         self.rmemo: dict[str, int] = {}
@@ -3032,6 +3034,14 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[RANGES] = True
+        if self.formats and not self.rtmode and len(self.dirs) > 0 and FORMATS not in self.mods:
+            # str.format() of a format computed at run time, which an attempt found (Facts.formats):
+            # lib's formatter, whose module nothing imports (as range's)
+            users = [x for x in self.order]
+            self.load(FORMATS, self.dirs[-1] + "/" + FORMATS + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[FORMATS] = True
         users = [x for x in self.order if zip_packs(x.body) and module_reads(x.body, "zip")] if not self.rtmode and len(self.dirs) > 0 and ZIPS not in self.mods else []
         if len(users) > 0:
             # zip(*rows) of a run-time number of iterables is lib's generator, whose module nothing
@@ -3257,7 +3267,7 @@ class Loader:
             return self.dirs[-1] + "/" + STANDINS[name] + ".py"  # (lib's stand-in for a C module)
         if name in CBUILTIN:
             return ""  # a module built into CPython: no file on the path replaces it (find())
-        if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY or name == ZIPS:
+        if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY or name == ZIPS or name == FORMATS:
             return ""  # (iter()'s classes, range's, object's, complex's, json's of Any values and zip(*rows)'s, which no program imports: see program)
         return self.filepath(name)
 
