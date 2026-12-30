@@ -319,11 +319,10 @@ checks() {
   c=0; m=0
   for x in $1; do m=$((m + 1)); done
   shift
-  if [ $# = 0 ]; then
-    corpus > "$V/corpus.list"
-    while IFS= read -r f; do set -- "$@" "$f"; done < "$V/corpus.list"
-  fi
-  for f; do
+  # (the files one a line, read in turn: appending each to the arguments would take time quadratic
+  # in their number, seconds for the corpus)
+  if [ $# = 0 ]; then corpus; else printf '%s\n' "$@"; fi > "$V/checks.list"
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
     n=${f##*/}
     case $f in
@@ -335,10 +334,16 @@ checks() {
       tests/errors/*/*:syntax_*.py)
         case $(head -1 "$f") in "# error: ${n%.py}.py:"*) c=$((c + 1)) ;; esac ;;
     esac
-  done
+  done < "$V/checks.list"
   echo $c
 }
-ALL=$(checks "jit aot")
+# split_lines, then set -- $(cat FILE), then split_words: FILE's lines as the arguments, split at
+# newlines alone with globbing off, in time linear in their number (set -- "$@" "$f" for each line
+# takes quadratic time: seconds for the corpus's halves). A case list holds one path a line.
+NL='
+'
+split_lines() { set -f; IFS=$NL; }
+split_words() { unset IFS; set +f; }
 # shard_cases I N OUT: write the cases of shard I of N to OUT, one per line, heaviest first
 # (tests/corpus.sh's corpus_shard): on every runner the N shards are disjoint and together are the
 # whole corpus (rejection and syntax checks included), balanced by tests/case_weights.txt, which can
@@ -634,8 +639,10 @@ HOSTED_BYTECODE='import glob, py_compile as c; [c.compile(p, doraise=True, inval
 # tools/merge_verification.py's HOSTED_STRATA tests the kinds alike.
 hosted_strata() {
   list=$1
-  set --
-  while IFS= read -r f; do case $f in tests/programs/*) set -- "$@" "$f" ;; esac; done < "$list"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(grep '^tests/programs/' "$list")
+  split_words
   for kind in sigint full in path ffi; do
     first=
     [ $# = 0 ] || first=$(
@@ -659,8 +666,10 @@ if want tests-cpython; then
   grep -Fx -f "$V/tests-cpython-want.log" "$V/tests-cpython-cases.log" > "$V/tests-cpython-sample.log"
   grep '/syntax_[^/]*\.py$' "$V/tests-cpython-cases.log" > "$V/tests-cpython-syntax.log"
   chk_n=$(lines "$V/tests-cpython-syntax.log")
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-ir-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/tests-cpython-ir-cases.log")
+  split_words
   cases=$#
   {
     $PY -c "$HOSTED_BYTECODE" || cases=0
@@ -713,8 +722,10 @@ fi
 if want tests-cpython-1; then
   L=$V/tests-cpython-1.log; s=$(now); r=fail; ir_n=0
   sample_cases 1 $HOSTED_IR_SHARDS "$V/tests-cpython-1-cases.log"
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-1-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/tests-cpython-1-cases.log")
+  split_words
   cases=$#
   {
     $PY -c "$HOSTED_BYTECODE" || cases=0
@@ -743,8 +754,10 @@ for native_step in $native_steps; do
   esac
   L=$V/$native_step.log; s=$(now); r=fail
   shard_cases "$shard" "$native_shards" "$V/$native_step-cases.log"
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/$native_step-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/$native_step-cases.log")
+  split_words
   # An empty shard must not silently invoke run.sh's whole-suite default.
   # One-mode PR groups repeat the cheap rejection/parser checks; no corpus case is filtered out.
   [ $# != 0 ] || { echo 'empty native shard' > "$L"; step "$native_step" fail "$s" "$L" ""; continue; }
@@ -925,8 +938,10 @@ for shard in 0 1 2; do
   gc_shard_cases $shard 3 "$V/gc-ir-$shard-cases.log"
   grep '/syntax_[^/]*\.py$' "$V/gc-ir-$shard-cases.log" > "$V/gc-ir-$shard-syntax.log"
   chk_n=$(lines "$V/gc-ir-$shard-syntax.log")
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/gc-ir-$shard-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/gc-ir-$shard-cases.log")
+  split_words
   cases=$#
   {
     # An empty shard must not silently invoke irsame's whole-corpus default.
@@ -1503,7 +1518,7 @@ ver() { "$@" 2>&1 | head -1; }
   printf '  "toolchain": {"python": %s, "clang": %s, "llvm": %s, "llvm_dir": %s},\n' "$(js "$(ver $PY --version)")" \
     "$(js "$(ver "${LLVM}clang" --version)")" "$(js "$(ver "${LLVM}opt" --version)")" "$(js "${PYSTACHY_LLVM:-PATH}")"
   corpus > "$V/report-corpus.list"
-  SUITE_CHECKS=$ALL MODE_CHECKS=$(checks jit) CORPUS_LIST=$V/report-corpus.list $PY - <<'PY'
+  SUITE_CHECKS=$(checks "jit aot") MODE_CHECKS=$(checks jit) CORPUS_LIST=$V/report-corpus.list $PY - <<'PY'
 import hashlib
 import json
 import os
