@@ -42,6 +42,9 @@ class FnBuild:
         # operator or augmented assignment whose other operand is a proven scalar
         # (scalar_read_value). Its callee then hands back no object (gen_call_fn's quietret)
         self.idquiet: Node | None = None
+        # while an async for evaluates its iterable: that call node, which alone may call an async
+        # generator function, the loop owning the object it makes (coroutines.gen_async_for)
+        self.agenfor: Node | None = None
         # while return x or o.x's value compiles, of a field, global or cell x, in a function that
         # returns a number with its identity: the reads of x snapshot its object only where the
         # caller takes it (dyn_id_read)
@@ -215,6 +218,11 @@ class FnInfo:
         # type coro[None,None,R] (ret), R its return annotation or what its returns return (gret)
         # (coroutines.py, docs/internals.md#coroutines)
         self.aio = False
+        # an async def whose body yields (aio and gen too): an async generator function, whose calls
+        # only an async for (or an asynchronous comprehension) takes, the one that iterates the
+        # object it makes; its type coro[Y,None,None] (ret) names what it yields
+        # (coroutines.agen_declare)
+        self.agen = False
 
 
 class Closure:

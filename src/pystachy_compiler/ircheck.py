@@ -1389,8 +1389,8 @@ def gen_verify_gen(self, fn: IFn, b: Blk, i: Ins, j: int) -> None:
     # ends the entry block of a generator function (IFn.coro) and names it; gen.yield (cleanup 0
     # or 1) and gen.ret suspend one, with the %ptr of a promoting int after the slot in a program
     # that opts in to them (specs.GENVALP), and in identity-tracking code a scalar or optional
-    # numeric gen.yield also with its dyn identity companion; gen.promise without an operand is
-    # its own promise
+    # numeric gen.yield also with its dyn identity companion (an async generator's items: its
+    # awaits have the slot alone); gen.promise without an operand is its own promise
     own = i.op == "gen.start" or i.op == "gen.yield" or i.op == "gen.ret" or (i.op == "gen.promise" and len(i.a) == 0)
     if own and not fn.coro:
         self.bad_ir(fn, b, f"{i.op} outside a generator function")
@@ -1400,11 +1400,13 @@ def gen_verify_gen(self, fn: IFn, b: Blk, i: Ins, j: int) -> None:
     if i.op == "gen.start" and b is not fn.blocks[0]:
         self.bad_ir(fn, b, "gen.start must end the entry block, with the generator's name and its first block")
     hi = len(i.a) == 2 and int_program()
-    companion = fn.coro and is_gen(fn.f.ret) and generator_identity(gelem(fn.f.ret), self.fn_identity(fn.f))
+    companion = fn.coro and (is_gen(fn.f.ret) or fn.f.agen) and generator_identity(gelem(fn.f.ret), self.fn_identity(fn.f))
     pair = len(i.a) == 3 and companion
     if pair and (not int_program() or gelem(fn.f.ret) != "int") and i.a[1].v != "null":
         self.bad_ir(fn, b, "gen.yield without a wide integer needs a null high placeholder")
-    if i.op == "gen.yield" and (not pair if companion else len(i.a) != 1 and not hi):
+    # (an async generator's await gives no item: only its slot, whatever its items carry, as the
+    # async for that steps it reads the item and its companion only where GENRET says it yielded)
+    if i.op == "gen.yield" and ((not pair and not (fn.f.agen and len(i.a) == 1)) if companion else len(i.a) != 1 and not hi):
         self.bad_ir(fn, b, "gen.yield needs the value's slot and the block where it resumes")
     if i.op == "gen.ret" and len(i.a) > 1 and not hi and not (len(i.a) == 3 and promise_identity(fn.f, self.fn_identity(fn.f))):
         self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any, and a number's identity box")

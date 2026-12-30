@@ -1,0 +1,8 @@
+three deep 1
+three deep 3
+three deep 5
+0 [0]
+1 [0, 2]
+2 [0, 2, 4]
+[[], [0], [0, 1]]
+[exit 0]

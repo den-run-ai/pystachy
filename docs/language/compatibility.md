@@ -597,7 +597,10 @@ See [generator semantics](semantics.md#generators).
 
 See [coroutine semantics](semantics.md#coroutines).
 
-- **Not yet:** async generators and asynchronous generator expressions; `@types.coroutine`;
+- **Not yet:** an async generator's object outside the `async for` that iterates it as the
+  call makes it, a `yield` whose value is read or that is in a `try` statement or a `with` or
+  `async with` block of one, and asynchronous generator expressions
+  ([error tests](../../tests/errors/generators/agen_stored.py)); `@types.coroutine`;
   the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await` in a
   parameter's default. `asyncio` is a [port](../../lib/compatibility.md#asyncio) of its event
   loop, futures, tasks, runners and timeouts.

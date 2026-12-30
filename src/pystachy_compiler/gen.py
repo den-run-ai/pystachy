@@ -1268,6 +1268,10 @@ from src.pystachy_compiler.flow import (
     gen_user_call as flow_user_call,
 )
 from src.pystachy_compiler.coroutines import (
+    gen_agen_call as coroutines_agen_call,
+    gen_agen_declare as coroutines_agen_declare,
+    gen_agen_for as coroutines_agen_for,
+    gen_agen_type as coroutines_agen_type,
     gen_async_for as coroutines_async_for,
     gen_async_with as coroutines_async_with,
     gen_await_dead as coroutines_await_dead,
@@ -4649,6 +4653,18 @@ class Gen:
     def async_for(self, n: Node, hide: list[str] | None = None) -> None:
         return coroutines_async_for(self, n, hide)
 
+    def agen_call(self, n: Node, v: Val) -> Val:
+        return coroutines_agen_call(self, n, v)
+
+    def agen_declare(self, f: FnInfo, d: Node) -> str:
+        return coroutines_agen_declare(self, f, d)
+
+    def agen_for(self, n: Node, h: Val, hide: list[str] | None) -> None:
+        return coroutines_agen_for(self, n, h, hide)
+
+    def agen_type(self, y: str) -> str:
+        return coroutines_agen_type(self, y)
+
     def async_with(self, n: Node) -> None:
         return coroutines_async_with(self, n)
 
@@ -4824,8 +4840,8 @@ class Gen:
     def exc_mark(self) -> str:
         return generators_exc_mark(self)
 
-    def pep479(self, e: Val, what: str = "generator") -> None:
-        return generators_pep479(self, e, what)
+    def pep479(self, e: Val, what: str = "generator", stop: str = "StopIteration") -> None:
+        return generators_pep479(self, e, what, stop)
 
     def exc_back(self, old: str) -> None:
         return generators_exc_back(self, old)

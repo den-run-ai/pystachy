@@ -46,6 +46,11 @@ from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, ma
 from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
 
 
+# an async generator's yields (coroutines.agen_problem tells most at its declaration)
+AGEN_SENT = "the value of a yield in an async generator (what asend() sends it) is not supported: yield as a statement, as async for takes the items"
+AGEN_CLOSE = "a yield where closing an async generator runs its code (in a try statement, a with or async with block, or a loop over a generator whose close does) is not supported: async for drops the generator where it is left, and CPython closes it later, through the event loop; yield outside those statements"
+
+
 def with_yield(body: list[Node]) -> bool:
     # does one of these statements yield inside a with block
     for st in body:
@@ -130,13 +135,14 @@ def finished_exit(b: Blk) -> None:
         b.code[len(b.code) - 1].k = 1
 
 
-def gen_pep479(self, e: Val, what: str = "generator") -> None:
+def gen_pep479(self, e: Val, what: str = "generator", stop: str = "StopIteration") -> None:
     # PEP 479's RuntimeError, raised for StopIteration e that leaves a generator (what: or a
-    # coroutine): its __cause__ is e where the program reads it (Gen.causeread)
+    # coroutine, or an async generator, whose stop is StopAsyncIteration too): its __cause__ is e
+    # where the program reads it (Gen.causeread)
     if not self.causeread:
-        self.raise_("RuntimeError", self.sconst(f"{what} raised StopIteration"))
+        self.raise_("RuntimeError", self.sconst(f"{what} raised {stop}"))
         return
-    r = self.exc_value("RuntimeError", [Val(self.sconst(f"{what} raised StopIteration"), "str")])
+    r = self.exc_value("RuntimeError", [Val(self.sconst(f"{what} raised {stop}"), "str")])
     self.rt("pys_exc_setcause", "void", [f"ptr {r.v}", f"ptr {e.v}"])
     self.throw(r)
 
@@ -216,7 +222,7 @@ def gen_gen_declare(self, f: FnInfo, d: Node) -> str:
         f.gtry = f.gtry or has_kind(st, "try")
     f.gclose = f.gclose or f.gtry
     if len(d.kids) > 3 and d.kids[3].s == "async":
-        return "async generators are not supported yet: give the items from a class whose __aiter__ returns an object with an async def __anext__, which async for takes"
+        return self.agen_declare(f, d)  # (an async generator function: coroutines.py)
     if d.kids[1].kind == "noann":
         f.generic = True  # (its first yield decides what it yields, for each call's argument types)
         f.ret = ""
@@ -445,9 +451,18 @@ def gen_gen_end(self, f: FnInfo) -> None:
         lo = self.label()
         self.cbr(self.exc_match(e, self.builtin_catch("StopIteration")), ls, lo)
         self.place(ls)
-        self.pep479(e, "coroutine" if f.aio else "generator")
+        self.pep479(e, "async generator" if f.agen else "coroutine" if f.aio else "generator")
         finished_exit(self.blk)
         self.place(lo)
+        if f.agen:
+            # (PEP 525: StopAsyncIteration, which would end the loop that iterates it, too)
+            la = self.label()
+            lo = self.label()
+            self.cbr(self.exc_match(e, self.builtin_catch("StopAsyncIteration")), la, lo)
+            self.place(la)
+            self.pep479(e, "async generator", "StopAsyncIteration")
+            finished_exit(self.blk)
+            self.place(lo)
         self.throw(e)
         finished_exit(self.blk)
     f.noret = False
@@ -626,6 +641,18 @@ def gen_gen_suspend(self, slot: str, k: int, sub: Val, thrown: str = "", hi: str
         self.place(lgo)
 
 
+def agen_close_runs(self) -> bool:
+    # would closing the async generator being compiled where it yields now run code of the
+    # program: inside a with or async with block, a try statement (agen_problem refuses both at
+    # the declaration), or a for loop over a generator whose close may run code (owned_loop's
+    # "close" exit). An async for over another async generator, and a for loop over a generator
+    # whose close runs none ("agen" and "drop" exits), only drop what they own
+    for x in self.exits:
+        if x.kind == "with" or (x.kind == "finally" and x.v != "agen" and x.v != "drop"):
+            return True
+    return False
+
+
 def gen_yield_value(self, n: Node) -> Val:
     # the value of yield v (yield, (yield)) in an expression: what send() sent to the generator as
     # it resumed it (None from next(), a for loop and throw()), of type S | None for a generator
@@ -633,6 +660,8 @@ def gen_yield_value(self, n: Node) -> Val:
     f = self.curfn
     if n.s == "from":
         self.err("the value of yield from is supported assigned to a variable (r = yield from g()); a yield from elsewhere in an expression is not")
+    if f.agen:
+        self.err(AGEN_SENT)
     self.yield_stmt(n)
     if f.gsend == "None":
         self.genreads[f.ret] = True
@@ -666,9 +695,9 @@ def gen_yield_stmt(self, n: Node) -> None:
     v = self.expr(n.kids[0], y) if len(n.kids) > 0 else Val("null", "None")
     if y == "":
         if "?" in v.t:
-            self.err(f"cannot infer what {short(f.name)}() yields from an empty {typestr(v.t)}; annotate it -> Iterator[T]")
+            self.err(f"cannot infer what {short(f.name)}() yields from an empty {typestr(v.t)}; annotate it -> {'AsyncIterator' if f.agen else 'Iterator'}[T]")
         y = v.t
-        f.ret = self.gen_type(y, f.gsend)
+        f.ret = self.agen_type(y) if f.agen else self.gen_type(y, f.gsend)
     elif v.t != y and not (v.t == BIG and y == "int"):
         v = self.coerce(v, y)
     if dead:
@@ -677,6 +706,13 @@ def gen_yield_stmt(self, n: Node) -> None:
         self.unreachable()
         return
     w = ["0", "", ""] if y == "None" else self.gen_slots(v, gelem(f.ret))
+    if f.agen:
+        # an async generator's item: GENRET 1 tells the async for that steps it so (an await
+        # suspends it with 0), and nothing runs where that loop drops it here (agen_problem)
+        if agen_close_runs(self):
+            self.err(AGEN_CLOSE)
+        p = self.gen_promise(Val("", ""))
+        self.mstore("int", "1", self.maddr("int", p, str(GENRET)))
     self.gen_suspend(w[0], self.gen_cleanup(), Val("", ""), "", w[1], w[2])
 
 
@@ -1090,7 +1126,7 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
             mark = Val(self.scalar("sub", [mark, Val(self.mload("int", self.fn.gbase), "int")]), "int")
         slot = self.alloca("exc", "")
         hf = self.label()
-    fx = Exit("finally", "", outer)
+    fx = Exit("finally", "close" if close else "drop", outer)  # (agen_close_runs)
     fx.body = drops
     fx.nloops = len(self.loops)
     fx.nexcs = len(self.excs)

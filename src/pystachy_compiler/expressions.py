@@ -1478,7 +1478,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
     if k == "ifexp":
         return self.ifexp(n, want, resultsoft)
     if k == "call":
-        return self.call(n, want, resultsoft)
+        return self.agen_call(n, self.call(n, want, resultsoft))  # (an async generator's object only async for takes: coroutines.py)
     if k == "enummember":
         return self.enum_member(n, want)  # (an enum member, its class attribute's default: Loader's enum_classes)
     if k == "enumalias":
