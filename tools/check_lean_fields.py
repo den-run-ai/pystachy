@@ -1166,6 +1166,11 @@ def emit(ctx, fn, contracts, known):
             if handler:
                 g.emit({"op": "choice", "yes": len(g.nodes) + 1, "no": goto(handler, label)})
             if kind == "phi":
+                # (a join of a field address: what loads or stores through it is not followed, so
+                # its object escapes there)
+                for value in args:
+                    if value in addresses:
+                        require(addresses[value][0], relevant, site, "escapes")
                 continue
             uses = [(pos, value) for pos, value in enumerate(args) if value in may or value in addresses]
             if kind == "alloc.fixed" and op["type"] in layouts:
@@ -1263,7 +1268,9 @@ def emit(ctx, fn, contracts, known):
                         require(args[1], relevant, site, "escapes")
                 if location in may:
                     g.follow({"op": "copy", "dst": location, "src": src(args[1])})
-                uses = []
+                # (a field address stored in a slot: what loads or stores through its reload is not
+                # followed, so its object escapes there)
+                uses = [u for u in uses if u[0] == 1 and u[1] in addresses]
             elif kind == "mach.store" and args and args[0] in may and args[0] not in captures:
                 # (a raw store into the object; at offset 0 of a tagged class, its class tag)
                 if op["immediate"] == 0:

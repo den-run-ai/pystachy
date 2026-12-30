@@ -311,8 +311,10 @@ field's store, a flag set before its field, a base whose code reads the shadowed
 unflagged, a def called before a field it reads is stored, a lambda escaping before one is
 stored, a def that assigns its cell (later stores may miss self), a def that passes self on
 early, an incomplete object stored into a published cell, a `Callable` lambda called before
-a field it reads is stored and an adapter that also uses its environment must each be
-rejected; so must a call that does not meet a tampered (stronger) contract.
+a field it reads is stored, an adapter that also uses its environment, and a read before a
+field's store through its address stored in a slot or joined by a phi must each be rejected
+(the model follows a field address only as the address of a load or store: any other use is an
+escape of its object); so must a call that does not meet a tampered (stronger) contract.
 A program compiled in its temporary directory binds two class attributes through a binder (one
 a closure, which the binder packs into a tuple) and one through a `Callable` that the constructor
 makes; its records are proved. Lean rejects each mutation of its IR: a field read before its

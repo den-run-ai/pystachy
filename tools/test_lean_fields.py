@@ -212,10 +212,43 @@ class FieldInitTests(unittest.TestCase):
                                         {"value": "null", "type": "None"}]})
             return "@m.Ticket.__init__"
 
+        def operation(kind, typ, operands, results=(), targets=()):
+            return {"op": kind, "type": typ, "text": "", "immediate": 0, "descriptor": "", "results": list(results),
+                    "targets": list(targets), "operands": [{"value": v, "type": t} for v, t in operands]}
+
+        def address_through_slot(snapshot):  # __init__ reads self.x, before storing it, through a slot
+            init = self.function(snapshot, "@m.Point.__init__")
+            x = snapshot["class_layouts"]["Point"]["fields"].index("x")
+            ops = init["blocks"][0]["operations"]
+            obj = next(op for op in ops if op["op"] == "mem.load" and op["type"] == "Point")
+            init["slots"].append(dict(copy.deepcopy(init["slots"][0]), type="&int", text="h", results=[9102]))
+            address = dict(operation("field.addr", "&int", [(f"%t{obj['results'][0]}", "Point")], [9101]), immediate=x)
+            at = ops.index(obj) + 1
+            ops[at:at] = [address, operation("mem.store", "", [("%h.9102", "&&int"), ("%t9101", "&int")]),
+                          operation("mem.load", "&int", [("%h.9102", "&&int")], [9103]),
+                          operation("mem.load", "int", [("%t9103", "&int")], [9104])]
+            return "@m.Point.__init__"
+
+        def address_through_phi(snapshot):  # __init__ reads self.name, before storing it, through a join
+            init = self.function(snapshot, "@m.Point.__init__")
+            name = snapshot["class_layouts"]["Point"]["fields"].index("name")
+            entry = init["blocks"][0]["operations"]
+            obj = next(op for op in entry if op["op"] == "mem.load" and op["type"] == "Point")
+            entry.insert(entry.index(obj) + 1, dict(operation(
+                "field.addr", "&str", [(f"%t{obj['results'][0]}", "Point")], [9111]), immediate=name))
+            successors = {b["label"]: b["operations"][-1]["targets"] for b in init["blocks"]}
+            join = next(b for b in init["blocks"] if sum(b["label"] in t for t in successors.values()) == 2
+                        and b["operations"][0]["op"] != "phi")
+            incoming = [label for label, targets in successors.items() if join["label"] in targets]
+            join["operations"][0:0] = [
+                operation("phi", "&str", [("%t9111", "&str")] * len(incoming), [9112], incoming),
+                operation("mem.load", "str", [("%t9112", "&str")], [9113])]
+            return "@m.Point.__init__"
+
         for corruption in (no_store, no_init, no_default, no_class_tag, unflagged_base, chain_without_init,
                            read_before_store, flag_before_field, closure_before_store, escapes_before_store,
                            closure_rebinds_self, closure_lets_self_escape, published_cell_store,
-                           callable_before_store, adapter_does_more):
+                           callable_before_store, adapter_does_more, address_through_slot, address_through_phi):
             with self.subTest(corruption=corruption.__name__):
                 snapshot = self.sample()
                 name = corruption(snapshot)

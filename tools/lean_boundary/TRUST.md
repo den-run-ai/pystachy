@@ -36,6 +36,10 @@ no control exercised. Lean accepted eleven of them although the mutated program 
   through a computed address; a box's payload overwritten through its slot reloaded under a class
   type; and a payload word read by a machine load of a type other than `int` (not inventoried).
 
+A later review of the field check found two more, at `673575cd`: a read of a field before its
+store through the field's address stored in a private slot and loaded back, or joined by a phi
+(the adapter dropped those uses, so the read was not followed).
+
 Each is now rejected, or unsupported where the adapter refuses the form, and each is a control in
 the suite named below. The fixes only add obligations, weaken assumptions or refuse forms; no
 theorem changed. Every function of the corpus that was proved stays proved ([REPORT.md](REPORT.md)).
