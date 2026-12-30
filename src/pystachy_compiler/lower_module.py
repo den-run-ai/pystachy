@@ -4,7 +4,7 @@ These serializers are the backend boundary for module data, native ABI adapters,
 object dispatch and process/extension entry points. They do not create IR operations.
 """
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import fail, dynamic_program, int_lists
+from src.pystachy_compiler.diagnostics import EXCARGS, fail, dynamic_program, int_lists
 from src.pystachy_compiler.ir import Data, Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.llvm_abi import llstr
@@ -644,8 +644,14 @@ def gen_pyext(self) -> list[str]:
     pad = ["lp:", "  %x = landingpad { ptr, i32 } catch ptr null", "  %ue = extractvalue { ptr, i32 } %x, 0",
            "  call void @pys.recursion.restore(i64 %depth)",
            "  %e = call ptr @pys_exc_begin(ptr %ue, i64 %mark)", "  call void @pys_exc_restore(ptr %prev)"]
+    args_on: list[str] = []
+    if EXCARGS[0]:
+        # (the program reads an exception's args: the runtime's KeyErrors keep their keys)
+        args_on = ["  call void @pys_exc_args_on()"]
+        if "exc.args_on" not in self.rtfns:
+            o.append(runtime_decl("exc.args_on"))
     o.extend(["declare void @pyx_argv()", "declare ptr @pyx_call(i64, ptr, i64, ptr)", "define ptr @pyx_init() personality ptr @pys_personality {",
-              f"  call void @pys_init_lib(ptr @pys.roots, i64 {len(self.gcroots)})", "  call void @pyx_argv()", "  call void @pys_eh_on()", "  %mark = call i64 @pys_try_mark()", "  %prev = call ptr @pys_exc_handled()", "  %depth = call i64 @pys.recursion.depth()",
+              f"  call void @pys_init_lib(ptr @pys.roots, i64 {len(self.gcroots)})", "  call void @pyx_argv()", "  call void @pys_eh_on()"] + args_on + ["  %mark = call i64 @pys_try_mark()", "  %prev = call ptr @pys_exc_handled()", "  %depth = call i64 @pys.recursion.depth()",
               "  invoke void @main.init() to label %ok unwind label %lp", "ok:", "  ret ptr null"] + pad + ["  ret ptr %e", "}"])
     tab: list[str] = []
     letter = {"int": "i", "float": "f", "bool": "b", "str": "s", "None": "n"}
@@ -908,11 +914,15 @@ def gen_lower_module(self) -> str:
     hdr.append(runtime_decl("frameaddress"))
     if self.eh:
         hdr.append(runtime_decl("eh_on"))
+    if self.eh and EXCARGS[0] and "exc.args_on" not in self.rtfns:
+        hdr.append(runtime_decl("exc.args_on"))
     hdr.append("define i32 @main(i32 %argc, ptr %argv) {")
     hdr.append("  %sb = call ptr @llvm.frameaddress.p0(i32 0)")
     hdr.append(f"  call void @pys_init(i32 %argc, ptr %argv, ptr %sb, ptr @pys.roots, i64 {len(self.gcroots)})")
     if self.eh:
         hdr.append("  call void @pys_eh_on()")  # (from now on, the runtime raises exceptions)
+    if self.eh and EXCARGS[0]:
+        hdr.append("  call void @pys_exc_args_on()")  # (its KeyErrors keep their keys: the program reads e.args)
     if hook != "":
         hdr.append(f"  call void @pys_exit_hook(ptr {hook})")
     hdr.append("  call void @main.init()")

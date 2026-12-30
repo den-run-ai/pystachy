@@ -1020,6 +1020,11 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_overlap as exceptions_exc_overlap,
     gen_exc_init_keeps as exceptions_exc_init_keeps,
     gen_exc_keep as exceptions_exc_keep,
+    gen_exc_argv as exceptions_exc_argv,
+    gen_exc_args_read as exceptions_exc_args_read,
+    gen_exc_args_of as exceptions_exc_args_of,
+    gen_key_error as exceptions_key_error,
+    gen_excargs_key as exceptions_excargs_key,
     gen_exc_kw as exceptions_exc_kw,
     gen_exc_match as exceptions_exc_match,
     gen_exc_object as exceptions_exc_object,
@@ -5378,6 +5383,21 @@ class Gen:
 
     def exc_keep(self, o: Val, vals: list[Val], coded: bool=True) -> None:
         return exceptions_exc_keep(self, o, vals, coded)
+
+    def exc_argv(self, c: str, vals: list[Val]) -> Val:
+        return exceptions_exc_argv(self, c, vals)
+
+    def exc_args_read(self, o: Val) -> bool:
+        return exceptions_exc_args_read(self, o)
+
+    def exc_args_of(self, o: Val, n: Node) -> Val:
+        return exceptions_exc_args_of(self, o, n)
+
+    def key_error(self, k: Val) -> None:
+        return exceptions_key_error(self, k)
+
+    def excargs_key(self, kt: str, what: str) -> None:
+        return exceptions_excargs_key(self, kt, what)
 
     def exc_init_keeps(self, c: str, init: FnInfo) -> bool:
         return exceptions_exc_init_keeps(self, c, init)

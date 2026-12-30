@@ -3658,14 +3658,14 @@ def pys_unicode_error_str(dec: int, encoding: str, obj: str, start: int, end: in
     return "'" + encoding + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason
 
 
-def pys_rt_raise_args(kind: str, msg: str, args: str) -> None: ...
+def pys_rt_raise_args(kind: str, msg: str, args: str, enc: str, obj: str, start: int, end: int, reason: str) -> None: ...
 
 
 @_rt.unchecked
 def unicode_raise(dec: int, encoding: str, obj: str, start: int, end: int, reason: str, msg: str) -> None:
     # raise UnicodeDecodeError(encoding, obj, start, end, reason) (dec 1: obj a bytes) or
-    # UnicodeEncodeError(...), whose str() is msg, with the arguments repr(e) shows (runtime.c's
-    # pys_rt_raise_args)
+    # UnicodeEncodeError(...), whose str() is msg, with the arguments repr(e) shows, and those
+    # arguments themselves, which an encode error keeps as its args (runtime.c's pys_rt_raise_args)
     b = _rt.local("Buf")
     buf_open(b)
     pys_rt_repr_str(b, encoding)
@@ -3676,7 +3676,7 @@ def unicode_raise(dec: int, encoding: str, obj: str, start: int, end: int, reaso
         pys_rt_repr_str(b, obj)
     put_text(b, ", " + str(start) + ", " + str(end) + ", ")
     pys_rt_repr_str(b, reason)
-    pys_rt_raise_args("UnicodeDecodeError" if dec == 1 else "UnicodeEncodeError", msg, buf_done(b))
+    pys_rt_raise_args("UnicodeDecodeError" if dec == 1 else "UnicodeEncodeError", msg, buf_done(b), encoding, obj, start, end, reason)
 
 
 def encode_error(s: str, cps: list[int], pos: int, k: int, errors: str) -> str:

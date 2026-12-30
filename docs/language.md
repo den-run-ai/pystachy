@@ -44,7 +44,7 @@ their own contracts; [interoperability](ffi.md) covers C, embedded CPython and e
 | [Reflection](language/semantics.md#reflection) | 🟡 Bounded | `getattr`, `setattr`, `hasattr`, `vars`, `dir` and `type(x).__name__` on classes the compiler knows | `eval`, `exec`; values of attributes named at run time | A run-time name works where only its text or a test is needed |
 | [Statements](language/semantics.md#statements) | 🟡 Bounded | Assignment and unpacking, `:=`, `if`, loops with `else`, `with`, `assert`, `del`, `global`, `nonlocal`; [bounded `match`](language/semantics.md#structural-patterns) | Mapping patterns and class patterns of class hierarchies; `async` and `await` | Deleting a global from a function |
 | [Generators and iterators](language/semantics.md#generators) | 🟢 Direct<br>🟡 Suspended | `yield`, `yield from`, `send()`, `throw()` and `close()`; generator expressions; iterator classes; lazy `itertools` | — | A dropped suspended generator is never closed; some consumers materialize their input |
-| [Exceptions](language/semantics.md#exceptions) | 🟡 Bounded | CPython 3.13's builtin hierarchy; user exception classes; `raise ... from`; `try` / `except` / `else` / `finally`; catchable `RecursionError` | `except*` and exception groups | No `e.args` or traceback objects; uncaught errors print CPython's traceback from executables and direct WebAssembly only, without chained exceptions; `MemoryError` and Ctrl-C end the program |
+| [Exceptions](language/semantics.md#exceptions) | 🟡 Bounded | CPython 3.13's builtin hierarchy; user exception classes; `raise ... from`; `try` / `except` / `else` / `finally`; catchable `RecursionError` | `except*` and exception groups | `e.args` holds object values, and a `UnicodeDecodeError`'s raises `NotImplementedError`; no traceback objects; uncaught errors print CPython's traceback from executables and direct WebAssembly only, without chained exceptions; `MemoryError` and Ctrl-C end the program |
 | [Modules](language/modules.md) | 🟡 Bounded | Modules and packages; relative, circular and optional imports; compile-time `__main__`, platform and version branches | CPython C extensions; imports chosen at run time (`importlib.import_module()` of a computed name, `__import__`) | A builtin module's import binds program-wide; a module whose code raises keeps its partial globals |
 | [Standard library](stdlib.md#library-support-at-a-glance) | 🟡 Bounded | [Common builtins](language/modules.md#builtins); `sys`, `os`, `math`, `time`, `errno`, `tempfile`, `select`; shipped `re`, `json`, `collections`, `itertools`, `functools`, `datetime`, `tomllib`, `logging` and more | Starting threads (`threading` runs one), `asyncio`, `socket`, `multiprocessing` and other unshipped modules | Each module supports its own API subset |
 | [Memory and lifetime](language/compatibility.md#memory-and-resource-lifetime) | 🟡 Bounded | Automatic memory through a conservative, batched collector; `with` closes files; experimental `weakref.ref` | Finalizers: `__del__` never runs | A dropped file closes at a later collection; no weak containers |
@@ -283,7 +283,9 @@ restrictions, evaluation order, protocols and [iterators](language/semantics.md#
   `isinstance()`, called and raised
   ([exception classes as values](language/semantics.md#exception-classes-as-values)).
 
-Exception attributes such as `e.args`, exception groups and `except*` are not supported.
+`e.args` is CPython's tuple of an exception's arguments, as object values
+([exception arguments](language/semantics.md#exceptions)); other exception attributes,
+exception groups and `except*` are not supported.
 Uncaught exceptions print CPython's traceback in an executable (`build`, or `run` with the
 program cache) or a directly emitted WebAssembly program, without chained exceptions'
 tracebacks; JIT-run programs print the final line.

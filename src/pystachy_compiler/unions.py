@@ -346,7 +346,7 @@ def gen_uvalue_method(self, o: Val, m: str, args: list[Node], want: str, results
         if problem.startswith("TypeError: "):
             self.raise_("TypeError", self.sconst(problem[11:]))
         elif problem == "KeyError":
-            self.raise_("KeyError", self.repr(self.expr(bound[0], "")).v, self.sconst("KeyError"))
+            self.key_error(self.expr(bound[0], ""))
         elif problem == "default":
             result = self.expr(bound[1], "")
         else:

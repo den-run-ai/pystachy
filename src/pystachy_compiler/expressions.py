@@ -1526,6 +1526,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         if c in self.classes:
             self.no_class_attr(c, n.s)
         o = self.expr(n.kids[0], "")
+        if n.s == "args" and self.exc_args_read(o):
+            return self.exc_args_of(o, n)  # (e.args of an exception: exceptions.py)
         if self.reference_union(o.t) or (self.rolex != o.v and self.role_field(o.t, n.s)):
             # Share getattr's exact-class arms, including property calls and
             # missing-field errors, without boxing any native field storage. An attribute
@@ -3872,7 +3874,7 @@ def gen_usubscript(self, n: Node, o: Val) -> Val:
         if bad != "":
             self.raise_("TypeError", self.sconst(bad))
         elif is_dict(m) and (targs(m)[0] == "str") != (kt == "str"):
-            self.raise_("KeyError", self.repr(index).v, self.sconst("KeyError"))  # (no key of that type)
+            self.key_error(index)  # (no key of that type)
         else:
             item = self.uget(Val(o.v, t), m)
             # (a sequence's index as an int: a bool's, or a promoting int's, bigints.py)

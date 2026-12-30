@@ -589,6 +589,7 @@ def gen_set_kind(self, et: str) -> str:
     # what tells the tables of sets of et from those of other elements (runtime.c's Set.kind): 0
     # ints, 1 strs or bytes, else the elements' descriptor (key_kind's, by its text)
     t = "int" if et == BIG else held(narrow_type(et))
+    self.excargs_key(t, "set")  # (a program that reads an exception's args: what its KeyError keeps)
     return "0" if t == "int" else "1" if t == "str" or t == "bytes" else self.hash_desc(t)
 
 def gen_set_rekind(self, v: Val, et: str) -> Val:
@@ -912,7 +913,7 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
             l2 = self.label()
             self.cbr(self.num_cmp('==', Val(self.rt('pys_set_has', 'i64', [ov, 'i64 ' + self.to_slot(k)], kx), "int"), Val('0', "int")).v, l1, l2)
             self.place(l1)
-            self.raise_("KeyError", self.repr(v).v)
+            self.key_error(v)
             self.place(l2)
             m = "discard"
         self.rt("pys_set_discard" if m == "discard" else "pys_set_remove", "void", [ov, "i64 " + self.to_slot(k)], kx)
@@ -1130,6 +1131,7 @@ def gen_key_kind(self, kt: str, dictionary: bool = False, built: bool = False) -
     # The marker preserves the original slots and records Python's hash/probe
     # scheme from insertion, including deletions; equality never rehashes keys.
     kt = "int" if kt == BIG else held(narrow_type(kt))  # (a promoting int's container holds ints, a tuple of them as a list holds it: bigints.py)
+    self.excargs_key(kt, "dict" if dictionary else "dict or set")  # (a program that reads an exception's args: what its KeyError keeps)
     if dictionary and dynamic_program() and not self.rtmode:
         if kt == "str" or kt == "bytes":
             return "3"  # 1 | KTAG: !s hashes, slots and probes, without a descriptor walk
@@ -1323,7 +1325,7 @@ def gen_bool_find(self, d: str, k: Val, key: str) -> str:
     l2 = self.label()
     self.cbr(self.num_cmp('<', Val(e, "int"), Val('0', "int")).v, l1, l2)
     self.place(l1)
-    self.raise_("KeyError", self.repr(k).v)
+    self.key_error(k)
     self.place(l2)
     return e
 
@@ -1362,7 +1364,7 @@ def gen_int_key_entry(self, o: Val, k: Val, required: bool = False) -> str:
         found = self.label()
         self.cbr(self.num_cmp("<", Val(e, "int"), Val("0", "int")).v, missing, found)
         self.place(missing)
-        self.raise_("KeyError", self.repr(k).v)
+        self.key_error(k)
         self.place(found)
     return e
 
@@ -1414,7 +1416,7 @@ def gen_dict_any_method(self, o: Val, m: str, args: list[Node]) -> Val:
         self.incoming(ph, default.v, self.cur)
         self.br(end)
     else:
-        self.raise_("KeyError", self.repr(k).v)
+        self.key_error(k)
     self.place(end)
     result = Val(self.phi(ph), rt)
     if self.read_policy():

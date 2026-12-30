@@ -696,7 +696,8 @@ FROZENERR = "dataclasses.FrozenInstanceError"
 FROZENUSE = "dataclasses.FrozenInstanceError is only supported in an except clause, which catches what assigning a field of a frozen dataclass raises"
 
 
-# the hidden fields an exception class's objects begin with (see Gen.declare_fields), with their types
+# the hidden fields an exception class's objects begin with (see Gen.declare_fields), with their types;
+# in a program that reads an exception's args, argv:vtuple[dyn] follows args (runtime.c's pys_exc_oargs)
 EXCFIELDS = "cls:str str:str args:str code:int hc:bool"
 # the attributes of builtin exception classes that their str(), repr() or exit status read: an
 # exception class's field of that name would be theirs (not supported)
@@ -1637,6 +1638,8 @@ RUNTIME: dict[str, str] = {
     "exc.user": "exc:%ptr|A|", "exc.obj": "R:exc||", "exc.id": "%ptr:exc||", "exc.ostr": "str:%ptr|U|", "exc.orepr": "str:%ptr|U|",
     "exc.brepr": "str:%ptr,str|A|", "exc.cls": "str:%ptr|A|", "exc.name": "str:exc|A|", "exc.qualname": "str:exc|A|", "exc.type": "str:exc|A|",
     "exc.setcause": "None:exc,opt[exc]|wO|", "exc.cause": "opt[exc]:exc|rO|", "exc.errcls": "str:int|A|",
+    "exc.setargv": "None:exc,vtuple[dyn]|wO|", "exc.args": "vtuple[dyn]:exc|R A rO|",
+    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.args_on": "None:|I|",
     # exception classes as values: class objects (runtime.c's exceptions)
     "exc.proto": "exc:str,%ptr|A I|", "exc.canon": "exc:exc|A I|", "exc.sub": "int:exc,exc,str||", "exc.module": "str:exc|A|", "exc.setmodule": "None:%ptr,str|R I|",
     "exc.ctor": "%ptr:exc,%ptr||", "exc.make": "exc:exc,int,str,str,int,int|R A|",
