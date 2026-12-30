@@ -1355,7 +1355,7 @@ another module
 stored interface: the object stored, not a copy, whatever its type
 ([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
 that class's `__init__`, and of a subclass's, take the interface too, so the class is no
-[class template](#class-templates), annotations can name it and it keeps its base
+[class template](#class-templates-and-generic-classes), annotations can name it and it keeps its base
 ([inheritance](../../tests/programs/classes/class_iterable_field_inherit.py),
 [bases](../../tests/programs/classes/class_iterable_field_base.py),
 [secondary bases](../../tests/programs/classes/class_iterable_field_secondary.py),

@@ -1947,10 +1947,11 @@ directories its installer writes.
   `LIBDIR`, `projectbase`, `userbase` or `srcdir`, is not set: `get_config_var()` returns `None`
   for it, as CPython does for a variable its build does not define
   ([deviation](../tests/deviations/lib_sysconfig_vars.py)).
-- **A variable's type.** `get_config_var()` returns `int | str | None`. Convert the value with
-  `int()`, `str()` or `bool()`, or narrow it with `is None` and `isinstance()`, before using it
-  as one type ([test](../tests/programs/library/lib_sysconfig_mypyc.py),
-  [error test](../tests/errors/library/lib_sysconfig_var_unnarrowed.py)).
+- **A variable's type.** `get_config_var()` returns `int | str | None`. A method call on the
+  value acts on the member it holds and raises CPython's error for one without the method
+  ([test](../tests/programs/library/lib_sysconfig_var_unnarrowed.py)). To pass or store it as
+  one type, convert it with `int()`, `str()` or `bool()`, or narrow it with `is None` and
+  `isinstance()` ([test](../tests/programs/library/lib_sysconfig_mypyc.py)).
   `get_config_vars()` takes no names: with names, CPython's returns a list instead of the dict
   ([error test](../tests/errors/library/lib_sysconfig_config_vars_args.py)).
 - **One scheme.** `posix_prefix` is the layout of the Pystachy home: `stdlib` and `platstdlib`
