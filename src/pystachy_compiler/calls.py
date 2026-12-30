@@ -2987,6 +2987,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             pre[0] = Val(wrapped.v, "env")
     df = self.dflt_fn(f)
     facs: list[int] = []  # (the parameters whose default is a dataclass field's default_factory)
+    dflt_late: list[int] = []  # (those whose default compiles f for its own type: default_late)
     for j in range(np):
         if vals[j].t == "":
             t = f.ptypes[j]
@@ -3013,6 +3014,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 if cache is None and j < len(df.dtypes) and df.dtypes[j] != t and self.default_late(f, j, df.dtypes[j]):
                     t = df.dtypes[j]  # (a default kept as it is, see default_late)
                     late = True
+                    dflt_late.append(j)
                 t = inferred_container_default_type(self, df, j, t)
                 vals[j] = Val(self.mload(t, df.dglob[j]), t)
                 if self.fn_identity(df) and numeric_identity(t):
@@ -3024,6 +3026,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 if cache is None and t == f.ptypes[j] and dv.t != t and self.default_late(f, j, dv.t):
                     vals[j] = dv  # (an int or a bool literal for a float, kept as it is: default_late)
                     late = True
+                    dflt_late.append(j)
                 else:
                     vals[j] = self.pcoerce(dv, t, f, j)
             if f.params[j] in f.sentinels and vals[j].t == "dyn" and not self.is_declined(sentinel_attempt(self, f)):
@@ -3104,7 +3107,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         if sentinel_try != "":
             self.xtry = sentinel_try  # (an error compiling the instance declines it: sentinel_attempt)
         try:
-            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm)
+            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm, dflt=dflt_late)
         finally:
             if sentinel_try != "":
                 self.xtry = outer

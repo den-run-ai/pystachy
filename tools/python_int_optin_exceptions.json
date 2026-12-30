@@ -85,7 +85,7 @@
       "case": "tests/programs/numbers/int_for_float_default.py",
       "mode": "jit",
       "category": "unsupported-storage",
-      "diagnostic": "tests/programs/numbers/int_for_float_default.py:25: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling Box.area(int) for the call at tests/programs/numbers/int_for_float_default.py:32, which passes an int for the float parameter h: pass a float, as in 1.0 or float(x), to compile it as annotated)",
+      "diagnostic": "tests/programs/numbers/int_for_float_default.py:25: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling Box.area(int) for the call at tests/programs/numbers/int_for_float_default.py:32, which leaves out the float parameter h, whose default is an int, which the function is compiled for where the argument is left out: write the default as a float, as in 0.0, to compile it as annotated)",
       "reason": "A float field that a constructor's int default gives an int holds a closed int | float union, whose int payload stays fixed-width; the method's arithmetic that can yield a promoting int is rejected, as for an explicit int argument.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
@@ -93,7 +93,7 @@
       "case": "tests/programs/numbers/int_for_float_default.py",
       "mode": "aot",
       "category": "unsupported-storage",
-      "diagnostic": "tests/programs/numbers/int_for_float_default.py:25: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling Box.area(int) for the call at tests/programs/numbers/int_for_float_default.py:32, which passes an int for the float parameter h: pass a float, as in 1.0 or float(x), to compile it as annotated)",
+      "diagnostic": "tests/programs/numbers/int_for_float_default.py:25: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling Box.area(int) for the call at tests/programs/numbers/int_for_float_default.py:32, which leaves out the float parameter h, whose default is an int, which the function is compiled for where the argument is left out: write the default as a float, as in 0.0, to compile it as annotated)",
       "reason": "A float field that a constructor's int default gives an int holds a closed int | float union, whose int payload stays fixed-width; the method's arithmetic that can yield a promoting int is rejected, as for an explicit int argument.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
