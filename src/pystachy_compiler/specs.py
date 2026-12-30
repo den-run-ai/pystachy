@@ -1002,7 +1002,7 @@ OPS: dict[str, str] = {
     # generator's own, or of a handle's), gen.resume runs it to its next suspend, and gen.drop
     # closes a generator a loop owns and destroys it (it reports what closing raises, as CPython
     # reports an exception it ignores, so it never raises itself)
-    "gen.start": "T A|1|0|1||0|str", "gen.yield": "T U|1-3|..|1|k:cleanup|0|%slot, %ptr, dyn", "gen.ret": "T|0-2|..|0||0|%slot, %ptr",
+    "gen.start": "T A|1|0|1||0|str", "gen.yield": "T U|1-3|..|1|k:cleanup|0|%slot, %ptr, dyn", "gen.ret": "T|0-3|..|0||0|%slot, %ptr, dyn",
     "gen.promise": "|0-1|1|0|t|0|gen -> %ptr", "gen.resume": "U|1|0|i||0|gen",
     "gen.drop": "A I rL wL rD wD rO wO rG wG rF wF|1|0|0||0|gen",
 }

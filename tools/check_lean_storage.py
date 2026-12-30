@@ -821,13 +821,16 @@ class Normalize:
                     nxt = self.needed(a[0], nxt)
                 elif k in {"ret", "ret.none", "raise", "throw", "unreachable", "gen.ret", "gen.done"}:
                     nxt = self.edge(op["targets"][0], label) if op["targets"] else 0
-                    paired = k == "gen.ret" and len(a) == 2 and self.pair(*a)
+                    # A return transports a canonical low/digits pair as a yield does, and in
+                    # a dynamic-Any program its identity box (an independent operand) after it.
+                    shape = [operand["type"] for operand in op["operands"]]
+                    paired = (k == "gen.ret" and shape in (["%slot", "%ptr"], ["%slot", "%ptr", "dyn"])
+                              and self.pair(a[0], a[1]))
                     for operand in reversed(op["operands"]):
                         if is_tuple(unopt(operand["type"])):
                             nxt = self.boundary(operand["value"], operand["type"], nxt)
-                    if not paired:
-                        for v in reversed(a):
-                            nxt = self.needed(v, nxt)
+                    for v in reversed(a[2:] if paired else a):
+                        nxt = self.needed(v, nxt)
                 elif k == "phi":
                     pass  # parallel assignments are put on incoming edges below
                 else:
