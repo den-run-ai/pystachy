@@ -608,6 +608,8 @@ ubsan_build() {
   echo "$ub_built $(secs "$ub_start" "$(now)")" > "$V/ubsan.status"
 }
 pfpid=; ubpid=; pfs=; ubs=; NP=
+# (no status of an earlier run can stand for a build that ends without writing its own)
+rm -f "$V/python-free.status" "$V/ubsan.status"
 if [ -n "$bgjobs" ] && ! want gc-self; then
   if pf_wanted; then
     NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
@@ -821,7 +823,8 @@ fi
 if pf_wanted; then
 PB=$V/python-free-build.log
 if [ -n "$pfpid" ]; then
-  pfs=$(now); wait "$pfpid"; pfpid=
+  # (a rebuild job that ended other than by finishing, killed say, has no status: the step fails)
+  pfs=$(now); wait "$pfpid" || rm -f "$V/python-free.status"; pfpid=
 else
   pfs=$(now); NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
   python_free_build > "$PB" 2>&1
@@ -858,7 +861,7 @@ fi
 if ub_wanted; then
 UB=$V/ubsan-build.log
 if [ -n "$ubpid" ]; then
-  ubs=$(now); wait "$ubpid"; ubpid=
+  ubs=$(now); wait "$ubpid" || rm -f "$V/ubsan.status"; ubpid=
 else
   ubs=$(now); ubsan_build > "$UB" 2>&1
 fi
