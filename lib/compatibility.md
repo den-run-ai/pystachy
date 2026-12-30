@@ -408,6 +408,48 @@ and [callback/alias regression](../tests/programs/library/lib_tomllib_boundary.p
 cover those boundaries. Module-wide numeric identity tracking still follows the
 existing import policy; typed state alone does not make the parser identity-free.
 
+### `configparser`
+
+CPython 3.13.16's `Lib/configparser.py` with marked edits, compiled with
+[dynamic `Any`](../docs/dynamic-any.md) in that module only (a program that imports it need not
+opt in): `ConfigParser` and `RawConfigParser` reading strings,
+files (`read()` of a filename or a list of them, `read_file()`) and dicts, with comments, inline
+comments, multiline values, `DEFAULT` (or another `default_section`), `allow_no_value`,
+`delimiters`, `strict` and `empty_lines_in_values`; `get()`, `getint()`, `getfloat()` and
+`getboolean()` with `raw`, `vars` and `fallback`; `sections()`, `options()`, `items()`,
+`has_section()`, `has_option()`, `add_section()`, `set()`, `remove_option()`, `remove_section()`,
+`defaults()` and `write()`; section proxies with their `get*()` methods; `BasicInterpolation`,
+`ExtendedInterpolation`, `interpolation=None` and subclasses of `Interpolation`; a subclass's
+`optionxform()`; and the module's exceptions, with CPython's results and messages
+([test](../tests/programs/library/lib_configparser.py),
+[interpolations](../tests/programs/library/lib_configparser_interpolation.py),
+[options and mapping methods](../tests/programs/library/lib_configparser_options.py)).
+
+- Values, fallbacks and `vars` are `Any` values: `get()` and the other getters give typed code an
+  `Any` value, which an annotation (`port: int = cp.getint(...)`) or a use narrows.
+- The parsers and section proxies derive from no class, where CPython's derive from
+  `collections.abc.MutableMapping`, and define its methods themselves (indexing, `len()`,
+  iteration, `in`, `keys()`, `items()`, `values()`, `get()`, `pop()`, `popitem()`,
+  `setdefault()`, `update()`, `clear()` and `==`): `isinstance()` of one and `Mapping` or
+  `MutableMapping` is `False` ([deviation](../tests/deviations/lib_configparser_mapping.py)). Their
+  `keys()`, `items()` and `values()` are the module's own views, without set operations, and
+  iterating one, or a parser, iterates the names as they were when it started.
+- `dict_type=` other than `dict`, `converters=` and `allow_unnamed_section=True` raise
+  `NotImplementedError` ([deviation](../tests/deviations/lib_configparser_unsupported.py)), so
+  there is no `ConverterMapping`, `converters` property or `getNAME()` of a converter.
+- `optionxform()` is a method: `cp.optionxform = str` is a compile-time error; define it in a
+  subclass ([error test](../tests/errors/library/lib_configparser_optionxform.py)).
+- `read_file()` of an iterable without a `name` (a list, a `StringIO`) needs `source=`; without it
+  the call is a compile-time error, where CPython names the source `'<???>'`
+  ([error test](../tests/errors/library/lib_configparser_read_file_lines.py)). `read()` takes
+  `str` filenames, not bytes or path objects.
+- The exceptions have no `args` (as Pystachy's exceptions do not); their attributes (`section`,
+  `option`, `source`, `lineno`, `errors`, ...) and messages are CPython's. A
+  `MissingSectionHeaderError` or `MultilineContinuationError` also has an empty `errors` list.
+- `_unify_values()` merges the defaults, the section and `vars` into one dict where CPython makes
+  a `ChainMap` of them: `get()` reads it in the same order, and a custom interpolation's
+  `before_get()` gets that dict.
+
 ### `csv`
 
 The module provides `reader`, `writer`, `DictReader`, `DictWriter`, `Dialect`,

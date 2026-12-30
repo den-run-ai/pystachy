@@ -1,3 +1,4 @@
+# pystachy: dynamic-any
 """Configuration file parser.
 
 A configuration file consists of sections, lead by a "[section]" header,
@@ -143,10 +144,14 @@ ConfigParser -- responsible for parsing a list of
         between keys and values are surrounded by spaces.
 """
 
+# Pystachy port of CPython 3.13.16's Lib/configparser.py (lib/provenance.md); the edits carry
+# "Pystachy port" comments, and lib/compatibility.md lists the limits. The module opts in to
+# dynamic Any: option values, vars, fallbacks and the parser and section objects that the
+# interpolations get are Any values.
+
 # Do not import dataclasses; overhead is unacceptable (gh-117703)
 
-from collections.abc import Iterable, MutableMapping
-from collections import ChainMap as _ChainMap
+from collections.abc import Iterable
 import contextlib
 import functools
 import io
@@ -155,6 +160,7 @@ import os
 import re
 import sys
 import types
+from typing import Any  # Pystachy port: (annotations)
 
 __all__ = ("NoSectionError", "DuplicateOptionError", "DuplicateSectionError",
            "NoOptionError", "InterpolationError", "InterpolationDepthError",
@@ -163,7 +169,7 @@ __all__ = ("NoSectionError", "DuplicateOptionError", "DuplicateSectionError",
            "MultilineContinuationError",
            "ConfigParser", "RawConfigParser",
            "Interpolation", "BasicInterpolation",  "ExtendedInterpolation",
-           "SectionProxy", "ConverterMapping",
+           "SectionProxy",  # Pystachy port: (no ConverterMapping)
            "DEFAULTSECT", "MAX_INTERPOLATION_DEPTH", "UNNAMED_SECTION")
 
 _default_dict = dict
@@ -177,23 +183,25 @@ MAX_INTERPOLATION_DEPTH = 10
 class Error(Exception):
     """Base class for ConfigParser exceptions."""
 
-    def __init__(self, msg=''):
+    # Pystachy port: the exceptions' parameters are annotated (a class template cannot be derived
+    # from), and they set no args, which Pystachy's exceptions do not have
+    def __init__(self, msg: str = ''):
         self.message = msg
         Exception.__init__(self, msg)
 
     def __repr__(self):
         return self.message
 
-    __str__ = __repr__
+    def __str__(self) -> str:  # Pystachy port: (__str__ = __repr__ in CPython)
+        return self.message
 
 
 class NoSectionError(Error):
     """Raised when no section matches a requested option."""
 
-    def __init__(self, section):
-        Error.__init__(self, 'No section: %r' % (section,))
+    def __init__(self, section: Any):
+        super().__init__('No section: %r' % (section,))  # Pystachy port: (super())
         self.section = section
-        self.args = (section, )
 
 
 class DuplicateSectionError(Error):
@@ -204,7 +212,7 @@ class DuplicateSectionError(Error):
     in a single input file, string or dictionary.
     """
 
-    def __init__(self, section, source=None, lineno=None):
+    def __init__(self, section: Any, source: Any = None, lineno: int | None = None):
         msg = [repr(section), " already exists"]
         if source is not None:
             message = ["While reading from ", repr(source)]
@@ -215,11 +223,10 @@ class DuplicateSectionError(Error):
             msg = message
         else:
             msg.insert(0, "Section ")
-        Error.__init__(self, "".join(msg))
+        super().__init__("".join(msg))  # Pystachy port: (super())
         self.section = section
         self.source = source
         self.lineno = lineno
-        self.args = (section, source, lineno)
 
 
 class DuplicateOptionError(Error):
@@ -229,7 +236,8 @@ class DuplicateOptionError(Error):
     more than once in a single file, string or dictionary.
     """
 
-    def __init__(self, section, option, source=None, lineno=None):
+    def __init__(self, section: Any, option: Any, source: Any = None,
+                 lineno: int | None = None):
         msg = [repr(option), " in section ", repr(section),
                " already exists"]
         if source is not None:
@@ -241,45 +249,41 @@ class DuplicateOptionError(Error):
             msg = message
         else:
             msg.insert(0, "Option ")
-        Error.__init__(self, "".join(msg))
+        super().__init__("".join(msg))  # Pystachy port: (super())
         self.section = section
         self.option = option
         self.source = source
         self.lineno = lineno
-        self.args = (section, option, source, lineno)
 
 
 class NoOptionError(Error):
     """A requested option was not found."""
 
-    def __init__(self, option, section):
-        Error.__init__(self, "No option %r in section: %r" %
-                       (option, section))
+    def __init__(self, option: Any, section: Any):
+        super().__init__("No option %r in section: %r" %  # Pystachy port: (super())
+                         (option, section))
         self.option = option
         self.section = section
-        self.args = (option, section)
 
 
 class InterpolationError(Error):
     """Base class for interpolation-related exceptions."""
 
-    def __init__(self, option, section, msg):
-        Error.__init__(self, msg)
+    def __init__(self, option: str, section: str, msg: str):
+        super().__init__(msg)  # Pystachy port: (super())
         self.option = option
         self.section = section
-        self.args = (option, section, msg)
 
 
 class InterpolationMissingOptionError(InterpolationError):
     """A string substitution required a setting which was not available."""
 
-    def __init__(self, option, section, rawval, reference):
+    def __init__(self, option: str, section: str, rawval: Any, reference: Any):
         msg = ("Bad value substitution: option {!r} in section {!r} contains "
                "an interpolation key {!r} which is not a valid option name. "
                "Raw value: {!r}".format(option, section, reference, rawval))
-        InterpolationError.__init__(self, option, section, msg)
+        super().__init__(option, section, msg)  # Pystachy port: (super())
         self.reference = reference
-        self.args = (option, section, rawval, reference)
 
 
 class InterpolationSyntaxError(InterpolationError):
@@ -293,26 +297,25 @@ class InterpolationSyntaxError(InterpolationError):
 class InterpolationDepthError(InterpolationError):
     """Raised when substitutions are nested too deeply."""
 
-    def __init__(self, option, section, rawval):
+    def __init__(self, option: str, section: str, rawval: Any):
         msg = ("Recursion limit exceeded in value substitution: option {!r} "
                "in section {!r} contains an interpolation key which "
                "cannot be substituted in {} steps. Raw value: {!r}"
                "".format(option, section, MAX_INTERPOLATION_DEPTH,
                          rawval))
-        InterpolationError.__init__(self, option, section, msg)
-        self.args = (option, section, rawval)
+        super().__init__(option, section, msg)  # Pystachy port: (super())
 
 
 class ParsingError(Error):
     """Raised when a configuration file does not follow legal syntax."""
 
-    def __init__(self, source, *args):
+    # Pystachy port: a line number and a line, where CPython takes *args to append
+    def __init__(self, source: str, lineno: int | None = None, line: str | None = None):
         super().__init__(f'Source contains parsing errors: {source!r}')
         self.source = source
-        self.errors = []
-        self.args = (source, )
-        if args:
-            self.append(*args)
+        self.errors: list[tuple[int, str]] = []
+        if lineno is not None and line is not None:
+            self.append(lineno, line)
 
     def append(self, lineno, line):
         self.errors.append((lineno, line))
@@ -332,38 +335,41 @@ class ParsingError(Error):
         """
         Combine any number of ParsingErrors into one and raise it.
         """
-        exceptions = iter(exceptions)
-        with contextlib.suppress(StopIteration):
-            raise next(exceptions).combine(exceptions)
+        # Pystachy port: (the first combined with the others, without next() and suppress())
+        errors = list(exceptions)
+        if errors:
+            raise errors[0].combine(errors[1:])
 
 
 
 class MissingSectionHeaderError(ParsingError):
     """Raised when a key-value pair is found before any section header."""
 
-    def __init__(self, filename, lineno, line):
-        Error.__init__(
-            self,
+    def __init__(self, filename: str, lineno: int, line: str):
+        # Pystachy port: ParsingError's initializer, then the message that CPython gives
+        # Error's initializer (the object also has errors, an empty list)
+        super().__init__(filename)
+        self.message = (
             'File contains no section headers.\nfile: %r, line: %d\n%r' %
             (filename, lineno, line))
         self.source = filename
         self.lineno = lineno
         self.line = line
-        self.args = (filename, lineno, line)
 
 
 class MultilineContinuationError(ParsingError):
     """Raised when a key without value is followed by continuation line"""
-    def __init__(self, filename, lineno, line):
-        Error.__init__(
-            self,
+    def __init__(self, filename: str, lineno: int, line: str):
+        # Pystachy port: ParsingError's initializer, then the message that CPython gives
+        # Error's initializer (the object also has errors, an empty list)
+        super().__init__(filename)
+        self.message = (
             "Key without value continued with an indented line.\n"
             "file: %r, line: %d\n%r"
             %(filename, lineno, line))
         self.source = filename
         self.lineno = lineno
         self.line = line
-        self.args = (filename, lineno, line)
 
 class _UnnamedSection:
 
@@ -383,7 +389,7 @@ _UNSET = object()
 class Interpolation:
     """Dummy interpolation that passes the value through with no changes."""
 
-    def before_get(self, parser, section, option, value, defaults):
+    def before_get(self, parser, section, option, value, defaults) -> Any:  # Pystachy port: (annotated)
         return value
 
     def before_set(self, parser, section, option, value):
@@ -394,6 +400,10 @@ class Interpolation:
 
     def before_write(self, parser, section, option, value):
         return value
+
+
+# Pystachy port: the default of a parser's interpolation, which stands for CPython's _UNSET
+_UNSET_INTERPOLATION = Interpolation()
 
 
 class BasicInterpolation(Interpolation):
@@ -413,8 +423,8 @@ class BasicInterpolation(Interpolation):
 
     _KEYCRE = re.compile(r"%\(([^)]+)\)s")
 
-    def before_get(self, parser, section, option, value, defaults):
-        L = []
+    def before_get(self, parser, section, option, value, defaults) -> Any:  # Pystachy port: (annotated)
+        L: list[str] = []  # Pystachy port: (annotated)
         self._interpolate_some(parser, option, L, value, section, defaults, 1)
         return ''.join(L)
 
@@ -427,7 +437,7 @@ class BasicInterpolation(Interpolation):
         return value
 
     def _interpolate_some(self, parser, option, accum, rest, section, map,
-                          depth):
+                          depth) -> None:  # Pystachy port: (annotated, as it recurses)
         rawval = parser.get(section, option, raw=True, fallback=rest)
         if depth > MAX_INTERPOLATION_DEPTH:
             raise InterpolationDepthError(option, section, rawval)
@@ -474,8 +484,8 @@ class ExtendedInterpolation(Interpolation):
 
     _KEYCRE = re.compile(r"\$\{([^}]+)\}")
 
-    def before_get(self, parser, section, option, value, defaults):
-        L = []
+    def before_get(self, parser, section, option, value, defaults) -> Any:  # Pystachy port: (annotated)
+        L: list[str] = []  # Pystachy port: (annotated)
         self._interpolate_some(parser, option, L, value, section, defaults, 1)
         return ''.join(L)
 
@@ -488,7 +498,7 @@ class ExtendedInterpolation(Interpolation):
         return value
 
     def _interpolate_some(self, parser, option, accum, rest, section, map,
-                          depth):
+                          depth) -> None:  # Pystachy port: (annotated, as it recurses)
         rawval = parser.get(section, option, raw=True, fallback=rest)
         if depth > MAX_INTERPOLATION_DEPTH:
             raise InterpolationDepthError(option, section, rawval)
@@ -545,12 +555,15 @@ class ExtendedInterpolation(Interpolation):
 
 
 class _ReadState:
-    elements_added : set[str]
-    cursect : dict[str, str] | None = None
+    # Pystachy port: elements_added holds section names and (section, option) tuples, and cursect
+    # lists of a value's lines as it is read (Any)
+    elements_added : set[Any]
+    cursect : dict[str, Any] | None = None
     sectname : str | None = None
     optname : str | None = None
     lineno : int = 0
     indent_level : int = 0
+    cur_indent_level : int = 0  # Pystachy port: (declared; CPython's parser sets it)
     errors : list[ParsingError]
 
     def __init__(self):
@@ -558,21 +571,99 @@ class _ReadState:
         self.errors = list()
 
 
-class _Line(str):
+class _KeysView:
+    # Pystachy port: collections.abc's KeysView, ItemsView and ValuesView of a parser or a
+    # section proxy, whose keys(), items() and values() return them (CPython 3.13.16's
+    # Lib/_collections_abc.py, without their set operations), as RawConfigParser and
+    # SectionProxy are no collections.abc mappings; iterating one iterates a list of the keys
+    # as they were
 
-    def __new__(cls, val, *args, **kwargs):
-        return super().__new__(cls, val)
+    def __init__(self, mapping: Any):
+        self._mapping = mapping
 
-    def __init__(self, val, prefixes):
+    def __len__(self):
+        return len(self._mapping)
+
+    def __repr__(self):
+        return 'KeysView({0._mapping!r})'.format(self)
+
+    def __contains__(self, key):
+        return key in self._mapping
+
+    def __iter__(self):
+        return iter([key for key in self._mapping])
+
+
+class _ItemsView:
+    # Pystachy port: (see _KeysView)
+
+    def __init__(self, mapping: Any):
+        self._mapping = mapping
+
+    def __len__(self):
+        return len(self._mapping)
+
+    def __repr__(self):
+        return 'ItemsView({0._mapping!r})'.format(self)
+
+    def __contains__(self, item):
+        key, value = item
+        try:
+            v = self._mapping[key]
+        except KeyError:
+            return False
+        else:
+            return v is value or v == value
+
+    def __iter__(self):
+        return iter([(key, self._mapping[key]) for key in self._mapping])
+
+
+class _ValuesView:
+    # Pystachy port: (see _KeysView)
+
+    def __init__(self, mapping: Any):
+        self._mapping = mapping
+
+    def __len__(self):
+        return len(self._mapping)
+
+    def __repr__(self):
+        return 'ValuesView({0._mapping!r})'.format(self)
+
+    def __contains__(self, value):
+        for key in self._mapping:
+            v = self._mapping[key]
+            if v is value or v == value:
+                return True
+        return False
+
+    def __iter__(self):
+        return iter([self._mapping[key] for key in self._mapping])
+
+
+class _Prefixes:
+    # Pystachy port: a parser's comment prefixes, which CPython keeps in a types.SimpleNamespace
+    def __init__(self, full: tuple[str, ...], inline: tuple[str, ...]):
+        self.full = full
+        self.inline = inline
+
+
+class _Line:
+    # Pystachy port: a line and the parser's comment prefixes, where CPython's _Line is a str
+    # (Pystachy has no subclasses of str): its text is the line
+
+    def __init__(self, val: str, prefixes: _Prefixes):
+        self.text = val
         self.prefixes = prefixes
 
     @functools.cached_property
-    def clean(self):
-        return self._strip_full() and self._strip_inline()
+    def clean(self) -> str:  # Pystachy port: (annotated; '' where _strip_full() is false)
+        return self._strip_inline() if self._strip_full() else ''
 
     @property
     def has_comments(self):
-        return self.strip() != self.clean
+        return self.text.strip() != self.clean
 
     def _strip_inline(self):
         """
@@ -583,23 +674,23 @@ class _Line(str):
             # match nothing if no prefixes
             or '(?!)'
         )
-        match = matcher.search(self)
-        return self[:match.start() if match else None].strip()
+        match = matcher.search(self.text)
+        # Pystachy port: (the slice's end an int: the line's length where nothing matches)
+        return self.text[:match.start() if match else len(self.text)].strip()
 
     def _strip_full(self):
-        return '' if any(map(self.strip().startswith, self.prefixes.full)) else True
+        # Pystachy port: False where CPython returns '' (clean tests the value)
+        return False if any(map(self.text.strip().startswith, self.prefixes.full)) else True
 
 
-class RawConfigParser(MutableMapping):
-    """ConfigParser that does not do interpolation."""
-
-    # Regular expressions for parsing section headers and options
-    _SECT_TMPL = r"""
+# Pystachy port: the regular expressions' templates are module globals, whose format() the
+# compiler takes; RawConfigParser's attributes name them, as in CPython
+_sect_tmpl = r"""
         \[                                 # [
         (?P<header>.+)                     # very permissive!
         \]                                 # ]
         """
-    _OPT_TMPL = r"""
+_opt_tmpl = r"""
         (?P<option>                        # very permissive!
             (?:(?!{delim})\S)*             # non-delimiter non-whitespace
             (?:(?:(?!{delim})\s)+          # optionally more
@@ -610,7 +701,7 @@ class RawConfigParser(MutableMapping):
                                            # followed by any space/tab
         (?P<value>.*)$                     # everything up to eol
         """
-    _OPT_NV_TMPL = r"""
+_opt_nv_tmpl = r"""
         (?P<option>                        # very permissive!
             (?:(?!{delim})\S)*             # non-delimiter non-whitespace
             (?:(?:(?!{delim})\s)+          # optionally more
@@ -622,34 +713,59 @@ class RawConfigParser(MutableMapping):
                                            # space/tab
         (?P<value>.*))?$                   # everything up to eol
         """
+
+
+# Pystachy port: RawConfigParser and SectionProxy derive from no class, where CPython's derive
+# from MutableMapping, and define its methods below: an object of a collections.abc mapping class
+# cannot become an Any value (Mapping's __eq__() would take each mapping's items() to be an
+# ItemsView of its own class), and get(), items() and pop() return parsers and proxies as Any
+# values; so isinstance() of one and Mapping or MutableMapping is False
+class RawConfigParser:
+    """ConfigParser that does not do interpolation."""
+
+    # Regular expressions for parsing section headers and options
+    _SECT_TMPL = _sect_tmpl
+    _OPT_TMPL = _opt_tmpl
+    _OPT_NV_TMPL = _opt_nv_tmpl
     # Interpolation algorithm to be used if the user does not specify another
     _DEFAULT_INTERPOLATION = Interpolation()
     # Compiled regular expression for matching sections
-    SECTCRE = re.compile(_SECT_TMPL, re.VERBOSE)
+    SECTCRE = re.compile(_sect_tmpl, re.VERBOSE)
     # Compiled regular expression for matching options with typical separators
-    OPTCRE = re.compile(_OPT_TMPL.format(delim="=|:"), re.VERBOSE)
+    OPTCRE = re.compile(_opt_tmpl.format(delim="=|:"), re.VERBOSE)
     # Compiled regular expression for matching options with optional values
     # delimited using typical separators
-    OPTCRE_NV = re.compile(_OPT_NV_TMPL.format(delim="=|:"), re.VERBOSE)
+    OPTCRE_NV = re.compile(_opt_nv_tmpl.format(delim="=|:"), re.VERBOSE)
     # Compiled regular expression for matching leading whitespace in a line
     NONSPACECRE = re.compile(r"\S")
     # Possible boolean values in the configuration.
     BOOLEAN_STATES = {'1': True, 'yes': True, 'true': True, 'on': True,
                       '0': False, 'no': False, 'false': False, 'off': False}
 
-    def __init__(self, defaults=None, dict_type=_default_dict,
-                 allow_no_value=False, *, delimiters=('=', ':'),
-                 comment_prefixes=('#', ';'), inline_comment_prefixes=None,
-                 strict=True, empty_lines_in_values=True,
-                 default_section=DEFAULTSECT,
-                 interpolation=_UNSET, converters=_UNSET,
-                 allow_unnamed_section=False,):
+    # Pystachy port: the parameters annotated, as a class template cannot be derived from; a
+    # dict_type but dict, converters and allow_unnamed_section raise NotImplementedError (the
+    # type of the mappings is dict's, a parser's get*() methods are its class's, and a section's
+    # name is a str)
+    def __init__(self, defaults: dict[str, Any] | None = None, dict_type: type = _default_dict,
+                 allow_no_value: bool = False, *, delimiters: tuple[str, ...] = ('=', ':'),
+                 comment_prefixes: tuple[str, ...] | None = ('#', ';'),
+                 inline_comment_prefixes: tuple[str, ...] | None = None,
+                 strict: bool = True, empty_lines_in_values: bool = True,
+                 default_section: str = DEFAULTSECT,
+                 interpolation: "Interpolation | None" = _UNSET_INTERPOLATION,
+                 converters: dict[str, Any] | None = None,
+                 allow_unnamed_section: bool = False,):
 
+        if dict_type is not dict:
+            raise NotImplementedError("dict_type= other than dict is not supported")
+        if converters is not None:
+            raise NotImplementedError("converters= is not supported")
+        if allow_unnamed_section:
+            raise NotImplementedError("allow_unnamed_section=True is not supported")
         self._dict = dict_type
-        self._sections = self._dict()
-        self._defaults = self._dict()
-        self._converters = ConverterMapping(self)
-        self._proxies = self._dict()
+        self._sections: dict[Any, dict[Any, Any]] = {}
+        self._defaults: dict[Any, Any] = {}
+        self._proxies: dict[Any, SectionProxy] = {}
         self._proxies[default_section] = SectionProxy(self, default_section)
         self._delimiters = tuple(delimiters)
         if delimiters == ('=', ':'):
@@ -657,31 +773,25 @@ class RawConfigParser(MutableMapping):
         else:
             d = "|".join(re.escape(d) for d in delimiters)
             if allow_no_value:
-                self._optcre = re.compile(self._OPT_NV_TMPL.format(delim=d),
+                self._optcre = re.compile(_opt_nv_tmpl.format(delim=d),
                                           re.VERBOSE)
             else:
-                self._optcre = re.compile(self._OPT_TMPL.format(delim=d),
+                self._optcre = re.compile(_opt_tmpl.format(delim=d),
                                           re.VERBOSE)
-        self._prefixes = types.SimpleNamespace(
-            full=tuple(comment_prefixes or ()),
-            inline=tuple(inline_comment_prefixes or ()),
+        self._prefixes = _Prefixes(  # Pystachy port: (a types.SimpleNamespace in CPython)
+            tuple(comment_prefixes or ()),
+            tuple(inline_comment_prefixes or ()),
         )
         self._strict = strict
         self._allow_no_value = allow_no_value
         self._empty_lines_in_values = empty_lines_in_values
         self.default_section=default_section
-        self._interpolation = interpolation
-        if self._interpolation is _UNSET:
+        # Pystachy port: (the parameter's type checks the interpolation)
+        self._interpolation: Interpolation = Interpolation()
+        if interpolation is _UNSET_INTERPOLATION:
             self._interpolation = self._DEFAULT_INTERPOLATION
-        if self._interpolation is None:
-            self._interpolation = Interpolation()
-        if not isinstance(self._interpolation, Interpolation):
-            raise TypeError(
-                f"interpolation= must be None or an instance of Interpolation;"
-                f" got an object of type {type(self._interpolation)}"
-            )
-        if converters is not _UNSET:
-            self._converters.update(converters)
+        elif interpolation is not None:
+            self._interpolation = interpolation
         if defaults:
             self._read_defaults(defaults)
         self._allow_unnamed_section = allow_unnamed_section
@@ -705,7 +815,7 @@ class RawConfigParser(MutableMapping):
 
         if section in self._sections:
             raise DuplicateSectionError(section)
-        self._sections[section] = self._dict()
+        self._sections[section] = {}  # Pystachy port: (a dict, the only dict_type)
         self._proxies[section] = SectionProxy(self, section)
 
     def has_section(self, section):
@@ -736,18 +846,21 @@ class RawConfigParser(MutableMapping):
 
         Return list of successfully read files.
         """
-        if isinstance(filenames, (str, bytes, os.PathLike)):
-            filenames = [filenames]
+        # Pystachy port: a filename is a str (no bytes or os.PathLike)
+        if isinstance(filenames, str):
+            return self._read_names([filenames], encoding)
+        return self._read_names(filenames, encoding)
+
+    def _read_names(self, filenames, encoding):
+        # Pystachy port: read()'s loop over its filenames
         encoding = io.text_encoding(encoding)
-        read_ok = []
+        read_ok: list[str] = []
         for filename in filenames:
             try:
                 with open(filename, encoding=encoding) as fp:
                     self._read(fp, filename)
             except OSError:
                 continue
-            if isinstance(filename, os.PathLike):
-                filename = os.fspath(filename)
             read_ok.append(filename)
         return read_ok
 
@@ -759,12 +872,17 @@ class RawConfigParser(MutableMapping):
         file being read. If not given, it is taken from f.name. If `f` has no
         `name` attribute, `<???>` is used.
         """
+        # Pystachy port: the name in a local (source keeps its type), and the source given read
+        # without looking for a name: an iterable of lines without one (a list, a StringIO)
+        # needs a source, as the compiler knows that it has no attribute name
         if source is None:
             try:
-                source = f.name
+                name = f.name
             except AttributeError:
-                source = '<???>'
-        self._read(f, source)
+                name = '<???>'
+            self._read(f, name)
+        else:
+            self._read(f, source)
 
     def read_string(self, string, source='<string>'):
         """Read configuration from a given string."""
@@ -784,7 +902,8 @@ class RawConfigParser(MutableMapping):
         Optional second argument is the `source` specifying the name of the
         dictionary being read.
         """
-        elements_added = set()
+        # Pystachy port: (annotated: section names and (section, option) tuples)
+        elements_added: set[Any] = set()
         for section, keys in dictionary.items():
             section = str(section)
             try:
@@ -802,7 +921,8 @@ class RawConfigParser(MutableMapping):
                 elements_added.add((section, key))
                 self.set(section, key, value)
 
-    def get(self, section, option, *, raw=False, vars=None, fallback=_UNSET):
+    # Pystachy port: (the return annotated: get() and the interpolations call each other)
+    def get(self, section, option, *, raw=False, vars=None, fallback=_UNSET) -> Any:
         """Get an option value for a given section.
 
         If `vars` is provided, it must be a dictionary. The option is looked up
@@ -839,36 +959,38 @@ class RawConfigParser(MutableMapping):
             return self._interpolation.before_get(self, section, option, value,
                                                   d)
 
-    def _get(self, section, conv, option, **kwargs):
-        return conv(self.get(section, option, **kwargs))
+    # Pystachy port: no **kwargs in _get(), _get_conv() and the get*() methods (for converters)
+    def _get(self, section, conv, option, *, raw=False, vars=None):
+        return conv(self.get(section, option, raw=raw, vars=vars))
 
     def _get_conv(self, section, option, conv, *, raw=False, vars=None,
-                  fallback=_UNSET, **kwargs):
+                  fallback=_UNSET) -> Any:  # Pystachy port: (the value or the fallback)
         try:
-            return self._get(section, conv, option, raw=raw, vars=vars,
-                             **kwargs)
+            return self._get(section, conv, option, raw=raw, vars=vars)
         except (NoSectionError, NoOptionError):
             if fallback is _UNSET:
                 raise
             return fallback
 
     # getint, getfloat and getboolean provided directly for backwards compat
+    # Pystachy port: (their returns annotated: the value or the fallback)
     def getint(self, section, option, *, raw=False, vars=None,
-               fallback=_UNSET, **kwargs):
+               fallback=_UNSET) -> Any:
         return self._get_conv(section, option, int, raw=raw, vars=vars,
-                              fallback=fallback, **kwargs)
+                              fallback=fallback)
 
     def getfloat(self, section, option, *, raw=False, vars=None,
-                 fallback=_UNSET, **kwargs):
+                 fallback=_UNSET) -> Any:
         return self._get_conv(section, option, float, raw=raw, vars=vars,
-                              fallback=fallback, **kwargs)
+                              fallback=fallback)
 
     def getboolean(self, section, option, *, raw=False, vars=None,
-                   fallback=_UNSET, **kwargs):
+                   fallback=_UNSET) -> Any:
         return self._get_conv(section, option, self._convert_to_boolean,
-                              raw=raw, vars=vars, fallback=fallback, **kwargs)
+                              raw=raw, vars=vars, fallback=fallback)
 
-    def items(self, section=_UNSET, raw=False, vars=None):
+    # Pystachy port: (annotated: an ItemsView of the sections or a list, for a section or none)
+    def items(self, section: Any = _UNSET, raw=False, vars=None) -> Any:
         """Return a list of (name, value) tuples for each option in a section.
 
         All % interpolations are expanded in the return values, based on the
@@ -880,7 +1002,7 @@ class RawConfigParser(MutableMapping):
         The section DEFAULT is special.
         """
         if section is _UNSET:
-            return super().items()
+            return _ItemsView(self)  # Pystachy port: (Mapping's items(), super().items() in CPython)
         d = self._defaults.copy()
         try:
             d.update(self._sections[section])
@@ -892,11 +1014,72 @@ class RawConfigParser(MutableMapping):
         if vars:
             for key, value in vars.items():
                 d[self.optionxform(key)] = value
-        value_getter = lambda option: self._interpolation.before_get(self,
-            section, option, d[option], d)
+        # Pystachy port: a comprehension for each (CPython chooses one of two lambdas)
         if raw:
-            value_getter = lambda option: d[option]
-        return [(option, value_getter(option)) for option in orig_keys]
+            return [(option, d[option]) for option in orig_keys]
+        return [(option, self._interpolation.before_get(self, section, option, d[option], d))
+                for option in orig_keys]
+
+    # Pystachy port: Mapping's and MutableMapping's methods (CPython 3.13.16's
+    # Lib/_collections_abc.py) that RawConfigParser does not define, written for it: equality
+    # with another parser, whose sections are compared as dicts of their options
+    def keys(self):
+        "D.keys() -> a set-like object providing a view on D's keys"
+        return _KeysView(self)
+
+    def values(self):
+        "D.values() -> an object providing a view on D's values"
+        return _ValuesView(self)
+
+    def __eq__(self, other):
+        if not isinstance(other, RawConfigParser):
+            return NotImplemented
+        return {k: self[k] for k in self} == {k: other[k] for k in other}
+
+    def pop(self, key, default=_UNSET) -> Any:  # Pystachy port: (the value or default)
+        '''D.pop(k[,d]) -> v, remove specified key and return the corresponding value.
+          If key is not found, d is returned if given, otherwise KeyError is raised.
+        '''
+        try:
+            value = self[key]
+        except KeyError:
+            if default is _UNSET:
+                raise
+            return default
+        else:
+            del self[key]
+            return value
+
+    def clear(self):
+        'D.clear() -> None.  Remove all items from D.'
+        try:
+            while True:
+                self.popitem()
+        except KeyError:
+            pass
+
+    def update(self, other=(), /, **kwds):
+        ''' D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F.
+            If E present and has a .keys() method, does:     for k in E.keys(): D[k] = E[k]
+            If E present and lacks .keys() method, does:     for (k, v) in E: D[k] = v
+            In either case, this is followed by: for k, v in F.items(): D[k] = v
+        '''
+        if isinstance(other, (dict, RawConfigParser)):
+            for key in other.keys():
+                self[key] = other[key]
+        else:
+            for key, value in other:
+                self[key] = value
+        for key, value in kwds.items():
+            self[key] = value
+
+    def setdefault(self, key, default=None) -> Any:  # Pystachy port: (the value or default)
+        'D.setdefault(k[,d]) -> D.get(k,d), also set D[k]=d if k not in D'
+        try:
+            return self[key]
+        except KeyError:
+            self[key] = default
+        return default
 
     def popitem(self):
         """Remove a section from the parser and return it as
@@ -928,7 +1111,7 @@ class RawConfigParser(MutableMapping):
             return (option in self._sections[section]
                     or option in self._defaults)
 
-    def set(self, section, option, value=None):
+    def set(self, section, option, value: Any = None):  # Pystachy port: (value: Any)
         """Set an option."""
         if value:
             value = self._interpolation.before_set(self, section, option,
@@ -958,12 +1141,8 @@ class RawConfigParser(MutableMapping):
         if self._defaults:
             self._write_section(fp, self.default_section,
                                     self._defaults.items(), d)
-        if UNNAMED_SECTION in self._sections:
-            self._write_section(fp, UNNAMED_SECTION, self._sections[UNNAMED_SECTION].items(), d, unnamed=True)
-
+        # Pystachy port: (no section is UNNAMED_SECTION)
         for section in self._sections:
-            if section is UNNAMED_SECTION:
-                continue
             self._write_section(fp, section,
                                 self._sections[section].items(), d)
 
@@ -1022,6 +1201,9 @@ class RawConfigParser(MutableMapping):
             self._defaults.clear()
         elif key in self._sections:
             self._sections[key].clear()
+        if value is None:
+            # Pystachy port: (read_dict() gets a None for the section, whose items() it calls)
+            raise AttributeError("'NoneType' object has no attribute 'items'")
         self.read_dict({key: value})
 
     def __delitem__(self, key):
@@ -1039,7 +1221,10 @@ class RawConfigParser(MutableMapping):
 
     def __iter__(self):
         # XXX does it break when underlying container state changed?
-        return itertools.chain((self.default_section,), self._sections.keys())
+        # Pystachy port: an iterator of a list of the names, as Pystachy's for loops take one
+        # (CPython chains the default section and the dict's keys, which raise RuntimeError where
+        # a section is added or removed as they are iterated)
+        return iter([self.default_section, *self._sections.keys()])
 
     def _read(self, fp, fpname):
         """Parse a sectioned configuration file.
@@ -1067,8 +1252,8 @@ class RawConfigParser(MutableMapping):
     def _read_inner(self, fp, fpname):
         st = _ReadState()
 
-        Line = functools.partial(_Line, prefixes=self._prefixes)
-        for st.lineno, line in enumerate(map(Line, fp), start=1):
+        # Pystachy port: (functools.partial(_Line, prefixes=self._prefixes) mapped over fp)
+        for st.lineno, line in enumerate((_Line(text, self._prefixes) for text in fp), start=1):
             if not line.clean:
                 if self._empty_lines_in_values:
                     # add empty line to the value, but only if there was no
@@ -1083,7 +1268,7 @@ class RawConfigParser(MutableMapping):
                     st.indent_level = sys.maxsize
                 continue
 
-            first_nonspace = self.NONSPACECRE.search(line)
+            first_nonspace = self.NONSPACECRE.search(line.text)  # Pystachy port: (text)
             st.cur_indent_level = first_nonspace.start() if first_nonspace else 0
 
             if self._handle_continuation_line(st, line, fpname):
@@ -1095,43 +1280,47 @@ class RawConfigParser(MutableMapping):
 
     def _handle_continuation_line(self, st, line, fpname):
         # continuation line?
-        is_continue = (st.cursect is not None and st.optname and
+        # Pystachy port: (a bool, which its caller tests)
+        is_continue = (st.cursect is not None and bool(st.optname) and
             st.cur_indent_level > st.indent_level)
         if is_continue:
             if st.cursect[st.optname] is None:
-                raise MultilineContinuationError(fpname, st.lineno, line)
+                # Pystachy port: (the line's text, a str)
+                raise MultilineContinuationError(fpname, st.lineno, line.text)
             st.cursect[st.optname].append(line.clean)
         return is_continue
 
     def _handle_rest(self, st, line, fpname):
         # a section header or option header?
-        if self._allow_unnamed_section and st.cursect is None:
-            self._handle_header(st, UNNAMED_SECTION, fpname)
-
+        # Pystachy port: (no UNNAMED_SECTION)
         st.indent_level = st.cur_indent_level
         # is it a section header?
         mo = self.SECTCRE.match(line.clean)
 
         if not mo and st.cursect is None:
-            raise MissingSectionHeaderError(fpname, st.lineno, line)
+            # Pystachy port: (the line's text, a str)
+            raise MissingSectionHeaderError(fpname, st.lineno, line.text)
 
-        self._handle_header(st, mo.group('header'), fpname) if mo else self._handle_option(st, line, fpname)
+        # Pystachy port: (a str: the group matches wherever the expression does)
+        self._handle_header(st, mo.group('header') or '', fpname) if mo else self._handle_option(st, line, fpname)
 
-    def _handle_header(self, st, sectname, fpname):
+    def _handle_header(self, st, sectname: str, fpname):
+        # Pystachy port: sectname read where CPython reads st.sectname, its copy
         st.sectname = sectname
-        if st.sectname in self._sections:
-            if self._strict and st.sectname in st.elements_added:
-                raise DuplicateSectionError(st.sectname, fpname,
+        if sectname in self._sections:
+            if self._strict and sectname in st.elements_added:
+                raise DuplicateSectionError(sectname, fpname,
                                             st.lineno)
-            st.cursect = self._sections[st.sectname]
-            st.elements_added.add(st.sectname)
-        elif st.sectname == self.default_section:
+            st.cursect = self._sections[sectname]
+            st.elements_added.add(sectname)
+        elif sectname == self.default_section:
             st.cursect = self._defaults
         else:
-            st.cursect = self._dict()
-            self._sections[st.sectname] = st.cursect
-            self._proxies[st.sectname] = SectionProxy(self, st.sectname)
-            st.elements_added.add(st.sectname)
+            cursect: dict[str, Any] = {}  # Pystachy port: (a dict, the only dict_type)
+            st.cursect = cursect
+            self._sections[sectname] = cursect
+            self._proxies[sectname] = SectionProxy(self, sectname)
+            st.elements_added.add(sectname)
         # So sections can't start with a continuation line
         st.optname = None
 
@@ -1145,38 +1334,49 @@ class RawConfigParser(MutableMapping):
             # exception but keep going. the exception will be
             # raised at the end of the file and will contain a
             # list of all bogus lines
-            st.errors.append(ParsingError(fpname, st.lineno, line))
+            # Pystachy port: (the line's text, a str)
+            st.errors.append(ParsingError(fpname, st.lineno, line.text))
             return
 
-        st.optname, vi, optval = mo.group('option', 'vi', 'value')
-        if not st.optname:
-            st.errors.append(ParsingError(fpname, st.lineno, line))
-        st.optname = self.optionxform(st.optname.rstrip())
+        # Pystachy port: the option's name and the section's in locals, which are strs (the group
+        # option matches wherever the expression does, and an option follows a section header)
+        optname, vi, optval = mo.group('option', 'vi', 'value')
+        if not optname:
+            st.errors.append(ParsingError(fpname, st.lineno, line.text))
+        optname = self.optionxform((optname or '').rstrip())
+        st.optname = optname
+        sectname = st.sectname or ''
         if (self._strict and
-            (st.sectname, st.optname) in st.elements_added):
-            raise DuplicateOptionError(st.sectname, st.optname,
+            (sectname, optname) in st.elements_added):
+            raise DuplicateOptionError(sectname, optname,
                                     fpname, st.lineno)
-        st.elements_added.add((st.sectname, st.optname))
+        st.elements_added.add((sectname, optname))
+        cursect = st.cursect
+        if cursect is None:
+            return
         # This check is fine because the OPTCRE cannot
         # match if it would set optval to None
         if optval is not None:
             optval = optval.strip()
-            st.cursect[st.optname] = [optval]
+            cursect[optname] = [optval]
         else:
             # valueless option handling
-            st.cursect[st.optname] = None
+            cursect[optname] = None
 
     def _join_multiline_values(self):
-        defaults = self.default_section, self._defaults
-        all_sections = itertools.chain((defaults,),
-                                       self._sections.items())
-        for section, options in all_sections:
-            for name, val in options.items():
-                if isinstance(val, list):
-                    val = '\n'.join(val).rstrip()
-                options[name] = self._interpolation.before_read(self,
-                                                                section,
-                                                                name, val)
+        # Pystachy port: the defaults, then each section (CPython chains them)
+        self._join_section_values(self.default_section, self._defaults)
+        for section, options in self._sections.items():
+            self._join_section_values(section, options)
+
+    def _join_section_values(self, section, options):
+        # Pystachy port: (_join_multiline_values()'s loop over one section)
+        for name, val in options.items():
+            if isinstance(val, list):
+                val = '\n'.join(val).rstrip()
+            options[name] = self._interpolation.before_read(self,
+                                                            section,
+                                                            name, val)
 
     def _read_defaults(self, defaults):
         """Read the defaults passed in the initializer.
@@ -1189,20 +1389,25 @@ class RawConfigParser(MutableMapping):
         the 'section' which takes priority over the DEFAULTSECT.
 
         """
-        sectiondict = {}
+        sectiondict: dict[str, Any] = {}  # Pystachy port: (annotated)
         try:
             sectiondict = self._sections[section]
         except KeyError:
             if section != self.default_section:
                 raise NoSectionError(section) from None
         # Update with the entry specific variables
-        vardict = {}
+        vardict: dict[str, Any] = {}  # Pystachy port: (annotated)
         if vars:
             for key, value in vars.items():
                 if value is not None:
                     value = str(value)
                 vardict[self.optionxform(key)] = value
-        return _ChainMap(vardict, sectiondict, self._defaults)
+        # Pystachy port: one dict of the three, where CPython makes a ChainMap of them, which
+        # get() and the interpolations read in the same order
+        d: dict[str, Any] = dict(self._defaults)
+        d.update(sectiondict)
+        d.update(vardict)
+        return d
 
     def _convert_to_boolean(self, value):
         """Return a boolean value translating from other types if necessary.
@@ -1232,9 +1437,7 @@ class RawConfigParser(MutableMapping):
             if not isinstance(value, str):
                 raise TypeError("option values must be strings")
 
-    @property
-    def converters(self):
-        return self._converters
+    # Pystachy port: no converters property (a ConverterMapping)
 
 
 class ConfigParser(RawConfigParser):
@@ -1242,7 +1445,7 @@ class ConfigParser(RawConfigParser):
 
     _DEFAULT_INTERPOLATION = BasicInterpolation()
 
-    def set(self, section, option, value=None):
+    def set(self, section, option, value: Any = None):  # Pystachy port: (value: Any)
         """Set an option.  Extends RawConfigParser.set by validating type and
         interpolation syntax on the value."""
         self._validate_value_types(option=option, value=value)
@@ -1269,17 +1472,16 @@ class ConfigParser(RawConfigParser):
             self._interpolation = hold_interpolation
 
 
-class SectionProxy(MutableMapping):
+# Pystachy port: SectionProxy derives from no class (see RawConfigParser)
+class SectionProxy:
     """A proxy for a single section from a parser."""
 
-    def __init__(self, parser, name):
+    # Pystachy port: the parameters annotated; getint(), getfloat() and getboolean() are methods,
+    # where CPython makes them for each of the parser's converters
+    def __init__(self, parser: "RawConfigParser", name: str):
         """Creates a view on a section of the specified `name` in `parser`."""
         self._parser = parser
         self._name = name
-        for conv in parser.converters:
-            key = 'get' + conv
-            getter = functools.partial(self.get, _impl=getattr(parser, key))
-            setattr(self, key, getter)
 
     def __repr__(self):
         return '<Section: {}>'.format(self._name)
@@ -1305,13 +1507,91 @@ class SectionProxy(MutableMapping):
         return len(self._options())
 
     def __iter__(self):
-        return self._options().__iter__()
+        return iter(self._options())  # Pystachy port: (iter(), as lists have no __iter__ attribute)
+
+    # Pystachy port: Mapping's and MutableMapping's methods that SectionProxy does not define
+    # (CPython 3.13.16's Lib/_collections_abc.py), written for it
+    def keys(self):
+        "D.keys() -> a set-like object providing a view on D's keys"
+        return _KeysView(self)
+
+    def items(self):
+        "D.items() -> a set-like object providing a view on D's items"
+        return _ItemsView(self)
+
+    def values(self):
+        "D.values() -> an object providing a view on D's values"
+        return _ValuesView(self)
+
+    def __eq__(self, other):
+        if not isinstance(other, SectionProxy):
+            return NotImplemented
+        return {k: self[k] for k in self} == {k: other[k] for k in other}
+
+    def pop(self, key, default=_UNSET) -> Any:  # Pystachy port: (the value or default)
+        '''D.pop(k[,d]) -> v, remove specified key and return the corresponding value.
+          If key is not found, d is returned if given, otherwise KeyError is raised.
+        '''
+        try:
+            value = self[key]
+        except KeyError:
+            if default is _UNSET:
+                raise
+            return default
+        else:
+            del self[key]
+            return value
+
+    def popitem(self):
+        '''D.popitem() -> (k, v), remove and return some (key, value) pair
+           as a 2-tuple; but raise KeyError if D is empty.
+        '''
+        try:
+            key = next(iter(self))
+        except StopIteration:
+            raise KeyError from None
+        value = self[key]
+        del self[key]
+        return key, value
+
+    def clear(self):
+        'D.clear() -> None.  Remove all items from D.'
+        try:
+            while True:
+                self.popitem()
+        except KeyError:
+            pass
+
+    def update(self, other=(), /, **kwds):
+        ''' D.update([E, ]**F) -> None.  Update D from mapping/iterable E and F.
+            If E present and has a .keys() method, does:     for k in E.keys(): D[k] = E[k]
+            If E present and lacks .keys() method, does:     for (k, v) in E: D[k] = v
+            In either case, this is followed by: for k, v in F.items(): D[k] = v
+        '''
+        if isinstance(other, (dict, SectionProxy)):
+            for key in other.keys():
+                self[key] = other[key]
+        else:
+            for key, value in other:
+                self[key] = value
+        for key, value in kwds.items():
+            self[key] = value
+
+    def setdefault(self, key, default=None) -> Any:  # Pystachy port: (the value or default)
+        'D.setdefault(k[,d]) -> D.get(k,d), also set D[k]=d if k not in D'
+        try:
+            return self[key]
+        except KeyError:
+            self[key] = default
+        return default
 
     def _options(self):
         if self._name != self._parser.default_section:
             return self._parser.options(self._name)
         else:
-            return self._parser.defaults()
+            # Pystachy port: a list of the defaults' keys, which __len__() and __iter__() take as
+            # they take the dict
+            return list(self._parser.defaults())
 
     @property
     def parser(self):
@@ -1323,76 +1603,29 @@ class SectionProxy(MutableMapping):
         # The name of the section on a proxy is read-only.
         return self._name
 
-    def get(self, option, fallback=None, *, raw=False, vars=None,
-            _impl=None, **kwargs):
+    def get(self, option, fallback=None, *, raw=False, vars=None):
         """Get an option value.
 
         Unless `fallback` is provided, `None` will be returned if the option
         is not found.
 
         """
-        # If `_impl` is provided, it should be a getter method on the parser
-        # object that provides the desired type conversion.
-        if not _impl:
-            _impl = self._parser.get
-        return _impl(self._name, option, raw=raw, vars=vars,
-                     fallback=fallback, **kwargs)
+        # Pystachy port: the parser's get() (no _impl or **kwargs)
+        return self._parser.get(self._name, option, raw=raw, vars=vars,
+                                fallback=fallback)
+
+    # Pystachy port: (functools.partial(get, _impl=the parser's method) in CPython)
+    def getint(self, option, fallback=None, *, raw=False, vars=None):
+        return self._parser.getint(self._name, option, raw=raw, vars=vars,
+                                   fallback=fallback)
+
+    def getfloat(self, option, fallback=None, *, raw=False, vars=None):
+        return self._parser.getfloat(self._name, option, raw=raw, vars=vars,
+                                     fallback=fallback)
+
+    def getboolean(self, option, fallback=None, *, raw=False, vars=None):
+        return self._parser.getboolean(self._name, option, raw=raw, vars=vars,
+                                       fallback=fallback)
 
 
-class ConverterMapping(MutableMapping):
-    """Enables reuse of get*() methods between the parser and section proxies.
-
-    If a parser class implements a getter directly, the value for the given
-    key will be ``None``. The presence of the converter name here enables
-    section proxies to find and use the implementation on the parser class.
-    """
-
-    GETTERCRE = re.compile(r"^get(?P<name>.+)$")
-
-    def __init__(self, parser):
-        self._parser = parser
-        self._data = {}
-        for getter in dir(self._parser):
-            m = self.GETTERCRE.match(getter)
-            if not m or not callable(getattr(self._parser, getter)):
-                continue
-            self._data[m.group('name')] = None   # See class docstring.
-
-    def __getitem__(self, key):
-        return self._data[key]
-
-    def __setitem__(self, key, value):
-        try:
-            k = 'get' + key
-        except TypeError:
-            raise ValueError('Incompatible key: {} (type: {})'
-                             ''.format(key, type(key)))
-        if k == 'get':
-            raise ValueError('Incompatible key: cannot use "" as a name')
-        self._data[key] = value
-        func = functools.partial(self._parser._get_conv, conv=value)
-        func.converter = value
-        setattr(self._parser, k, func)
-        for proxy in self._parser.values():
-            getter = functools.partial(proxy.get, _impl=func)
-            setattr(proxy, k, getter)
-
-    def __delitem__(self, key):
-        try:
-            k = 'get' + (key or None)
-        except TypeError:
-            raise KeyError(key)
-        del self._data[key]
-        for inst in itertools.chain((self._parser,), self._parser.values()):
-            try:
-                delattr(inst, k)
-            except AttributeError:
-                # don't raise since the entry was present in _data, silently
-                # clean up
-                continue
-
-    def __iter__(self):
-        return iter(self._data)
-
-    def __len__(self):
-        return len(self._data)
+# Pystachy port: no ConverterMapping (converters= raises NotImplementedError)
