@@ -745,7 +745,9 @@ or two ASCII `str`s in time that depends on the second one's length only.
 `os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`, private to this
 module and `tempfile`'s; Pystachy's `os` has none): `token_bytes()`, `token_hex()`,
 `token_urlsafe()`, `randbelow()`, `randbits()`, `choice()` of a sequence and `compare_digest()`
-(`hmac`'s) give CPython's lengths, alphabets, ranges and errors
+(`hmac`'s, which compares every byte of the second argument and raises CPython's `TypeError`s
+for a non-ASCII `str` and for a `str` with `bytes`) give CPython's lengths, alphabets, ranges and
+errors
 ([test](../tests/programs/library/lib_secrets.py)). `randbits()`, `_randbelow()` and `choice()`
 are `SystemRandom`'s methods as functions, where CPython binds those of its `_sysrand`.
 
@@ -1846,7 +1848,10 @@ can use the inherited `fromutc()`.
   `datetime` or `_strptime` module gets no such import. A subclass's `strptime()` is rejected:
   the class method, which uses `cls`, is compiled only for `datetime`
   ([error test](../tests/errors/library/lib_datetime_strptime_subclass.py)). There is no
-  `time.strptime()`.
+  `time.strptime()`. `_strptime` builds its regular expressions as it runs, so a program that
+  parses dates compiles `re`'s whole engine: a one-line `strptime()` program's first compile took
+  3.5 s, where one that only uses `datetime` took 0.7 s (a cached run, 0.06 s; measured in a
+  4-CPU container).
 - The deprecated `utcnow()` and `utcfromtimestamp()`, pickling and `copy.replace()` are
   unsupported. `hash()` of these objects hashes the fields that
   `_getstate()` packs into bytes upstream (Pystachy has none), so they are dict keys and set

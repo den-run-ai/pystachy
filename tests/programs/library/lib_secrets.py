@@ -1,6 +1,6 @@
 # secrets (CPython's module, adapted: lib/secrets.py) over os.urandom(): the lengths and alphabets
-# of tokens, the ranges of randbelow(), randbits() and choice(), compare_digest(), and the errors;
-# never the random values themselves
+# of tokens, the ranges of randbelow(), randbits() and choice(), compare_digest() and its
+# TypeErrors, and the errors; never the random values themselves
 import secrets
 import string
 from secrets import choice, randbelow, token_hex
@@ -43,3 +43,27 @@ for bad in ("randbelow0", "randbelow-1", "randbits", "token", "choice"):
             choice(empty)
     except (ValueError, IndexError) as e:
         print(bad, type(e).__name__, e)
+
+# compare_digest()'s TypeErrors, as CPython's _operator gives them: two strs with a non-ASCII
+# character, a str with bytes (the first that is no buffer), and two objects that are neither
+print(secrets.compare_digest(b"", b""), secrets.compare_digest("", ""), secrets.compare_digest(b"a", b""))
+try:
+    secrets.compare_digest("abc", b"abc")
+except TypeError as e:
+    print("TypeError:", e)
+try:
+    secrets.compare_digest(b"abc", "abc")
+except TypeError as e:
+    print("TypeError:", e)
+try:
+    secrets.compare_digest("abc", "\u00e9")
+except TypeError as e:
+    print("TypeError:", e)
+try:
+    secrets.compare_digest(1, b"x")
+except TypeError as e:
+    print("TypeError:", e)
+try:
+    secrets.compare_digest("x", 1)
+except TypeError as e:
+    print("TypeError:", e)
