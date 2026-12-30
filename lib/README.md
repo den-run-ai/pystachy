@@ -59,6 +59,7 @@ described [below](#unchanged-cpython-files).
 | 🧪 `json` | Native recursive-value prototype | `loads(str)`, `dumps(JSONValue)`, default `JSONDecoder.decode/raw_decode`, `JSONDecodeError`; Unicode, mixed arrays/objects, sorting, separators and `indent`; in modules that opt in to dynamic `Any`, `loads()` into `Any` storage with promoting integer tokens and `dumps()` of `Any` values (tuples, non-`str` keys, `skipkeys`, `check_circular`, `default`) | Typed `JSONValue` integers remain signed 64-bit; nesting within the recursion limit and 2,000 containers, string keys for `JSONValue`; no hooks or file APIs; see [scope](../docs/json.md) |
 | 🧪 `tomllib` | Adapted CPython: typed namespace state and [dynamic payloads/callbacks](../docs/dynamic-any.md#admission-and-containment) | `loads()` (also with `parse_float`) and `TOMLDecodeError`, with CPython's results and messages: tables, arrays, strings, numbers, booleans and datetimes, as dynamic values that a program narrows with `isinstance()` or annotations | No `load()`, which reads a binary file; see [limits](compatibility.md#tomllib) |
 | 🟡 `csv` | Subset implementation | Reader/writer, dict reader/writer, dialects and registry | Eager reading; reader fields are strings; no `Sniffer` |
+| 🟡 `configparser` | Adapted CPython, compiled with [dynamic `Any`](../docs/dynamic-any.md) in that module only (a program that imports it need not opt in) | `ConfigParser` and `RawConfigParser` reading strings, files and dicts, getters with fallbacks, section proxies, `write()`, the basic and extended interpolations, and the exceptions | No converters, `dict_type` or unnamed section; parsers are no `MutableMapping`; see [limits](compatibility.md#configparser) |
 | 🟢 `html`, `html.entities` | Adapted CPython | `escape`, `unescape`, HTML4 and HTML5 entity tables | No configurable integer digit limit |
 | 🟢 `html.parser` | Adapted CPython, with its base class from adapted `_markupbase` | Incremental HTMLParser with typed subclass callbacks | ASCII name case conversion; see [API scope](compatibility.md#html-and-htmlparser) |
 | 🟡 `urllib.parse` | Adapted CPython | String quoting, query parsing/encoding and cached URL parsing/joining | Three codecs; no bytes or result properties |
@@ -68,6 +69,7 @@ described [below](#unchanged-cpython-files).
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
 | 🟡 `struct` | Unchanged CPython on a subset port of the C module `_struct` (`_pystachy_struct`) | `pack`, `unpack`, `unpack_from`, `iter_unpack`, `calcsize` and `Struct` for every code of the native and standard tables, with CPython's bytes, values and errors | The format must be known as the program compiles (`calcsize()` takes any); `bytes` buffers; no `pack_into` |
+| 🟡 `array` | Subset port of CPython's C module (`_pystachy_array`) | `array` of the integer and floating-point type codes: construction, indexing, the list-like methods, `tolist()`, `fromlist()`, `tobytes()`, `frombytes()`, `byteswap()`, `+`, `*`, comparisons, `repr()`, copies; `typecodes`, `ArrayType` | Items are `int \| float` values to typed code; no `u` or `w` codes, slices, buffer protocol or files; see [limits](compatibility.md#array) |
 | 🟢 `binascii` | Subset port of CPython's C module (`_pystachy_binascii`) | Hex with separators, base64 with strict mode, uu, quoted-printable, `crc32`, `crc_hqx`, `Error` and `Incomplete` | Bytes and ASCII-str arguments only; Python functions, not builtins |
 | 🟡 `zlib` | Subset implementation of its checksum functions | `adler32(data[, value])` and `crc32(data[, value])` on bytes, including incremental checksums | Compression, decompression and other buffer types are unsupported |
 | 🟢 `base64` | Adapted CPython, on `binascii` | Base64 with `altchars` and `validate`, its standard and URL-safe functions, Base32 and Base32hex with `casefold` and `map01`, Base16, Ascii85, base85 and Z85, `encode()` and `decode()` of binary files, `encodebytes()` and `decodebytes()` | Bytes arguments, and ASCII-str ones for the decoders; no `main()` |
@@ -117,7 +119,8 @@ their `_ns` forms and `sleep()`.
 ### Files, OS and command line
 
 `sys`, `os`, `os.path`, `tempfile`, `errno` and `select` are compiler builtins with
-[selected APIs](../docs/language/modules.md#builtin-modules-and-files). The
+[selected APIs](../docs/language/modules.md#builtin-modules-and-files); `tempfile`'s temporary files
+are [`_pystachy_tempfile`](compatibility.md#tempfile)'s. The
 [POSIX select guide](../docs/select.md) describes `select.select()` on integer descriptor lists,
 which a file's `fileno()` gives; other `select` APIs remain unsupported.
 
@@ -243,14 +246,17 @@ callers catch `StopIteration` for its value, and tests of a coroutine that its s
 `_pystachy_binascii.py` is `binascii`, `_pystachy_codecs.py` is `_codecs`, `_pystachy_atexit.py` is
 `atexit`, `_pystachy_struct.py` is `_struct`, `_pystachy_thread.py` is `_thread`,
 `_pystachy_unicodedata.py` is `unicodedata`, `_pystachy_itertools.py` is `itertools`,
-`_pystachy__io.py` is `_io`, `_pystachy_gc.py` is `gc`, modules CPython builds into its interpreter: Pystachy loads those
-files for `import binascii`, `import _codecs`, `import atexit`, `import _struct`, `import _thread`,
-`import unicodedata`, `import itertools`, `import _io` and `import gc`, where CPython imports its C modules.
+`_pystachy__io.py` is `_io`, `_pystachy_gc.py` is `gc`, `_pystachy_array.py` is `array`, modules CPython builds into its
+interpreter: Pystachy loads those files for `import binascii`, `import _codecs`, `import atexit`, `import _struct`,
+`import _thread`, `import unicodedata`, `import itertools`, `import _io`, `import gc` and `import array`, where CPython
+imports its C modules.
 `tools/unicodedata_tables.py` writes the tables of `unicodedata`, `_pystachy_unicodedata_db.py` and
 `_pystachy_unicodedata_names.py`, from CPython's own module.
 `_pystachy_abc.py` is `abc`, which CPython imports as it starts, so that a program's own `abc.py`
 is never imported there. `_pystachy_bfile.py` holds the binary files that `open()` of a binary mode makes
-(the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
+(the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`), and
+`_pystachy_tempfile.py` the builtin `tempfile`'s `TemporaryFile()`, `NamedTemporaryFile()` and
+`gettempdir()` (the compiler imports it where a module calls them: loader.py's `tempfile_calls`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
 from `_pystachy_mappingproxy.py` and CPython's other names of `types` from `_pystachy_typenames`, the
 compiler's, which only it may import. `_collections_abc` has no file here: it is the compiler's builtin
 `collections.abc`, as CPython's `collections` makes it `collections.abc`. `_pystachy_collections_abc.py`

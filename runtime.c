@@ -6608,6 +6608,24 @@ Str *pys_mkdtemp(void) {     /* like CPython: first usable of $TMPDIR $TEMP $TMP
   for (int i = 0; i < n; i++) { if (i) put(&b, ", ", 2); repr_str(&b, cstr(c[i])); }
   put(&b, "]", 2); pys_fail(b.p);
 }
+/* tempfile's _mkstemp_inner(dir, pre, suf), for lib/_pystachy_tempfile.py: a new file named dir/pre,
+   8 of [a-z0-9_] and suf, made as CPython makes it (O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW |
+   O_CLOEXEC, mode 0600, another name while one exists, for os.TMP_MAX tries): its absolute name,
+   once its descriptor is closed, by which the caller opens it */
+Str *pys_mkstemp(Str *dir, Str *pre, Str *suf) {
+  if (nul(dir) || nul(pre) || nul(suf)) pys_fail("ValueError: embedded null byte");
+  Buf b = {0}; abspath(&b, dir->s); put(&b, pre->s, pre->len);
+  I at = b.n; put(&b, "xxxxxxxx", 8); put(&b, suf->s, suf->len + 1);
+  for (int tries = 0; tries < 10000; tries++) {        /* CPython's names: 8 of [a-z0-9_] */
+    unsigned char r[8]; char *x = b.p + at; int fd;
+    if (getentropy(r, 8)) for (int k = 0; k < 8; k++) r[k] = rand();
+    for (int k = 0; k < 8; k++) x[k] = "abcdefghijklmnopqrstuvwxyz0123456789_"[r[k] % 37];
+    do fd = open(b.p, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600); while (fd < 0 && errno == EINTR);
+    if (fd >= 0) { close(fd); return cstr(b.p); }
+    if (errno != EEXIST) oserr(b.p);
+  }
+  pys_fail("FileExistsError: [Errno 17] No usable temporary file name found");
+}
 
 /* ---------- tables ---------- */
 /* BEGIN GENERATED UNICODE CLASSIFICATION */

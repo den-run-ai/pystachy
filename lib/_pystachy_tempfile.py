@@ -1,0 +1,307 @@
+"""Temporary files: tempfile's TemporaryFile(), NamedTemporaryFile() and gettempdir(), for Pystachy.
+
+CPython 3.13.16's Lib/tempfile.py makes a temporary file with _mkstemp_inner(): os.open() of
+O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW with mode 0o600, named in its directory by the prefix ("tmp"),
+8 of [a-z0-9_] and the suffix. NamedTemporaryFile() opens it with _io.open() and wraps the file in a
+_TemporaryFileWrapper, which deletes it as it is closed; TemporaryFile() returns a file without a
+name. Here runtime.c's pys_mkstemp makes the file as _mkstemp_inner() does, and this module opens
+it by its name, with open() for a text mode and _pystachy_bfile's factories for a binary one (the
+classes CPython's open() makes); TemporaryFile() deletes the name at once, as CPython does where
+the system has no O_TMPFILE, and its name is the deleted file's, where CPython's is the descriptor.
+The compiler makes a call of tempfile.TemporaryFile() or tempfile.NamedTemporaryFile() whose mode
+is a literal, or which gives none, a call of temporary_binary(), temporary_text(), named_binary()
+or named_text() (loader.py's tempfile_calls), and a call of tempfile.gettempdir() one of
+gettempdir(); repr() names _TemporaryFileWrapper as tempfile's. The __pys_tempfile_* call is a
+compiler primitive, private to this module. The docstrings are CPython's.
+"""
+
+import os
+import tempfile as _builtin_tempfile
+from _pystachy_bfile import BinaryIO, open_random, open_raw, open_reader, open_writer
+
+tempdir: str | None = None  # (tempfile.tempdir, as gettempdir() finds it)
+
+
+def gettempdir() -> str:
+    """Returns tempfile.tempdir as str."""
+    # (CPython's _get_default_tempdir(): the first of $TMPDIR, $TEMP, $TMP, /tmp, /var/tmp, /usr/tmp
+    # and the working directory where it can make a file, which runtime.c's pys_mkdtemp finds as
+    # it makes a directory there, made absolute)
+    global tempdir
+    found = tempdir
+    if found is None:
+        made = _builtin_tempfile.mkdtemp()
+        os.rmdir(made)
+        found = os.path.dirname(made)
+        tempdir = found
+    return found
+
+
+def _make(prefix: str | None, suffix: str | None, dir: str | None) -> str:
+    # (_sanitize_params() and _mkstemp_inner(): the absolute name of a new file, which exists)
+    return __pys_tempfile_mkstemp(gettempdir() if dir is None else dir, "tmp" if prefix is None else prefix,
+                                  "" if suffix is None else suffix)
+
+
+def _created(mode: str) -> str:
+    # (the file exists, and is empty: CPython opens its descriptor, which an "x" mode does not create
+    # again; here it is opened by its name as "w" opens it)
+    return mode.replace("x", "w")
+
+
+def _open_binary(name: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
+                 newline: str | None) -> BinaryIO:
+    # (_io.open() of a binary mode: the class it makes for the mode and buffering, which checks
+    # the mode and the arguments as CPython's does)
+    mode = _created(mode)
+    if buffering == 0:
+        return open_raw(name, mode, buffering, encoding, errors, newline)
+    if "+" in mode:
+        return open_random(name, mode, buffering, encoding, errors, newline)
+    if "r" in mode:
+        return open_reader(name, mode, buffering, encoding, errors, newline)
+    return open_writer(name, mode, buffering, encoding, errors, newline)
+
+
+def _open_text(name: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
+               newline: str | None):
+    # (_io.open() of a text mode: open(), which takes no errors=, as Pystachy's text files are
+    # UTF-8 and do not check decoding errors)
+    if errors is not None:
+        raise NotImplementedError("errors= of a text file is not supported")
+    return open(name, _created(mode), buffering, encoding, newline=newline)
+
+
+def _remove(name: str) -> None:
+    try:
+        os.remove(name)
+    except FileNotFoundError:
+        pass
+
+
+class _TemporaryFileWrapper:
+    """Temporary file wrapper
+
+    This class provides a wrapper around files opened for
+    temporary use.  In particular, it seeks to automatically
+    remove the file when it is no longer needed.
+    """
+    # (CPython's _TemporaryFileWrapper and _TemporaryFileCloser in one: the file, of a text or a
+    # binary mode, and its name. The class is a template, specialized by its file's type, so that
+    # its methods are those of a text or a binary file that CPython's __getattr__() finds, as many
+    # as Pystachy's files have; type() of an object is a compile-time error)
+
+    def __init__(self, file, name: str, delete: bool = True, delete_on_close: bool = True) -> None:
+        self.file = file
+        self.name = name
+        self._delete = delete
+        self._delete_on_close = delete_on_close
+        self._close_called = False
+        self._cleanup_called = False
+
+    def _cleanup(self) -> None:
+        # (_TemporaryFileCloser.cleanup())
+        if not self._cleanup_called:
+            self._cleanup_called = True
+            try:
+                if not self._close_called:
+                    self._close_called = True
+                    self.file.close()
+            finally:
+                if self._delete:
+                    _remove(self.name)
+
+    def close(self) -> None:
+        """
+        Close the temporary file, possibly deleting it.
+        """
+        if not self._close_called:
+            self._close_called = True
+            try:
+                self.file.close()
+            finally:
+                if self._delete and self._delete_on_close:
+                    self._cleanup()
+
+    # The underlying __enter__ method returns the wrong object
+    # (self.file) so override it to return the wrapper
+    def __enter__(self):
+        return self
+
+    # Need to trap __exit__ as well to ensure the file gets
+    # deleted when used in a with statement
+    def __exit__(self, *args) -> None:
+        self._cleanup()
+
+    # iter() doesn't use __getattr__ to find the __iter__ method
+    def __iter__(self):
+        # Don't return iter(self.file), but yield from it to avoid closing
+        # file as long as it's being used as iterator (see issue #23700).  We
+        # can't use 'yield from' here because iter(file) returns the file
+        # object itself, which has a close method, and thus the file would get
+        # closed when the generator is finalized, due to PEP380 semantics.
+        for line in self.file:
+            yield line
+
+    @property
+    def closed(self) -> bool:
+        return self.file.closed
+
+    @property
+    def mode(self) -> str:
+        return self.file.mode
+
+    def read(self, *args):
+        return self.file.read(*args)
+
+    def readline(self, *args):
+        return self.file.readline(*args)
+
+    def readlines(self, *args):
+        return self.file.readlines(*args)
+
+    def write(self, data):
+        return self.file.write(data)
+
+    def writelines(self, lines) -> None:
+        self.file.writelines(lines)
+
+    def flush(self) -> None:
+        self.file.flush()
+
+    def fileno(self) -> int:
+        return self.file.fileno()
+
+    def seek(self, *args) -> int:
+        return self.file.seek(*args)
+
+    def tell(self) -> int:
+        return self.file.tell()
+
+    def truncate(self, *args) -> int:
+        return self.file.truncate(*args)
+
+    def readable(self) -> bool:
+        return self.file.readable()
+
+    def writable(self) -> bool:
+        return self.file.writable()
+
+    def seekable(self) -> bool:
+        return self.file.seekable()
+
+
+def temporary_binary(mode: str = "w+b", buffering: int = -1, encoding: str | None = None,
+                     newline: str | None = None, suffix: str | None = None, prefix: str | None = None,
+                     dir: str | None = None, *, errors: str | None = None) -> BinaryIO:
+    """Create and return a temporary file.
+    Arguments:
+    'prefix', 'suffix', 'dir' -- as for mkstemp.
+    'mode' -- the mode argument to io.open (default "w+b").
+    'buffering' -- the buffer size argument to io.open (default -1).
+    'encoding' -- the encoding argument to io.open (default None)
+    'newline' -- the newline argument to io.open (default None)
+    'errors' -- the errors argument to io.open (default None)
+    The file is created as mkstemp() would do it.
+
+    Returns an object with a file-like interface.  The file has no
+    name, and will cease to exist when it is closed.
+    """
+    name = _make(prefix, suffix, dir)
+    try:
+        return _open_binary(name, mode, buffering, encoding, errors, newline)
+    finally:
+        _remove(name)
+
+
+def temporary_text(mode: str, buffering: int = -1, encoding: str | None = None,
+                   newline: str | None = None, suffix: str | None = None, prefix: str | None = None,
+                   dir: str | None = None, *, errors: str | None = None):
+    """Create and return a temporary file.
+    Arguments:
+    'prefix', 'suffix', 'dir' -- as for mkstemp.
+    'mode' -- the mode argument to io.open (default "w+b").
+    'buffering' -- the buffer size argument to io.open (default -1).
+    'encoding' -- the encoding argument to io.open (default None)
+    'newline' -- the newline argument to io.open (default None)
+    'errors' -- the errors argument to io.open (default None)
+    The file is created as mkstemp() would do it.
+
+    Returns an object with a file-like interface.  The file has no
+    name, and will cease to exist when it is closed.
+    """
+    name = _make(prefix, suffix, dir)
+    try:
+        return _open_text(name, mode, buffering, encoding, errors, newline)
+    finally:
+        _remove(name)
+
+
+def named_binary(mode: str = "w+b", buffering: int = -1, encoding: str | None = None,
+                 newline: str | None = None, suffix: str | None = None, prefix: str | None = None,
+                 dir: str | None = None, delete: bool = True, *, errors: str | None = None,
+                 delete_on_close: bool = True):
+    """Create and return a temporary file.
+    Arguments:
+    'prefix', 'suffix', 'dir' -- as for mkstemp.
+    'mode' -- the mode argument to io.open (default "w+b").
+    'buffering' -- the buffer size argument to io.open (default -1).
+    'encoding' -- the encoding argument to io.open (default None)
+    'newline' -- the newline argument to io.open (default None)
+    'delete' -- whether the file is automatically deleted (default True).
+    'delete_on_close' -- if 'delete', whether the file is deleted on close
+       (default True) or otherwise either on context manager exit
+       (if context manager was used) or on object finalization. .
+    'errors' -- the errors argument to io.open (default None)
+    The file is created as mkstemp() would do it.
+
+    Returns an object with a file-like interface; the name of the file
+    is accessible as its 'name' attribute.  The file will be automatically
+    deleted when it is closed unless the 'delete' argument is set to False.
+
+    On POSIX, NamedTemporaryFiles cannot be automatically deleted if
+    the creating process is terminated abruptly with a SIGKILL signal.
+    Windows can delete the file even in this case.
+    """
+    name = _make(prefix, suffix, dir)
+    try:
+        file = _open_binary(name, mode, buffering, encoding, errors, newline)
+    except BaseException:
+        _remove(name)
+        raise
+    return _TemporaryFileWrapper(file, name, delete, delete_on_close)
+
+
+def named_text(mode: str, buffering: int = -1, encoding: str | None = None,
+               newline: str | None = None, suffix: str | None = None, prefix: str | None = None,
+               dir: str | None = None, delete: bool = True, *, errors: str | None = None,
+               delete_on_close: bool = True):
+    """Create and return a temporary file.
+    Arguments:
+    'prefix', 'suffix', 'dir' -- as for mkstemp.
+    'mode' -- the mode argument to io.open (default "w+b").
+    'buffering' -- the buffer size argument to io.open (default -1).
+    'encoding' -- the encoding argument to io.open (default None)
+    'newline' -- the newline argument to io.open (default None)
+    'delete' -- whether the file is automatically deleted (default True).
+    'delete_on_close' -- if 'delete', whether the file is deleted on close
+       (default True) or otherwise either on context manager exit
+       (if context manager was used) or on object finalization. .
+    'errors' -- the errors argument to io.open (default None)
+    The file is created as mkstemp() would do it.
+
+    Returns an object with a file-like interface; the name of the file
+    is accessible as its 'name' attribute.  The file will be automatically
+    deleted when it is closed unless the 'delete' argument is set to False.
+
+    On POSIX, NamedTemporaryFiles cannot be automatically deleted if
+    the creating process is terminated abruptly with a SIGKILL signal.
+    Windows can delete the file even in this case.
+    """
+    name = _make(prefix, suffix, dir)
+    try:
+        file = _open_text(name, mode, buffering, encoding, errors, newline)
+    except BaseException:
+        _remove(name)
+        raise
+    return _TemporaryFileWrapper(file, name, delete, delete_on_close)

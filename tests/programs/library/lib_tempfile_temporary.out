@@ -1,0 +1,9 @@
+True True True
+[] 3 0 b'abc' rb+ False
+True
+4 w+ []
+True
+2 1 b'2' []
+ValueError must have exactly one of create/read/write/append mode
+[]
+[exit 0]
