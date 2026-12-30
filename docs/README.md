@@ -5,7 +5,7 @@ program you can also run under CPython, then check the APIs your application use
 
 ## Start here
 
-1. [Install Pystachy](install.md): native archives, Docker or a source build.
+1. [Install Pystachy](install.md): pip or uv, native archives, Docker or a source build.
 2. [Run your first program](getting-started.md): compare CPython, JIT and AOT;
    read a real diagnostic, fix the program and measure it fairly.
 3. [Check supported Python](language.md#support-at-a-glance) and
