@@ -778,7 +778,9 @@ equal to each (`UnionState.others`), so that a call or a store reads those and n
 of its block: a block of N statements costs the proof N steps, not N squared
 (`tools/scaling.py`'s `rows`). The values still read at a block's start are bits of a table
 that numbers only the values some block reads before defining them, or a phi takes: a value
-that only its own block reads has none.
+that only its own block reads has none. A block's phis that are read take their operands on an
+edge together, before any of them has its value, so that one phi's operand that is another's
+result stays read ([#2274](https://github.com/den-run-ai/pystachy/issues/2274)).
 A slot that only its own loads and stores name is still read only where a load may come before
 the next store: a store gives the slot its contents without reading them, except on the edge
 to its block's handler, which an earlier op of the block may take. The facts of a local that
