@@ -2096,6 +2096,39 @@ def gen_plain(self, e: Node, local: dict[str, str]) -> str:
         return elem(a) if is_list(a) and (elem(a) == "int" or elem(a) == "float" or elem(a) == "str") else ""
     return ""
 
+def nested_templates(self) -> None:
+    # Loader's hoist_nested binds each class nested in a class body as a class attribute of the
+    # outer class (Inner = Outer.Inner). A nested class template has no class object that is a
+    # value, so no class attribute can hold it: the binding is left out, and the outer class
+    # records it (ClassInfo.nested), so that Outer.Inner(...), self.Inner(...) and cls.Inner(...)
+    # make its objects as Inner(...) does at module level (nested_class)
+    for ci in self.classes.values():
+        keep: list[Node] = []
+        for st in ci.node.kids[0].kids:
+            v = st.kids[1] if st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" else None
+            if v is not None and v.kind == "name" and v.s.startswith(ci.name + ".") and "." not in v.s[len(ci.name) + 1 :] and v.s in self.tmpl:
+                ci.nested[st.kids[0].s] = v.s
+                continue
+            keep.append(st)
+        if len(keep) != len(ci.node.kids[0].kids):
+            put_kids(ci.node.kids[0], keep if len(keep) > 0 else [mk("pass", "", ci.node.line, [])])
+
+
+def gen_nested_class(self, c: str, m: str) -> str:
+    # the nested class template that class c reads as its attribute m (nested_templates): its own,
+    # or that of the class it inherits m from, where no class before it binds m otherwise; ""
+    # where none, or where a secondary base may bind m (its order is CPython's MRO's)
+    while c in self.classes:
+        ci = self.classes[c]
+        home = self.classes[ci.origin] if ci.origin in self.classes else ci
+        if m in home.nested:
+            return home.nested[m]
+        if m in ci.methods or m in ci.fdefault or len(ci.roles) > 0:
+            return ""
+        c = ci.base
+    return ""
+
+
 def gen_body_names(self, c: Node) -> dict[str, bool]:
     # the names class statement c's body binds, by assignment or def
     out: dict[str, bool] = {}
@@ -3169,6 +3202,7 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
             if ci.name not in self.tmpl and ci.exc == "" and (self.init_template(ci.node, ci.name in fixedcls) or self.tmpl_member(ci)):
                 self.tmpl[ci.name] = True
                 grow = True
+    nested_templates(self)
     for ci in self.classes.values():
         ci.init_only = ci.exc == "" and ci.name not in self.tmpl and self.init_generic(ci.node)
         if ci.tag != 0 and ci.name in self.tmpl:

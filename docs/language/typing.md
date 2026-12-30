@@ -1787,7 +1787,9 @@ class in a hierarchy takes as a parameter (`Checker(errors: Errors)`, not `*args
 or not, so each field its `__init__` assigns needs a type. Calls whose fields have
 the same types share a specialization: `Box(1)` and `Box(2)` share one, while `Box("s")`
 uses another. Methods compile when needed; non-template special methods compile when the
-specialization is created.
+specialization is created. The template's `__name__`, `__qualname__` and `__module__` are its own
+names, as are those of `type(x)` of its objects
+([test](../../tests/programs/classes/template_class_qualname.py)).
 
 An empty `[]` or `{}` argument for an unannotated parameter that `__init__` only stores, in a
 top-level `self.x = p`, is made by that statement instead, so the field takes its type from its
@@ -2546,6 +2548,19 @@ enum class or an exception class, and other classes may derive from it
 class attribute, so `self.Inner(...)` makes one; an enum class, and a class nested in a
 dataclass or `NamedTuple`, is no class attribute, so its outer class's objects do not read it
 ([test](../../tests/errors/classes/class_nested_enum_attr.py)), though `hasattr()` finds it.
+A nested [class template](#class-templates-and-generic-classes), whose `__init__` has
+unannotated parameters, has no class object that is a value, so no class attribute holds it;
+`Outer.Inner(...)`,
+`self.Inner(...)` and `cls.Inner(...)` make its objects as `Inner(...)` makes them at module
+level, also through a class deriving from the outer one or from another module, and
+`hasattr()` finds it ([test](../../tests/programs/classes/class_nested_template.py)). So do an
+alias the outer body binds (`Alias = Inner`), and a class can derive from it
+([test](../../tests/programs/classes/class_nested_template_names.py)). Reading
+it as a value ([test](../../tests/errors/classes/class_nested_template_value.py)), through an
+object whose class may be a subclass that binds the name otherwise
+([test](../../tests/errors/classes/class_nested_template_override.py)), and an instance
+attribute of its name ([test](../../tests/errors/classes/class_nested_template_attr.py)) are
+errors.
 Pystachy makes a nested class before the class around it, so a call that CPython runs first,
 in that class's decorators, bases or body before the nested class, is an error
 ([test](../../tests/errors/classes/class_nested_after_call.py)), as is one whose decorators or

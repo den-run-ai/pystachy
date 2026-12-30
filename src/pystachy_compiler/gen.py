@@ -1391,6 +1391,7 @@ from src.pystachy_compiler.program import (
     gen_tv_problem as program_tv_problem,
     gen_body_effect as program_body_effect,
     gen_body_names as program_body_names,
+    gen_nested_class as program_nested_class,
     gen_class_effect as program_class_effect,
     gen_abc_class as program_abc_class,
     gen_abstract_defs as program_abstract_defs,
@@ -5089,6 +5090,9 @@ class Gen:
 
     def body_names(self, c: Node) -> dict[str, bool]:
         return program_body_names(self, c)
+
+    def nested_class(self, c: str, m: str) -> str:
+        return program_nested_class(self, c, m)
 
     def hook(self, st: Node) -> None:
         return program_hook(self, st)
