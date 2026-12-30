@@ -1,5 +1,5 @@
-# error: expected float, got int (write a float literal like 1.0, or use float())
-# A method that subclasses override keeps one typed interface: no int for its float (#711)
+# An int passed to a float parameter of a method that subclasses override: each override's
+# instance takes the int as it is, as CPython passes it (#711)
 class Shape:
     def scaled(self, k: float) -> float:
         return k

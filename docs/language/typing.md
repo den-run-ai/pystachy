@@ -875,7 +875,11 @@ parameter is [for an `int`](#int-arguments-for-float-parameters); its `-> int` o
 result is then what its returns give. A variable, a field or a return annotated `int` or `str`
 that is given a member becomes an `int | Color` (or a `str | Shade`), as an
 [`int` makes a `float` location](#int-values-in-float-locations) a union, in the same places
-and passes. Tests: [parameters](../../tests/programs/library/lib_enum_int_param.py),
+and passes. This holds for the same calls as for `float`, a hierarchy's methods and an
+exception class's constructor among them
+([methods](../../tests/programs/classes/enum_int_hierarchy.py),
+[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)). Tests:
+[parameters](../../tests/programs/library/lib_enum_int_param.py),
 [stores](../../tests/programs/library/lib_enum_int_store.py),
 [records](../../tests/programs/library/lib_enum_int_records.py) and
 [`StrEnum`](../../tests/programs/library/lib_enum_str_store.py).
@@ -885,7 +889,9 @@ a method of `int` or `str` it lacks is an error that names the call or the store
 method call on the union, which needs narrowing first. Its `.value` there compiles the code as
 annotated. Items of containers (`list[int]`), a conditional expression of a member and an
 `int`, unions such as `int | None`, parameter defaults and the cases listed above for `float`
-still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), and so does
+still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
+`object` or `Any` location, whose value would lose that the member is an `int`
+([test](../../tests/errors/library/lib_enum_intenum_object_list.py)), and so does
 an `int` location in a module that opts in to
 [promoting ints](../python-int.md#storage-boundaries).
 
@@ -1625,9 +1631,11 @@ rejected such calls at compile time
 ([deviation](../../tests/deviations/int_for_float_int_ops.py)). A `float` argument, as in
 `10.0`, computes in floats.
 
-This applies to direct calls of module-level functions, of ordinary methods of classes
-outside inheritance hierarchies and of hand-written constructors (but an exception class's),
-whose fields then hold the `int` too. Other special methods, properties, static and class
+This applies to direct calls of module-level functions, of ordinary methods and of
+hand-written constructors, an exception class's included, whose fields then hold the `int` too.
+A method of an inheritance hierarchy is compiled so for each override that the object's class
+selects, inherited or its own ([test](../../tests/programs/numbers/int_for_float_override.py)).
+Other special methods, properties, static and class
 methods, closures, generators, cached functions, `*args`, methods and constructors of class
 templates, values called through a `Callable` and methods called through a
 [protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the

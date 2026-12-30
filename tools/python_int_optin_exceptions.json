@@ -18,6 +18,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/classes/enum_int_hierarchy.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/classes/enum_int_hierarchy.py:46: error: expected int, got Month (a member of Month is no promoting int: use its .value)",
+      "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/classes/enum_int_hierarchy.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/classes/enum_int_hierarchy.py:46: error: expected int, got Month (a member of Month is no promoting int: use its .value)",
+      "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/classes/float_field_int.py",
       "mode": "jit",
       "category": "unsupported-storage",
@@ -1087,6 +1103,22 @@
       "category": "unsupported-storage",
       "diagnostic": "tests/programs/inference/object_search_list_needles.py:46: error: tuple[int,int] of promoting ints in a closed union is not supported (a union's box holds 64-bit ints)",
       "reason": "The object-search regression includes a union of an int and a fixed tuple of ints. Promoting tuple members cannot be stored in that closed union.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/exceptions/exc_init_enum_int.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/exceptions/exc_init_enum_int.py:24: error: expected int, got Code (a member of Code is no promoting int: use its .value)",
+      "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/exceptions/exc_init_enum_int.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/exceptions/exc_init_enum_int.py:24: error: expected int, got Code (a member of Code is no promoting int: use its .value)",
+      "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     }
   ]
