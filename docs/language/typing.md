@@ -474,7 +474,12 @@ determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
 uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
 `evens, odds = [], []`, each name gets its own empty container, which its own first fill types
-([test](../../tests/programs/containers/empty_tuple_targets.py)).
+([test](../../tests/programs/containers/empty_tuple_targets.py)). A fill whose object is a
+conditional expression, `(evens if i % 2 == 0 else odds).append(i)`, fills each variable that it
+may give (not an arm that the types leave out); where the other arm already holds items of
+another type, the arms do not join
+([test](../../tests/programs/containers/empty_ifexp_receiver.py),
+[rejection](../../tests/errors/containers/empty_ifexp_receiver_typed.py)).
 
 A dict whose first fill stores an empty container as an item, `d[k] = []` (also `{}`, `set()`,
 or `d.setdefault(k, [])` on its own), takes its type from the first later use that shows what

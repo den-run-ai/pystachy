@@ -4982,7 +4982,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             self.hole_early(o.t, name)
         if "?" in ci.ftypes[name]:
             kind = "list of None" if NONE_ITEM in ci.ftypes[name] else tname(ci.ftypes[name])
-            self.err(f"cannot infer the type of field '{name}', an empty {kind} so far, where it is read here before code that fills it; annotate it (self.{name}: T = ...)")
+            ann = "list[T | None] = ..." if NONE_ITEM in ci.ftypes[name] else empty_ann(ci.ftypes[name])
+            self.err(f"cannot infer the type of field '{name}', an empty {kind} so far, where it is read here before code that fills it; annotate it (self.{name}: {ann})")
     return Val(self.fgep(o, ci.fpos[name]), ci.ftypes[name])
 
 def gen_glue_field(self, o: Val, name: str) -> None:

@@ -1685,6 +1685,7 @@ from src.pystachy_compiler.variables import (
     gen_empty_of as variables_empty_of,
     gen_fill as variables_fill,
     gen_fill_calls as variables_fill_calls,
+    gen_fill_receiver as variables_fill_receiver,
     gen_fills as variables_fills,
     gen_first_binding as variables_first_binding,
     gen_fn_value as variables_fn_value,
@@ -4532,6 +4533,9 @@ class Gen:
 
     def never_filled(self, name: str, unfilled: bool) -> bool:
         return variables_never_filled(self, name, unfilled)
+
+    def fill_receiver(self, r: Node, name: str) -> bool:
+        return variables_fill_receiver(self, r, name)
 
     def retval(self, e: Node, want: str) -> Val:
         return variables_retval(self, e, want)
