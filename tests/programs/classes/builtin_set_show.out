@@ -1,0 +1,7 @@
+Plain({1, 2}) Plain({1, 2}) Plain() Plain()
+Shown({3}) Shown of 1 Shown of 1 Shown({3}) Shown() Shown of 0
+Told<[4, 5]> Told<[4, 5]> Told<[4, 5]> Told<[]>
+Empty() Empty() Empty({7}) False 0 True True
+[Plain({1, 2}), Plain()] (Shown({3}),) {'t': Told<[4, 5]>} [Empty()]
+Shown of 1 Shown({3}) Told<[4, 5]> Plain({1, 2})
+[exit 0]

@@ -564,8 +564,8 @@ def gen_has(self, t: str, a: str) -> int:
             return -2
         if a in ci.methods or a in ci.ftypes:
             return -1
-        if nested_owner(self, t, a) != "":
-            return -1  # (a class its body nests, which no class attribute holds: Loader's nested_classes)
+        if nested_owner(self, t, a) != "" or self.nested_class(t, a) != "":
+            return -1  # (a class its body nests, which no class attribute holds: Loader's nested_classes, program.nested_templates)
         if t in self.nts:
             self.err(f"hasattr() of '{a}' on a NamedTuple is not supported")
         if (a == "__dict__" or a == "__weakref__") and ci.slotlimit:
@@ -1526,8 +1526,9 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
             self.class_ready(n.kids[0])
             return self.expr(mk("call", "", n.line, [mk("attr", "_members_view_", n.line, [self.enum_view(c, n.line)])]), "")  # (its EnumType object's)
         # (C.__qualname__ and C.__module__: where a module opts in to dynamic Any, and those of a
-        # class whose class object is a value, class_values.py)
-        metadata = c in self.classes and self.classes[c].exc == "" and n.s in ["__qualname__", "__module__"] and (self.dyn_policy(n.line) or self.class_value_problem(c) == "")
+        # class whose class object is a value, class_values.py, or of a class template, whose names
+        # are its own whatever its specializations, as type(x).__name__ gives them)
+        metadata = c in self.classes and self.classes[c].exc == "" and n.s in ["__qualname__", "__module__"] and (self.dyn_policy(n.line) or self.class_value_problem(c) == "" or (c in self.tmpl and self.classes[c].bad == ""))
         inherited_meta = metadata and n.s in self.classes[c].fdefault and self.default_home(self.classes[c], n.s) is not self.classes[c]
         if c in self.classes and ((c in self.nts and (n.s == "_fields" or n.s == "_field_defaults")) or (c not in self.nts and n.s in self.classes[c].fdefault and not inherited_meta)):
             return self.class_attr(n.kids[0], n.s)
@@ -2193,6 +2194,10 @@ def gen_class_ready(self, cn: Node) -> ClassInfo:
 def gen_class_call(self, cn: Node, m: str, args: list[Node], want: str, resultsoft: bool = False) -> Val:
     # C.m(...): a static or class method called through its class (cls.m(...) in a class method)
     ci = self.class_ready(cn)
+    if self.nested_class(cn.s, m) != "":
+        # (C.Inner(...) of a nested class template, which no class attribute holds: its objects,
+        # made as Inner(...) makes them, program.nested_templates)
+        return self.class_new(self.nested_class(cn.s, m), args, want, resultsoft)
     if m not in ci.methods and m in ci.fdefault and cn.s not in self.nts:
         return self.obj_call(self.class_attr(cn, m), args, want, resultsoft)  # (C.k(args) of a class attribute k)
     if m not in ci.methods and m == "register" and self.abc_class(cn.s):

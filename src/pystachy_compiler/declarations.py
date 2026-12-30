@@ -4923,9 +4923,15 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
         self.err(f"property '{name}' of '{short(o.t)}' is read-only")
     if store and ci.slotlimit and name not in ci.slots:
         self.err(f"field '{name}' is outside __slots__ of '{short(ci.name)}'")
+    if name in ci.ftypes and self.nested_class(o.t, name) != "":
+        # (an object's attribute of the name its class binds to a nested class template, which
+        # CPython reads where the object's own is not set: program.nested_templates)
+        self.err(f"attribute '{name}' of '{short(o.t)}' objects is not supported: their class binds {name} to a nested class template ({short(self.nested_class(o.t, name))}), which CPython reads where the object's own is unset; rename the attribute")
     if name not in ci.ftypes or (name == " enum int" and self.enum_intlike(o.t)) or (name == " enum str" and self.derives(o.t, "enum$StrEnum")):
         if name in ci.methods:
             self.err(f"{shown(o.t)}.{name} is a method: call it, {name}(...) (methods are not values)")
+        if not store and self.nested_class(o.t, name) != "":
+            self.err(self.class_value_problem(self.nested_class(o.t, name)))  # (a nested class template: program.nested_templates)
         if ci.exc != "":
             sub = [c for c in self.classes.values() if c.name != o.t and name in c.ftypes and self.derives(c.name, o.t)]
             if len(sub) > 0:

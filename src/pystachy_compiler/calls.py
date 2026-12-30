@@ -2074,6 +2074,17 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             # container's own, on the object as that container (builtin_bases.py)
             self.bfill(o.t, m, args)
             return bmethod(self, o, m, args, want, resultsoft)
+        if m not in ci.methods and self.nested_class(o.t, m) != "":
+            # o.Inner(...) of a nested class template that o's class reads as its attribute
+            # (program.nested_templates): its objects, as Inner(...) makes them, once o is read
+            # (None raises), where every class that o may be of reads the same class so and has no
+            # field of that name
+            q = self.nested_class(o.t, m)
+            for c in self.classes.values():
+                if (c.name == o.t or self.derives(c.name, o.t)) and (self.nested_class(c.name, m) != q or m in c.ftypes):
+                    self.err(f"{short(o.t)}.{m}(...), of a nested class template, is not supported through an object here: class {short(c.name)}, which the object may be of, binds {m} otherwise; annotate the parameters of {short(q)}.__init__, so that its class object is a value")
+            self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{m}'")
+            return self.class_new(q, args, want, resultsoft)
         if m not in ci.methods and has_hook(self, o.t) and hook_missing(self, o.t, m):
             # (what its class's __getattr__ returns, called: found before the arguments are evaluated)
             return self.obj_call(hook_read(self, o, m), args, want, resultsoft)
