@@ -1986,6 +1986,17 @@ def own_call(e: Node, own: str) -> bool:
     return e.kind == "call" and e.kids[0].kind == "name" and e.kids[0].s == own
 
 
+def void_returns(body: list[Node], own: str) -> bool:
+    # does each return statement of body (see return_arms) return None, or what a call of the
+    # function named own returns (return walk(n - 1)): nothing else, where it calls itself
+    vals: list[Node] = []
+    return_arms(body, vals)
+    for e in vals:
+        if e.kind != "None" and not own_call(e, own):
+            return False
+    return True
+
+
 def always_ends(body: list[Node]) -> bool:
     # does code body always end in a return or raise: its last statement is one, or an if whose
     # branches both always end
@@ -2077,7 +2088,7 @@ def gen_recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
     if arith and (("int" not in ts and "float" not in ts) or len([t for t in ts if t not in ["int", "float", "str"]]) > 0 or (floats and "int" in ts and "float" not in ts)):
         return ""  # (arithmetic on None alone, on a value of another type, or making a float the union does not hold)
     if len(ts) == 0:
-        return "None" if nones else ""  # (each return returns None, or it ends without one)
+        return ""  # (each return returns None or the call's value: recursion_seed's None, void_returns)
     return " | ".join([typestr(t) for t in ts] + (["None"] if nones else []))
 
 
@@ -2097,6 +2108,8 @@ def gen_recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
     own = short(f.name)
     own = own[own.rfind(".") + 1 :]
     vals: list[Node] = []
+    if not f.gen and void_returns(f.node.kids[2].kids, own):
+        return "None"  # (each return returns None, or what the recursion returns: def dfs(n), whose returns end it early)
     if f.gen:
         for st in f.node.kids[2].kids:
             yield_values(st, vals)  # (for a generator function: what it yields, as its items' type)
