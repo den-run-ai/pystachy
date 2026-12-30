@@ -399,42 +399,50 @@ reads must be assigned where it is written. Where the function may bind the vari
 the expression (by an assignment, an augmented assignment, a `for` or `with` target, a `:=`,
 also in a comprehension or in a nested function's or lambda's default, or a `match` capture),
 the generator reads it when it runs, from the function's cell, as in CPython, if its type is
-known where the expression is written and is not `None`, no `del` or `except ... as` clause
-unbinds it, the function declares it neither `global` nor `nonlocal`, and no binding makes it a
-dynamic `Any` variable. Where one of the function's tests narrowed it there (a `None` test of an
-optional, an `isinstance()` test of a union or of a class with subclasses), each read in the
-generator's own code tests it again, as a closure does whose test is stale
-([compatibility](compatibility.md#errors-and-control-flow)), if no lambda in the expression
-names it and the expression does not test it itself where such a test may not hold, as described
-below (in an `if` clause before a `for` clause, or anywhere in a generator function). Two more
-conditions apply. No generator expression inside it that is itself made a value (yielded, passed
-to a function, iterated by a `for` clause) reads the variable in its own code, which is all of
-it but its first iterable: where one does, each stored generator expression of the function
-takes that variable's value. One that a consumer such as `sum()` or `sorted()` iterates in place
-reads the variable as the expression around it does. And, for a variable whose type a test can
-narrow (an optional, a union, a class with subclasses, a protocol), the generator's own test of
-it must still hold where the generator reads it. It does where the generator cannot start before
-the variable is bound for the last time: a statement of the function's own body assigns the
-expression, or one that it is the first iterable of (or an argument of the `zip()` or
-`enumerate()` call that is), to one name, nothing else in the function names that name until the
-statement that binds the variable last has run (the only statement after that one to bind it,
-binding it once), and neither a `match` capture nor a `:=` in the function, or in a function or
-lambda nested in it, has the variable's name as its target. Elsewhere no `for` clause of the
-expression may follow an `if` clause that names the variable (such a loop runs again after the
-generator has yielded), and, where the enclosing function is a generator, the expression may
-test the variable nowhere: not in an `if` clause, a conditional expression's condition or an
-operand of `and` or `or`. Where these conditions do not hold, the expression is rejected where
-the bindings other than `:=` and `match` captures (a loop's counting twice) bind a parameter
-more than once or a local twice or more. Otherwise the generator reads the value that the
-variable has where the expression is written, which differs from CPython's result where the
-generator runs after the rebinding. Each expression decides for itself, and for each variable,
-so one that reads a variable when it runs may iterate one that took its value
+known where the expression is written and is not `None`, the function declares it neither
+`global` nor `nonlocal`, and no binding makes it a dynamic `Any` variable. Where a `del` or the
+end of an `except ... as` clause unbinds it, the function keeps its "is bound" flag in its cell,
+and a read after that raises CPython's `NameError` for a free variable, if no lambda in the
+expression names it and the expression does not read it once as it starts (below); for an
+`except ... as` clause, also if the generator can run only outside such clauses: a statement of
+the function's own body assigns the expression to one name, which no statement that holds such
+a clause names, and the statements before the last of those name it only as the one argument of
+a builtin such as `next()` or `list()`. Where one of
+the function's tests narrowed it there (a `None` test of an optional, an `isinstance()` test of
+a union or of a class with subclasses), each read in the generator's own code tests it again, as
+a closure does whose test is stale ([compatibility](compatibility.md#errors-and-control-flow)),
+if no lambda in the expression names it and the expression does not test it itself where such a
+test may not hold, as described below (in an `if` clause before a `for` clause, or anywhere in a
+generator function). Two more conditions apply. No generator expression inside it that is itself
+made a value (yielded, passed to a function, iterated by a `for` clause) reads the variable in
+its own code, which is all of it but its first iterable: where one does, each stored generator
+expression of the function takes that variable's value. One that a consumer such as `sum()` or
+`sorted()` iterates in place reads the variable as the expression around it does. And, for a
+variable whose type a test can narrow (an optional, a union, a class with subclasses, a
+protocol), the generator's own test of it must still hold where the generator reads it. It does
+where the generator cannot start before the variable is bound for the last time: a statement of
+the function's own body assigns the expression, or one that it is the first iterable of (or an
+argument of the `zip()` or `enumerate()` call that is), to one name, nothing else in the
+function names that name until the statement that binds the variable last has run (the only
+statement after that one to bind it, binding it once), and neither a `match` capture nor a `:=`
+in the function, or in a function or lambda nested in it, has the variable's name as its target.
+Elsewhere no `for` clause of the expression may follow an `if` clause that names the variable
+(such a loop runs again after the generator has yielded), and, where the enclosing function is a
+generator, the expression may test the variable nowhere: not in an `if` clause, a conditional
+expression's condition or an operand of `and` or `or`. Where these conditions do not hold, the
+expression is rejected where the bindings other than `:=` and `match` captures (a loop's
+counting twice) bind a parameter more than once or a local twice or more. Otherwise the
+generator reads the value that the variable has where the expression is written, which differs
+from CPython's result where the generator runs after the rebinding. Each expression decides for
+itself, and for each variable, so one that reads a variable when it runs may iterate one that
+took its value
 ([#2269](https://github.com/den-run-ai/pystachy/issues/2269); deviations:
 [the test may be out of date](../../tests/deviations/gen_expression_param_narrowed_early.py),
 [the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py),
 [an inner generator expression is made a value](../../tests/deviations/gen_expression_param_inner_stored.py),
 [also among a display's items](../../tests/deviations/gen_expression_param_inner_stored_dynamic.py),
-[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py)).
+[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py),
+[the generator may run in an `except ... as` clause](../../tests/deviations/gen_expression_except_as_during.py)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`

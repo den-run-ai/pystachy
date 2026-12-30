@@ -1957,6 +1957,35 @@ def deleted(body: list[Node], out: dict[str, bool], defs: bool = False) -> None:
                     deleted(kid.kids[1].kids, out, defs)
 
 
+def del_targets(n: Node, out: dict[str, bool]) -> None:
+    # the names that the del statements of code n unbind (not those of the functions, lambdas and
+    # classes it defines; not an except clause's name, which deleted also gives)
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return
+    if k == "del":
+        names: list[str] = []
+        for t in n.kids:
+            if t.kind == "name" or t.kind == "tuple" or t.kind == "list":
+                names_in(t, names)
+        for nm in names:
+            out[nm] = True
+    for kid in n.kids:
+        del_targets(kid, out)
+
+
+def except_targets(n: Node, out: dict[str, bool]) -> None:
+    # the names that the except clauses of code n bind (except E as name), which the end of the
+    # clause unbinds (not those of the functions, lambdas and classes it defines)
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return
+    if k == "except" and n.s != "":
+        out[n.s] = True
+    for kid in n.kids:
+        except_targets(kid, out)
+
+
 def none_assigns(body: list[Node], out: dict[str, list[Node]]) -> None:
     # every value module-level code (body, not its functions) assigns to each name; a name bound
     # any other way (for, with, +=, an annotation, unpacking, :=) gets an "omit" node

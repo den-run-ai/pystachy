@@ -1,0 +1,9 @@
+KeyError
+NameError cannot access free variable 'n' where it is not associated with a value in enclosing scope
+[]
+ValueError
+KeyError
+[10, 11]
+NameError cannot access free variable 'n' where it is not associated with a value in enclosing scope
+[]
+[exit 0]

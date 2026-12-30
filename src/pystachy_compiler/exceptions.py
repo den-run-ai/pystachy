@@ -537,7 +537,14 @@ def gen_bind_as(self, name: str, e: Val, t: str) -> None:
         self.shadows.append([name, self.ltype.get(name, ""), self.lreg.get(name, ""), self.lflag.get(name, "")])
         if name in self.lflag:
             del self.lflag[name]
-        self.alloca(t, name)
+        if name in self.cells:
+            # (a variable that a stored generator expression reads late is in a cell, whose type
+            # is the variable's: the clause's variable is a slot of its own, FnBuild.delflags)
+            cell = self.cells.pop(name)
+            self.alloca(t, name)
+            self.cells[name] = cell
+        else:
+            self.alloca(t, name)
     self.store_name(name, v)
 
 def gen_global_reader(self, name: str) -> str:
@@ -620,12 +627,16 @@ def gen_unbind(self, x: Exit) -> None:
     name = x.name
     if x.imported != "":
         self.mstore('bool', 'false', self.imp_flag(x.imported, True))
-    if name in self.ltype and name in self.lflag:
+    if name in self.ltype and self.lflag.get(name, "") == self.fn.build.delflags.get(name, "-"):
+        self.mem_store(Val(self.lflag[name], "&bool"), Val("false", "bool"))  # (its cell's flag)
+    elif name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name != "" and name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')
     for s in self.shadows:
-        if s[0] == name and s[3] != "":
+        if s[0] == name and s[3] != "" and s[3] == self.fn.build.delflags.get(name, "-"):
+            self.mem_store(Val(s[3], "&bool"), Val("false", "bool"))  # (its cell's flag)
+        elif s[0] == name and s[3] != "":
             self.mstore('bool', 'false', s[3])
         elif s[0] == name and s[1] == "" and name in self.gflag:
             self.mstore('bool', 'false', f'@g.{name}.def')

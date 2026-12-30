@@ -1633,7 +1633,9 @@ def gen_del_name(self, n: Node) -> None:
     self.nonecmp = False
     self.narrowed.pop(name, "")
     self.narrowed.pop(HELD + name, "")
-    if name in self.ltype and name in self.lflag:
+    if name in self.ltype and self.lflag.get(name, "") == self.fn.build.delflags.get(name, "-"):
+        self.mem_store(Val(self.lflag[name], "&bool"), Val("false", "bool"))  # (its cell's flag)
+    elif name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')

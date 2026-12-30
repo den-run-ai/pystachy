@@ -1037,9 +1037,12 @@ OPS: dict[str, str] = {
     # and gen.ret suspend it (gen.ret finally); gen.promise is the address of its promise (of the
     # generator's own, or of a handle's), gen.resume runs it to its next suspend, and gen.drop
     # closes a generator a loop owns and destroys it (it reports what closing raises, as CPython
-    # reports an exception it ignores, so it never raises itself)
+    # reports an exception it ignores, so it never raises itself); gen.value reads the word of a
+    # finished generator's promise that holds what it returned (GENRET: a mach.addr of a handle's
+    # gen.promise) as the generator's result type R, an int or the packed slot *R that a
+    # slot.unpack reads (ircheck.gen_value_error), as the mach.load it stands for reads it
     "gen.start": "T A|1|0|1||0|str", "gen.yield": "T U|1-3|..|1|k:cleanup|0|%slot, %ptr, dyn", "gen.ret": "T|0-3|..|0||0|%slot, %ptr, dyn",
-    "gen.promise": "|0-1|1|0|t|0|gen -> %ptr", "gen.resume": "U|1|0|i||0|gen",
+    "gen.promise": "|0-1|1|0|t|0|gen -> %ptr", "gen.resume": "U|1|0|i||0|gen", "gen.value": "rL rD rO|1|1|0|t|1|%ptr -> scalar",
     "gen.drop": "A I rL wL rD wD rO wO rG wG rF wF|1|0|0||0|gen",
 }
 # What the rows say, by op. IROPS: the effects column without E (T ends a block; * as above).

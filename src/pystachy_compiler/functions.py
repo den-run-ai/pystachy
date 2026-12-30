@@ -1,6 +1,6 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, stale_contexts, str_appends, targets
+from src.pystachy_compiler.analysis import del_targets, except_targets, globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, stale_contexts, str_appends, targets
 from src.pystachy_compiler.diagnostics import NORETURNS, STRICT, Rejoin, int_program, stub_key
 from src.pystachy_compiler.ir import IFn, Ins, Try, Val, share_operands
 from src.pystachy_compiler.symbols import FnInfo
@@ -13,6 +13,7 @@ from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     two_words,
     cell_boxes,
+    cell_flag_word,
     RtFn,
     clone,
     closure_default_slots,
@@ -366,11 +367,25 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         # (cell_boxes: an exported function's cells hold boxes too, #2279).
         big = int_program()
         boxed = cell_boxes()
+        # (a variable that a del or the end of an except clause unbinds and that a stored
+        # generator expression reads late keeps its "is bound" flag in its cell too, after its
+        # value and box, which the generator's reads test: FnBuild.delflags)
+        dels: dict[str, bool] = {}
+        for st in body:
+            del_targets(st, dels)
+            except_targets(st, dels)
+        late = self.genexp_late(f, body) if len(dels) > 0 else []
         for cv in self.cellvars(f, body):
-            self.cells[cv] = self.rt("pys_alloc", "ptr", [("i64 23" if big else "i64 15") if boxed else ("i64 15" if big else "i64 8")])
+            flagged = cv in dels and cv in late
+            size = f"i64 {8 * (cell_flag_word() + 1) - 1}" if flagged else ("i64 23" if big else "i64 15") if boxed else ("i64 15" if big else "i64 8")
+            self.cells[cv] = self.rt("pys_alloc", "ptr", [size])
             if boxed and self.fn_identity(f):
                 # Define the address before any branch or loop can first bind the cell.
                 self.idbox[cv] = self.cast(Val(self.maddr('int', self.cells[cv], '2' if big else '1', True), "%ptr"), "&dyn", "bits").v
+            if flagged:
+                flag = self.cast(Val(self.maddr('int', self.cells[cv], str(cell_flag_word()), True), "%ptr"), "&bool", "bits").v
+                self.mem_store(Val(flag, "&bool"), Val("false", "bool"))
+                self.fn.build.delflags[cv] = flag
         lf: dict[str, bool] = {}
         for st in body if f.clo < 0 or self.closures[f.clo].name != "<lambda>" else []:
             lambda_flags(st, False, lf)
@@ -455,7 +470,14 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                 continue
             a = self.maddr('int', env, f'{i}', True)
             # (its env's word holds the address of the variable's cell)
-            self.lreg[c.caps[i]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&" + c.ctypes[i], "bits").v
+            if c.caps[i] in c.dflags:
+                # (and the cell the address of its "is bound" flag, which each read tests:
+                # FnBuild.delflags, Gen.read)
+                w = self.mload('%ptr', a)
+                self.lreg[c.caps[i]] = self.cast(Val(w, "%ptr"), "&" + c.ctypes[i], "bits").v
+                self.fn.build.delflags[c.caps[i]] = self.cast(Val(self.maddr('int', w, str(cell_flag_word()), True), "%ptr"), "&bool", "bits").v
+            else:
+                self.lreg[c.caps[i]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&" + c.ctypes[i], "bits").v
             self.ltype[c.caps[i]] = c.ctypes[i]
             if c.caps[i] not in c.nlw and c.caps[i] not in c.resumed:
                 # (only the function that owns it stores the cell, and that one does not run
