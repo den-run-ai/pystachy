@@ -27,6 +27,7 @@ from src.pystachy_compiler.specs import (
     FOPS,
     FRT,
     GALIASSUB,
+    FILE_ATTRS,
     HASATTR,
     ICMP,
     IFACE_BOUND,
@@ -596,6 +597,8 @@ def gen_has(self, t: str, a: str) -> int:
         return -1 if self.is_dc(t) and a in "__dataclass_fields__ __dataclass_params__".split() else 0
     b = "list" if is_list(t) else "dict" if is_dict(t) else "tuple" if is_tuple(t) or is_vtuple(t) else "int" if t == "bool" else "generator" if is_gen(t) else t
     b = t[: t.find("[")] if is_set(t) else b
+    if b == "file" and a in FILE_ATTRS.split() and a not in HASATTR["file"].split():
+        self.err(f"hasattr() of '{a}' on a {tname(t)} is not supported: CPython's has it, which Pystachy's file does not")
     if b in HASATTR:
         return 1 if a in HASATTR[b].split() else 0
     self.err(f"hasattr() of '{a}' on a {tname(t)} is not supported")

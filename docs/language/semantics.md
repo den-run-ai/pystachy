@@ -815,6 +815,10 @@ hierarchy's base,
 `getattr(o, "name")` of an attribute only a subclass has reads it where the object has it and
 raises CPython's `AttributeError` elsewhere. Where the object's class defines `__getattr__`,
 each of these lookups calls it as CPython does ([attribute fallback](#attribute-fallback)).
+`hasattr()` of a text file (also `sys.stdout`) answers as CPython's `TextIOWrapper` for the
+attributes Pystachy's file has (`name`, `mode`, `closed`, its methods, iteration and `with`) and
+for names CPython's lacks; one CPython's has that Pystachy's lacks, such as `encoding`, is a
+compile-time error ([test](../../tests/programs/io/file_hasattr.py)).
 
 A `for` loop, or a list comprehension, over a constant set of names unrolls where its body uses
 the name with `getattr`, `setattr`, `hasattr` or `operator.attrgetter`/`methodcaller`: a tuple
