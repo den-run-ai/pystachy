@@ -1020,6 +1020,11 @@ static int exc_args_on;
 /* GC_NO_ROOT(args_unknown): an immutable empty marker that references nothing: the args of an
    exception whose arguments no object value made here can hold (key_args, pys_exc_args) */
 static VTuple args_unknown;
+/* GC_NO_ROOT(stop_unknown): an immutable empty marker that references nothing: the args of the
+   StopIteration of a generator that returned a value (pys_gen_stopargs) */
+static VTuple stop_unknown;
+static int gen_valued;                 /* the generator that finished last returned a value other than None, which
+                                          its gen.ret tells (pys_gen_returned: generators.stop_kept) */
 static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a);
 static VTuple *key_args(I k, const char *d);
 static Exc *unicode_exc(Exc *e, Str *enc, Str *obj, I start, I end, Str *reason);
@@ -5012,6 +5017,7 @@ VTuple *pys_exc_args(Exc *e) {
   I v[1];
   opt_in();   /* (only a program that reads args calls it, which stores object values: no plain one) */
   if (e->obj) return pys_exc_oargs(e->obj);
+  if (e->argv == &stop_unknown) failf("NotImplementedError: e.args of the StopIteration that a generator or coroutine raises as it returns a value is not supported: Pystachy does not keep the value there (r = yield from g gives it)");
   if (e->argv == &args_unknown) failf("NotImplementedError: e.args of this %s is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)", e->kind->s);
   if (e->argv) return e->argv;
   Str *k = e->kind, *m = e->msg;
@@ -5199,6 +5205,8 @@ void pys_gen_unraisable(Exc *e, Str *name, void *p) {
   fputc('\n', stderr);
 }
 Exc *pys_gen_closed(void) { Exc *e = xr.closed; xr.closed = 0; return e; }
+void pys_gen_returned(I v) { gen_valued = (int)v; }
+void pys_gen_stopargs(Exc *e) { if (gen_valued) e->argv = &stop_unknown; gen_valued = 0; }
 Exc *pys_exc_begin(void *ue, I mark) { /* a landing starts: put right what the raise left, handle the Exc */
   Exc *e = ue;
   xr.cur = e; io_busy = 0;
