@@ -869,6 +869,27 @@ class SetSubclassTests(unittest.TestCase):
         self.assertEqual(record["status"], "unsupported")
         self.assertIn("not copied from one container", record["error"])
 
+    def test_a_later_header_store_through_an_optional_holder_is_unsupported(self):
+        # (main.init stores, before Tags.mark adds a str, an atomic set's header word into t's,
+        # through a holder of type Tags or opt[Tags]: an optional holder's field is its object's)
+        for holder in ("Tags", "opt[Tags]"):
+            with self.subTest(holder=holder):
+                snapshot = copy.deepcopy(self.snapshot)
+                block, _, _ = self.made(snapshot, "Tags")
+                field = block["operations"][block["operations"].index(self.header_word(block, "set.header", 5)) + 1]
+                self.assertEqual(field["op"], "field.addr")
+                main = ArrayKindTests.function(snapshot, "@main.init")
+                at, offset, mark = ItemTypeTests.located(main, lambda op: op["op"] == "call" and op["text"] == "@m.Tags.mark")
+                at["operations"][offset:offset] = [
+                    instruction("rt", "set[int]", "set.new", results=[9601], operands=[("0", "int")]),
+                    instruction("mach.addr", "%ptr", "set.header", results=[9602], operands=[("%t9601", "%ptr"), ("5", "int")]),
+                    dict(copy.deepcopy(field), results=[9603], operands=[{"value": mark["operands"][0]["value"], "type": holder}]),
+                    instruction("mach.load", "str", results=[9604], operands=[("%t9602", "%ptr")]),
+                    instruction("mem.store", "", operands=[("%t9603", "&str"), ("%t9604", "str")])]
+                record = self.record(snapshot, "@main.init")
+                self.assertEqual(record["status"], "unsupported")
+                self.assertIn("not copied from one container", record["error"])
+
     def test_frozenset_header_read_as_a_sets_is_unsupported(self):
         snapshot = copy.deepcopy(self.snapshot)
         block, _, _ = self.made(snapshot, "Frozen")
@@ -946,6 +967,35 @@ class CoroutineResultTests(unittest.TestCase):
             break
         self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
         self.assertIn("rejected", self.peeks(snapshot))
+
+    def test_a_store_into_a_frames_result_word_through_another_address_is_rejected(self):
+        # (the same store, through an address that is mach.addr(promise, 1) only by what the
+        # adapter would have to work out: a select of the promise, an address of its word 0, the
+        # promise kept in a slot, or given to a call; each makes declared_results false)
+        for case in ("select", "address of an address", "kept in a slot", "given to a call"):
+            with self.subTest(case=case):
+                snapshot = copy.deepcopy(self.snapshot)
+                peek = next(fn for fn in snapshot["functions"] if fn["symbol"].startswith("@f._pystachy_coro$peek"))
+                block, offset, op = next((block, offset, op) for block in peek["blocks"]
+                                         for offset, op in enumerate(block["operations"])
+                                         if op["op"] == "mach.addr" and op["operands"][1]["value"] == "1")
+                promise = op["operands"][0]["value"]
+                word = [instruction("mach.addr", "%ptr", "int", results=[9002], operands=[("%t9001", "%ptr"), ("1", "int")]),
+                        instruction("mach.store", "", operands=[("%t9002", "%ptr"), (promise, "%ptr")])]
+                if case == "select":
+                    made = [instruction("select", "%ptr", results=[9001],
+                                        operands=[("true", "bool"), (promise, "%ptr"), (promise, "%ptr")])] + word
+                elif case == "address of an address":
+                    made = [instruction("mach.addr", "%ptr", "int", results=[9001], operands=[(promise, "%ptr"), ("0", "int")])] + word
+                elif case == "kept in a slot":
+                    peek["slots"].append(instruction("slot", "%ptr", results=[9010]))
+                    made = [instruction("mem.store", "", operands=[("%h.9010", "&%ptr"), (promise, "%ptr")]),
+                            instruction("mem.load", "%ptr", results=[9001], operands=[("%h.9010", "&%ptr")])] + word
+                else:
+                    made = [instruction("call", "None", "@f.nothing", results=[9001], operands=[(promise, "%ptr")])]
+                block["operations"][offset + 1:offset + 1] = made
+                self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+                self.assertIn("rejected", self.peeks(snapshot))
 
 
 if __name__ == "__main__":

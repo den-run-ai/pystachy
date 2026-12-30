@@ -223,6 +223,25 @@ class ClosureCellTests(unittest.TestCase):
                 named["lowering"]["functions"][fn["symbol"]]["ownedcells"] = words
                 self.assertEqual(self.status(named, fn["symbol"]), "rejected")
 
+    def test_an_env_slot_given_another_environment_owns_no_cell(self):
+        # ownedcells names words of the closure's own environment, the env parameter its entry
+        # stores into the env slot. Once the slot is given another environment (one loaded from
+        # memory: here, word 0 of its own), the cells loaded from it are not owned: a call
+        # between the test and the read may write them.
+        snapshot = copy.deepcopy(self.snapshot)
+        fn, block, at = self.calling_reader(snapshot)
+        block["operations"][at]["text"] = "@f.poke"
+        self.assertEqual(self.status(copy.deepcopy(snapshot), fn["symbol"]), "accepted")
+        entry = fn["blocks"][0]["operations"]
+        store = next(op for op in entry if op["op"] == "mem.store" and op["operands"][1]["value"] == "%a0")
+        slot = store["operands"][0]["value"]
+        entry[entry.index(store) + 1:entry.index(store) + 1] = [
+            operation("mem.load", [9100], [(slot, "&env")], typ="env"),
+            operation("mach.addr", [9101], [("%t9100", "%ptr"), ("0", "int")], text="int", typ="%ptr"),
+            operation("mach.load", [9102], [("%t9101", "%ptr")], typ="env"),
+            operation("mem.store", [], [(slot, "&env"), ("%t9102", "env")])]
+        self.assertEqual(self.status(snapshot, fn["symbol"]), "rejected")
+
     def test_a_store_into_the_cell_or_through_another_address_rejects(self):
         for case in ("the cell", "a raw address"):
             with self.subTest(case=case):

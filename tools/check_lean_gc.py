@@ -480,10 +480,17 @@ def header_copies(fn, producers, types, kinds, slots):
             made = producers.get(address)
             if made is not None and made["op"] == "field.addr" and made["operands"]:
                 holder = made["operands"][0]
-                if holder["type"] in views and made["immediate"] in headers.get(holder["type"], {}):
+                # (an optional holder's object too: opt[Tags]'s field k is Tags' field k)
+                held = [typ for typ in (holder["type"], types.get(holder["value"]) or "")]
+                for k, typ in enumerate(held):
+                    while typ.startswith("opt[") and typ.endswith("]"):
+                        typ = typ[4:-1]
+                    held[k] = typ
+                cls = next((typ for typ in held if typ in views), None)
+                if cls is not None and made["immediate"] in headers.get(cls, {}):
                     if op["op"] != "mem.store" or len(op["operands"]) != 2:
                         raise boundary.Unsupported("a raw store into a builtin container subclass's header")
-                    stores.setdefault(holder["value"], []).append((op, holder["type"], made["immediate"]))
+                    stores.setdefault(holder["value"], []).append((op, cls, made["immediate"]))
                 continue
             # (a raw address: the object itself, or an element of it)
             base = made["operands"][0]["value"] if made is not None and made["op"] == "mach.addr" and made["operands"] else address
@@ -545,19 +552,39 @@ def declared_results(snapshot, returns):
             return False
     for fn in snapshot["functions"]:
         producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
-        for block in fn["blocks"]:
-            for op in block["operations"]:
-                if op["op"] not in {"mem.store", "mach.store"} or len(op["operands"]) != 2:
-                    continue
-                address = producers.get(op["operands"][0]["value"])
-                if address is None or address["op"] != "mach.addr" or not address["operands"]:
-                    continue
-                base = producers.get(address["operands"][0]["value"])
-                if base is None or base["op"] != "gen.promise":
-                    continue
-                index = address["operands"][1]["value"] if len(address["operands"]) == 2 else ""
-                if not index.isdigit() or (int(index) == GENRET and op["operands"][1]["value"] not in {"0", "null"}):
-                    return False
+        operations = [op for block in fn["blocks"] for op in block["operations"]]
+        # (what may address a frame: a gen.promise, and what mach.addr, field.addr, select or phi
+        # make of one; a store's address among them is a frame word only as mach.addr(promise, k))
+        frames = {f"%t{n}" for op in operations if op["op"] == "gen.promise" for n in op["results"]}
+        changed = True
+        while changed:
+            changed = False
+            for op in operations:
+                if op["op"] in {"mach.addr", "field.addr", "select", "phi"} and any(
+                        operand["value"] in frames for operand in op["operands"]):
+                    made = {f"%t{n}" for n in op["results"]} - frames
+                    if made:
+                        frames |= made
+                        changed = True
+        for op in operations:
+            if op["op"] in {"call", "icall", "init"} and any(operand["value"] in frames for operand in op["operands"]):
+                return False  # (a frame's address given to code that may store through it)
+            if op["op"] == "mach.addr" and op["operands"] and op["operands"][0]["type"].startswith(("gen[", "coro[")):
+                return False  # (an address into a generator's frame other than its promise's)
+            if op["op"] not in {"mem.store", "mach.store"} or len(op["operands"]) != 2:
+                continue
+            if op["operands"][1]["value"] in frames:
+                return False  # (a frame's address kept in memory, which a later store may go through)
+            if op["operands"][0]["value"] not in frames:
+                continue
+            address = producers.get(op["operands"][0]["value"])
+            base = producers.get(address["operands"][0]["value"]) if (
+                address is not None and address["op"] == "mach.addr" and len(address["operands"]) == 2) else None
+            if base is None or base["op"] != "gen.promise":
+                return False
+            index = address["operands"][1]["value"]
+            if not index.isdigit() or (int(index) == GENRET and op["operands"][1]["value"] not in {"0", "null"}):
+                return False
     return True
 
 

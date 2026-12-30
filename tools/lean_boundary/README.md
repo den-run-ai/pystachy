@@ -423,7 +423,8 @@ explicit role:
   handler, has them too. A test of a cell's box then guards a later reload of the
   cell only where nothing between may write memory, but for a cell that only its
   owner stores, which cannot run during the closure's calls: the words of the
-  function's own environment (loaded from its `env` slot) that the frontend names
+  function's own environment (loaded from an `env` slot whose address reaches only
+  accesses and into which only the `env` parameter is stored) that the frontend names
   in the closure's `ownedcells` (the typed-after snapshot's lowering record), as
   the compiler's proofs keep them (`ir.owned_cell_casts`). A call, an
   initializer, an indirect call, a runtime function or a generator's resumption

@@ -520,7 +520,10 @@ stored into it, or a call that writes it runs, between its load and the test, or
 branches are swapped; and a tuple item read as `None` must not pass the null test of the union
 it joins. A word written through an optional receiver (a `dict.set` on an `opt[dict[...]]` local)
 is a word of its container's item type, as through any other receiver: the key's raw str word
-stored as a value of build's dict, whose values show reads as union boxes, must be rejected.
+stored as a value of build's dict, whose values show reads as union boxes, must be rejected. A
+receiver whose items its type does not give (`%ptr`, `dyn`) may be any container: a word it stores
+as an item (`*T`, `*K`, `*V`) is of no known type, not of its own annotation, so the same store
+through such a receiver must be rejected too.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,

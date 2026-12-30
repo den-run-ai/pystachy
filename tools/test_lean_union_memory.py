@@ -681,6 +681,22 @@ class UnionMemoryTests(unittest.TestCase):
         store["operands"][2] = dict(store["operands"][1])
         self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
 
+    def test_a_word_stored_into_a_receiver_of_unknown_items_is_of_unknown_type(self):
+        # (the same raw str word stored as a value, through a receiver whose items the check cannot
+        # read off its type, %ptr or dyn: the dict may be any container, so the word may be read as
+        # its union; before, its own str annotation was taken and show's read was accepted)
+        for typ in ("%ptr", "dyn"):
+            with self.subTest(receiver=typ):
+                snapshot = copy.deepcopy(self.optional_receiver)
+                operations = [op for _, _, op in self.operations(self.function(snapshot, "@f.build"))]
+                store = next(op for op in operations if op["op"] == "rt" and op["text"] == "dict.set")
+                receiver = next(op for op in operations
+                                if op["results"] and f"%t{op['results'][0]}" == store["operands"][0]["value"])
+                receiver["type"] = store["operands"][0]["type"] = typ
+                self.assertEqual(self.status(copy.deepcopy(snapshot), "@f.build"), "accepted")
+                store["operands"][2] = dict(store["operands"][1])
+                self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
     def test_a_generators_returned_word_is_a_word_of_what_it_returns(self):
         # (tests/programs/generators/gen_value_returned.py: sub_union, a Generator[int, None,
         # int | str], returns boxes of its union, which delegate reads through gen.value and tests;

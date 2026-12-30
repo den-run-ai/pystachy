@@ -833,9 +833,20 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
     # keeps what such a cell holds; a store through another address, or a generator's own
     # suspension, still may write it.
     owned_words = owned_cells(snapshot, symbol) if cells else set()
+    # (an env slot holds the function's own environment where its address reaches nothing but
+    # accesses and each write into it stores the env parameter, as the closure's entry does)
+    own_slots = {slot for slot, typ in slots.items() if typ == "env" and slot not in escaped}
+    for block in live:
+        for op in block["operations"]:
+            if (op["op"] in SLOT_ACCESS - {"mem.load", "mach.load"} and op["operands"]
+                    and op["operands"][0]["value"] in own_slots
+                    and not (op["op"] == "mem.store" and len(op["operands"]) == 2
+                             and op["operands"][1]["value"].startswith("%a")
+                             and definitions.get(op["operands"][1]["value"], ("",))[0] == "env")):
+                own_slots.discard(op["operands"][0]["value"])
     own_environments = {f"%t{op['results'][0]}" for block in live for op in block["operations"]
                         if op["op"] == "mem.load" and op["type"] == "env" and len(op["results"]) == 1
-                        and len(op["operands"]) == 1 and slots.get(op["operands"][0]["value"]) == "env"}
+                        and len(op["operands"]) == 1 and op["operands"][0]["value"] in own_slots}
     owned = {pointer for pointer, (environment, word) in words_of.items()
              if environment in own_environments and word in owned_words}
     effects = snapshot_effects(snapshot) if cells else None

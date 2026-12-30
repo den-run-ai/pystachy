@@ -597,6 +597,14 @@ def container_items(typ, builtins=None):
     return {}
 
 
+def item_variable(typ):
+    """The receiver's item variable a word parameter typ names (*T, *K, *V, *U, *opt[V]), or None."""
+    typ = typ[1:] if typ.startswith("*") else ""
+    if typ.startswith("opt[") and typ.endswith("]"):
+        typ = typ[4:-1]
+    return typ if typ in {"T", "K", "V", "U"} else None
+
+
 def bound_word(typ, items):
     """The item type a word parameter or result typ (*X, *T, *opt[V]) holds, given a receiver's
     items (container_items), or None where it names none."""
@@ -683,11 +691,18 @@ def word_writes(fn, producers, types, builtins=None, returned=None):
                         found.append((args[position]["value"], {bound_word(op["type"], items),
                                                                  bound_word(args[position]["type"], items)}, site))
                         continue
+                    variable = item_variable(parameters[position])
+                    if variable is not None and variable not in items:
+                        # (a receiver whose items this check does not know, which may be any
+                        # container: a word read as its item, which the word's own type does not say)
+                        found.append((args[position]["value"], {None}, site))
+                        continue
                     found.append((args[position]["value"], {bound_word(parameters[position], items),
                                                              bound_word(args[position]["type"], {})}, site))
             elif kind == "list.store" and len(args) == 3:
                 items = container_items(types.get(args[0]["value"], args[0]["type"]), builtins)
-                found.append((args[2]["value"], {items.get("T"), bound_word(args[2]["type"], {})}, site))
+                found.append((args[2]["value"], {items["T"], bound_word(args[2]["type"], {})} if "T" in items
+                              else {None}, site))
             elif kind == "tuple.store" and len(args) == 2:
                 found.append((args[1]["value"], {op["text"] or None}, site))
             elif kind == "gen.yield" and args:

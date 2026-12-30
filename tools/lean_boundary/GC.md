@@ -54,8 +54,8 @@ makes one with `alloc.fixed` and stores into each of its hidden header words (` 
 `list.header`, `dict.header`, `set.header` or `frozenset.header`, the view's own builtin: a
 frozenset subclass copies a new set's header as a frozenset's), with only those addresses, loads and
 stores between the first load and the last store; the object then has that container's arrays
-(`header_copies`). Any other store into a subclass's header, and a raw store into a subclass object,
-is unsupported; a `field.addr` of an object uses no array. A program class whose name is a
+(`header_copies`). Any other store into a subclass's header (through a holder of its class or of
+an optional one), and a raw store into a subclass object, is unsupported; a `field.addr` of an object uses no array. A program class whose name is a
 placeholder's (`class K`, `class T`) is a class wherever the IR types a value by it, but stays open
 where a runtime signature names that variable (an rt op's operand, by `spec_view`, and its result).
 A container that a runtime function takes as a pointer (`%ptr`) is used at its own type: the
@@ -111,7 +111,10 @@ a raw load of that word, as an async generator reads a flag there, takes nothing
 of the handle's static type `coro[Y,S,R]` or `gen[Y,S,R]`, or null, where the program shows it
 (`declared_results`): each generator function's `gen.ret` packs only the `R` its own handle type
 declares, and every other store into a frame's result word stores null (`result()` clearing it),
-none into a word it does not name by a constant. The handle's static type is the IR's (trusted),
+none into a word it does not name by a constant. A store's address that may point into a frame (a
+`gen.promise` or what `mach.addr`, `field.addr`, `select` or `phi` makes of one) must be
+`mach.addr(promise, k)` itself; a frame's address stored into memory, given to a call, or an address
+taken of a handle makes `declared_results` false. The handle's static type is the IR's (trusted),
 so a handle of type `coro[Y,S,R]` is of a generator that declares `R`. Another yielded word is unsupported where `T`'s arrays
 may hold pointers. Its first resumption and its end (`gen.start`, `gen.ret`) are edges.
 
@@ -178,7 +181,8 @@ from an atomic list, the dict subclass's from a dict of int keys, an int key kin
 copied from another list or not copied at all is unsupported. A fourth has a `set[str]` subclass
 whose method adds strs and a `frozenset[str]` subclass: the set subclass's header copied from a set
 of int keys and a use before the copy are rejected; a header word from another set, one not
-copied, and a frozenset subclass's header word read as a set's are unsupported. On
+copied, a frozenset subclass's header word read as a set's, and a later header store through a
+holder of type `Tags` or `opt[Tags]` are unsupported. On
 `coro_peek.py`, `peek()` reads its coroutine's result as a list of strs; it is rejected where the
 coroutine's `gen.ret` packs a list of ints, or where another store writes a word into a frame's
 result word (with that premise taken as given instead, Lean accepts the first).
