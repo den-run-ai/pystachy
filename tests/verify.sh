@@ -166,34 +166,39 @@ case $PROFILE in
   pr) NATIVE_SHARDS=4; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=2 ;;
   *) echo "verify: unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
+# the contracts' steps, which their lanes run (below), in the order a run of all records them
+CONTRACT_STEPS='check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit'
 # CI selects independent groups; a local run without arguments still runs every check.
 # --list exposes the same plan to the final CI report gate, which rejects missing groups/steps.
 plan() {
   if [ "$PROFILE" = pr ]; then
     case $1 in
       all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-jit-2 tests-native-jit-3 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1'; return ;;
-      # (Rows of about equal time on the PR sample, from run 52829965355's step times: each JIT quarter
-      # joins a job whose other steps leave room for it, and finds the runtime its job's AOT quarter
-      # built. The variants workers run no group: their configurations and controls fill them.)
+      # (Rows of about equal time on the PR sample, from the step times of runs 52829965355 and
+      # 52856419955, whose runners took up to 1.5 times as long as each other: each JIT quarter joins a
+      # job whose other steps leave room for it. The variants workers run no group: their
+      # configurations and controls fill them.)
       # (the hosted IR oracle's first half, with its end-to-end sample, nears 11 minutes alone)
       hosted) echo 'bootstrap tests-cpython tests-native-jit-0'; return ;;
-      native-aot-0) echo 'bootstrap tests-native-jit-1 tests-native-jit-3 tests-native-aot-0'; return ;;
-      native-aot-1) echo 'bootstrap tests-native-jit-2 tests-native-aot-1'; return ;;
+      native-aot-0) echo 'bootstrap tests-native-jit-1 tests-native-aot-0'; return ;;
+      # (with the Lean ratchet on the PR sample, the bounded Lean proofs and the thread-stack controls)
+      native-aot-1) echo 'bootstrap tests-native-aot-1'; return ;;
       # (the two runtime-cache lanes, side by side)
       native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
       # (with a half of the back-out check on the PR sample: state a PR adds must be taken back with the rest)
       native-aot-3) echo 'bootstrap tests-native-aot-3 backout-0'; return ;;
       # (the hosted IR oracle's other half; the Python-free rebuild runs beside it)
       safety-0) echo 'bootstrap tests-cpython-1 python-free-0'; return ;;
-      # (the sanitized rebuild runs beside opt-off)
-      safety-1) echo 'bootstrap tests-opt-off-0 ubsan-0 scaling-0'; return ;;
+      # (the sanitized rebuild runs beside a JIT quarter and opt-off)
+      safety-1) echo 'bootstrap tests-native-jit-2 tests-opt-off-0 ubsan-0 scaling-0'; return ;;
       opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening scaling-1'; return ;;
       # (the GC suites after GC self-compilation, which runs alone within its bound)
       gc-self) echo 'bootstrap gc-self gc-jit-0 gc-aot-0'; return ;;
       benchmarks) echo 'bootstrap benchmarks example-cli backout-1'; return ;;
+      contracts) echo "bootstrap tests-native-jit-3 $CONTRACT_STEPS"; return ;;
       # (local aliases, no CI groups: a native quarter alone)
       tests-native-jit-[0-3]|tests-native-aot-[0-3]) echo "bootstrap $1"; return ;;
-      bootstrap|contracts) ;; # shared names and steps below
+      bootstrap) ;; # shared below
       *) echo "verify: unknown PR group: $1" >&2; return 2 ;;
     esac
   fi
@@ -242,7 +247,7 @@ plan() {
     dynany-optin) echo 'bootstrap dynany-optin-0 dynany-optin-1 dynany-optin-2' ;; # local alias
     python-int-optin-0|python-int-optin-1|python-int-optin-2) echo "bootstrap $1" ;;
     python-int-optin) echo 'bootstrap python-int-optin-0 python-int-optin-1 python-int-optin-2' ;; # local alias
-    contracts) echo 'bootstrap check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit' ;;
+    contracts) echo "bootstrap $CONTRACT_STEPS" ;;
     benchmarks) echo 'bootstrap benchmarks example-cli' ;;
     scaling) echo 'bootstrap scaling-0 scaling-1' ;;
     backout-[0-7]) echo "bootstrap $1" ;;
@@ -1430,7 +1435,7 @@ bg() {
     fi
   done
 }
-if [ -n "$(for n in $(plan contracts); do [ "$n" = bootstrap ] || ! want "$n" || echo "$n"; done)" ]; then
+if [ -n "$(for n in $CONTRACT_STEPS; do want "$n" && echo "$n"; done)" ]; then
   rm -rf "$V/lanes"; mkdir -p "$V/lanes"
   # One runtime build per compiler before the lanes, as the steps that ran one after another found it:
   # lanes would otherwise build it at once, and compile-limits' run and build under its CPU limit
@@ -1452,8 +1457,8 @@ if [ -n "$(for n in $(plan contracts); do [ "$n" = bootstrap ] || ! want "$n" ||
   lanepids=
   lane="limits"; contracts_limits
   lane=
-  for n in $(plan contracts); do
-    [ "$n" != bootstrap ] && want "$n" || continue
+  for n in $CONTRACT_STEPS; do
+    want "$n" || continue
     if [ -f "$V/lanes/$n.result" ] && [ -f "$V/lanes/$n.json" ]; then
       read -r res t log < "$V/lanes/$n.result"
       record "$n" "$res" "$t" "$log" "$(cat "$V/lanes/$n.json")"
