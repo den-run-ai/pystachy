@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS, STAR_LISTS
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -403,6 +403,9 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
     printing = f.kind == "name" and f.s == "print" and not self.bound("print")
     sole = len([a for a in args if a.kind != "kw" and a.kind != "dstar"]) == 1
     who = self.star_who(f)
+    routed = gen_star_list(self, n, f, args, want)
+    if routed is not None:
+        return routed
     pos: list[Node] = []
     kws: list[Node] = []
     ka = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
@@ -1114,6 +1117,32 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
     table = self.expr(mk("dict", "", line, kids), fn.ptypes[2])
     self.add(Ins("init", "", FORMATS))  # (its module's code, as an import runs it: nothing may import it)
     return self.call_fn(fn, [], [self.vnode(fmt), self.vnode(items), self.vnode(table), mk("True", "", line, [])], "str")
+
+
+def star_fn_key(self, f: Node) -> str:
+    # the function of a module that f(...) calls, as gen_star_who finds it, or ""
+    if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs:
+        return f.s
+    t = self.vnodes[int(f.s)].t if f.kind == "val" else ""
+    return t[5:-1] if t.startswith("fn[f:") else ""
+
+
+def gen_star_list(self, n: Node, f: Node, args: list[Node], want: str) -> Val | None:
+    # f(*xs, k=v) of a list xs, where f is a function of lib/ that specs.STAR_LISTS names
+    # (asyncio.gather(*coros)): the call of the function of its module that takes the list, and
+    # the keywords; None where the call is another (a display's items, a tuple's, are arguments)
+    key = star_fn_key(self, f)
+    if key == "" or key.find("$") < 0:
+        return None
+    qual = self.funcs[key].mod + "." + short(key)
+    pos = [a for a in args if a.kind != "kw" and a.kind != "dstar"]
+    if qual not in STAR_LISTS or len(pos) != 1 or pos[0].kind != "starred" or pos[0].kids[0].kind == "list" or pos[0].kids[0].kind == "tuple":
+        return None
+    helper = key[: key.rfind("$") + 1] + STAR_LISTS[qual]
+    if helper not in self.funcs or not is_list(self.dry(pos[0].kids[0])):
+        return None
+    kws = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
+    return self.expr(mk("call", "", n.line, [mk("name", helper, f.line, []), pos[0].kids[0]] + kws), want)
 
 
 def gen_star_who(self, f: Node) -> str:

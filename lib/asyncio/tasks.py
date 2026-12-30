@@ -662,6 +662,30 @@ def gather(*coros_or_futures, return_exceptions=False):
     if not coros_or_futures:
         # Pystachy port: not supported (the list's items have no type)
         raise NotImplementedError("asyncio.gather() of no awaitables is not supported yet")
+    return _pystachy_gather(coros_or_futures, return_exceptions)  # Pystachy port: (below)
+
+
+def _pystachy_gather_list(coros_or_futures, return_exceptions=False):
+    # Pystachy port: gather(*aws) of a list aws, which the compiler calls with the list
+    # (specs.STAR_LISTS), where CPython's * puts its items in a tuple: _pystachy_gather() reads
+    # them only while this call runs, which runs no code of the program, so later changes to the
+    # list change nothing; an empty list gives CPython's [] (its items' type is the list's), in a
+    # gathering of no children
+    if return_exceptions:
+        raise NotImplementedError("asyncio.gather(return_exceptions=True) is not supported yet: catch the exceptions in the coroutines, and return them in their results")
+    if not coros_or_futures:
+        loop = events.get_event_loop()
+        children = [ensure_future(arg, loop=loop) for arg in coros_or_futures]
+        outer = _GatheringFuture([child for child in children], loop=loop)
+        gathering = _PystachyGathering(outer, children)
+        gathering._results = [child.result() for child in children]
+        outer.set_result(None)
+        return gathering
+    return _pystachy_gather(coros_or_futures, return_exceptions)
+
+
+def _pystachy_gather(coros_or_futures, return_exceptions):
+    # Pystachy port: the rest of gather(), for its tuple of awaitables or a list's copy
 
     # Pystachy port: the children and outer are made before _done_callback(), which reads them
     # where it is defined, and which is added to the children after, where CPython adds it to
