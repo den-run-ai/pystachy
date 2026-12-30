@@ -1,4 +1,4 @@
-['forge.example', 'topsecret.server.example']
+['forge.example', 'internal.server.example']
 True False True False
 ['port', 'forwardx11', 'multi', 'serveraliveinterval', 'compression', 'compressionlevel']
 'first line\nsecond line\n\nafter blank ; not a comment'
@@ -8,7 +8,7 @@ fb 7
 None x
 [('serveraliveinterval', '45'), ('compression', 'yes'), ('compressionlevel', '9'), ('user', 'hg')]
 ['compression', 'compressionlevel', 'forwardx11', 'multi', 'port', 'serveraliveinterval'] 4 3
-['DEFAULT', 'forge.example', 'topsecret.server.example'] ['DEFAULT', 'forge.example', 'topsecret.server.example'] ['DEFAULT', 'forge.example', 'topsecret.server.example']
+['DEFAULT', 'forge.example', 'internal.server.example'] ['DEFAULT', 'forge.example', 'internal.server.example'] ['DEFAULT', 'forge.example', 'internal.server.example']
 <Section: forge.example> forge.example True
 two %percent %%percent
 True False True False
@@ -17,7 +17,7 @@ serveraliveinterval = 45
 compression = yes
 compressionlevel = 9
 
-[topsecret.server.example]
+[internal.server.example]
 port = 50022
 forwardx11 = no
 multi = first line
@@ -31,8 +31,8 @@ c = %%percent
 
 ['[DEFAULT]', 'serveraliveinterval=45', 'compression=yes']
 NoSectionError No section: 'zz'
-NoOptionError No option 'zz' in section: 'topsecret.server.example'
-DuplicateSectionError Section 'topsecret.server.example' already exists
+NoOptionError No option 'zz' in section: 'internal.server.example'
+DuplicateSectionError Section 'internal.server.example' already exists
 ValueError Invalid section name: 'DEFAULT'
 ValueError invalid literal for int() with base 10: 'first line\nsecond line\n\nafter blank ; not a comment'
 [exit 0]

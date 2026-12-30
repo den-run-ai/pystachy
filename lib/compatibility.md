@@ -617,7 +617,9 @@ a range, a generator, bytes, a bytearray or another array; `typecode` and `items
 bytes, as on Linux); indexing, item assignment and deletion, `len()`, `in` and iteration;
 `append()`, `extend()`, `insert()`, `pop()`, `remove()`, `index()`, `count()`, `reverse()`,
 `tolist()`, `fromlist()`, `tobytes()`, `frombytes()` and `byteswap()`; `+`, `*` and their in-place
-forms; comparisons, `repr()`, `copy.copy()` and `copy.deepcopy()`; `typecodes` and `ArrayType`.
+forms; comparisons (as CPython's, by the first items that are not equal, also with a
+NaN: [test](../tests/programs/library/lib_array_nan_order.py)), `repr()`, `copy.copy()` and
+`copy.deepcopy()`; `typecodes` and `ArrayType`.
 Items are converted and range-checked as CPython converts them, with its `OverflowError` and
 `TypeError` messages, and an `f` holds a C float ([test](../tests/programs/library/lib_array.py)).
 
