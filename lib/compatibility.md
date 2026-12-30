@@ -2453,7 +2453,7 @@ CPython's `asyncio/futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `except
 `__init__.py` with marked edits, the messages of its C accelerator (`_asyncio`), and subset
 implementations of `events.py`, `base_events.py` and `coroutines.py` (lib/provenance.md). The
 event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runner`, `sleep()`,
-`create_task()`, `gather()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
+`create_task()`, `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
 `CancelledError` and its message, `cancelling()` and `uncancel()`, `current_task()`,
 `all_tasks()`, `ensure_future()`, `new_event_loop()`, `get_event_loop()`, `run_until_complete()`,
 `run_forever()`, `stop()`, `call_soon()`, `call_later()` and `call_at()` with their handles, and
@@ -2488,6 +2488,12 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   arguments ([error test](../tests/errors/library/lib_asyncio_gather_star_mixed.py)).
   `return_exceptions=True` and `gather()` of nothing raise `NotImplementedError`; `gather()` finds
   an awaitable given twice by comparing each with those before it.
+- **A task's `int` result is a 64-bit int** where a module opts in to
+  [promoting ints](../docs/python-int.md#calls-reads-and-conversions): the coroutine's number
+  keeps its size through a direct `await big()`, but await of a task, its `result()` and
+  `gather()` read it through `Task`, a class template of `lib/`, which keeps 64-bit ints, and
+  raise `OverflowError` past 64 bits ([deviation](../tests/deviations/lib_asyncio_python_int_task.py)):
+  `t = asyncio.create_task(big())` then `await t`, where `big()` returns `10**30`.
 - **A `Future` that a program makes holds `None`**: `set_result()` of another value raises
   `NotImplementedError`; await a task for a value. A task is a `Future`, whose `__await__()` gives
   the task's result, and so is the future that `loop.create_future()` makes, of a class of its
@@ -2496,13 +2502,20 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   with `loop.create_future()`. A done callback takes the future as a `Future`, whose `result()`
   it cannot call where the future may be a task. Callbacks and tasks run in no `contextvars`
   context, and take no `context` argument; a task's name is a `str`.
-- **Not supported:** `wait()`, `as_completed()`, `shield()`, `to_thread()`,
+- **`wait()` takes futures of one type** in a list, tuple or set, and gives CPython's two sets
+  ([test](../tests/programs/library/lib_asyncio_wait.py)); a single future, for which CPython
+  raises `TypeError`, is an error at compile time
+  ([error test](../tests/errors/library/lib_asyncio_wait_future.py)), as are coroutines, which
+  have no `hash()` here. `as_completed()` takes awaitables of one type, gives coroutines of their
+  results or, with `async for`, the futures
+  ([test](../tests/programs/library/lib_asyncio_as_completed.py),
+  [timeout](../tests/programs/library/lib_asyncio_as_completed_timeout.py)), and also rejects a
+  single future ([error test](../tests/errors/library/lib_asyncio_as_completed_future.py)).
+- **Not supported:** `shield()`, `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
-  `set_exception_handler()` too. `wait()` gives CPython's two sets to the compiler, so
-  `done, pending = await asyncio.wait(fs)` compiles and raises
-  ([deviation](../tests/deviations/lib_asyncio_wait_unpack.py)); code that uses what
-  `as_completed()` or `shield()` returns is rejected at compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
+  `set_exception_handler()` too. Code that uses what `shield()` returns is rejected at
+  compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.

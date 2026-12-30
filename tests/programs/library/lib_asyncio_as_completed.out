@@ -1,0 +1,6 @@
+result 10
+result 20
+result 30
+task 10 True
+task 20 True
+[exit 0]

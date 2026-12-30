@@ -463,7 +463,9 @@ no `send()`). A generator the program drops while it is suspended is not closed 
 
 `async def`, `await`, `async with`, `async for` and asynchronous comprehensions compile natively
 (PEP 492, PEP 530). A coroutine runs on the program's one thread and suspends only where it
-awaits; async generators, asynchronous generator expressions and `asyncio` are not supported yet.
+awaits; `asyncio` runs coroutines as tasks on that thread, without I/O
+([differences](../../lib/compatibility.md#asyncio)). Async generators and asynchronous generator
+expressions are not supported yet.
 
 | Form | Behavior |
 |---|---|
