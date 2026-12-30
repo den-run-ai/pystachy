@@ -2390,7 +2390,14 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
     if own > 0:
         self.owned_loop([seq], own == 2, tgt, [seq], "", body, "0", hide, arg, None)
         return
-    self.for_seq(tgt, [seq], "", body, "0", hide, arg)
+    taken: SeqStart | None = None
+    if it.kind == "name" and it.s == ".0" and ".n" in self.curfn.params and (is_set(seq.t) or is_dict(seq.t)):
+        # (a generator expression's first iterable, a dict or a set: its size as the expression
+        # made it, which CPython's iter() of it recorded then, gen_genexp_value)
+        taken = SeqStart()
+        self.seq_start(seq, "", taken)
+        taken.used[0] = self.expr(mk("name", ".n", it.line, []), "int").v
+    self.for_seq(tgt, [seq], "", body, "0", hide, arg, taken)
     self.close_temp(it, seq)
 
 def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not iterable") -> Val:

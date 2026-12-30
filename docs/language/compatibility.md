@@ -597,6 +597,12 @@ See [generator semantics](semantics.md#generators).
 - **Other forms:** return annotations outside `Iterator`, `Iterable` and `Generator`; async
   generators; printing, comparing, `reversed()`, `len()` or `dict()` of a generator; passing
   one where a list is required. A dict comprehension works.
+- **A generator expression's first iterable** of a set or a dict has its size taken where the
+  expression is made, as CPython's `iter()` takes it, so a change of size before its first item
+  raises `RuntimeError` ([test](../../tests/programs/generators/genexp_first_size.py)). Over
+  `d.keys()`, `d.values()` or `d.items()`, or over `enumerate()`, `zip()` or `reversed()` of a
+  set or a dict, the size is taken when the generator first runs: a change in between raises
+  nothing ([deviation](../../tests/deviations/genexp_first_view_size.py)).
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound or rebound. These require late binding.
   A parameter may be rebound once, outside a loop: where that is not before the expression,
