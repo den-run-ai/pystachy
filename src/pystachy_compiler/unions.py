@@ -8,7 +8,7 @@ from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.frames import Tried
 from src.pystachy_compiler.names import owner
 from src.pystachy_compiler.syntax import Node, mk
-from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, FXBIT, JOINS, NONEVAR, OPTTYPES, PYMETHODS
+from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, FXBIT, JOINS, NONEVAR, OPTTYPES, PYMETHODS, STALE
 from src.pystachy_compiler.utils import elem, has_method, is_callable, is_clsval, is_dict, is_fn, is_list, is_opt, is_sopt, is_tuple, is_union, is_vtuple, targs, tname, typestr, umembers, unopt
 
 def gen_uboxes(self, a: str, b: str) -> bool:
@@ -829,9 +829,21 @@ def gen_path_key(self, n: Node) -> str:
     return k + "." + n.s if k != "" else ""
 
 def gen_path_void(self) -> None:
-    # code of the program may run here, or run again: every fact made before is void
+    # code of the program may run here, or run again: every fact made before is void, and so is
+    # what a closure's test narrowed of a variable whose owner's generator that code may resume
     self.pseq += 1
     self.pcall = self.pseq
+    self.cell_void(self.fn.build.cellcall)
+
+def gen_cell_void(self, names: dict[str, bool]) -> None:
+    # code may run here that lets the functions owning a closure's variables names bind them
+    # again: what a test narrowed each to is stale (specs.py's STALE), its reads take its own type
+    hit = [nm for nm in names if nm in self.narrowed]
+    if len(hit) > 0:
+        self.narrowed = dict(self.narrowed)
+        for nm in hit:
+            self.narrowed[STALE + nm] = self.narrowed[nm]
+            del self.narrowed[nm]
 
 def gen_path_stamp(self, key: str) -> None:
     # a store to an attribute ("a" and its name) or to a local's slot ("l" and its register)
@@ -844,6 +856,8 @@ def gen_path_stamp(self, key: str) -> None:
 def gen_path_event(self, i: Ins, kind: int) -> None:
     # instruction i, as it is added, may change what a path's read gives (PATH_OPS: kind)
     if kind == 1:
+        if i.op == "gen.yield":
+            self.cell_void(self.fn.build.cellyield)  # (the closure's yield: anything may run)
         self.path_void()
     elif kind == 2:
         f = self.rtfns[i.s]

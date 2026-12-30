@@ -18,7 +18,7 @@ PREFIX = "src.pystachy_compiler."
 LOOKUP = set("""
 analysis.BINDERS analysis.READS_ONLY_FNS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
 builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO builtins.STORED_DICTS
-ctypes_schema.SCALARS ctypes_schema.MARKERS
+ctypes_schema.SCALARS ctypes_schema.MARKERS analysis.STALE_CALLS analysis.STALE_ARITH
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
 containers.SEARCH_SCALARS specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BITEM builtin_bases.BSTORE
 builtin_bases.BDEL builtin_bases.BLEN builtin_bases.BTRUTH builtin_bases.BIN builtin_bases.BSHOW
@@ -37,7 +37,7 @@ dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.N
 union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
 union_state.NO_KEYS union_state.NO_GROUPS
 lexer.KEYWORDS lexer.OPS lexer.OPS_AT lexer.NO_OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
-loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
+loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LITERAL_REFLECTION loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
 local_versions.UNVERSIONED machine_ir.WORD_READS optimizations.PASS_CONTRACTS parser.ATOMS patterns.MAP_KEYS patterns.SEQ_SCALARS program.BOUND_FORMS program.ORDER_OPS program.TV_TYPES
 pipeline.STAGE_PREDECESSORS
@@ -169,7 +169,7 @@ WRITERS = {
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
     "diagnostics.STRICT": {"driver.main"},
     "diagnostics.NONEUSES": {"driver.compile_program", "emission.gen_unwrap", "expressions.gen_cmp3", "expressions.gen_optcmp", "statements.gen_none_operands"},
-    "diagnostics.NORETURNS": {"driver.compile_program", "functions.gen_function_body"},
+    "diagnostics.NORETURNS": {"driver.compile_program", "functions.gen_function_body", "generators.gen_gen_end"},
     "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
     "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings", "diagnostics.check_warnings"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},

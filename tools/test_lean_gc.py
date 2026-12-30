@@ -9,8 +9,13 @@ sets that only runtime functions hold made atomic where strs are written into th
 kind for a set or dict.fromkeys keys a list's strs fill, a str stored by list.store into a list of
 ints, atomic lists in globals that an open view stores (another view loads them as lists of strs)
 or that every view leaves open (their loads assume what their stores hold), an atomic open
-template result, a dict of str keys re-kinded to int keys by empty.kind, and a generator of lists
-of ints declared to yield lists of strs. Lean must reject each, while the original stays proved.
+template result, a dict of str keys re-kinded to int keys by empty.kind, a generator of lists of
+ints declared to yield lists of strs, a consumer unpacking them as lists of strs, and an atomic list
+in a global that a disagreeing view or an escaped address leaves untyped. ItemTypeTests corrupt a
+small program's IR: an atomic list, every view local to it a list of ints, packed as a list of strs,
+as the item of a list of lists of strs or of a tuple, or passed through a Callable of lists of strs;
+IndirectWordTests, one passed through a protocol method of lists of strs or returned by a generator
+that yield from reads as a list of strs. Lean must reject each, while the original stays proved.
 """
 import copy
 import os
@@ -20,6 +25,7 @@ import unittest
 
 import check_lean_boundary as boundary
 import check_lean_gc as gc
+from test_lean_boundary import instruction
 from test_lean_union_effects import inspect
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -248,11 +254,271 @@ class ArrayKindTests(unittest.TestCase):
         rows["return_representation"] = "gen[list[str]]"
         self.assertEqual(self.status(snapshot, rows["symbol"]), "rejected")
 
+    def test_consumer_unpacking_a_yield_as_strs_is_rejected(self):
+        # (rows() stays gen[list[int]]; main.init's comprehension unpacks a row as list[str] and
+        # appends a str to it. The unpack assumes no more than the generator's yield type allows)
+        snapshot = self.sample()
+        main = self.function(snapshot, "@main.init")
+        block, offset, unpack = next((block, offset, op) for block in main["blocks"]
+                                     for offset, op in enumerate(block["operations"])
+                                     if op["op"] == "slot.unpack" and op["type"] == "list[int]")
+        unpack["type"] = "list[str]"
+        self.assertEqual(self.status(copy.deepcopy(snapshot), "@main.init"), "accepted")
+        block["operations"][offset + 1:offset + 1] = [
+            instruction("slot.pack", "*str", results=[9201], operands=[("@s.6", "str")]),
+            instruction("rt", "None", "list.append", operands=[(f"%t{unpack['results'][0]}", "list[str]"), ("%t9201", "*str")])]
+        self.assertEqual(self.status(snapshot, "@main.init"), "rejected")
+
+    def test_atomic_list_in_an_untyped_global_is_rejected(self):
+        # (the open-view corruption above, with one access more that leaves queue untyped: its store
+        # viewing it as a set, a load viewing it as a dict, or its address compared. The loads of an
+        # untyped word assume nothing, so enqueue's append of strs is rejected)
+        def as_set(snapshot, store):
+            store["operands"][0]["type"] = "&set[?]"
+
+        def dict_load(snapshot, store):
+            self.function(snapshot, "@f.enqueue")["blocks"][0]["operations"].insert(
+                1, instruction("mem.load", "dict[?,?]", results=[9202], operands=[("@g.queue", "&dict[?,?]")]))
+
+        def compared(snapshot, store):
+            self.function(snapshot, "@f.enqueue")["blocks"][0]["operations"].insert(
+                1, instruction("ptr.cmp", "bool", "==", results=[9203], operands=[("@g.queue", "%ptr"), ("null", "None")]))
+        for access in (as_set, dict_load, compared):
+            with self.subTest(access=access.__name__):
+                snapshot = self.sample()
+                store = next(op for op in self.accesses(snapshot, "@g.queue") if op["op"] == "mem.store")
+                made = self.stored_list(snapshot, "@g.queue")
+                store["operands"] = [dict(store["operands"][0], type="&list[?]"), dict(store["operands"][1], type="list[?]")]
+                made["type"] = "list[?]"
+                snapshot["holes"][made["immediate"]] = "list[int]"
+                access(snapshot, store)
+                report, _ = gc.check_all(snapshot, CHECKER)
+                record = next(r for r in report["records"] if r["function"] == "@f.enqueue")
+                self.assertEqual(record["status"], "rejected")
+                self.assertIn("known: nothing", record["error"])
+
     def test_missing_holes_fail_closed(self):
         snapshot = self.sample()
         del snapshot["holes"]
         with self.assertRaisesRegex(ValueError, "type holes missing"):
             gc.check_all(snapshot, CHECKER)
+
+
+NESTED = '''from typing import Callable
+
+
+def build(n: int) -> list[list[str]]:
+    rows: list[list[str]] = []
+    for i in range(n):
+        rows.append([])
+    return rows
+
+
+def fill(rows: list[list[str]]) -> None:
+    for row in rows:
+        row.append("x")
+
+
+def apply(f: Callable[[list[str]], None], xs: list[str]) -> None:
+    f(xs)
+
+
+def shout(xs: list[str]) -> None:
+    xs.append("!")
+
+
+def pair(xs: list[str]) -> tuple[list[str], int]:
+    return (xs, len(xs))
+
+
+r = build(3)
+fill(r)
+words = ["a"]
+apply(shout, words)
+t = pair(["b"])
+t[0].append("c")
+print(r, words, t)
+'''
+
+
+class ItemTypeTests(unittest.TestCase):
+    """A container that a word holds as a list's item, a tuple's or an indirect call's argument: its
+    arrays are obliged at each type that describes them (the pack's own type, the receiver's or
+    tuple's item type, the Callable's parameter type), whatever the views local to it say. Each
+    corruption makes a list atomic, with every view of it there a list of ints, where readers of
+    the word (fill, main.init, shout) append strs to it."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for item type controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        source = Path(cls.temp.name) / "nested.py"
+        source.write_text(NESTED)
+        cls.snapshot = inspect(source, Path(cls.temp.name) / "nested")
+
+    def rejected(self, snapshot, symbol, site):
+        # (rejected, at the obligation the corruption breaks: its first unproved one is at site)
+        report, _ = gc.check_all(snapshot, CHECKER)
+        record = next(r for r in report["records"] if r["function"] == symbol)
+        self.assertEqual(record["status"], "rejected")
+        self.assertTrue(record["error"].startswith(site), record["error"])
+
+    @staticmethod
+    def located(fn, predicate):
+        return next((block, offset, op) for block in fn["blocks"] for offset, op in enumerate(block["operations"])
+                    if predicate(op))
+
+    def test_original_proves_every_use(self):
+        report, code = gc.check_all(copy.deepcopy(self.snapshot), CHECKER)
+        self.assertEqual(code, 0, [r for r in report["records"] if r["status"] != "accepted"])
+        self.assertEqual(report["proved_obligations"], report["obligations"])
+
+    def atomic_row(self, item_type):
+        # (build's [] made atomic, packed as a list of ints; the packed word typed item_type)
+        snapshot = copy.deepcopy(self.snapshot)
+        build = ArrayKindTests.function(snapshot, "@f.build")
+        _, _, made = self.located(build, lambda op: op["op"] == "rt" and op["text"] == "list.new" and op["type"] == "list[str]")
+        _, _, pack = self.located(build, lambda op: op["op"] == "slot.pack")
+        _, _, append = self.located(build, lambda op: op["op"] == "rt" and op["text"] == "list.append")
+        self.assertEqual(pack["operands"][0]["value"], f"%t{made['results'][0]}")
+        made["text"], made["type"] = "list.new_atomic", "list[int]"
+        pack["operands"][0]["type"] = "list[int]"
+        pack["type"] = append["operands"][1]["type"] = item_type
+        return snapshot
+
+    def test_atomic_list_packed_as_a_list_of_strs_is_rejected(self):
+        # (the pack's own type, *list[str], is what fill's read of the item assumes)
+        self.rejected(self.atomic_row("*list[str]"), "@f.build", "slot.pack at")
+
+    def test_atomic_item_of_a_list_of_lists_of_strs_is_rejected(self):
+        # (every view at the append says list[int]; only rows' item type, list[str], does not)
+        self.rejected(self.atomic_row("*list[int]"), "@f.build", "rt at")
+
+    def test_atomic_item_of_a_tuple_of_a_list_of_strs_is_rejected(self):
+        # (pair packs an atomic list as its tuple[list[str],int] item, which main.init appends to;
+        # the store's text too made list[int], so that only the tuple's type disagrees)
+        for text in ("list[str]", "list[int]"):
+            with self.subTest(text=text):
+                snapshot = copy.deepcopy(self.snapshot)
+                pair = ArrayKindTests.function(snapshot, "@f.pair")
+                block, offset, pack = self.located(pair, lambda op: op["op"] == "slot.pack")
+                word = f"%t{pack['results'][0]}"
+                _, _, store = self.located(pair, lambda op, word=word: op["op"] == "tuple.store"
+                                           and op["operands"][1]["value"] == word)
+                block["operations"].insert(offset, instruction("rt", "list[int]", "list.new_atomic", results=[9301],
+                                                               operands=[("0", "int")]))
+                pack["operands"][0] = {"value": "%t9301", "type": "list[int]"}
+                pack["type"] = store["operands"][1]["type"] = "*list[int]"
+                store["text"] = text
+                self.rejected(snapshot, "@f.pair", "tuple.store at")
+
+    def test_atomic_argument_of_a_callable_of_strs_is_rejected(self):
+        # (apply's f(xs) passes an atomic list, viewed as list[int], to a Callable[[list[str]], None]:
+        # shout appends to it. A direct call is checked at shout's parameter type; this at the
+        # Callable's)
+        snapshot = copy.deepcopy(self.snapshot)
+        apply = ArrayKindTests.function(snapshot, "@f.apply")
+        block, offset, icall = self.located(apply, lambda op: op["op"] == "icall")
+        self.assertEqual(icall["operands"][2]["type"], "list[str]")
+        block["operations"].insert(offset, instruction("rt", "list[int]", "list.new_atomic", results=[9302],
+                                                       operands=[("0", "int")]))
+        icall["operands"][2] = {"value": "%t9302", "type": "list[int]"}
+        self.rejected(snapshot, "@f.apply", "icall at")
+
+
+DISPATCH = '''from typing import Protocol
+
+
+class Sink(Protocol):
+    def take(self, xs: list[str], /) -> int: ...
+
+
+class Box:
+    def take(self, xs: list[str], /) -> int:
+        xs.append("!")
+        return len(xs)
+
+
+def feed(s: Sink, xs: list[str]) -> int:
+    return s.take(xs)
+
+
+def rows():
+    yield 1
+    return ["r"]
+
+
+def outer():
+    got = yield from rows()
+    got.append("s")
+    yield len(got)
+
+
+print(feed(Box(), ["a"]), list(outer()))
+'''
+
+
+class IndirectWordTests(unittest.TestCase):
+    """Types the IR gives an icall's callee or a generator's returned word other than by the use's
+    view: an interface method's icall reaches the code at its slot of each interface table made for
+    the protocol (Box.take's adapter, which appends strs), and yield from reads the word that the
+    generator a direct call made returned (rows' gen.ret, packed as a list of strs). Each corruption
+    passes or returns an atomic list, every view of it there a list of ints."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for indirect word controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        source = Path(cls.temp.name) / "dispatch.py"
+        source.write_text(DISPATCH)
+        cls.snapshot = inspect(source, Path(cls.temp.name) / "dispatch")
+
+    def record(self, snapshot, symbol):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        return next(r for r in report["records"] if r["function"] == symbol)
+
+    def test_original_proves_every_use(self):
+        report, code = gc.check_all(copy.deepcopy(self.snapshot), CHECKER)
+        self.assertEqual(code, 0, [r for r in report["records"] if r["status"] != "accepted"])
+        self.assertEqual(report["proved_obligations"], report["obligations"])
+
+    def test_atomic_list_through_a_protocol_method_of_strs_is_rejected(self):
+        # (Sink.take dispatches through the protocol's table to Box.take's adapter, of list[str])
+        snapshot = copy.deepcopy(self.snapshot)
+        take = ArrayKindTests.function(snapshot, "@m.Sink.take")
+        block, offset, icall = ItemTypeTests.located(take, lambda op: op["op"] == "icall")
+        self.assertEqual(icall["operands"][2]["type"], "list[str]")
+        block["operations"].insert(offset, instruction("rt", "list[int]", "list.new_atomic", results=[9401],
+                                                       operands=[("0", "int")]))
+        icall["operands"][2] = {"value": "%t9401", "type": "list[int]"}
+        record = self.record(snapshot, "@m.Sink.take")
+        self.assertEqual(record["status"], "rejected")
+        self.assertTrue(record["error"].startswith("icall at"), record["error"])
+
+    def test_atomic_list_returned_to_yield_from_as_strs_is_rejected(self):
+        # (rows returns an atomic list, packed as a list of ints; outer unpacks it as a list of
+        # strs, keeps it in got, a list of strs, and appends to it)
+        snapshot = copy.deepcopy(self.snapshot)
+        rows = next(fn for fn in snapshot["functions"] if fn["symbol"].startswith("@f.rows"))
+        block, offset, ret = ItemTypeTests.located(rows, lambda op: op["op"] == "gen.ret" and op["operands"])
+        block["operations"][offset:offset] = [
+            instruction("rt", "list[int]", "list.new_atomic", results=[9402], operands=[("0", "int")]),
+            instruction("slot.pack", "*list[int]", results=[9403], operands=[("%t9402", "list[int]")])]
+        ret["operands"][0] = {"value": "%t9403", "type": "%slot"}
+        outer = next(fn for fn in snapshot["functions"] if fn["symbol"].startswith("@f.outer"))
+        report, _ = gc.check_all(snapshot, CHECKER)
+        records = {r["function"]: r for r in report["records"]}
+        self.assertEqual(records[outer["symbol"]]["status"], "rejected")
+        self.assertTrue(records[outer["symbol"]]["error"].startswith("mem.store at"), records[outer["symbol"]]["error"])
+        self.assertEqual(records[rows["symbol"]]["status"], "accepted")
 
 
 class BoxPayloadTests(unittest.TestCase):

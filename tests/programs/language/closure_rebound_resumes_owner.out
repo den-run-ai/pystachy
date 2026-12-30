@@ -1,0 +1,7 @@
+1
+TypeError object of type 'NoneType' has no len()
+1
+TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+1
+TypeError object of type 'NoneType' has no len()
+[exit 0]

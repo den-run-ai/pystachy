@@ -885,9 +885,18 @@ def gen_stmt_main(self, n: Node) -> None:
         t0 = n.kids[0]
         self.copying = n.s == "from" and self.foreign(val.s)
         ekind = self.empty_of(val)
-        if len(n.kids) == 2 and t0.kind == "name" and ekind != "" and self.ltype.get(t0.s, "") == NONEVAR and not self.is_global(t0.s):
+        nonempty = len(n.kids) == 2 and t0.kind == "name" and ekind != "" and (self.ltype.get(t0.s, "") == NONEVAR if not self.is_global(t0.s) else self.gtypes.get(t0.s, "") == NONEVAR)
+        net = self.empty_fill_type(t0.s, ekind) if nonempty else ""
+        if net == "" and len(n.kids) == 2 and t0.kind == "attr" and ekind != "":
+            net = self.none_field_empty(t0, ekind)
+        if nonempty and net == "" and not self.is_global(t0.s):
             self.err(f"cannot infer the type of '{t0.s}' from None and an empty {ekind}; annotate it ({t0.s}: {ekind}[{'K, V' if ekind == 'dict' else 'T'}] | None = None)")
-        if len(n.kids) == 2 and t0.kind == "name" and t0.s in self.curfn.rlocals and val.kind != "name":
+        if net != "":
+            # (x = None, then x = [], o.name = [] of a field given None: what the fill after it
+            # shows types the container, which the variable or field holds as T | None from here
+            # on, as if annotated so)
+            self.assign(t0, self.expr(val, net))
+        elif len(n.kids) == 2 and t0.kind == "name" and t0.s in self.curfn.rlocals and val.kind != "name":
             v = self.expr(val, self.curfn.rctx) if val.kind == "call" and ekind == "" else self.retval(val, self.target_type(t0))
             self.assign(t0, v)
         elif appends_to(n) and self.owns(t0.s):
@@ -910,8 +919,18 @@ def gen_stmt_main(self, n: Node) -> None:
             self.twin(t0.s, val.s)
         elif len(n.kids) == 2 and t0.kind == "tuple" and (val.kind == "tuple" or val.kind == "list") and len(t0.kids) == len(val.kids) and not starred_target(t0) and len([x for x in val.kids if x.kind == "starred"]) == 0:
             vs: list[Val] = []
+            holes: list[int] = []
             for i in range(len(val.kids)):
-                vs.append(self.expr(val.kids[i], self.target_type(t0.kids[i])))
+                if self.tuple_hole(t0, i, val.kids[i]):
+                    vs.append(Val("", ""))
+                    holes.append(i)
+                else:
+                    vs.append(self.expr(val.kids[i], self.target_type(t0.kids[i])))
+            for i in holes:
+                # (a, b = [], []: an empty container for a variable without a type, as a = [] makes
+                # it, after the other items, which may read the variables' old values; making a new
+                # empty container reads nothing, so where it happens is not seen)
+                vs[i] = self.empty(self.empty_of(val.kids[i]), t0.kids[i].s)
             for i in range(len(vs)):
                 self.assign(t0.kids[i], vs[i])
         elif len(n.kids) == 2 and (t0.kind == "tuple" or t0.kind == "list") and not starred_target(t0) and val.kind == "call" and val.kids[0].kind == "name" and val.kids[0].s == "zip" and not self.bound("zip") and len(val.kids) == 2 and val.kids[1].kind == "starred":
@@ -923,8 +942,8 @@ def gen_stmt_main(self, n: Node) -> None:
         elif len(n.kids) == 2 and t0.kind == "slice" and val.kind == "list" and len(val.kids) == 0 and self.target_type(t0) == "":
             self.assign(t0, Val("null", "tuple[]"))  # (f()[a:b] = []: no item to type, as ())
         else:
-            if t0.kind == "index" and t0.kids[0].kind == "name" and "?" in self.rtype(t0.kids[0].s) and self.empty_of(val) != "":
-                self.no_type(t0.kids[0].s)  # (d[k] = [] shows nothing of what d holds)
+            if t0.kind == "index" and t0.kids[0].kind == "name" and "?" in self.rtype(t0.kids[0].s) and self.empty_of(val) != "" and self.lookahead(t0.kids[0].s) == "":
+                self.no_type(t0.kids[0].s)  # (d[k] = [] shows nothing of what d holds, unless a later fill of d[k] does: lookahead_items)
             if len(n.kids) == 2 and starred_target(t0) and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")):
                 v = self.consume(val, "")  # (a, *b = range(n): UNPACK_EX takes every item first)
             else:
@@ -1085,7 +1104,9 @@ def gen_stmt_main(self, n: Node) -> None:
         self.elsebrk = self.label()
         self.elsebrks = []  # (a loop over () has no body to compile)
         lb = self.elsebrk
-        if k == "for":
+        if k == "for" and n.s == "async":
+            self.async_for(n)  # (coroutines.py)
+        elif k == "for":
             self.for_(n, [])
         else:
             self.lazy_while(n)
@@ -1103,6 +1124,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.place(lb)
     elif k == "while":
         self.lazy_while(n)
+    elif k == "for" and n.s == "async":
+        self.async_for(n)  # (async for: coroutines.py)
     elif k == "for":
         self.for_(n, [])
     elif k == "return" and self.curfn.gen and not self.modlevel:
@@ -1340,6 +1363,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
             else:
                 self.err("only 'del list[i]' and 'del dict[key]' are supported")
+    elif k == "with" and n.s == "async":
+        self.async_with(n)  # (async with: coroutines.py)
     elif k == "with":
         # with open(p) as f: the file closes when the block is left, at its end or through
         # break, continue or return. An exception that leaves the block closes it too: it is
@@ -1421,9 +1446,12 @@ def gen_stmt_main(self, n: Node) -> None:
         for tn in own:
             if tn not in names:
                 self.compshare[tn] = self.ltype[tn]
-        self.for_(n, names)
+        if n.s == "async":
+            self.async_for(n, names)  # (an async for clause: coroutines.py)
+        else:
+            self.for_(n, names)
         self.compshare = share
-        if n.s != "" and not self.term:
+        if (n.s == "any" or n.s == "all") and not self.term:
             go = self.label()
             done = self.mload('bool', self.lcs[-1])
             if n.s == "any":

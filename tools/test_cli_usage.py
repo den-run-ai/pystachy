@@ -133,7 +133,7 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(result.stderr, "missing.py:0: error: file not found\n")
 
     def test_semantic_check_compiles_without_llvm_and_plain_check_only_parses(self):
-        (self.root / "a.py").write_text("async def f() -> int:\n    return 1\n\n\nprint(f)\n")
+        (self.root / "a.py").write_text("async def f() -> int:\n    yield 1\n\n\nprint(f)\n")
         plain = self.pystachy("check", "a.py", llvm=str(self.root / "no LLVM"))
         self.assertEqual((plain.returncode, plain.stdout, plain.stderr), (0, "", ""))
         for args in (["check", "a.py", "--semantic"], ["check", "--semantic", "a.py"]):
@@ -141,7 +141,7 @@ class CommandLine(unittest.TestCase):
                 result = self.pystachy(*args, llvm=str(self.root / "no LLVM"))
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 # (the error is in a declaration, which the check cannot leave out to go on)
-                self.assertEqual(result.stderr, "a.py:1: error: async functions are not supported\n"
+                self.assertEqual(result.stderr, "a.py:1: error: async generators are not supported yet: give the items from a class whose __aiter__ returns an object with an async def __anext__, which async for takes\n"
                                                 "pystachy check: note: stopped at the last error: it is in the program's syntax, "
                                                 "imports or declarations, not in a statement that the check can leave out; "
                                                 "other errors may remain\n")

@@ -31,12 +31,18 @@ its tags:
 | another runtime list | scanned (`pys_list_new`) |
 | a phi, a select, a private slot (one only direct loads and stores reach) | its operands' or stored values' (copies); a slot starts null, as lowering zero-initializes it |
 | `empty.kind` | a dict's keys, or a set: its old tag or the stored kind's (its next tables have that kind, a table it holds keeps its own; a set's first eight slots are scanned) |
-| a parameter, a call's result, an unpacked word | what its declared type allows: either for an array of numbers, scanned for one that may hold pointers; a callee's declared return type, not the use's view |
-| a load of a memory word | what the program's stores of that word are checked to hold (below) |
+| a parameter, a direct call's result | what its declared type allows: either for an array of numbers, scanned for one that may hold pointers; a callee's declared return type, not the use's view |
+| an unpacked word, an indirect call's result | no more than each type that describes it allows (the union of their tags): its own view, the word's `*T`, a `list.load`'s list item type, a `tuple.load`'s tuple item type, the yield type of the generator whose promise it was loaded from (`gen[T]`, by the generator's view and the call that made it), the pack type of each word the generator function that a direct call made returns (for its returned word), each return type its callee may declare (below); nothing for another word of a generator's frame, a returned word of another generator or a call of a symbol outside the snapshot |
+| a load of a memory word | what the program's stores of that word are checked to hold (below); nothing for an untyped word |
 
 A use's obligation comes from its operand's type, and also from a callee's declared parameter
-type at a call, the function's declared return type at a return and the memory word's type at a
-store, so a view that disagrees with what it is passed to cannot hide an atomic array. A value's
+type at a call, each parameter type its callee may declare at an indirect call, the pack's own
+type at a `slot.pack`, the function's declared return type at a return and the memory word's type
+at a store, so a view that disagrees with what it is passed to cannot hide an atomic array. An
+indirect call's callee is a Callable's (`callable[R,P...]`, which its code is loaded from), or, for
+a protocol method, the function at its slot in each interface table (lowering's `itab` constants)
+that compiled code makes values of the protocol's class with. A container passed by an indirect
+call whose callee's types the IR does not give is unsupported. A value's
 type may be `S` (a runtime copy's receiver type), an optional or a bound builtin method
 (`fn[d:append:list[str]]` is its list): the adapter takes its family from its definition and uses.
 A container that a runtime function takes as a pointer (`%ptr`) is used at its own type: the
@@ -53,7 +59,11 @@ compiled `l[i] = x`) whose item may be a pointer needs its array scanned. The it
 `*T` operand's, else what made the word: a `slot.pack`'s operand, a `tuple.load`'s item type, the
 part of a container's static types that a read of it returns (`dict.pop`, `list.get`, ...), a
 phi's or select's operands' or the value's own type; a constant without a global is a number or
-null, and an unknown type may be a pointer. A write of another container's words (`list.extend`, `list.set_slice`, `dict.update`,
+null, and an unknown type may be a pointer. The item's own arrays are checked too: the container
+a `slot.pack` packed into it needs them as the receiver's item type allows (by its view at the
+write and its static types), and so does a word that `tuple.store` stores, by its text and the
+tuple's item type. Another item word must have no type that allows more, else it is rejected. A
+write of another container's words (`list.extend`, `list.set_slice`, `dict.update`,
 `dict.update_pairs`, the `set.update`, `set.ixor`, `set.assign` and `set.union_more` forms), and a
 result that takes another operand's words (`set.or`, `set.xor`, `set.and_list`, the `set.xor`
 list and dict forms, `dict.fromkeys`), needs its array scanned where the source's static types may
@@ -70,15 +80,19 @@ strictest where they differ, so a store through a view the compiler left open (`
 checked against what another view's load assumes (`*list[str]`). The corpus has 91 such globals. A
 global every view of which is open holds what its stores hold: the adapter infers that from the
 facts of the stored values (with null, since a global starts as null), Lean checks every store
-against it, and its loads assume it. A word whose address another operation uses keeps each
-access's own view. A list's items or a dict's values that a declared result type leaves open (a
+against it, and its loads assume it. A container word whose address another operation uses,
+or whose views are of different families, is untyped: its loads assume nothing, and each store
+is checked by its own views. A list's items or a dict's values that a declared result type leaves open (a
 template's empty result, which its caller types) are scanned: a function returning one is
 checked for it, and a direct call's result assumes it (`pys_list_new` and `pys_dict_new` make
 them).
 
 A generator's suspension (`gen.yield`) is a use of what it yields as its declared yield type
-(`gen[T]`), which its consumer's `slot.unpack` assumes: the value a `slot.pack` in the generator
-packed, or a constant (a number, or null). Another yielded word is unsupported where `T`'s arrays
+(`gen[T]`): the value a `slot.pack` in the generator packed, or a constant (a number, or null). A
+consumer's `slot.unpack` of the word it loads from the generator's promise assumes no more than
+the generator's type allows, whatever its own view says, and of the word a finished generator
+returned (`yield from`'s value), no more than the pack type of each word that the generator
+function a direct call made returns at `gen.ret` allows. Another yielded word is unsupported where `T`'s arrays
 may hold pointers. Its first resumption and its end (`gen.start`, `gen.ret`) are edges.
 
 The assumptions at parameters, results, loads and words hold by induction over a run where every
@@ -88,11 +102,16 @@ function's obligations are proved: a program's proof needs every function accept
 
 The runtime's array kinds (allocators, copies, columns and writes keeping their arrays' kinds;
 `empty.kind` setting the kind of a dict's or set's next tables), lowering's zero-initialized
-slots, the exported type holes and key descriptors, the IR's declared, operand and item types, Callable typing at indirect calls, a
+slots, the exported type holes and key descriptors, the IR's declared, operand and item types, a
+Callable holding a function of its parameter and return types, a value of an interface class
+holding one of the tables made for that class and a receiver of the type its functions take, the
+generator frame's words (`GENVAL`, `GENRET`
+in specs.py), a value sent into a generator and
+other words loaded through addresses that are no memory word's (a closure cell) being of their
+reader's view, a
 dynamic box's descriptor matching its payload's static type (which the payload checker's reads test;
 the arrays of a container box's payload are checked here),
-the views of a memory word whose address escapes (none of the corpus's container globals) and the
-Python adapter (its static types, item types, inferred global invariants and choice of obligation)
+and the Python adapter (its static types, item types, inferred global invariants and choice of obligation)
 are trusted. The check does not cover pointers stored in other atomic memory (strings,
 `Buf` data, hash and index arrays), the collector's roots (stack, registers and registered globals),
 `allocelide`'s deletion of reference-free objects, lifetime, or type puns that compiled library
@@ -119,8 +138,17 @@ set only runtime functions hold, made atomic where strs are written into them; a
 a set or for `dict.fromkeys` keys filled with a list's strs; a str stored by `list.store` into a
 list of ints; an atomic list stored in a global through an open view; an atomic list in a global
 that every view leaves open, appended strs; an atomic open template result; a dict of str keys
-re-kinded to int keys by `empty.kind`; and a generator of lists of ints declared to yield lists of
-strs. Lean must reject each; disabling each rule makes a control fail.
+re-kinded to int keys by `empty.kind`; a generator of lists of ints declared to yield lists of
+strs, and a consumer that unpacks its lists of ints as lists of strs and appends a str; and an
+atomic list in a global that a view of another family or a compared address leaves untyped. A
+small program in the test's directory has the shapes the example lacks: an atomic list, every
+local view of it a list of ints, packed as a list of strs, appended to a list of lists of strs,
+stored as the list item of a tuple, and passed through a `Callable[[list[str]], None]`. Lean must
+reject each; disabling each rule makes a control fail. The weaker assumptions for words read by
+`list.load` or `tuple.load`, other generator frame words and calls outside the snapshot, and the
+refusals of an unknown callee and of an item word that no `slot.pack` here made, have no control.
+A second small program passes an atomic list through a protocol method whose table's function
+appends strs, and returns one from a generator that `yield from` reads as a list of strs.
 
 ## Run and coverage
 
