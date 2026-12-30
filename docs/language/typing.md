@@ -766,8 +766,11 @@ print(mean([1.5, 2.5]), half(4), half(5))  # 2.0 2 2.5
 ```
 
 `total` is an `int | float` here, which holds the int `0` and then floats, and `half()`
-returns an `int | float`. The members are `int`, `float`, `bool` and `str`, with `None`
-([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
+returns an `int | float`. So does a conditional expression whose arms are two of `int`,
+`float` and `str`, where nothing expects a type (`return 1 if n == 0 else n / 2`); where an
+annotation or a parameter expects one, each arm must have it
+([test](../../tests/programs/inference/ifexp_scalar_union.py)). The members are `int`,
+`float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a
 `list[tuple[str, int | float]]`. Tuples of other lengths join into a
@@ -1501,7 +1504,9 @@ the type of its returns that do not depend on the recursion: its base case, or t
 conditional expression that does not recurse (`return n if n < 2 else fib(n - 1) + fib(n - 2)`).
 Those values must have one type, read only variables whose types are known at the recursive
 call, and none may be `None`; the function must end in a return on every path. Through
-another function of its module (mutual recursion), only literal values count. The first
+another function of its module (mutual recursion), only literal values count. A function
+whose every return returns `None`, or what its own call returns, returns `None`
+([test](../../tests/programs/inference/recursion_void_returns.py)). The first
 return compiled keeps to that type, as for an annotation. A generator function that
 delegates to itself before its first yield takes its items' type from its other yields the
 same way ([tests](../../tests/programs/inference/recursion_base_after.py),

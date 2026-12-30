@@ -1,4 +1,5 @@
-# error: recursion_void_closure.py:10: error: cannot infer what reach.<locals>.dfs() returns: it calls itself before a return statement does; annotate its return type (-> None)
+# A nested function that calls itself before its returns, each of which returns None (one ends
+# it early, and it may end without one): it returns None, as an annotation -> None makes it
 def reach(graph, start):
     visited: set[int] = set()
 

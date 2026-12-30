@@ -1,6 +1,6 @@
 # The rewrites that the errors for these shapes name, applied: each compiles and prints what
 # CPython prints (tests/errors/containers/items_union_*.py, field_empty_list_mixed.py for Bag,
-# recursion_*.py, closure_empty_capture.py, and recursion_void_closure.py for dfs()).
+# recursion_*.py, and closure_empty_capture.py for reach(), whose dfs() needs no annotation).
 result: list[int | float] = []
 result.append(1)
 result.append(2.5)
