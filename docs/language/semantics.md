@@ -489,7 +489,8 @@ coroutine's attributes (`cr_await`, `cr_frame`, `__name__`) are compile-time err
 `await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, an
 asynchronous generator expression anywhere but the `async for` that iterates it (`list()`,
 `sum()` and the other consumers of an iterable take none, as CPython raises `TypeError`: an async
-generator is no iterable), and an async generator's object anywhere but the `async for` that
+generator is no iterable; nor may one be stored first, `g = (await f(x) for x in xs)` before
+`[y async for y in g]`, which CPython runs), and an async generator's object anywhere but the `async for` that
 iterates it as the call makes it (stored, passed, returned or awaited; its `__anext__()`, `asend()`, `athrow()` and
 `aclose()`; `aiter()` and `anext()` of it), a `yield` whose value is read, and a `yield` in a
 `try` statement or a `with` or `async with` block of one.

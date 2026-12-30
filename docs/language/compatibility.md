@@ -643,7 +643,9 @@ See [coroutine semantics](semantics.md#coroutines).
   the call makes it, so `asend()`, `athrow()` and `aclose()` of a stored one, which would need a
   type of its own; a `yield` whose value is read or that is in a `try` statement or a `with` or
   `async with` block of one; an asynchronous generator expression outside the `async for` that
-  iterates it ([error tests](../../tests/errors/generators/agen_stored.py)); `@types.coroutine`;
+  iterates it, also one stored and iterated later, `g = (await f(x) for x in xs)` then
+  `[y async for y in g]` ([error tests](../../tests/errors/generators/agen_stored.py),
+  [stored expression](../../tests/errors/generators/agen_genexp_stored.py)); `@types.coroutine`;
   the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await` in a
   parameter's default. `asyncio` is a [port](../../lib/compatibility.md#asyncio) of its event
   loop, futures, tasks, runners and timeouts, without task groups, which need exception groups.
