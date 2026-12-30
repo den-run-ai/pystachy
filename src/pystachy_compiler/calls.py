@@ -161,8 +161,6 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         r = self.struct_call(f.s, args, want)
         if r is not None:
             return r
-    if f.kind == "name" and f.s == "dict" and not self.bound("dict") and len([a for a in args if a.kind == "dstar"]) > 0 and len([a for a in args if a.kind == "starred"]) == 0:
-        return self.dict_keywords(args, want)  # (dict(d, **e): builtins.py)
     if len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) > 0:
         if f.kind == "attr" and f.s == "__init__" and f.kids[0].kind == "call" and f.kids[0].kids[0].kind == "name" and f.kids[0].kids[0].s == "super" and not self.bound("super"):
             return self.super_call(f.kids[0], f.s, args)

@@ -6,7 +6,7 @@ from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
-from src.pystachy_compiler.frames import FmtArgs, IterArg, Reduce
+from src.pystachy_compiler.frames import IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
 from src.pystachy_compiler.names import ENUMCLASSES, short
@@ -103,56 +103,6 @@ from src.pystachy_compiler.utils import (
     unopt,
 )
 
-
-def gen_dict_keywords(self, args: list[Node], want: str) -> Val:
-    # dict(pos, k=v, **d), with one positional argument or none: CPython evaluates pos, then
-    # each keyword's value and each ** mapping in turn, raising TypeError for a name that two of
-    # them give, as it merges each (format_kw, format_merge, as str.format()'s: of a dict[str, T]
-    # or a function's **kwargs, one at most), and only then takes pos's items, then the
-    # keywords' in their order, a later key's value replacing an earlier one's (a display of
-    # them, its first ** the new dict of pos's items)
-    line = self.line
-    pos = [a for a in args if a.kind != "kw" and a.kind != "dstar"]
-    if len(pos) > 1:
-        self.err(f"dict expected at most 1 argument, got {len(pos)}")
-    if len(pos) == 1 and (pos[0] is not args[0] or pos[0].kind == "starred"):
-        self.err("dict() with keywords is supported where its one positional argument comes first, not unpacked by *")
-    p = self.expr(pos[0], "") if len(pos) == 1 else Val("", "")
-    fa = FmtArgs("dict()")
-    kids: list[Node] = []
-    at = len(pos)
-    while at < len(args):
-        a = args[at]
-        at += 1
-        if a.kind == "kw":
-            # (the keywords up to the next ** are all evaluated, then each name checked in turn,
-            # as CPython builds a dict of them and merges it)
-            run = [a]
-            while at < len(args) and args[at].kind == "kw":
-                run.append(args[at])
-                at += 1
-            vals: list[Val] = [self.expr(k.kids[0], "") for k in run]
-            for j in range(len(run)):
-                if not self.format_kw(fa, run[j].s, vals[j]):
-                    self.err(f"internal error: keyword argument repeated: {run[j].s}")  # (the parser's SyntaxError)
-                kids += [mk("str", run[j].s, line, []), self.vnode(vals[j])]
-            continue
-        v = self.expr(a.kids[0], "")
-        self.line = a.line
-        if is_kw(v.t):
-            v = self.kw_dict(v)  # (a function's **kwargs, as a new dict)
-        v = self.unwrap(v, "TypeError: dict() argument after ** must be a mapping, not NoneType")
-        if not is_dict(v.t) or targs(v.t)[0] != "str":
-            self.err(f"** of a {typestr(v.t)} into the arguments of dict() is not supported (of a dict[str, T] or a function's **kwargs, it is)")
-        if fa.kd.t != "":
-            self.err("** of more than one dict into the arguments of dict() is not supported")
-        fa.kd = self.bmethod(v, "copy", [])  # (its items where it is merged: a later keyword's value may change it)
-        self.format_merge(fa)
-        kids.append(mk("dstar", "", line, [self.vnode(fa.kd)]))
-    self.line = line
-    if p.t != "":
-        kids = [mk("dstar", "", line, [self.vnode(self.builtin("dict", [self.vnode(p)], ""))])] + kids
-    return self.expr(mk("dictstar" if len([k for k in kids if k.kind == "dstar"]) > 0 else "dict", "", line, kids), want)
 
 def gen_dotted(self, n: Node) -> str:
     # "sys.argv", "os.path.exists", ... when n is an attribute chain on a module
@@ -1028,8 +978,6 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             for p in rest:
                 hit = [a.kids[0] for a in named if a.s == p]
                 args.append(hit[0] if len(hit) == 1 else mk("int", "511", self.line, []) if p == "mode" else mk("False", "", self.line, []))
-    if name == "dict" and any([a.kind == "kw" or a.kind == "dstar" for a in args]):
-        return self.dict_keywords(args, want)
     npos = 0
     for a in args:
         if a.kind != "kw":

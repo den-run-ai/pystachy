@@ -413,14 +413,9 @@ an empty `()` or `{}` takes the expected dict's key type.
 
 A dict display with `**` merges dicts of one type into a new dict, or `**kwargs` records
 (with string keys) into a record that prints as a dict and can be forwarded.
-`dict()` takes keyword arguments after its one positional argument, and one `**` of a
-`dict[str, T]` or a function's `**kwargs` among them (`dict(d, z=3)`, `dict(**e)`,
-`dict(d, **e)`): as CPython, it evaluates the argument, then the keywords' values in order,
-raising `TypeError` for a key that two of them give, then takes the argument's items and
-the keywords' after them
-([test](../../tests/programs/containers/dict_keywords.py)). Unsupported operations include
-`a | b` of dicts of different types and `dict()` with two `**` arguments. Supported iteration
-contexts and other restrictions are in the [language guide](../language.md#expressions).
+Unsupported operations include `a | b` of dicts of different types and `dict()` with keyword
+arguments. Supported iteration contexts and other restrictions are in the
+[language guide](../language.md#expressions).
 
 ## Builtin modules and files
 
