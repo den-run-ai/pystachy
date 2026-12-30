@@ -25,6 +25,7 @@ from src.pystachy_compiler.specs import (
     EXCKW,
     HELD,
     EXCARGS_UNKNOWN,
+    NONEVAR,
     PYBUILTINS,
     STALE,
     exc_base_of,
