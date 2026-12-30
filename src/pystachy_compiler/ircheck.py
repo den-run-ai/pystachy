@@ -12,7 +12,7 @@ from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads
 from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, promise_identity, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -1489,8 +1489,8 @@ def gen_verify_gen(self, fn: IFn, b: Blk, i: Ins, j: int) -> None:
         self.bad_ir(fn, b, "gen.yield without a wide integer needs a null high placeholder")
     if i.op == "gen.yield" and (not pair if companion else len(i.a) != 1 and not hi):
         self.bad_ir(fn, b, "gen.yield needs the value's slot and the block where it resumes")
-    if i.op == "gen.ret" and len(i.a) > 1 and not hi:
-        self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any")
+    if i.op == "gen.ret" and len(i.a) > 1 and not hi and not (len(i.a) == 3 and promise_identity(fn.f, self.fn_identity(fn.f))):
+        self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any, and a number's identity box")
     if i.op == "gen.start" and j != len(b.code) - 1:
         self.bad_ir(fn, b, "gen.start before other ops")
 

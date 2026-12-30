@@ -48,10 +48,11 @@ to check that the probes exist and that their test suites execute them.
 | `async def` and `await`: coroutine objects that `send(None)`, `throw()` and `close()` run through each await, and objects whose `__await__` is a generator method, whose suspended frames the collector scans | native | `tests/programs/generators/coro_basic.py`, `tests/programs/generators/coro_protocol.py`, `tests/programs/generators/coro_gc.py`, run under GC stress |
 | `async with`, `async for` and asynchronous comprehensions | native | `tests/programs/generators/coro_async_with.py`, `tests/programs/generators/coro_async_for.py`, `tests/programs/generators/coro_async_comp.py` |
 | Async generators and asynchronous generator expressions | refused at compile time | `tests/errors/generators/gen_async.py`, `tests/errors/generators/coro_async_genexp.py` |
+| `asyncio`'s event loop, tasks, `gather()`, `wait_for()`, `timeout()`, cancellation, locks, events, conditions, semaphores, barriers and `Queue`, on the program's one thread, without I/O; [differences](../lib/compatibility.md#asyncio): `gather()` of one type of awaitable, a `Future` a program makes holds `None` (await one from `loop.create_future()`), `Queue[T]` names its items' type, no `PriorityQueue` or `wait()`, no reports of objects freed, reprs without frames, a loop with nothing to wait for raises `RuntimeError` | native | `tests/programs/library/lib_asyncio_run.py`, `tests/programs/library/lib_asyncio_cancel.py`, `tests/programs/library/lib_asyncio_timeouts.py`, `tests/deviations/lib_asyncio_not_supported.py` |
 
 
-A compiled program cannot import `asyncio`,
-`multiprocessing`, `contextvars`, `selectors`, `socket` or `signal`;
+A compiled program cannot import
+`multiprocessing`, `contextvars`, `selectors`, `socket` or `signal`, nor use `asyncio`'s I/O;
 use the hosted interfaces for those operations. Native process control provides
 [`subprocess`](../lib/compatibility.md#subprocess), `os.system()` and `os.execv()`, with no
 `os.fork()` or `os.pipe()`. `_thread`,
@@ -65,12 +66,66 @@ IPv4 TCP, local socket pairs and epoll/kqueue readiness through a separate C
 bridge. It runs under CPython and Pystachy with explicit resource ownership and
 compares its bounded API with the real stdlib. Its pipe consumer drains inherited
 worker output with deadlines; the launcher owns worker processes. This does not
-enable native stdlib `socket`, `selectors` or `asyncio` imports.
+enable native stdlib `socket` or `selectors` imports, or `asyncio`'s I/O.
 
 An `abi3t` extension refuses import under `PYTHON_GIL=0` or `-X gil=0`. The daily
 [Python versions workflow](../.github/workflows/python-versions.yml) checks that with a
 free-threaded CPython 3.15 ([other CPython versions](testing.md#other-cpython-versions)). See the
 [extension threading and host-lifetime contract](ffi.md#threading-and-host-lifetime).
+
+## Tasks on one thread
+
+A compiled program runs `asyncio` tasks on its one thread. This program, kept as
+`tests/programs/library/lib_asyncio_example.py`, prints the same lines under CPython and
+Pystachy:
+
+```python
+import asyncio
+
+
+async def produce(queue: asyncio.Queue[int], count: int) -> None:
+    for item in range(count):
+        await queue.put(item)  # waits while the queue holds two items
+        print("put", item)
+    await queue.put(-1)  # tells the consumer to stop
+
+
+async def consume(queue: asyncio.Queue[int]) -> int:
+    total = 0
+    while True:
+        item = await queue.get()
+        if item < 0:
+            return total
+        print("got", item)
+        total += item
+
+
+async def square(n: int) -> int:
+    await asyncio.sleep(0)  # lets the other tasks run
+    return n * n
+
+
+async def main() -> None:
+    queue: asyncio.Queue[int] = asyncio.Queue(maxsize=2)
+    producer = asyncio.create_task(produce(queue, 4))
+    total = await consume(queue)  # put 0, put 1, got 0, got 1, put 2, put 3, got 2, got 3
+    await producer
+    print("total", total)  # total 6
+    squares = await asyncio.gather(square(1), square(2), square(3))
+    print("squares", squares)  # squares [1, 4, 9]
+    try:
+        async with asyncio.timeout(0.01):
+            await asyncio.sleep(10)
+    except TimeoutError:
+        print("timed out")  # timed out
+
+
+asyncio.run(main())
+```
+
+Not there: I/O (streams, sockets, subprocesses), threads and executors (`to_thread()`,
+`run_in_executor()`), `gather(return_exceptions=True)` and `contextvars`. The
+[compatibility notes](../lib/compatibility.md#asyncio) list the other differences.
 
 ## Process pools today
 

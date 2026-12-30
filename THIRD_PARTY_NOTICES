@@ -349,6 +349,13 @@ lib/concurrent/futures/thread.py are CPython 3.13.16's files of the same paths u
 keep the copyright notice of Brian Quinlan, are derived from Python and are used under the same
 license and copyright notice. lib/concurrent/__init__.py is CPython's, unchanged.
 
+lib/asyncio/__init__.py, exceptions.py, futures.py, tasks.py, runners.py, timeouts.py, locks.py,
+queues.py and mixins.py are CPython 3.13.16's files of the same paths under Lib/
+(lib/provenance.md) with the edits lib/compatibility.md lists, each marked # Pystachy port:, which
+take messages of Modules/_asynciomodule.c; lib/asyncio/events.py, base_events.py and coroutines.py are Pystachy's
+subsets of CPython's files of the same names, which keep the code, docstrings and messages they
+copy. They are derived from Python and are used under the same license and copyright notice.
+
 lib/html/__init__.py, lib/html/entities.py and lib/keyword.py adapt CPython 3.13.16's
 files of the same paths under Lib/, at commit cbc944f4bc59639a444dd971c737788ba2283a91.
 tests/programs/library/lib_html.py and tests/programs/library/lib_keyword.py adapt selected methods of Lib/test/test_html.py

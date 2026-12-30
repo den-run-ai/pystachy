@@ -60,6 +60,7 @@ from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, m
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
+    coro_is,
     holds_dyn,
     holds_no_object,
     packed_item,
@@ -454,6 +455,10 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_coro_is" and len(n.kids) == 2 and lib_prim(self, n, "_pystachy_coro"):
+        # (lib/_pystachy_coro.py's test of a coroutine, which its static type decides, so that
+        # asyncio compiles a coroutine's branch or a future's: coroutines.py's gen_coro_prim)
+        return coro_is(self.static_type(n.kids[1], True))
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and (lib_prim(self, n, "_pystachy_mappingproxy") or lib_prim(self, n, "_pystachy_bytearray") or lib_prim(self, n, "collections", "collections/__init__.py")):
         # (lib's test of an Any value: builtins.py)
         t = self.static_type(n.kids[1], True)

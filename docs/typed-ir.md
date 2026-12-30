@@ -446,7 +446,7 @@ one, whatever block defines it.
 | `exc.match` | none | 2 | 2: temporary, value | 0 | `t` | none | `exc, str -> bool` |
 | `gen.start` | ends its block, `A` | 1 | 0 | 1 | none | none | `str` |
 | `gen.yield` | ends its block, `U` | 1 to 3 | 2: temporary, temporary | 1 | `k:cleanup` | none | `%slot, %ptr, dyn` |
-| `gen.ret` | ends its block | 0 to 2 | 2: temporary, temporary | 0 | none | none | `%slot, %ptr` |
+| `gen.ret` | ends its block | 0 to 3 | 2: temporary, temporary | 0 | none | none | `%slot, %ptr, dyn` |
 | `gen.promise` | none | 0 to 1 | 1 | 0 | `t` | none | `gen -> %ptr` |
 | `gen.resume` | `U` | 1 | 0 | 0, or 2 as an invoke | none | none | `gen` |
 | `gen.drop` | `A`, `I`, `rL`, `wL`, `rD`, `wD`, `rO`, `wO`, `rG`, `wG`, `rF`, `wF` | 1 | 0 | 0 | none | none | `gen` |

@@ -1,0 +1,4 @@
+no thread: _thread.start_joinable_thread() is not supported: a Pystachy program runs one thread
+RuntimeError: the event loop would wait for ever: no callback is ready and no timer is scheduled, and a Pystachy program has no I/O or other thread to schedule one
+end
+[exit 0]

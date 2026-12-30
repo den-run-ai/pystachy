@@ -6,7 +6,7 @@ from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.lower_module import const_slot, struct_types
 from src.pystachy_compiler.structure import Structure
 from src.pystachy_compiler.specs import BIGLL, RTSYM, CHECKED, CLASSREC_LL, COMPLEXC, CONTAINER_HEADERS, DYNTYPE_LL, FCMP, FXBIT, GENDONE, GENEXC, GENNAME, GENNEW, GENRET, GENRETP, GENSEND, GENSTATE, GENVALP, ICMP, LIST_ITEMS, LIST_ITEMS_LL, OBJECTC, RANGEC, RTRECORDS, RT_TBAA, STRLEN_RANGE, TBAA_BYTES, TBAA_DEPTH, TBAA_FIELDS, TBAA_LEN, TBAA_SIZES, rt_record_ll
-from src.pystachy_compiler.utils import two_words, atomic_dict, atomic_list, gelem, generator_identity, generator_slots, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
+from src.pystachy_compiler.utils import two_words, atomic_dict, atomic_list, gelem, generator_slots, promise_identity, identity_abi, numeric_identity, is_dict, is_tuple, lt, selem, takes_self, targs, tslots
 
 
 def gen_lower(self, fn: IFn) -> None:
@@ -48,7 +48,7 @@ def gen_lower(self, fn: IFn) -> None:
     o.append("entry:")
     prologue = len(o)
     if fn.coro:
-        o.append(f"  %coro.promise = alloca [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), dynamic_program()))} x i64], align 8")
+        o.append(f"  %coro.promise = alloca [{promise_slots(self.gproto, promise_identity(fn.f, dynamic_program()))} x i64], align 8")
         self.llvm.coros = True
     for i in fn.slots:
         r = slot_register(i)
@@ -816,7 +816,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append("coro.begin:")
         o.append(f"  %coro.frame = phi ptr [null, %{self.llvm.function.lowblk}], [%coro.mem, %coro.alloc]")
         o.append("  %coro.hdl = call ptr @llvm.coro.begin(token %coro.id, ptr %coro.frame)")
-        o.append(f"  store [{promise_slots(self.gproto, generator_identity(gelem(fn.f.ret), dynamic_program()))} x i64] zeroinitializer, ptr %coro.promise")
+        o.append(f"  store [{promise_slots(self.gproto, promise_identity(fn.f, dynamic_program()))} x i64] zeroinitializer, ptr %coro.promise")
         o.append(f"  %coro.name = getelementptr i64, ptr %coro.promise, i64 {GENNAME}")
         o.append(f"  store ptr {i.a[0].v}, ptr %coro.name")
         if self.gproto:
@@ -848,12 +848,18 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             # A bare return/fallthrough yields None, a real box in an Any
             # return channel. The final type may be inferred after this op.
             o.append(f"  store ptr {self.rtdata('pys_dyn_none_box')}, ptr {tmpname(i.r[0])}")
-        if len(i.a) > 1:
+        if len(i.a) > 1 and i.a[1].v != "null":
+            # (a promoting int's pointer; null, a small one's or a number's placeholder before its
+            # identity box, is the zeroed word's value already)
             o.append(f"  {tmpname(i.r[0])}.hi = getelementptr i64, ptr %coro.promise, i64 {GENRETP}")
             o.append(f"  store ptr {i.a[1].v}, ptr {tmpname(i.r[0])}.hi")
         o.append(f"  {tmpname(i.r[1])} = getelementptr i64, ptr %coro.promise, i64 {GENSTATE}")
         o.append(f"  store i64 {GENDONE}, ptr {tmpname(i.r[1])}")
         self.release_frame(fn, o, tmpname(i.r[0]))
+        if len(i.a) == 3:
+            # the returned number's identity box (utils.return_identity), past the clearing
+            o.append(f"  {tmpname(i.r[0])}.identity = getelementptr i64, ptr %coro.promise, i64 {promise_slots(self.gproto)}")
+            o.append(f"  store ptr {i.a[2].v}, ptr {tmpname(i.r[0])}.identity")
         o.append("  br label %coro.final")
     elif op == "gen.promise":
         if len(i.a) == 0:
@@ -885,7 +891,7 @@ def gen_release_frame(self, fn: IFn, o: list[str], name: str) -> None:
     # addressed from the handle (coro.promise's), not from the promise's alloca. Nothing reads them
     # then: the state is GENDONE, so nothing resumes it, a landing has read what it raises, and
     # destroying it again goes to coro.release, then coro.cleanup, which frees nothing
-    identity = generator_identity(gelem(fn.f.ret), dynamic_program())
+    identity = promise_identity(fn.f, dynamic_program())
     o.append("  store i64 0, ptr %coro.promise")
     if int_program():
         o.append(f"  {name}.valhi = getelementptr i64, ptr %coro.promise, i64 {GENVALP}")

@@ -1,0 +1,4 @@
+big True
+small True
+manual big True True
+[exit 0]

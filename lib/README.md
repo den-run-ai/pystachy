@@ -135,9 +135,9 @@ which a file's `fileno()` gives; other `select` APIs remain unsupported.
 
 ### Processes and threads
 
-`subprocess` starts and waits for child processes. `multiprocessing` and `asyncio` are not
-shipped; a program runs on one thread, which `threading` and `_thread` describe and on which
-`concurrent.futures` runs its calls and `queue` passes its items.
+`subprocess` starts and waits for child processes. `multiprocessing` is not shipped; a program
+runs on one thread, which `threading` and `_thread` describe, on which `concurrent.futures` runs
+its calls, `queue` passes its items and `asyncio` runs its event loop.
 
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
@@ -146,6 +146,7 @@ shipped; a program runs on one thread, which `threading` and `_thread` describe 
 | 🟡 `threading` | Adapted CPython on the one-thread `_thread`, compiled with [dynamic `Any`](../docs/dynamic-any.md) | Locks, reentrant locks, `Condition`, semaphores, `Event`, `Barrier`, `Timer`, `local`, `current_thread()`, `main_thread()`, `enumerate()` and `Thread` objects and subclasses, as in CPython where no other thread runs | `Thread.start()` raises `NotImplementedError`; see [limits](compatibility.md#threading) |
 | 🟡 `queue` | Adapted CPython on the one-thread `threading`, compiled with [dynamic `Any`](../docs/dynamic-any.md) | `Queue`, `LifoQueue`, `PriorityQueue` and `SimpleQueue` (blocking, non-blocking and timed `put()` and `get()`, `task_done()`, `join()`, `shutdown()`), `Empty`, `Full`, `ShutDown` | A wait that only another thread could end raises `RuntimeError`; items are `Any` values, so a dict or set of typed items is rejected; see [limits](compatibility.md#queue) |
 | 🟡 `concurrent.futures` | Adapted CPython (`concurrent/futures/_base.py` and `thread.py`), for the one thread | `ThreadPoolExecutor` (`submit`, `map`, `shutdown`, also in `with`), `Future` and its methods, `wait`, `as_completed`, `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED`, `CancelledError`, `TimeoutError`, `InvalidStateError`, `BrokenExecutor` | `submit()` runs the call before it returns; `Future` is generic in its result's type; no `ProcessPoolExecutor` or `initializer`; see [limits](compatibility.md#concurrentfutures) |
+| 🟡 `asyncio` | Adapted CPython (`futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `locks.py`, `queues.py`, `exceptions.py`) with subset implementations of `events.py`, `base_events.py` and `coroutines.py` | `run()`, `Runner`, `sleep()`, `create_task()`, `Task` (`cancel()`, `cancelling()`, `uncancel()`, `result()`, `exception()`), `gather()`, `wait_for()`, `timeout()`, `timeout_at()`, `ensure_future()`, `current_task()`, `all_tasks()`, `Future`, the event loop (`new_event_loop()`, `run_until_complete()`, `run_forever()`, `call_soon()`, `call_later()`, `call_at()`), `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier`, `Queue`, `CancelledError`, `TimeoutError`, `InvalidStateError` | No I/O, `wait()`, `as_completed()`, `shield()`, `PriorityQueue` or `LifoQueue`; `gather()` takes awaitables of one type as arguments; `Queue` names its items' type; see [limits](compatibility.md#asyncio) |
 | 🟡 `atexit` | Subset port of CPython's C module (`_pystachy_atexit`) | `register` (also as a decorator, with arguments), callbacks run at the end of the program, also after `sys.exit()` or an uncaught exception; `_run_exitfuncs`, `_clear`, `_ncallbacks` | No `unregister`; a failing callback's report shows the exception's last line |
 
 ### Runtime services
@@ -232,6 +233,12 @@ to the compiled paths listed here and in the compatibility reference.
 
 `curses/__init__.py` is a Pystachy stand-in for the package that normally imports
 `_curses`; it does not provide terminal control.
+
+`_pystachy_coro.py` is Pystachy's own: the step of a coroutine (`step()`, `throw()`, `result()`,
+`peek()`), which tells whether the coroutine finished and keeps what it returned, where CPython's
+callers catch `StopIteration` for its value, and tests of a coroutine that its static type decides
+(`iscoroutine()`, `ensure()`), with which `asyncio`'s tasks run their coroutines
+([internals](../docs/internals.md#coroutines)).
 
 `_pystachy_binascii.py` is `binascii`, `_pystachy_codecs.py` is `_codecs`, `_pystachy_atexit.py` is
 `atexit`, `_pystachy_struct.py` is `_struct`, `_pystachy_thread.py` is `_thread`,

@@ -1,0 +1,8 @@
+int True
+float True
+bool True
+await object True
+yield from True
+manual driver True
+nested await True
+[exit 0]

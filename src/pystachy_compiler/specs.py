@@ -55,7 +55,13 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
 # name: a builtin (operator.add, which _operator implements in C) or a class (argparse's
 # ArgumentParser), neither of which binds to an object it is read through, as a def does (#2117).
 # tools/test_nobind.py checks it against CPython's standard library
-NOBIND: dict[str, bool] = {"argparse.ArgumentParser": True, "bisect.bisect_left": True, "bisect.bisect_right": True,
+NOBIND: dict[str, bool] = {"argparse.ArgumentParser": True,
+                           "asyncio.events.get_running_loop": True, "asyncio.events._get_running_loop": True,
+                           "asyncio.events._set_running_loop": True, "asyncio.events.get_event_loop": True,
+                           "asyncio.tasks._task_name_counter": True, "asyncio.tasks.current_task": True,
+                           "asyncio.tasks._register_task": True, "asyncio.tasks._enter_task": True,
+                           "asyncio.tasks._leave_task": True, "asyncio.tasks._swap_current_task": True,
+                           "asyncio.tasks._unregister_task": True, "bisect.bisect_left": True, "bisect.bisect_right": True,
                            "bisect.insort_left": True, "bisect.insort_right": True,
                            "collections._count_elements": True, "contextlib.nullcontext": True,
                            "csv.field_size_limit": True, "csv.get_dialect": True, "csv.list_dialects": True,
@@ -1004,7 +1010,7 @@ OPS: dict[str, str] = {
     # generator's own, or of a handle's), gen.resume runs it to its next suspend, and gen.drop
     # closes a generator a loop owns and destroys it (it reports what closing raises, as CPython
     # reports an exception it ignores, so it never raises itself)
-    "gen.start": "T A|1|0|1||0|str", "gen.yield": "T U|1-3|..|1|k:cleanup|0|%slot, %ptr, dyn", "gen.ret": "T|0-2|..|0||0|%slot, %ptr",
+    "gen.start": "T A|1|0|1||0|str", "gen.yield": "T U|1-3|..|1|k:cleanup|0|%slot, %ptr, dyn", "gen.ret": "T|0-3|..|0||0|%slot, %ptr, dyn",
     "gen.promise": "|0-1|1|0|t|0|gen -> %ptr", "gen.resume": "U|1|0|i||0|gen",
     "gen.drop": "A I rL wL rD wD rO wO rG wG rF wF|1|0|0||0|gen",
 }

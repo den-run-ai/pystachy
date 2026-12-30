@@ -134,12 +134,13 @@ def gen_try_(self, n: Node) -> None:
     # (StopIteration.value of a coroutine's send(None) in the body, read in the except clause:
     # coroutines.stop_pattern)
     sb = self.fn.build
-    stopped = [sb.stopname, sb.stopslot, sb.stoptype, sb.stopvar]
+    stopped = [sb.stopname, sb.stopslot, sb.stoptype, sb.stopvar, sb.stopid]
     sb.stopname = self.stop_pattern(n, hs, vals)
     pattern = sb.stopname != ""
     if pattern:
         sb.stopslot = ""
         sb.stoptype = ""
+        sb.stopid = ""
     self.stmts(n.kids[0].kids)
     sb.stopname = stopped[0]
     self.handler = hf if hasfin else outer
@@ -251,6 +252,7 @@ def gen_try_(self, n: Node) -> None:
                 self.throw(e)
     sb.stopslot = stopped[1]
     sb.stoptype = stopped[2]
+    sb.stopid = stopped[4]
     self.handler = outer
     self.branch -= 1
     if live and fx.entry != "":
