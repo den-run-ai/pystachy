@@ -1,6 +1,6 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import del_targets, globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, stale_contexts, str_appends, targets
+from src.pystachy_compiler.analysis import del_targets, except_targets, globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, stale_contexts, str_appends, targets
 from src.pystachy_compiler.diagnostics import NORETURNS, STRICT, Rejoin, int_program, stub_key
 from src.pystachy_compiler.ir import IFn, Ins, Try, Val, share_operands
 from src.pystachy_compiler.symbols import FnInfo
@@ -367,12 +367,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         # (cell_boxes: an exported function's cells hold boxes too, #2279).
         big = int_program()
         boxed = cell_boxes()
-        # (a variable that a del unbinds and that a stored generator expression reads late keeps
-        # its "is bound" flag in its cell too, after its value and box, which the generator's
-        # reads test: FnBuild.delflags)
+        # (a variable that a del or the end of an except clause unbinds and that a stored
+        # generator expression reads late keeps its "is bound" flag in its cell too, after its
+        # value and box, which the generator's reads test: FnBuild.delflags)
         dels: dict[str, bool] = {}
         for st in body:
             del_targets(st, dels)
+            except_targets(st, dels)
         late = self.genexp_late(f, body) if len(dels) > 0 else []
         for cv in self.cellvars(f, body):
             flagged = cv in dels and cv in late

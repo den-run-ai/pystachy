@@ -386,11 +386,15 @@ reads must be assigned where it is written. Where the function may bind the vari
 the expression (by an assignment, an augmented assignment, a `for` or `with` target, a `:=`,
 also in a comprehension or in a nested function's or lambda's default, or a `match` capture),
 the generator reads it when it runs, from the function's cell, as in CPython, if its type is
-known where the expression is written and is not `None`, no `except ... as` clause unbinds it,
-the function declares it neither `global` nor `nonlocal`, and no binding makes it a dynamic
-`Any` variable. Where a `del` unbinds it, the function keeps its "is bound" flag in its cell,
-and a read after the `del` raises CPython's `NameError` for a free variable, if no lambda in the
-expression names it and the expression does not read it once as it starts (below). Where one of
+known where the expression is written and is not `None`, the function declares it neither
+`global` nor `nonlocal`, and no binding makes it a dynamic `Any` variable. Where a `del` or the
+end of an `except ... as` clause unbinds it, the function keeps its "is bound" flag in its cell,
+and a read after that raises CPython's `NameError` for a free variable, if no lambda in the
+expression names it and the expression does not read it once as it starts (below); for an
+`except ... as` clause, also if the generator can run only outside such clauses: a statement of
+the function's own body assigns the expression to one name, which no statement that holds such
+a clause names, and the statements before the last of those name it only as the one argument of
+a builtin such as `next()` or `list()`. Where one of
 the function's tests narrowed it there (a `None` test of an optional, an `isinstance()` test of
 a union or of a class with subclasses), each read in the generator's own code tests it again, as
 a closure does whose test is stale ([compatibility](compatibility.md#errors-and-control-flow)),
@@ -424,7 +428,8 @@ took its value
 [the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py),
 [an inner generator expression is made a value](../../tests/deviations/gen_expression_param_inner_stored.py),
 [also among a display's items](../../tests/deviations/gen_expression_param_inner_stored_dynamic.py),
-[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py)).
+[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py),
+[the generator may run in an `except ... as` clause](../../tests/deviations/gen_expression_except_as_during.py)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`

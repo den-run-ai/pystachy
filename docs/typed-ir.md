@@ -1440,7 +1440,10 @@ What the check takes from the frontend without proving it:
 - `gen.value`'s type where the function does not show what made the handle (a generator that a
   parameter, a container or a field holds): the generator's result type as the frontend gives
   it, and, everywhere, that the generator has finished
-  ([#2286](https://github.com/den-run-ai/pystachy/issues/2286)).
+  ([#2286](https://github.com/den-run-ai/pystachy/issues/2286)). The frontend emits none such
+  today: it takes the value of `yield from` only where it delegates to a call of a generator
+  function, and `await`'s handle has its coroutine type, so every `gen.value` has a producer the
+  verifier sees.
 
 See the [testing guide](testing.md) for the full workflow. Historical corpus sizes and
 self-compile timings in the design log are not current test totals or performance claims.

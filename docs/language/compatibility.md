@@ -592,7 +592,10 @@ See [generator semantics](semantics.md#generators).
   again after the expression is [read when the generator runs](semantics.md#generators), from the
   function's cell, except in the cases listed there: a local bound again is then rejected, and a
   parameter bound once more silently gives the value from where the expression is written
-  ([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
+  ([#2269](https://github.com/den-run-ai/pystachy/issues/2269)). So does a parameter that an
+  `except ... as` clause binds where the generator may run in the clause
+  ([test](../../tests/deviations/gen_expression_except_as_during.py)); where it runs only
+  outside such clauses, a read after the clause raises CPython's `NameError`.
   A `:=` in one may bind a local that the function also reads only if the function assigns
   that local first.
 

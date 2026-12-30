@@ -1782,13 +1782,17 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
 
 
 def unbound_late(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
-    # may generator expression g read x, which a del of f unbinds, from f's cell where it runs:
-    # f keeps x's "is bound" flag in the cell (FnBuild.delflags, where an earlier pass asked for
-    # the cell), which each read in g's own code tests, raising CPython's NameError where x is
-    # unbound (Closure.dflags). Not where an except clause binds x (its clause may make a
-    # variable of its own, which the generator would not read), a lambda in g names x (it reads
-    # the cell without the flag) or g reads x once, as it starts (stale_test)
-    if except_binds(fbody, x) or lambda_names(g, x) or stale_test(self, f, x, g):
+    # may generator expression g read x, which a del of f or the end of f's except clause
+    # unbinds, from f's cell where it runs: f keeps x's "is bound" flag in the cell
+    # (FnBuild.delflags, where an earlier pass asked for the cell), which each read in g's own
+    # code tests, raising CPython's NameError where x is unbound (Closure.dflags). Not where a
+    # lambda in g names x (it reads the cell without the flag), g reads x once, as it starts
+    # (stale_test), or an except clause binds x where the generator may run in the clause
+    # (outside_clauses): one that binds x to an exception of another type makes a variable of its
+    # own for the clause (bind_as), which g would not read
+    if lambda_names(g, x) or stale_test(self, f, x, g):
+        return False
+    if except_binds(fbody, x) and not outside_clauses(self, fbody, x, g):
         return False
     return x not in self.cells or x in self.fn.build.delflags
 
@@ -1803,6 +1807,57 @@ def except_binds(body: list[Node], x: str) -> bool:
         if n.kind != "def" and n.kind != "class" and n.kind != "subclass" and n.kind != "lambda":
             pending.extend(n.kids)
     return False
+
+
+CONSUMERS = ["next", "list", "tuple", "sorted", "sum", "set", "min", "max", "any", "all"]
+
+
+def outside_clauses(self, fbody: list[Node], x: str, g: Node) -> bool:
+    # can the generator of expression g run only outside the except clauses of the function (body
+    # fbody) that bind x: a statement of the function's own body assigns the expression (or one
+    # that g is the first iterable of: first_of) to a name, which the function declares neither
+    # global nor nonlocal, no statement that holds such a clause names (uses_name), and each
+    # statement before the last of those names only as the one argument of a builtin that takes
+    # the generator's items there and keeps no reference to it (CONSUMERS: next(g), list(g)). No
+    # code reaches the generator in a clause then, where x may be a variable of the clause's own
+    gl: dict[str, bool] = {}
+    globals_in(fbody, gl)
+    for i in range(len(fbody)):
+        st = fbody[i]
+        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and first_of(st.kids[len(st.kids) - 1], g) and st.kids[0].kind == "name":
+            name = st.kids[0].s
+            if name == x or name in gl or len([b for b in fbody if declares_nonlocal(b, name)]) > 0 or uses_name(st.kids[len(st.kids) - 1], name):
+                return False
+            # (a builtin that the program or the function binds the name of is no consumer)
+            own = [c for c in CONSUMERS if not self.bound(c) and len([b for b in fbody if binds(b, c, False) > 0]) == 0]
+            last = -1
+            for k in range(len(fbody)):
+                if except_binds([fbody[k]], x):
+                    if uses_name(fbody[k], name):
+                        return False
+                    last = k
+            for k in range(last):
+                if k != i and not consumed_only(fbody[k], name, own):
+                    return False
+            return True
+    return False
+
+
+def consumed_only(n: Node, name: str, own: list[str]) -> bool:
+    # does code n name variable name only as the one argument of a call of a builtin of own (not
+    # in a def, lambda or class of n, which may keep it: uses_name sees those too)
+    if n.kind == "call" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s in own and n.kids[1].kind == "name" and n.kids[1].s == name:
+        return True
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return not uses_name(n, name)
+    if (n.kind == "name" or n.kind == "alias") and n.s == name:
+        return False
+    if n.kind == "deco" and (n.s == name or n.s.startswith(name + ".")):
+        return False
+    for k in n.kids:
+        if not consumed_only(k, name, own):
+            return False
+    return True
 
 
 def narrowed_at(self, x: str, g: Node) -> str:
