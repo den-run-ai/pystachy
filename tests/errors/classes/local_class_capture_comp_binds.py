@@ -1,4 +1,4 @@
-# error: local_class_capture_comp_binds.py:4: error: a class inside a function is not supported: its methods read k, which f() binds again
+# error: local_class_capture_comp_binds.py:4: error: a class inside a function is not supported: get() reads k, a name of the function, inside a function or lambda, or where a
 # a comprehension inside the method binds k
 def f(k: int) -> list[int]:
     class C:

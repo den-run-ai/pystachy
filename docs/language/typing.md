@@ -2706,8 +2706,9 @@ never runs them ([test](../../tests/programs/classes/local_class_template_uncall
 run's class must be alike: its bases are the function's other classes, `object` or builtin
 exceptions (not a class of the module or of lib, enum classes included, whose methods could keep
 its objects: [rejection](../../tests/errors/classes/local_class_multirun_module_base.py)), its
-class attributes and its methods' defaults are literal constants
-([rejection](../../tests/errors/classes/local_class_multirun_class_global.py)), no code stores an
+class attributes and its methods' defaults are literal constants, or a `__slots__` tuple of them
+([rejection](../../tests/errors/classes/local_class_multirun_class_global.py),
+[slots](../../tests/programs/classes/local_class_multirun_slots.py)), no code stores an
 attribute of the class ([rejection](../../tests/errors/classes/local_class_multirun_counter.py)),
 and it defines no `__init_subclass__`. The types decide where its objects may be: in the
 function's locals and in the parameters, locals, results and fields of its classes' methods
@@ -2735,8 +2736,10 @@ methods read them there, as CPython's cell holds them; a mutable value is the sa
 [runs](../../tests/programs/classes/local_class_multirun_capture.py),
 [collection](../../tests/programs/classes/local_class_multirun_capture_gc.py)). Only instance
 methods read them, not inside a function or lambda they hold
-([rejection](../../tests/errors/classes/local_class_capture_nested_def.py)); the class has no base
-and no decorator but `total_ordering` or `final`, defines no `__new__`, no class derives from it,
+([rejection](../../tests/errors/classes/local_class_capture_nested_def.py)), and a method whose own
+parameter or local has the name reads its own
+([test](../../tests/programs/classes/local_class_capture_shadow.py)); the class has no base, no
+`__slots__` and no decorator but `total_ordering` or `final`, defines no `__new__`, no class derives from it,
 and only calls of its name make its objects, without `*args` or `**kwargs`
 ([rejection](../../tests/errors/classes/local_class_capture_class_value.py)). A class attribute
 that reads one stays an error ([rejection](../../tests/errors/classes/local_class_capture_class_attr.py)),

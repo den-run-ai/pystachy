@@ -964,9 +964,16 @@ def multi_class_problem(st: Node, hoisted: dict[str, str], early: dict[str, bool
             for dv in p.kids[1:]:
                 if not is_const(dv):
                     return f"a default of {x.s}() that is no literal constant, which each run of the class statement would evaluate again"
-        if (x.kind == "assign" or (x.kind == "annassign" and len(x.kids) == 3)) and not is_const(x.kids[-1]):
+        if (x.kind == "assign" or (x.kind == "annassign" and len(x.kids) == 3)) and not is_const(x.kids[-1]) and not slots_tuple(x):
             return "a class attribute whose value is no literal constant, which each run of the class statement would evaluate again"
     return ""
+
+
+def slots_tuple(st: Node) -> bool:
+    # (multi_class_problem) is class-body statement st __slots__ = a tuple of string literals,
+    # which every run of the class statement would make alike (a list could change)
+    v = st.kids[-1]
+    return st.kind == "assign" and st.kids[0].kind == "name" and st.kids[0].s == "__slots__" and (v.kind == "str" or (v.kind == "tuple" and all(x.kind == "str" for x in v.kids)))
 
 
 def multi_raises(n: Node, excs: dict[str, dict[str, bool]], tries: list[Node], why: list[str]) -> None:
@@ -1088,6 +1095,31 @@ def bad_class_use(n: Node, name: str) -> bool:
     return any(bad_class_use(x, name) for x in n.kids)
 
 
+def rebinds(n: Node, name: str) -> bool:
+    # (capture_problem) does code n of a function rebind its variable name: in the function's own
+    # scope, a del or a global declaration of it; anywhere but inside a function or lambda it
+    # holds, a walrus to it (which a comprehension's binds in the function); inside one, a nonlocal
+    # declaration of it. A parameter or a local of a function or lambda it holds is that one's own
+    # (bind_count counts the function's own assignments)
+    k = n.kind
+    if k == "nonlocal" and mentions(n, [name]):
+        return True
+    if k == "def" or k == "lambda" or k == "class" or k == "subclass":
+        return any(nested_nonlocal(x, name) for x in n.kids)
+    if (k == "del" or k == "global") and mentions(n, [name]):
+        return True
+    if k == "walrus" and len(n.kids) > 0 and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return True
+    return any(rebinds(x, name) for x in n.kids)
+
+
+def nested_nonlocal(n: Node, name: str) -> bool:
+    # (rebinds) does code n hold a nonlocal declaration of name
+    if n.kind == "nonlocal" and mentions(n, [name]):
+        return True
+    return any(nested_nonlocal(x, name) for x in n.kids)
+
+
 def names_bound(n: Node, name: str) -> bool:
     # (capture_problem) does code n bind name anywhere, also in the functions, lambdas and
     # comprehensions it holds, or declare it nonlocal or global, or delete it
@@ -1122,15 +1154,17 @@ def capture_problem(st: Node, j: int, body: list[Node], d: Node, caps: dict[str,
         if nm.startswith(CAPARG):
             return f"it reads {nm}"
         if nm in params:
-            if bind_count(body, nm) != 0 or any(names_bound(x, nm) for x in body):
+            if bind_count(body, nm) != 0 or any(rebinds(x, nm) for x in body):
                 return f"its methods read {nm}, which {d.s}() binds again"
             continue
         at = [i for i in range(len(body)) if ((body[i].kind == "assign" and len(body[i].kids) == 2) or (body[i].kind == "annassign" and len(body[i].kids) == 3)) and body[i].kids[0].kind == "name" and body[i].kids[0].s == nm]
-        if len(at) != 1 or at[0] > j or bind_count(body, nm) != (1 if body[at[0]].kind == "assign" else 2) or any(names_bound(x, nm) for x in body[:at[0]] + body[at[0] + 1 :]) or names_bound(body[at[0]].kids[-1], nm):
+        if len(at) != 1 or at[0] > j or bind_count(body, nm) != (1 if body[at[0]].kind == "assign" else 2) or any(rebinds(x, nm) for x in body[:at[0]] + body[at[0] + 1 :]) or rebinds(body[at[0]].kids[-1], nm):
             return f"its methods read {nm}, which {d.s}() does not bind once, unconditionally, before the class statement (they would read it where they run)"
     for b in st.kids[1:] if st.kind == "subclass" else []:
         if dotted(b) != "object":
             return f"its methods read {', '.join(sorted(caps))}, names of the function, and it derives from {dotted(b)}"
+    if any(x.kind == "assign" and x.kids[0].kind == "name" and x.kids[0].s == "__slots__" for x in c.kids[0].kids):
+        return f"its methods read {', '.join(sorted(caps))}, names of the function, and its __slots__ leave no room for the fields that would hold them"
     for x in c.kids[1:]:
         if x.s not in CAPTURE_DECOS:
             return f"its methods read {', '.join(sorted(caps))}, names of the function, and it has decorator @{x.s}"
@@ -1257,7 +1291,8 @@ def capture_rewrite(st: Node, j: int, body: list[Node], d: Node, caps: dict[str,
         if any(dd.s == "staticmethod" or dd.s == "classmethod" for dd in x.kids[3:]):
             continue
         me = x.kids[0].kids[0].s
-        cap_reads(x, caps, me)
+        own = scope_names(x)  # (a method's own names, its parameters among them: none of the function's)
+        cap_reads(x, {nm: True for nm in caps if nm not in own}, me)
         cap_calls(x.kids[2], c.s, [mk("attr", CAPFIELD + nm, line, [mk("name", me, line, [])]) for nm in names])
     if init is None:
         noann = mk("noann", "", line, [])
@@ -1318,6 +1353,10 @@ def local_classes(n: Node) -> list[str]:
         for st in fns[key].kids[2].kids:
             if st.kind == "class" or st.kind == "subclass":
                 LOCALWHY[st.line] = f"{key}() is no function that runs at most once, whose one call (outside loops, comprehensions and lambdas) the module's code or such a function makes: each run of the class statement makes a new class (and {why})"
+    for key in fns:
+        if fns[key] is not n:
+            for st in fns[key].kids[2].kids:
+                nested_why(st, key, "")
     for key in at:
         d = fns[key]
         body = d.kids[2].kids
@@ -1419,6 +1458,31 @@ def local_classes(n: Node) -> list[str]:
         out += before.get(len(n.kids), [])
         n.kids = out
     return assumed
+
+
+# the statements whose blocks a class statement inside a function may be in, by kind, as
+# nested_why names them
+BLOCKS = {"for": "a for loop", "while": "a while loop", "if": "an if statement", "try": "a try statement", "with": "a with statement", "match": "a match statement", "async": "an async statement"}
+
+
+def nested_why(n: Node, key: str, where: str) -> None:
+    # (local_classes) LOCALWHY of each class statement in code n of function key that is not
+    # directly in key's body (where names what holds it: a block's statement or a function in
+    # key), where none is given: CPython runs it each time that block or function runs, or never,
+    # which no one class of the module serves
+    k = n.kind
+    if k == "class" or k == "subclass":
+        if where != "" and n.line not in LOCALWHY:
+            LOCALWHY[n.line] = f"its statement is inside {where}, which may run it more than once or not at all: Pystachy makes a class only of a class statement directly in a function's body"
+        return
+    if k == "lambda":
+        return
+    if k == "def":
+        where = f"{n.s}(), a function in {key}()"
+    elif k in BLOCKS:
+        where = f"{BLOCKS[k]} of {key}()"
+    for x in n.kids:
+        nested_why(x, key, where)
 
 
 def has_class(body: Node) -> bool:
