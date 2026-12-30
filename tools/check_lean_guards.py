@@ -16,6 +16,7 @@ import check_lean_boundary as boundary
 import check_lean_fields as fields
 from check_lean_effects import RUNTIME, summaries, targs
 from src.pystachy_compiler.specs import BIG  # (check_lean_effects puts the checkout on sys.path)
+from src.pystachy_compiler.utils import numeric_identity
 
 NULL = "null"
 NONNULL = "nonnull"
@@ -265,8 +266,13 @@ def def_flags(snapshot):
                     address = op["operands"][0]["value"]
                     if address.startswith("@"):
                         stored.setdefault(block["label"], []).append((offset, address))
-                elif any(a["value"].startswith("@g.") and a["value"].endswith(".def") for a in op["operands"][1:]):
-                    refused.update(a["value"] for a in op["operands"][1:] if a["value"].endswith(".def"))
+                # (a flag whose address is used but to load or store it whole, as an address
+                # computation, a stored value or a call's operand, may be set where no store of it
+                # shows: it is no definition flag)
+                refused.update(a["value"] for position, a in enumerate(op["operands"])
+                               if a["value"].startswith("@g.") and a["value"].endswith(".def")
+                               and not (position == 0 and op["op"] in {"mem.load", "mem.store", "mach.load", "mach.store"}
+                                        and direct_access(op)))
         for block in fn["blocks"]:
             for offset, op in enumerate(block["operations"]):
                 if not (op["op"] in {"mem.store", "mach.store"} and len(op["operands"]) == 2 and direct_access(op)):
@@ -405,25 +411,238 @@ def argument_parameters(parameters):
     return [index for index, parameter in enumerate(parameters) if parameter["representation"] != "None"]
 
 
+def exported_symbols(snapshot, symbols):
+    """The function symbols the snapshot names outside function bodies: a constant's refs (the
+    code of a Callable constant, @cvo.N -> @cv.N) or anything else, but lowering's list of every
+    function (function_order). Code that holds such a constant may call the function indirectly."""
+    found, pending = set(), [value for key, value in snapshot.items() if key not in {"functions", "nullcheck_evidence"}]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(value for key, value in item.items() if key != "function_order")
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, str) and item in symbols:
+            found.add(item)
+    return found
+
+
+def value_types(fn):
+    """Each register's type in fn: its definition's (a parameter's representation)."""
+    types = {f"%a{index}": parameter["representation"] for index, parameter in enumerate(fn["parameters"])}
+    types.update((f"%t{n}", op["type"]) for block in fn["blocks"] for op in block["operations"] for n in op["results"])
+    return types
+
+
+def callable_parameters(op, producers, types):
+    """The parameter types of the Callable an icall calls, or None where the icall is no call of
+    a Callable value: its operands are the code word (a mach.load of a value whose definition
+    types it callable[R, P...] or opt[callable[...]]), the environment and one argument per P."""
+    if op["op"] != "icall" or len(op["operands"]) < 2:
+        return None
+    code = producers.get(op["operands"][0]["value"])
+    if code is None or code["op"] != "mach.load" or len(code["operands"]) != 1:
+        return None
+    source = code["operands"][0]
+    typ = types.get(source["value"], source["type"])
+    if typ.startswith("opt[") and typ.endswith("]"):
+        typ = typ[4:-1]
+    if not (typ.startswith("callable[") and typ.endswith("]")):
+        return None
+    parameters = targs(typ)[1:]
+    # (past the arguments, as a direct call passes them where the program keeps numeric identities:
+    # a dyn identity companion of each numeric parameter, then the identity-return slot of a numeric
+    # result; argument_parameters)
+    extra = [a["type"] for a in op["operands"][2 + len(parameters):]]
+    companions = ["dyn"] * sum(numeric_identity(parameter) for parameter in parameters)
+    if len(op["operands"]) < 2 + len(parameters) or extra not in ([], ["&dyn"], companions, companions + ["&dyn"]):
+        return None
+    return parameters
+
+
+def builtin_bases(snapshot):
+    """Each class whose objects are a builtin container, by lowering's classes (builtin) or a base
+    of the classes table that is one: that container's type (list[str], dict[str,int], ...)."""
+    lowering = snapshot.get("lowering") if isinstance(snapshot.get("lowering"), dict) else {}
+    lowered = lowering.get("classes") if isinstance(lowering.get("classes"), dict) else {}
+    classes = snapshot.get("classes") if isinstance(snapshot.get("classes"), dict) else {}
+    found = {}
+    for cls in set(lowered) | set(classes):
+        line, name = [], cls
+        while name and name not in line:
+            line.append(name)
+            info = lowered.get(name)
+            if isinstance(info, dict) and isinstance(info.get("builtin"), str) and info["builtin"]:
+                found[cls] = info["builtin"]
+                break
+            name = (classes.get(name) or {}).get("base") or ""
+    return found
+
+
+def container_items(typ, builtins=None):
+    """The item type variables a receiver of type typ binds (list[T], set[T], dict[K, V]; a class
+    whose objects are a builtin container binds that container's, builtin_bases)."""
+    typ = (builtins or {}).get(typ, typ)
+    if typ.startswith(("list[", "set[", "frozenset[")) and typ.endswith("]") and len(targs(typ)) == 1:
+        return {"T": targs(typ)[0]}
+    if typ.startswith("dict[") and typ.endswith("]") and len(targs(typ)) == 2:
+        return dict(zip(("K", "V"), targs(typ), strict=True))
+    return {}
+
+
+def bound_word(typ, items):
+    """The item type a word parameter or result typ (*X, *T, *opt[V]) holds, given a receiver's
+    items (container_items), or None where it names none."""
+    if not typ.startswith("*") or typ in GENERIC_WORDS - {"*T", "*K", "*V", "*U"}:
+        return None
+    typ = typ[1:]
+    if typ.startswith("opt[") and typ.endswith("]") and typ[4:-1] in items:
+        return f"opt[{items[typ[4:-1]]}]"
+    if typ in {"T", "K", "V", "U"}:
+        return items.get(typ)
+    return typ
+
+
+# Runtime functions that store the value words they take (their positions), or return one where
+# a key is missing (a default: the result is read as the dictionary's value), and those that only
+# compare or look up theirs. Any other runtime function's value words are of no known type.
+WORD_STORES = {
+    "list.append": (1,), "list.append_identity": (1,), "list.insert": (2,), "list.insert_identity": (2,),
+    "list.set": (2,), "list.set_identity": (2,), "set.add": (1,), "dict.set": (1, 2), "dict.set_big": (1,),
+    "dict.setdefault": (1, 2), "dict.big_setdefault": (1,), "dict.bkey_setdefault": (3,),
+    "dict.entry_set": (2,), "dict.fromkeys": (2,), "dict.fromkeys_dict": (1,),
+    "dict.get": (2,), "dict.getbox": (2,), "dict.pop_default": (2,), "dict.popbox": (2,),
+    "dict.bkey_get": (3,), "dict.bkey_getbox": (3,), "dict.bkey_pop_default": (3,), "dict.bkey_popbox": (3,)}
+# (those of WORD_STORES whose word is a default: returned where the key is missing, stored nowhere)
+WORD_DEFAULTS = frozenset({"dict.get", "dict.getbox", "dict.pop_default", "dict.popbox", "dict.bkey_get",
+                           "dict.bkey_getbox", "dict.bkey_pop_default", "dict.bkey_popbox"})
+WORD_LOOKUPS = frozenset({
+    "box", "ubox", "cmpop", "dict.big_pop", "dict.del", "dict.entry", "dict.find", "dict.getitem", "dict.has",
+    "dict.pop", "eq", "eq.pair", "format", "hash", "list.count", "list.count_identity", "list.find",
+    "list.find_identity", "list.find_pair", "list.index", "list.index_as", "list.index_identity", "list.remove",
+    "list.remove_identity", "repr", "set.discard", "set.has", "set.remove", "vtuple.count", "vtuple.index"})
+
+
+def word_writes(fn, producers, types, builtins=None):
+    """Each word fn writes into storage that holds generic words (the words a slot.unpack reads):
+    (value, item types it may be read as, site). A runtime function of WORD_STORES stores (or
+    returns) each of those value words (*T, *K, *V) as its own annotation (*X) or its receiver's
+    item type (a dict.fromkeys its result's) says; list.store a list's item; tuple.store the tuple
+    item its text names; gen.yield its generator's item; and a store at a promise's first word the
+    item of that promise's generator. An item type of None: a word of no type this check knows,
+    such as any value word of a runtime function neither WORD_STORES nor WORD_LOOKUPS lists.
+    (vtuple.make's operands are union values, each a typed union memory write: writes_of.)"""
+    found = []
+    own = fn.get("return_representation") or ""
+    for block in fn["blocks"]:
+        for offset, op in enumerate(block["operations"]):
+            kind, args = op["op"], op["operands"]
+            site = (block["label"], offset)
+            if kind == "rt" and op["text"] in RUNTIME:
+                parameters = targs("f[" + RUNTIME[op["text"]].split("|")[0].partition(":")[2] + "]")
+                words = [position for position, parameter in enumerate(parameters) if parameter.startswith("*")]
+                if not words or op["text"] in WORD_LOOKUPS:
+                    continue
+                if op["text"] not in WORD_STORES:
+                    found.extend((args[position]["value"], {None}, site) for position in words if position < len(args))
+                    continue
+                receiver = op["type"] if op["text"].startswith("dict.fromkeys") else (
+                    types.get(args[0]["value"], args[0]["type"]) if args and parameters[:1] == ["S"] else "")
+                items = container_items(receiver, builtins)
+                for position in WORD_STORES[op["text"]]:
+                    if position >= len(args):
+                        continue
+                    if op["text"] in WORD_DEFAULTS:
+                        # (a default is stored nowhere: it is the result where the key is missing,
+                        # a word of the call's result type, which its readers read it as)
+                        found.append((args[position]["value"], {bound_word(op["type"], items),
+                                                                 bound_word(args[position]["type"], items)}, site))
+                        continue
+                    found.append((args[position]["value"], {bound_word(parameters[position], items),
+                                                             bound_word(args[position]["type"], {})}, site))
+            elif kind == "list.store" and len(args) == 3:
+                items = container_items(types.get(args[0]["value"], args[0]["type"]), builtins)
+                found.append((args[2]["value"], {items.get("T"), bound_word(args[2]["type"], {})}, site))
+            elif kind == "tuple.store" and len(args) == 2:
+                found.append((args[1]["value"], {op["text"] or None}, site))
+            elif kind == "gen.yield" and args:
+                found.append((args[0]["value"], {targs(own)[0] if own.startswith("gen[") else None}, site))
+            elif kind in {"mem.store", "mach.store"} and len(args) == 2:
+                address = producers.get(args[0]["value"])
+                if address is not None and address["op"] == "mach.addr" and [a["value"] for a in address["operands"][1:]] == ["0"]:
+                    address = producers.get(address["operands"][0]["value"])
+                if address is not None and address["op"] == "gen.promise":
+                    typ = types.get(address["operands"][0]["value"], "") if address["operands"] else own
+                    found.append((args[1]["value"], {targs(typ)[0] if typ.startswith("gen[") else None}, site))
+    return found
+
+
+def packed_word(fn, producers, types, value, typ, seen=frozenset(), builtins=None):
+    """Whether value is a word that slot.unpack may read as typ (a union): a slot.pack of a value
+    of typ (whose pack proved_domains obliges in typ's domain), null where typ has it, a phi or
+    select of such words, or a word read where only such words were written: an item a list,
+    tuple or runtime function reads as *typ, the first word of a typ generator's promise, or a
+    private slot every store of which stores such a word."""
+    if value in {"null", "0"}:
+        # (a word literal 0 is the null pointer, as null is: a member only of an optional union)
+        return NULL in (union_members(typ) or [])
+    op = producers.get(value)
+    if op is None or value in seen:
+        return False
+    seen = seen | {value}
+    kind, args = op["op"], op["operands"]
+    if kind == "slot.pack":
+        return len(args) == 1 and args[0]["type"] == typ
+    if kind in {"phi", "select"}:
+        return all(packed_word(fn, producers, types, a["value"], typ, seen, builtins)
+                   for a in args[1 if kind == "select" else 0:])
+    if kind in {"list.load", "rt"} and value == f"%t{op['results'][0]}":
+        items = container_items(types.get(args[0]["value"], args[0]["type"]), builtins) if args else {}
+        return bound_word(op["type"], items) == typ
+    if kind == "tuple.load" and len(op["results"]) == 2 and value == f"%t{op['results'][1]}":
+        return op["text"] == typ
+    if kind in {"mach.load", "mem.load"} and len(args) == 1:
+        address = producers.get(args[0]["value"])
+        if address is not None and address["op"] == "gen.promise":
+            generator = types.get(address["operands"][0]["value"], "") if address["operands"] else ""
+            return generator == f"gen[{typ}]"
+        slot = args[0]["value"]
+        if kind == "mem.load" and slot in {slot_name(s) for s in fn["slots"]}:
+            uses = [(o, position) for block in fn["blocks"] for o in block["operations"]
+                    for position, a in enumerate(o["operands"]) if a["value"] == slot]
+            return all(o["op"] in {"mem.load", "mem.store"} and position == 0 for o, position in uses) and all(
+                packed_word(fn, producers, types, o["operands"][1]["value"], typ, seen, builtins)
+                for o, _ in uses if o["op"] == "mem.store")
+    return False
+
+
 def memory_keys(snapshot):
     """Typed union memory (proved_domains): each key and its union domain, the keys each function
     writes, and the functions whose address other code takes. A key is a field word (a field
     address *U, keyed by field_word), a module global or class variable (a direct load or store of
     a union), the words a slot.pack of a union U makes (("packed", U): every container item, tuple
     item and generic word), a parameter, a function's result, or ("indirect",): the union arguments
-    of every indirect call. A key whose views disagree on its union is none."""
+    of every indirect call. A key whose views disagree on its union is none.
+
+    A function's address is taken where an operand or the snapshot outside function bodies names
+    it (exported_symbols), anywhere but as a direct call's callee. An indirect call that is no call
+    of a Callable value (callable_parameters) leaves no ("indirect",) key. A packed key is none
+    where a word written into storage of generic words that may be read as its union is not one
+    of its words (word_writes, packed_word), or is a word of no known type."""
     if _KEYS[0] is snapshot:
         return _KEYS[1]
     context = snapshot_context(snapshot)
     symbols = {fn["symbol"] for fn in snapshot["functions"]}
     callees = {fn["symbol"]: argument_parameters(fn["parameters"]) for fn in snapshot["functions"]}
-    keys, conflicts, writers, taken = {}, set(), {}, set()
+    keys, conflicts, writers, taken = {}, set(), {}, exported_symbols(snapshot, symbols)
+    builtins = builtin_bases(snapshot)
     def note(key, typ):
         tags = union_members(typ or "")
         if tags is None:
             return
         if keys.setdefault(key, tags) != tags:
             conflicts.add(key)
+    unknown_words = False
     for fn in snapshot["functions"]:
         symbol = fn["symbol"]
         written = writers.setdefault(symbol, set())
@@ -433,17 +652,24 @@ def memory_keys(snapshot):
             note(("return", symbol), fn["return_representation"])
             written.add(("return", symbol))
         producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+        types = value_types(fn)
+        for value, items, _ in word_writes(fn, producers, types, builtins):
+            for typ in items - {None}:
+                if union_members(typ) is not None and not packed_word(fn, producers, types, value, typ, builtins=builtins):
+                    conflicts.add(("packed", typ))
+            unknown_words |= items <= {None}
         for block in fn["blocks"]:
             for op in block["operations"]:
                 kind, args = op["op"], op["operands"]
-                for position, a in enumerate(args):
-                    if a["value"] in symbols and not (kind == "call" and position == 0):
-                        taken.add(a["value"])
+                taken.update(a["value"] for a in args if a["value"] in symbols)
                 if kind != "call" and op["text"] in symbols:
                     taken.add(op["text"])
                 if kind == "slot.pack" and args and union_members(args[0]["type"]) is not None:
                     note(("packed", args[0]["type"]), args[0]["type"])
                     written.add(("packed", args[0]["type"]))
+                elif kind == "vtuple.make" and op["type"].startswith("vtuple[") and union_members(op["type"][7:-1]) is not None:
+                    note(("packed", op["type"][7:-1]), op["type"][7:-1])
+                    written.add(("packed", op["type"][7:-1]))
                 elif kind == "slot.unpack" and union_members(op["type"]) is not None:
                     note(("packed", op["type"]), op["type"])
                 elif kind == "field.addr" and op["type"].startswith("&") and union_members(op["type"][1:]) is not None:
@@ -452,8 +678,12 @@ def memory_keys(snapshot):
                         note(key, op["type"][1:])
                 elif kind == "call" and op["text"] in symbols:
                     written.update(("param", op["text"], i) for i in callees[op["text"]][:len(args)])
-                elif kind == "icall" and any(union_members(a["type"]) is not None for a in args):
-                    written.add(("indirect",))
+                elif kind == "icall":
+                    parameters = callable_parameters(op, producers, types)
+                    if parameters is None:
+                        conflicts.add(("indirect",))
+                    elif any(union_members(typ) is not None for typ in parameters + [a["type"] for a in args]):
+                        written.add(("indirect",))
                 if kind in {"mem.store", "mach.store", "mem.load", "mach.load"} and args and direct_access(op):
                     typ = args[1]["type"] if kind.endswith("store") and len(args) == 2 else op["type"]
                     key = memory_key(context, producers, args[0]["value"])
@@ -477,9 +707,11 @@ def memory_keys(snapshot):
                     if cls in context["holders"]:
                         family = class_relatives(context, cls)
                         conflicts.update(key for key in keys if key[0] == "field" and key[1][0] in family)
+    if unknown_words:
+        conflicts.update(key for key in keys if key[0] == "packed")
+    keys[("indirect",)] = True
     for key in conflicts:
         keys.pop(key, None)
-    keys[("indirect",)] = True
     _KEYS[:] = [snapshot, (keys, writers, taken)]
     return _KEYS[1]
 
@@ -758,28 +990,75 @@ OPAQUE_RESULTS = frozenset({"mem.load", "mach.load", "tuple.load", "tuple.store"
 WORD_READS = frozenset({"union.payload", "union.raw", "dyn.payload", "dyn.raw"})
 
 
-def box_values(fn):
-    """Values that may point into a union box: union-typed values, pys_ubox results and payload
-    addresses, whatever addressing, selection, casts and packing make from them, and whatever
-    such operations make them from (memory a function allocated and then used as a union)."""
+def box_pointers(fn, classes=None):
+    """Values that may point into a union box: union-typed values, pys_ubox results, payload
+    addresses and type puns of box pointers (box_puns), and whatever addressing, selection, casts
+    and packing make from them. classes: the snapshot's classes table (puns as a class)."""
     producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
-    boxes = {f"%a{index}" for index, parameter in enumerate(fn["parameters"])
+    seeds = {f"%a{index}" for index, parameter in enumerate(fn["parameters"])
              if union_members(parameter["representation"]) is not None}
     for value, op in producers.items():
         if (union_members(op["type"]) is not None or (op["op"] == "rt" and op["text"] in {"ubox", "ubox_opt"})
                 or (op["op"] in {"union.payload", "union.raw"} and value == f"%t{op['results'][0]}")):
-            boxes.add(value)
-    changed = True
-    while changed:
-        changed = False
-        for value, op in producers.items():
-            if (value in boxes or op["op"] in OPAQUE_RESULTS
-                    or (op["op"] in WORD_READS and value != f"%t{op['results'][0]}")):
+            seeds.add(value)
+    puns = set()
+    while True:
+        boxes = set(seeds | puns)
+        changed = True
+        while changed:
+            changed = False
+            for value, op in producers.items():
+                if (value in boxes or op["op"] in OPAQUE_RESULTS
+                        or (op["op"] in WORD_READS and value != f"%t{op['results'][0]}")):
+                    continue
+                if any(operand["value"] in boxes for operand in op["operands"]):
+                    boxes.add(value)
+                    changed = True
+        found = box_puns(fn, producers, boxes, classes or {})
+        if found <= puns:
+            return boxes
+        puns |= found
+
+
+def box_puns(fn, producers, boxes, classes):
+    """The loads of fn that read a box pointer under another type (a type pun): a load, other than
+    as a union, of a slot or word declared a union; a load as a class of one declared another type
+    (but a related class: an object's own view); a load, other than as a union, of a slot or global
+    a store of a box pointer (boxes) writes. An object that merely holds union words is no pun."""
+    slots = {slot_name(op): op["type"] for op in fn["slots"] if op["immediate"] != 2}
+    holding = set()
+    for block in fn["blocks"]:
+        for op in block["operations"]:
+            if (op["op"] in {"mem.store", "mach.store"} and len(op["operands"]) == 2
+                    and op["operands"][1]["value"] in boxes):
+                holding.add(op["operands"][0]["value"])
+    found = set()
+    for block in fn["blocks"]:
+        for op in block["operations"]:
+            if op["op"] not in {"mem.load", "mach.load"} or len(op["operands"]) != 1 or not op["results"]:
                 continue
-            if any(operand["value"] in boxes for operand in op["operands"]):
-                boxes.add(value)
-                changed = True
-    sources = set(boxes)
+            typ, address = op["type"], op["operands"][0]
+            if union_members(typ) is not None:
+                continue  # (a union value: a box by its type)
+            declared = slots.get(address["value"])
+            source = producers.get(address["value"])
+            if declared is None and source is not None and source["op"] == "field.addr" and source["type"].startswith("&"):
+                declared = source["type"][1:]
+            elif declared is None and address["value"].startswith("@") and address["type"].startswith("&"):
+                declared = address["type"][1:]
+            related = typ in classes and declared in classes and declared in class_relatives({"classes": classes}, typ)
+            if ((declared is not None and union_members(declared) is not None)
+                    or (typ in classes and declared is not None and declared != typ and not related)
+                    or (address["value"] in holding and (address["value"] in slots or address["value"].startswith("@")))):
+                found.add(f"%t{op['results'][0]}")
+    return found
+
+
+def box_values(fn, classes=None):
+    """Values that may point into a union box (box_pointers), and whatever addressing, selection,
+    casts and packing make them from (memory a function allocated and then used as a union)."""
+    producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+    sources = set(box_pointers(fn, classes))
     changed = True
     while changed:
         changed = False
@@ -803,10 +1082,11 @@ def box_writes(snapshot):
 
 def function_box_writes(fn, classes, defined):
     """box_writes's operations of one function, given the snapshot's classes table and the
-    functions it defines."""
+    functions it defines. An address made of a type pun of a box pointer (box_puns: a slot or word
+    holding a union, loaded as a class, and a field address of that) may lie in a box."""
     slots = {slot_name(op) for op in fn["slots"]}
     producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
-    boxes = box_values(fn)
+    boxes = box_values(fn, classes)
     environments = {value for value, op in producers.items() if op["type"] == "env"}
     environments.update(f"%a{index}" for index, parameter in enumerate(fn["parameters"])
                         if parameter.get("representation") == "env")
@@ -908,14 +1188,19 @@ def payload_bits(fn):
 
 def inventory(fn, context=None):
     """Inventory opcodes and union-derived addresses before guard recognition (context:
-    union_context of the function's snapshot)."""
+    union_context of the function's snapshot): every int machine read through a union-derived
+    address, and every machine read, whatever type it reads, through a box pointer or an address
+    made of one (box_pointers: a union value or a type pun of one). normalize recognizes an int
+    read of a box's tag word; any other fails unsupported. (A read of a field of an object that
+    merely holds union words, which provenance takes for storage, is no read of a box.)"""
     roots = union_provenance(fn, context)
+    pointers = box_pointers(fn, (context or {}).get("classes"))
     found = []
     for block in fn["blocks"]:
         for offset, op in enumerate(block["operations"]):
             kind = op["op"]
-            machine = (kind in {"mach.load", "mem.load"} and op["type"] == "int" and op["operands"]
-                       and op["operands"][0]["value"] in roots)
+            machine = (kind in {"mach.load", "mem.load"} and op["operands"] and (
+                op["operands"][0]["value"] in pointers or (op["type"] == "int" and op["operands"][0]["value"] in roots)))
             if kind in {"union.tag", "union.payload", "union.raw"} or machine:
                 found.append((block["label"], offset, kind))
     return found
@@ -1704,6 +1989,8 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         found = []
         if kind == "slot.pack" and args and ("packed", args[0]["type"]) in domains:
             found.append((args[0]["value"], ("packed", args[0]["type"]), domains[("packed", args[0]["type"])]))
+        elif kind == "vtuple.make" and ("packed", op["type"][7:-1]) in domains and op["type"].startswith("vtuple["):
+            found.extend((a["value"], ("packed", op["type"][7:-1]), domains[("packed", op["type"][7:-1])]) for a in args)
         elif kind in {"mem.store", "mach.store"} and len(args) == 2 and direct_access(op):
             key = memory_key(context, producers, args[0]["value"])
             if key in domains:
@@ -1712,8 +1999,15 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
             found.extend((a["value"], ("param", op["text"], i), domains[("param", op["text"], i)])
                          for a, i in zip(args, callees[op["text"]]) if ("param", op["text"], i) in domains)
         elif kind == "icall" and ("indirect",) in domains:
-            found.extend((a["value"], ("indirect",), union_members(a["type"]))
-                         for a in args if union_members(a["type"]) is not None)
+            # (each argument in the union its Callable's parameter declares, whatever its own
+            # annotation, and in its annotation's union; memory_keys leaves no ("indirect",) key
+            # where an icall calls no Callable value of as many parameters)
+            parameters = callable_parameters(op, producers, types)
+            boundary.require(parameters is not None, "indirect call of no Callable value")
+            for a, parameter in zip(args[2:2 + len(parameters)], parameters, strict=True):
+                for typ in sorted({parameter, a["type"]}):
+                    if union_members(typ) is not None:
+                        found.append((a["value"], ("indirect",), union_members(typ)))
         return found
     def obligate(value, tags, site, key):
         """A payload obligation that value, written at site, is in tags (key's domain): a union
@@ -1769,6 +2063,8 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                             mark(origins, nodes[-1], (label, offset, "payload interpretation"))
             is_read = (label, offset, kind) in read_inventory
             if is_read:
+                if kind in {"mach.load", "mem.load"} and op["type"] != "int":
+                    raise boundary.Unsupported(f"union-derived machine read of {op['type']} at {label}:{offset}")
                 value = canonical(args[0]["value"])
                 tags = domain(value)
                 if not tags:
@@ -2022,7 +2318,9 @@ def proved_domains(snapshot, checker=boundary.DEFAULT_CHECKER, initialized=froze
                 continue
             failing |= {meta["writes"][index] for index in uncovered(candidate, meta["writes"])}
             candidates.append((fn, candidate, meta))
-        if ("indirect",) in failing:
+        if ("indirect",) in failing or ("indirect",) not in domains:
+            # (indirect calls may pass a taken function anything: memory_keys left no key, or a
+            # proof of their arguments failed, here or in Lean's last round)
             failing |= {key for key in domains if key[0] == "param" and key[1] in taken}
         failing &= set(domains)
         if not failing:
