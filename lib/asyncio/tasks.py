@@ -555,8 +555,10 @@ class _AsCompletedIterator:
         self._futs = futs
         self._todo = [True for f in futs]
         self._todo_count = len(futs)
-        for f in futs:
-            f.add_done_callback(self._handle_completion)
+        # Pystachy port: each future's own done callback, which knows its index (see _completion())
+        self._callbacks = [self._completion(i) for i in range(len(futs))]
+        for i in range(len(futs)):
+            futs[i].add_done_callback(self._callbacks[i])
         if futs and timeout is not None:
             self._timeout_handle = (
                 loop.call_later(timeout, self._handle_timeout)
@@ -586,18 +588,22 @@ class _AsCompletedIterator:
     def _handle_timeout(self) -> None:
         for i in range(len(self._futs)):  # Pystachy port: (see __init__)
             if self._todo[i]:
-                self._futs[i].remove_done_callback(self._handle_completion)
+                self._futs[i].remove_done_callback(self._callbacks[i])  # Pystachy port: (see __init__)
                 self._done.put_nowait(-1)  # Sentinel for _wait_for_one().
                 self._todo[i] = False
         self._todo_count = 0
 
-    def _handle_completion(self, f: futures.Future) -> None:  # Pystachy port: annotated
+    def _completion(self, i: int) -> "Callable[[futures.Future], None]":
+        # Pystachy port: the done callback of _futs[i], which _handle_completion() takes as the
+        # index of the future done: its argument is the future that holds the result, which is
+        # a shield's or a gathering's outer future where CPython's is the awaitable itself
+        def done(f: futures.Future) -> None:
+            self._handle_completion(i)
+        return done
+
+    def _handle_completion(self, i: int) -> None:  # Pystachy port: (see _completion())
         if not self._todo_count:
             return  # _handle_timeout() was here first.
-        # Pystachy port: the index of f in _futs, which _todo marks done (see __init__)
-        i = 0
-        while self._futs[i] is not f:
-            i += 1
         self._todo[i] = False
         self._todo_count -= 1
         self._done.put_nowait(i)
@@ -683,6 +689,8 @@ def ensure_future(coro_or_future, *, loop: "base_events.BaseEventLoop | None" = 
     # awaitable of another class is not supported (inspect.isawaitable())
     if isinstance(coro_or_future, _PystachyGathering):
         return coro_or_future  # Pystachy port: what gather() returns (see _PystachyGathering)
+    if isinstance(coro_or_future, _PystachyShield):
+        return coro_or_future  # Pystachy port: what shield() returns, CPython's outer future (see _PystachyShield)
     if isinstance(coro_or_future, futures.Future):
         if loop is not None and loop is not futures._get_loop(coro_or_future):
             raise ValueError('The future belongs to a different loop than '
