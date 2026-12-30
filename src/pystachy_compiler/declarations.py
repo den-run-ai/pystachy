@@ -1304,7 +1304,7 @@ def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     return e
 
 
-def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False) -> list[Node]:
+def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False, cname: str = "") -> list[Node]:
     # what typing decides before any code runs, in the statements of body (a class body if cls,
     # the module's if top) and in those they hold: a def decorated with @overload is a stub that
     # the def after it replaces, so it is dropped (unless no def of its name follows in its
@@ -1383,13 +1383,22 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
         if v is not None and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and is_const(v) and v.kind != "noann":
             consts[st.kids[0].s] = v
+        elif v is not None and cname != "" and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and v.kind != "noann" and v.kind != "name" and not st.kids[0].s.startswith("__"):
+            # (a value that is no constant: class cname's attribute, which the class statement has
+            # bound by then, read through the class, C.x, as CPython reads the namespace's value,
+            # where no binding of the class's name, still unbound, is checked: class_ready; not a
+            # name, which may be a method's alias)
+            cn = mk("name", cname, st.line, [])
+            cn.made = True
+            consts[st.kids[0].s] = mk("attr", st.kids[0].s, st.line, [cn])
         for k in st.kids:
             if k.kind == "block":
-                put_kids(k, self.typing_forms(m, k.kids, st.kind == "class", top and st.kind == "class" and len(st.kids) == 1))
+                plain = top and st.kind == "class" and len(st.kids) == 1
+                put_kids(k, self.typing_forms(m, k.kids, st.kind == "class", plain, False, st.s if plain else ""))
             elif k.kind == "class":
                 # (a subclass's: decorators follow its block, and its bases it)
                 plain = top and len(k.kids) == 1 and len([b for b in st.kids[1:] if self.nt_base(b)]) == 0
-                put_kids(k.kids[0], self.typing_forms(m, k.kids[0].kids, True, plain))
+                put_kids(k.kids[0], self.typing_forms(m, k.kids[0].kids, True, plain, False, st.s if plain else ""))
             elif k.kind == "except":
                 put_kids(k.kids[1], self.typing_forms(m, k.kids[1].kids, False))
         out.append(st)

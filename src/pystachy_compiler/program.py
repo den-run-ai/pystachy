@@ -2166,6 +2166,8 @@ def gen_effect(self, e: Node, local: dict[str, str], use: int) -> str:
         if use == 0 or "$" not in e.s or "$$" in e.s or e.s in self.funcs or e.s in self.hooks or e.s in self.noneglobals or (t != "" and not self.objects(t, use)):
             return ""
         return f"'{short(e.s)}' may be an object of one of the program's classes, whose methods CPython calls then"
+    if k == "attr" and e.kids[0].kind == "name" and e.kids[0].made:
+        return self.effect(mk("name", e.s, e.line, []), local, use)  # (a name of the class body that typing_forms reads through its class: as that name)
     if k == "attr" and e.kids[0].kind == "name" and (e.kids[0].s in self.hooks or ("$" not in e.kids[0].s and e.kids[0].s in local)):
         # (a class's attribute: a method, or a field of a class Pystachy compiles, or what? A
         # field's class may define __get__, which reading it calls)
