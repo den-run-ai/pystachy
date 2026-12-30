@@ -12,7 +12,7 @@ from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
 from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.reflection import VARS_USES, hook_of
-from src.pystachy_compiler.bigints import held, narrow_type, search_type
+from src.pystachy_compiler.bigints import held, narrow_type, promoting_arg, search_type
 from src.pystachy_compiler.specs import (
     is_excname,
     ARITY,
@@ -92,6 +92,7 @@ from src.pystachy_compiler.utils import (
     pure_arg,
     still_arg,
     int_arg,
+    typed_alike,
     walrus_args,
     rtt,
     runtime_format,
@@ -3725,14 +3726,17 @@ def args_first(self, args: list[Node]) -> list[Node]:
     # one before the last may be a promoting int that the method takes as 64 bits (an index, a width
     # or a count: OverflowError past them) and one after it may run code: CPython evaluates every
     # argument before the method converts any (#2236). Arguments that run nothing (still_arg) and
-    # displays stay as they are; [] where nothing need change
-    if len(args) < 2 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
+    # displays stay as they are. [] where nothing need change, in a dry run (which runs nothing, and
+    # types the call as it is: each dry run would dry the arguments again), or where an argument
+    # that may run code is one the method's expected type may type (typed_alike): CPython's order
+    # is kept only where the types are
+    if len(args) < 2 or self.drying > 0 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
         return []
     vs = [a.kids[0] if a.kind == "kw" else a for a in args]
-    if walrus_args(vs):
+    if walrus_args(vs) or any([still_arg(v) == 0 and not typed_alike(v, self.funcs) for v in vs]):
         return []
     last = max([i if still_arg(vs[i]) == 0 else 0 for i in range(len(vs))])  # (the last that may run code)
-    bigs = [i < last and int_arg(vs[i], self.funcs) and self.dry(vs[i]) == BIG for i in range(len(vs))]
+    bigs = [i < last and int_arg(vs[i], self.funcs) and promoting_arg(self, vs[i]) for i in range(len(vs))]
     if True not in bigs:
         return []
     out: list[Node] = []

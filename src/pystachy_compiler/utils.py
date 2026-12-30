@@ -880,6 +880,23 @@ def int_arg(n: Node, funcs: dict[str, FnInfo]) -> bool:
     return False
 
 
+def typed_alike(n: Node, funcs: dict[str, FnInfo]) -> bool:
+    # (builtins' args_first) is argument n typed the same whatever type is expected of it, so that it
+    # may be compiled before the method that takes it: a name, a constant, an f-string, an operator,
+    # a comparison, an attribute or a subscript of such operands, or a call of a function of the
+    # program with such arguments. Not a conditional expression, a boolean operator, a display, a
+    # comprehension or a lambda, nor a method's or a builtin's call: the type the method expects may
+    # type them (an empty display in them, list()), so they stay where the method compiles them
+    k = n.kind
+    if k == "name" or k == "val" or k == "fstr" or (k in INERT and k != "None" and k != "ellipsis"):
+        return True
+    if k == "unary" or k == "binop" or k == "cmp" or k == "index" or k == "attr":
+        return all([typed_alike(x, funcs) for x in n.kids])
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in funcs:
+        return all([typed_alike(x.kids[0] if x.kind == "kw" else x, funcs) for x in n.kids[1:]])
+    return False
+
+
 def walrus_args(vs: list[Node]) -> bool:
     # (builtins' args_first, calls' int_args_first) does an argument bind a name with :=, which a dry
     # run of the arguments does not bind (bmethod compiles such arguments in order itself, #1381)

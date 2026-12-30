@@ -1,7 +1,7 @@
 """Calls component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, numeric_statement
-from src.pystachy_compiler.bigints import converts
+from src.pystachy_compiler.bigints import converts, promoting_arg
 from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
@@ -2701,8 +2701,10 @@ def int_args_first(self, f: FnInfo, npre: int, args: list[Node]) -> list[Node]:
     # 64 bits), and one after it may run code: CPython evaluates every argument before the call
     # (#2236). The promoting ones stay promoting, narrowed where the call binds them; other
     # arguments that run nothing (still_arg), and displays, stay as they are. The arguments as they
-    # are where nothing need change, or one goes to *args or **kwargs
-    if len(args) < 2 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
+    # are where nothing need change, or one goes to *args or **kwargs, and in a dry run (which runs
+    # nothing, and types the call as it is: each dry run would dry the arguments again, so that
+    # nested calls took time exponential in their depth)
+    if len(args) < 2 or self.drying > 0 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
         return args
     vs = [a.kids[0] if a.kind == "kw" else a for a in args]
     last = max([i if still_arg(vs[i]) == 0 else 0 for i in range(len(vs))])  # (the last that may run code)
@@ -2714,7 +2716,7 @@ def int_args_first(self, f: FnInfo, npre: int, args: list[Node]) -> list[Node]:
         if j < 0 or j >= len(f.ptypes) or j == f.vararg or j == f.kwarg or (f.vararg >= 0 and args[i].kind != "kw" and j >= f.vararg):
             return args
         ts.append(f.ptypes[j])
-    bigs = [i < last and ts[i] == "int" and int_arg(vs[i], self.funcs) and self.dry(vs[i]) == BIG for i in range(len(vs))]
+    bigs = [i < last and ts[i] == "int" and int_arg(vs[i], self.funcs) and promoting_arg(self, vs[i]) for i in range(len(vs))]
     if True not in bigs:
         return args
     out: list[Node] = []
