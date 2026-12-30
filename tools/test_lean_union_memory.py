@@ -665,6 +665,15 @@ class UnionMemoryTests(unittest.TestCase):
                 mutate(self.function(snapshot, symbol))
                 self.assertEqual(self.status(snapshot, symbol), "rejected")
 
+    def test_a_bound_methods_receiver_binds_its_containers_items(self):
+        # (lib/datetime.py's _wrap_strftime appends strs through a list's bound append, the value
+        # of type fn[d:append:list[str]]: its words are the list's items, not of unknown type,
+        # which would drop every packed key of the program)
+        self.assertEqual(guards.container_items("fn[d:append:list[str]]"), {"T": "str"})
+        self.assertEqual(guards.container_items("fn[d:update:opt[dict[str,union[int,str]]]]"),
+                         {"K": "str", "V": "union[int,str]"})
+        self.assertEqual(guards.container_items("fn[d:append]"), {})
+
     def test_an_optional_receiver_binds_its_containers_items(self):
         # (build writes out's values through current, an optional local: each word it stores is a
         # value word of the dict's union, as show reads it. The key's raw str word stored as a value

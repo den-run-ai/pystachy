@@ -586,9 +586,14 @@ def builtin_bases(snapshot):
 def container_items(typ, builtins=None):
     """The item type variables a receiver of type typ binds (list[T], set[T], dict[K, V]; a class
     whose objects are a builtin container binds that container's, builtin_bases; an optional
-    receiver binds its container's: null holds no items)."""
+    receiver binds its container's: null holds no items; a builtin method bound to one,
+    fn[d:append:list[str]], its receiver's, as check_lean_gc's container reads it)."""
     while typ.startswith("opt[") and typ.endswith("]"):
         typ = typ[4:-1]
+    if typ.startswith("fn[d:") and typ.endswith("]") and typ.count(":") >= 2:
+        typ = typ[typ.index(":", 5) + 1:-1]
+        while typ.startswith("opt[") and typ.endswith("]"):
+            typ = typ[4:-1]
     typ = (builtins or {}).get(typ, typ)
     if typ.startswith(("list[", "set[", "frozenset[")) and typ.endswith("]") and len(targs(typ)) == 1:
         return {"T": targs(typ)[0]}
