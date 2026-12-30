@@ -1825,12 +1825,13 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     elif (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport:
         # in a module that compiles Any as dyn: an annotation that mentions Any where no Any value
         # can stand (Callable[..., Any], whose parameters no Callable type names) requests
-        # inference, as in a module that does not opt in, and so do __exit__'s, which a with
-        # statement gives an exception class and an exception, which no Any value holds yet
+        # inference, as in a module that does not opt in, and so do __exit__'s and __aexit__'s,
+        # which a with statement gives an exception class and an exception, which no Any value
+        # holds yet
         # (#775): the comment rejects no program that compiles without it (#782)
         for i in range(len(ps)):
             pa = ps[i].kids[0]
-            if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([pa]) and (d.s == "__exit__" or self.ann(pa).startswith("!")):
+            if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([pa]) and (d.s == "__exit__" or d.s == "__aexit__" or self.ann(pa).startswith("!")):
                 put_kid(ps[i], 0, mk("noann", "", d.line, []))
                 f.anys.append(ps[i].s)
         if not init and self.any_in([d.kids[1]]):
