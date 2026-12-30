@@ -3508,7 +3508,7 @@ class Emitter:
         elif op == "mach.addr":
             self.address(i.args[0])
             element = i.fields.get("element", "")
-            if element in ("list.header", "dict.header"):
+            if element.endswith(".header") and element[:-7] in CONTAINER_HEADERS:
                 members = [lt(t) for t in CONTAINER_HEADERS[element[:-7]]]
                 key = i.args[1].v
                 if key not in [str(k) for k in range(len(members))]:

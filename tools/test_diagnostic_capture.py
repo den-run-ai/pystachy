@@ -86,7 +86,7 @@ class DiagnosticCaptureTests(unittest.TestCase):
     def generator(self, **changes):
         values = dict(retry_hierarchy=lambda msg: None, xtry="", newx={}, hints={}, newhints={}, final=False, making=[], recursive=[], line=4,
                       ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0, wanted_here=0,
-                      replaying=[])
+                      replaying=[], nonereads={}, stable=lambda name: name)
         values.update(changes)
         generator = SimpleNamespace(**values)
         # (Gen's accessors of these, unions.py's gen_last_pass, gen_is_wanted, gen_is_declined,
@@ -120,6 +120,25 @@ class DiagnosticCaptureTests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
                 self.assertEqual(diagnostics.CAPTURED, [])
         self.assertEqual(generator.newhints, {"local": "int | str"})
+
+    def test_error_after_a_provisional_field_read_restarts_the_pass(self):
+        # a read of a field only None has held, whose type a store compiled later gives
+        # (declarations.none_field, #2283), may be what the error comes of: the pass ends in
+        # Rejoin and asks for one in which that read is an error itself, capturing nothing
+        diagnostics.CAPTURE = True
+        generator = self.generator(nonereads={"pending TS-1._ready_nodes": "main.py:13", "C.x": "main.py:2"})
+        with redirect_stderr(StringIO()) as output:
+            with self.assertRaises(diagnostics.Rejoin):
+                gen_err(generator, "'None' object is not subscriptable")
+            self.assertEqual(output.getvalue(), "")
+        self.assertEqual(diagnostics.CAPTURED, [])
+        self.assertEqual(generator.newhints, {"none-field-strict:TS-1._ready_nodes": "1"})
+        # (on the last pass, the error is reported as it is)
+        generator = self.generator(nonereads={"pending TS-1._ready_nodes": "main.py:13"}, final=True)
+        with redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit):
+                gen_err(generator, "'None' object is not subscriptable")
+        self.assertEqual(generator.newhints, {})
 
     def test_error_asks_for_the_function_s_narrowings(self):
         # an error in a function whose isinstance() tests of class tuples narrowed nothing asks

@@ -1,0 +1,13 @@
+Key({1, 2, 3}) Key({1, 2, 3}) Key() 3 True False 6 False
+Key True False True
+True False True
+True True True True True
+True False True False
+frozenset frozenset({1, 2, 3, 4}) frozenset({1}) frozenset({2, 3}) frozenset({2, 3, 7}) set
+frozenset False True frozenset({1, 2, 3})
+frozenset False True
+frozenset({8, 1, 2, 3}) frozenset({2, 3}) frozenset({2, 3}) True True
+[1, 2, 3] [1, 2, 3] [2, 4, 6] (1, 2, 3) 3 1
+{0, 1, 2, 3} Key({1, 2, 3})
+True True
+[exit 0]

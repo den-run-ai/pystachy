@@ -162,8 +162,11 @@ Items of other types are rejected. The generators `get_grouped_opcodes()`, `unif
 keyword arguments; the upstream generator and grouping algorithm are unchanged.
 `tests/programs/upstream/upstream_difflib_context.py` checks selected CPython output-format
 assertions and empty, insertion, deletion, replacement, grouping and Unicode cases.
-`ndiff()` and `Differ.compare()` still fail because their recursive `_fancy_helper()`
-generator yields a type the compiler cannot infer. `HtmlDiff`'s class attributes now take
+`ndiff()` and `Differ` (also `linejunk` and `charjunk`) work on lists of `str`
+([test](../tests/programs/library/lib_difflib_ndiff.py)): `_fancy_helper()`, which
+`_fancy_replace()` calls before either yields, is annotated `-> Iterator[str]` and yields from
+each branch's generator. Tuples of lines are rejected, as `Differ` indexes them by a variable
+([error test](../tests/errors/library/lib_difflib_ndiff_tuple.py)). `HtmlDiff`'s class attributes now take
 their module constants' types, but `make_table()` still fails: `_make_prefix()` sets a field
 (`self._prefix`) that `__init__` does not.
 
@@ -242,7 +245,7 @@ Not supported, as compile-time errors:
 
 CPython's `reprlib`, with marked edits. `reprlib.repr()`, `aRepr` and `Repr` (`repr()` and
 `repr1()`, its size limits, `maxlevel`, `fillvalue` and `indent` as an int or a str, with its
-`ValueError`) write strs, ints, tuples, lists, sets, frozensets, dicts, deques and nested
+`ValueError`) write strs, ints, tuples, lists, sets, frozensets, dicts, deques, arrays and nested
 containers as CPython does, and every other value, numbers and objects of classes among them, by
 its `repr()` within `maxother` ([test](../tests/programs/library/lib_reprlib.py)). A subclass of
 `Repr` may override `repr_tuple()`, `repr_int()` and the other methods for those types.
@@ -256,22 +259,24 @@ and the exact type as it runs, so typed containers need no `Any` storage:
 - A method that a subclass of `Repr` defines for the name of another type (`repr_C` for the
   objects of a class `C`) is not looked for: such a value is written by `repr_instance()`
   ([deviation](../tests/deviations/lib_reprlib_subclass_method.py)). So is an object of a class
-  that derives from `tuple`, `list`, `set`, `frozenset`, `dict` or `deque` (a NamedTuple, a
-  `collections` mapping), whose `__repr__()` exception then propagates where CPython writes
-  `<C instance at 0x...>`.
-- `array.array` values, which CPython writes with `repr_array()`, are written by
-  `repr_instance()`, as Pystachy ships no `array` module.
+  that derives from `tuple`, `list`, `set`, `frozenset`, `dict`, `deque` or `array` (a
+  NamedTuple, a `collections` mapping), whose `__repr__()` exception then propagates where CPython
+  writes `<C instance at 0x...>`.
 - A tuple of more than nine items of different types, which has no `repr()` either, is rejected
   at compile time.
+- An exception, a function or a bound method is rejected at compile time
+  ([error test](../tests/errors/library/lib_reprlib_exception.py)): `repr_instance()` takes the
+  `id()` of an exception for CPython's text of a failing `repr()`, which Pystachy does not give
+  an exception, and a function has no `repr()` here (`print()` of one is rejected too). Bytes,
+  classes, exception classes and objects of the program's classes are written as CPython writes
+  them ([test](../tests/programs/library/lib_reprlib_builtins.py)).
 - `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
   methods take only `@staticmethod`, `@classmethod`, `@property` and its setter and deleter. The
   wrapper's `__module__`, `__qualname__`, `__doc__` and `__wrapped__` cannot be read.
-- An int whose decimal text has more than 4,300 digits, which only a module that opts in to
-  [promoting ints](../docs/python-int.md) holds, raises `OverflowError`: CPython writes
-  `<int instance with roughly N digits ...>` with `math.log10()`, which takes no such int
-  in Pystachy ([integer-taking `math` calls](../docs/python-int.md#calls-reads-and-conversions);
-  [deviation](../tests/deviations/lib_reprlib_big_int.py)). The limit is CPython's default; there
-  is no `sys.set_int_max_str_digits()`.
+- The limit on an int's decimal text is CPython's default, 4,300 digits; there is no
+  `sys.set_int_max_str_digits()`. A longer int, which only a module that opts in to
+  [promoting ints](../docs/python-int.md) holds, is written as CPython writes it,
+  `<int instance with roughly N digits ...>` ([test](../tests/programs/library/lib_reprlib_big_int.py)).
 
 ## Regular expressions
 
@@ -409,6 +414,48 @@ or callback values. The [public flags regression](../tests/programs/library/lib_
 and [callback/alias regression](../tests/programs/library/lib_tomllib_boundary.py)
 cover those boundaries. Module-wide numeric identity tracking still follows the
 existing import policy; typed state alone does not make the parser identity-free.
+
+### `configparser`
+
+CPython 3.13.16's `Lib/configparser.py` with marked edits, compiled with
+[dynamic `Any`](../docs/dynamic-any.md) in that module only (a program that imports it need not
+opt in): `ConfigParser` and `RawConfigParser` reading strings,
+files (`read()` of a filename or a list of them, `read_file()`) and dicts, with comments, inline
+comments, multiline values, `DEFAULT` (or another `default_section`), `allow_no_value`,
+`delimiters`, `strict` and `empty_lines_in_values`; `get()`, `getint()`, `getfloat()` and
+`getboolean()` with `raw`, `vars` and `fallback`; `sections()`, `options()`, `items()`,
+`has_section()`, `has_option()`, `add_section()`, `set()`, `remove_option()`, `remove_section()`,
+`defaults()` and `write()`; section proxies with their `get*()` methods; `BasicInterpolation`,
+`ExtendedInterpolation`, `interpolation=None` and subclasses of `Interpolation`; a subclass's
+`optionxform()`; and the module's exceptions, with CPython's results and messages
+([test](../tests/programs/library/lib_configparser.py),
+[interpolations](../tests/programs/library/lib_configparser_interpolation.py),
+[options and mapping methods](../tests/programs/library/lib_configparser_options.py)).
+
+- Values, fallbacks and `vars` are `Any` values: `get()` and the other getters give typed code an
+  `Any` value, which an annotation (`port: int = cp.getint(...)`) or a use narrows.
+- The parsers and section proxies derive from no class, where CPython's derive from
+  `collections.abc.MutableMapping`, and define its methods themselves (indexing, `len()`,
+  iteration, `in`, `keys()`, `items()`, `values()`, `get()`, `pop()`, `popitem()`,
+  `setdefault()`, `update()`, `clear()` and `==`): `isinstance()` of one and `Mapping` or
+  `MutableMapping` is `False` ([deviation](../tests/deviations/lib_configparser_mapping.py)). Their
+  `keys()`, `items()` and `values()` are the module's own views, without set operations, and
+  iterating one, or a parser, iterates the names as they were when it started.
+- `dict_type=` other than `dict`, `converters=` and `allow_unnamed_section=True` raise
+  `NotImplementedError` ([deviation](../tests/deviations/lib_configparser_unsupported.py)), so
+  there is no `ConverterMapping`, `converters` property or `getNAME()` of a converter.
+- `optionxform()` is a method: `cp.optionxform = str` is a compile-time error; define it in a
+  subclass ([error test](../tests/errors/library/lib_configparser_optionxform.py)).
+- `read_file()` of an iterable without a `name` (a list, a `StringIO`) needs `source=`; without it
+  the call is a compile-time error, where CPython names the source `'<???>'`
+  ([error test](../tests/errors/library/lib_configparser_read_file_lines.py)). `read()` takes
+  `str` filenames, not bytes or path objects.
+- The exceptions have no `args` (as Pystachy's exceptions do not); their attributes (`section`,
+  `option`, `source`, `lineno`, `errors`, ...) and messages are CPython's. A
+  `MissingSectionHeaderError` or `MultilineContinuationError` also has an empty `errors` list.
+- `_unify_values()` merges the defaults, the section and `vars` into one dict where CPython makes
+  a `ChainMap` of them: `get()` reads it in the same order, and a custom interpolation's
+  `before_get()` gets that dict.
 
 ### `csv`
 
@@ -550,8 +597,8 @@ format.
 - An unsigned 8-byte value from 2\*\*63 on (`Q`, and the native `L`, `N` and `P`) raises
   `OverflowError: integer result does not fit in 64 bits` as it is unpacked, since Pystachy's ints
   are 64-bit ([deviation](../tests/deviations/lib_struct_unsigned64.py)).
-- Buffers are `bytes`: these functions take no `bytearray`, and Pystachy has no `memoryview` or `array`, and `pack_into()`,
-  which writes into one, raises `NotImplementedError`.
+- Buffers are `bytes`: these functions take no `bytearray` or [`array`](#array), and Pystachy has no
+  `memoryview`; `pack_into()`, which writes into one, raises `NotImplementedError`.
 - A format of more than nine values gives a tuple of more than nine items, which can be unpacked
   into names and indexed, but not printed, compared or hashed
   ([tuples](../docs/language/typing.md)).
@@ -560,6 +607,43 @@ format.
 - `struct.pack` and the module's other functions as values (`f = struct.pack`) raise
   `NotImplementedError` when called, as the compiler makes the calls by their names. A `Struct`'s
   methods are values, as `Struct("!I").pack` is.
+
+### `array`
+
+Pystachy's own subset of CPython's C module (`lib/_pystachy_array.py`, after `Modules/arraymodule.c`;
+the compiler loads it for `import array`): `array` of the integer type codes `b`, `B`, `h`, `H`,
+`i`, `I`, `l`, `L`, `q` and `Q` and the floating-point codes `f` and `d`, made from a list, a tuple,
+a range, a generator, bytes, a bytearray or another array; `typecode` and `itemsize` (an `l` is 8
+bytes, as on Linux); indexing, item assignment and deletion, `len()`, `in` and iteration;
+`append()`, `extend()`, `insert()`, `pop()`, `remove()`, `index()`, `count()`, `reverse()`,
+`tolist()`, `fromlist()`, `tobytes()`, `frombytes()` and `byteswap()`; `+`, `*` and their in-place
+forms; comparisons, `repr()`, `copy.copy()` and `copy.deepcopy()`; `typecodes` and `ArrayType`.
+Items are converted and range-checked as CPython converts them, with its `OverflowError` and
+`TypeError` messages, and an `f` holds a C float ([test](../tests/programs/library/lib_array.py)).
+
+- An item is an int or a float, as its type code says, so what an array gives typed code is an
+  `int | float` value, which arithmetic, comparisons and `print()` take as it is; `int(x)` or
+  `float(x)` gives it one type. In a module that opts in to [promoting ints](../docs/python-int.md),
+  arithmetic of such an item with an int is rejected at compile time (a promoting int is no member
+  of a closed union with a float): convert the item first.
+- The unicode codes `u` and `w` raise `NotImplementedError`, and the `TypeError` of `hash()` names
+  the class `array`, where CPython names it `array.array`
+  ([deviation](../tests/deviations/lib_array_unicode.py)).
+- Slices (`a[1:3]`, and assigning or deleting one) are rejected at compile time, as Pystachy has no
+  slice objects for `__getitem__()`; `a.tolist()[1:3]` works.
+- There is no buffer protocol: `bytes(a)` and `memoryview(a)` are rejected (use `a.tobytes()`).
+  There is no `buffer_info()`, `tofile()`, `fromfile()` or pickling, and no subclass of `array`.
+- An item is an int (a bool is one) or, for `f` and `d`, an int or a float: an object with
+  `__index__()` or `__float__()` raises `TypeError`, where CPython converts it.
+- The class is a class template, specialized by its initializer's type, whose objects share one
+  layout: arrays made from lists, tuples and generators share a list, and `array.array` is called,
+  stored and tested (`isinstance()`, also with `collections.abc.MutableSequence`, which CPython
+  registers it as, and `type(a) is array.array`
+  ([test](../tests/programs/library/lib_array_abc.py))), but comparing two names of the class
+  (`array.ArrayType is array.array`) and `issubclass(array.array, ...)` are rejected at compile
+  time.
+- In a module that keeps 64-bit ints, an `L` or a `Q` item past `2**63 - 1`, which only
+  `frombytes()` or `byteswap()` can make, raises `OverflowError`.
 
 ### `binascii`
 
@@ -573,7 +657,7 @@ messages): `hexlify` and `b2a_hex` with `sep` and `bytes_per_sep`, `unhexlify` a
 `b2a_qp` and `a2b_qp` (with `quotetabs`, `istext` and `header`), `crc32` and `crc_hqx`.
 `binascii.Incomplete` exists, as in CPython, where no function raises it.
 
-- Binary data is `bytes`: these functions take no `bytearray`, and Pystachy has no `memoryview` or `array`. The `a2b_*()`
+- Binary data is `bytes`: these functions take no `bytearray` or `array`, and Pystachy has no `memoryview`. The `a2b_*()`
   functions also take a `str` of ASCII characters, as CPython's do. Another type of argument
   is a compile-time error, where CPython raises `TypeError`.
 - `hexlify(data, None)` and `b2a_hex(data, None, n)` separate nothing, as without a `sep`, where
@@ -607,7 +691,7 @@ edited module passes the 40 tests of `test_base64`; a
 [checksum over pseudo-random inputs](../tests/programs/library/lib_base64_random.py) covers every
 codec.
 
-- Binary data is `bytes`: these functions take no `bytearray`, and Pystachy has no `memoryview` or `array`. The decoders
+- Binary data is `bytes`: these functions take no `bytearray` or `array`, and Pystachy has no `memoryview`. The decoders
   also take a `str` of ASCII characters, as CPython's do. Another type of argument is a
   compile-time error, where CPython raises `TypeError`
   (error tests: [a str to encode](../tests/errors/library/lib_base64_encode_str.py),
@@ -652,6 +736,23 @@ or two ASCII `str`s in time that depends on the second one's length only.
   CPython computes the HMAC ([deviation](../tests/deviations/lib_hmac_sha512.py)).
 - The `HMAC` class takes the hash's name; a constructor goes through `new()` or `digest()`. A
   module as `digestmod` (PEP 247) is not supported.
+
+### `secrets`
+
+`secrets` is CPython 3.13.16's `Lib/secrets.py` with marked edits. Its functions draw from
+`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`, private to this
+module and `tempfile`'s; Pystachy's `os` has none): `token_bytes()`, `token_hex()`,
+`token_urlsafe()`, `randbelow()`, `randbits()`, `choice()` of a sequence and `compare_digest()`
+(`hmac`'s, which compares every byte of the second argument and raises CPython's `TypeError`s
+for a non-ASCII `str` and for a `str` with `bytes`) give CPython's lengths, alphabets, ranges and
+errors
+([test](../tests/programs/library/lib_secrets.py)). `randbits()`, `_randbelow()` and `choice()`
+are `SystemRandom`'s methods as functions, where CPython binds those of its `_sysrand`.
+
+- `SystemRandom` is not compiled, as Pystachy compiles no subclass of `random.Random`: the
+  module has no such name ([error test](../tests/errors/library/lib_secrets_systemrandom.py)).
+- Ints are 64-bit: `randbits(k)` of a `k` over 63 raises `OverflowError`, every time, where
+  CPython returns a bigger int ([deviation](../tests/deviations/lib_secrets_randbits.py)).
 
 ### `codecs`
 
@@ -770,7 +871,8 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   `__hash__` runs more often than with CPython's: twice for a lookup, as where a
   defaultdict is indexed, and four times for each key of a copy
   ([deviation](../tests/deviations/lib_collections_mapping_hashes.py)).
-- `Counter` counts with ints. It supports missing counts of zero, `update` and
+- `Counter` counts with ints. `Counter(a=3, b=1)` counts keyword arguments alone (with an
+  iterable too they are rejected at compile time). It supports missing counts of zero, `update` and
   `subtract` from iterables and mappings, `most_common(n)`, `elements()`,
   `total()`, `+ - | &`, unary `+` and `-`, their in-place forms, and the 3.10
   comparisons, which raise CPython's `TypeError` for a `None` operand. `|` of a
@@ -1166,9 +1268,13 @@ changed size during iteration`. An empty heap raises `IndexError: index out of
 range`, and `heapify()` of more than 2,500 items compares in the C module's
 cache-friendly order.
 
-`merge` does not compile: its heap entries are lists that mix an item, an int and the
-iterator's `__next__` method, and a list's items share one type. Pass `file.readlines()`
-rather than an open file directly. Materialize a generator expression with a supported
+`merge` merges lazily, breaks ties by the order of its inputs and reads them in CPython's
+order, also with `key=` and `reverse=` ([test](../tests/programs/library/lib_heapq_merge.py)).
+Its heap holds tuples of an item (or its key) and the input's order, with the iterators beside
+it, where CPython's holds lists that mix an item, an int and the iterator's `__next__` method.
+Its inputs share one type: inputs of different types (a list and a tuple), and no input at all,
+are compile-time errors ([error test](../tests/errors/library/lib_heapq_merge_mixed.py)). Pass
+`file.readlines()` rather than an open file directly. Materialize a generator expression with a supported
 consumer before passing it to a top-k function.
 
 ### `graphlib`
@@ -1535,10 +1641,22 @@ Supported APIs are `fmean` (including weights), `geometric_mean`, `median`,
 (linear and ranked) of floats. Weighted `fmean` and `linear_regression` use the port of
 CPython's `math.sumprod` algorithm; unsupported iterators are materialized first.
 
+- `mean`, `variance`, `pvariance`, `stdev` and `pstdev` are compile-time errors
+  ([error test](../tests/errors/library/lib_statistics_mean.py)). CPython sums the data exactly,
+  as `Fraction`s whose terms pass 64 bits (a float's denominator can be `2**1074`), and rounds
+  once, so its float results are correctly rounded. A float path would have to match that for
+  every input, sums and squares that overflow or underflow included; one built on `math.fsum`
+  rounds twice. `fmean` is supported: it rounds the `math.fsum` of the data, then the quotient,
+  and can differ from CPython's `mean` in the last place.
+
 - `median` of ints or bools returns their union with `float`, as CPython returns the middle
-  item of an odd number of them and the mean of the two middle ones otherwise. `quantiles`
-  requires floats: of ints CPython returns `n - 1` copies of a single data point, ints, and
-  floats otherwise ([error test](../tests/errors/library/lib_statistics_quantiles_int.py)).
+  item of an odd number of them and the mean of the two middle ones otherwise. `quantiles` of
+  ints returns a list of that union too: CPython returns `n - 1` copies of a single data point,
+  ints, and floats otherwise; of floats it returns a `list[float]`
+  ([test](../tests/programs/library/lib_statistics_quantiles_int.py)). In a module that opts in
+  to [promoting ints](../docs/python-int.md), arithmetic of such an item with an int is rejected
+  at compile time (a promoting int is no member of a closed union with a float): convert the item
+  first.
   `median_low` and `median_high` retain the item type. `median` of strings is unsupported.
 - `mode` and `multimode` cannot use float keys. String inputs iterate code points.
 - `Decimal` data is not accepted: natively the module does not load `decimal`, so a program
@@ -1715,8 +1833,26 @@ can use the inherited `fromutc()`.
   zone, `timestamp()` of a naive datetime, `astimezone()` of a naive datetime or without a
   time zone, `strftime("%s")`, and a `%Z` with flags or a width where `dst()` is not `None`,
   raise `NotImplementedError`.
-- `strptime()`, the deprecated `utcnow()` and `utcfromtimestamp()`, pickling and
-  `copy.replace()` are unsupported. `hash()` of these objects hashes the fields that
+- `datetime.strptime()` runs `lib/_strptime.py`, a port of CPython's for the C locale, which
+  CPython's `LC_TIME` is unless a program calls `locale.setlocale()` (Pystachy has no `locale`):
+  its directives, the C locale's `%c`, `%x`, `%X` and `%r`, `%z`, the ISO week directives, the
+  `DeprecationWarning` of a day of month without a year and CPython's `ValueError` messages
+  ([test](../tests/programs/library/lib_datetime_strptime.py)). A `%Z` of the local time zone's
+  names, where that zone is not UTC, raises `NotImplementedError`, as Pystachy has no
+  `time.tzname` ([deviation](../tests/deviations/lib_strptime_local_zone.py)): `UTC` and `GMT`
+  parse, and the names are the zone's as `_strptime` is imported. The warning shows at `<sys>`,
+  line 0 ([deviation](../tests/deviations/lib_strptime_warning.py)). A module that imports
+  `datetime` and reads an attribute named `strptime` imports `_strptime` before its own code
+  (loader.py's `strptime_import`), where CPython imports it at the first call; a program's own
+  `datetime` or `_strptime` module gets no such import. A subclass's `strptime()` is rejected:
+  the class method, which uses `cls`, is compiled only for `datetime`
+  ([error test](../tests/errors/library/lib_datetime_strptime_subclass.py)). There is no
+  `time.strptime()`. `_strptime` builds its regular expressions as it runs, so a program that
+  parses dates compiles `re`'s whole engine: a one-line `strptime()` program's first compile took
+  3.5 s, where one that only uses `datetime` took 0.7 s (a cached run, 0.06 s; measured in a
+  4-CPU container).
+- The deprecated `utcnow()` and `utcfromtimestamp()`, pickling and `copy.replace()` are
+  unsupported. `hash()` of these objects hashes the fields that
   `_getstate()` packs into bytes upstream (Pystachy has none), so they are dict keys and set
   elements, equal objects hashing alike; the values differ from CPython's.
 - `timetuple()` returns a NamedTuple with `time.struct_time`'s nine fields and repr, without
@@ -1797,8 +1933,8 @@ CPython's `ValueError` for every method but `close()` (`iter()` returns it, and 
 raises). Positions and sizes count bytes, as in CPython.
 
 - `getbuffer()` (a `memoryview` of the buffer), `readinto()` and `readinto1()` (into a writable
-  buffer, such as a `bytearray`) are unavailable, as Pystachy has no `memoryview` or `array`
-  and these methods take no `bytearray`; so are `detach()` and `fileno()` (which raise `io.UnsupportedOperation`) and
+  buffer, such as a `bytearray`) are unavailable, as Pystachy has no `memoryview`
+  and these methods take no `bytearray` or `array`; so are `detach()` and `fileno()` (which raise `io.UnsupportedOperation`) and
   pickling. A call of any is a compile-time error.
 - Invalid argument types such as `BytesIO("x")`, `write("x")` (and so `print(..., file=)` to a
   `BytesIO`) are compile-time errors, as are attributes of the program's own on one.
@@ -1946,6 +2082,55 @@ outside this supported API set. Builtin `os.path` has its
 include `abspath`, `relpath`, `expanduser` and `commonprefix`.
 
 `stat` supports constants, `S_IS*`, `S_IMODE` and `S_IFMT`, but not `filemode`.
+
+### `tempfile`
+
+`tempfile` is a compiler builtin, whose `mkdtemp()` the runtime makes; a program's own
+`tempfile.py` or `tempfile/__init__.py` in its directory or on `PYSTACHY_PATH` replaces it, as
+under CPython, which imports that file (`tools/test_loader_preprocessing.py`). A call of
+`tempfile.TemporaryFile()` or `tempfile.NamedTemporaryFile()` whose mode is a literal (or which gives
+none, `"w+b"`), and of `tempfile.gettempdir()`, through a name that the module's top-level
+`import tempfile` (with `as` or without) or `from tempfile import ...` binds and nothing else in it
+does, is a call of `lib/_pystachy_tempfile.py`'s function for it: the runtime
+makes the file as CPython's `_mkstemp_inner()` does (exclusively, with mode `0o600`, named in
+`gettempdir()` or `dir` by the prefix, `"tmp"`, 8 of `[a-z0-9_]` and the suffix:
+[mode test](../tests/programs/library/lib_tempfile_mode.py); `tools/fileprobe.c` checks that it
+never takes the name of a file that exists), and the module
+opens it with the class CPython's `open()` makes for the mode. A named file's object reads, writes,
+seeks and iterates through its file's methods, has its `name` and `file`, and deletes the file as
+it is closed, at the end of a `with` statement (also after an exception), never with
+`delete=False`, and only at the end of the `with` statement with `delete_on_close=False`; buffering,
+`encoding` and `newline` are `open()`'s, with CPython's errors
+([test](../tests/programs/library/lib_tempfile_named.py),
+[`TemporaryFile()` and `gettempdir()`](../tests/programs/library/lib_tempfile_temporary.py)).
+`mkstemp()`, and `mkdtemp()` with arguments (without, it is the builtin's), are CPython's, for `str`
+arguments: a name's 8 characters come from `os.urandom()`'s bytes, each of the 37 as likely, and
+`mkstemp()` opens its file as `_mkstemp_inner()` does (the runtime's `pys_open_excl`, which
+`tools/fileprobe.c` checks), returning its descriptor, for `os.write()` and `os.close()`, and its
+absolute name; `mkdtemp()` makes the directory with mode `0o700` and returns its absolute name
+([test](../tests/programs/library/lib_tempfile_mkstemp.py)). Bytes arguments, whose names CPython
+gives as bytes, are a compile-time error
+([error test](../tests/errors/library/lib_tempfile_mkstemp_bytes.py)).
+
+- A mode that is not a literal is a compile-time error, as it decides whether the file is a text
+  or a binary one ([error test](../tests/errors/library/lib_tempfile_mode_variable.py)), as are
+  the functions as values and calls through an import in a function. `SpooledTemporaryFile`,
+  `TemporaryDirectory` (whose cleanup needs `weakref.finalize`) and the module's other names
+  remain unsupported.
+- `TemporaryFile()`'s file is named by the absolute path of the file it made and deleted at once,
+  where CPython's is named by its descriptor, an int
+  ([deviation](../tests/deviations/lib_tempfile_name.py)).
+- A named file's object is of a class template, specialized by the file it wraps: `type()` of
+  it is a compile-time error ([error test](../tests/errors/library/lib_tempfile_wrapper_type.py)),
+  and its methods are those of the file that Pystachy has (a text file has no `seek()`, `tell()`
+  or `truncate()`). An object that a program drops without closing it keeps its file, where
+  CPython deletes it as it collects the object.
+- `errors=` of a text file raises `NotImplementedError`, as Pystachy's text files are UTF-8. An
+  `x` mode opens the new file as `w` does, so the file's `mode` is `w`'s.
+- `gettempdir()` keeps the directory it finds at its first call, but `mkdtemp()` finds it again
+  at each call: where `$TMPDIR` changes after `mkdtemp()` alone has run, CPython's `gettempdir()`
+  keeps the directory that `mkdtemp()` found ([deviation](../tests/deviations/lib_tempfile_tempdir.py)).
+  Assigning `tempfile.tempdir` is unsupported.
 
 ### `pathlib`
 
@@ -2273,7 +2458,7 @@ CPython's `asyncio/futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `except
 `__init__.py` with marked edits, the messages of its C accelerator (`_asyncio`), and subset
 implementations of `events.py`, `base_events.py` and `coroutines.py` (lib/provenance.md). The
 event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runner`, `sleep()`,
-`create_task()`, `gather()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
+`create_task()`, `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
 `CancelledError` and its message, `cancelling()` and `uncancel()`, `current_task()`,
 `all_tasks()`, `ensure_future()`, `new_event_loop()`, `get_event_loop()`, `run_until_complete()`,
 `run_forever()`, `stop()`, `call_soon()`, `call_later()` and `call_at()` with their handles, and
@@ -2300,11 +2485,20 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
 
 - **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
   different result types are rejected
-  ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)), and so is a list unpacked
-  into its arguments, as Pystachy unpacks no list into a function's arguments
-  ([error test](../tests/errors/library/lib_asyncio_gather_list.py)). `return_exceptions=True` and
-  `gather()` of nothing raise `NotImplementedError`; `gather()` finds an awaitable given twice by
-  comparing each with those before it.
+  ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)). A list unpacked as all of
+  its arguments, `gather(*aws)`, gives its results in the list's order, `[]` for an empty list
+  ([test](../tests/programs/library/lib_asyncio_gather_list.py),
+  [exceptions and cancellation](../tests/programs/library/lib_asyncio_gather_list_raise.py)); a
+  list after other arguments is rejected, as Pystachy unpacks no other list into a function's
+  arguments ([error test](../tests/errors/library/lib_asyncio_gather_star_mixed.py)).
+  `return_exceptions=True` and `gather()` of nothing raise `NotImplementedError`; `gather()` finds
+  an awaitable given twice by comparing each with those before it.
+- **A task's `int` result is a 64-bit int** where a module opts in to
+  [promoting ints](../docs/python-int.md#calls-reads-and-conversions): the coroutine's number
+  keeps its size through a direct `await big()`, but await of a task, its `result()` and
+  `gather()` read it through `Task`, a class template of `lib/`, which keeps 64-bit ints, and
+  raise `OverflowError` past 64 bits ([deviation](../tests/deviations/lib_asyncio_python_int_task.py)):
+  `t = asyncio.create_task(big())` then `await t`, where `big()` returns `10**30`.
 - **A `Future` that a program makes holds `None`**: `set_result()` of another value raises
   `NotImplementedError`; await a task for a value. A task is a `Future`, whose `__await__()` gives
   the task's result, and so is the future that `loop.create_future()` makes, of a class of its
@@ -2313,13 +2507,20 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   with `loop.create_future()`. A done callback takes the future as a `Future`, whose `result()`
   it cannot call where the future may be a task. Callbacks and tasks run in no `contextvars`
   context, and take no `context` argument; a task's name is a `str`.
-- **Not supported:** `wait()`, `as_completed()`, `shield()`, `to_thread()`,
+- **`wait()` takes futures of one type** in a list, tuple or set, and gives CPython's two sets
+  ([test](../tests/programs/library/lib_asyncio_wait.py)); a single future, for which CPython
+  raises `TypeError`, is an error at compile time
+  ([error test](../tests/errors/library/lib_asyncio_wait_future.py)), as are coroutines, which
+  have no `hash()` here. `as_completed()` takes awaitables of one type, gives coroutines of their
+  results or, with `async for`, the futures
+  ([test](../tests/programs/library/lib_asyncio_as_completed.py),
+  [timeout](../tests/programs/library/lib_asyncio_as_completed_timeout.py)), and also rejects a
+  single future ([error test](../tests/errors/library/lib_asyncio_as_completed_future.py)).
+- **Not supported:** `shield()`, `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
-  `set_exception_handler()` too. `wait()` gives CPython's two sets to the compiler, so
-  `done, pending = await asyncio.wait(fs)` compiles and raises
-  ([deviation](../tests/deviations/lib_asyncio_wait_unpack.py)); code that uses what
-  `as_completed()` or `shield()` returns is rejected at compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
+  `set_exception_handler()` too. Code that uses what `shield()` returns is rejected at
+  compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.
@@ -2563,9 +2764,14 @@ not, name the class, as CPython does not check their arguments: types, or number
 reference, as elsewhere in an annotation, and any other argument must still be an annotation
 ([test](../tests/programs/reflection/types_generic_alias_subscripts.py),
 [constants](../tests/programs/reflection/types_generic_alias_constants.py)); `re.Pattern` and `re.Match` follow
-the idiom, as CPython's `_sre` types are generic. At run time, where CPython makes them
-`types.GenericAlias` objects, they are a compile-time error
-([error test](../tests/errors/reflection/types_generic_alias_subscript.py)).
+the idiom, as CPython's `_sre` types are generic. A class whose base follows the idiom, and
+whose own body binds no `__class_getitem__`, inherits it, as CPython finds the base's classmethod:
+its subscripts name it too, through several levels and through a module's attribute
+([test](../tests/programs/reflection/types_generic_alias_inherited.py)); a subclass with a
+`__class_getitem__` of its own, or with a secondary base, does not. At run time, where CPython
+makes them `types.GenericAlias` objects, they are a compile-time error
+([error test](../tests/errors/reflection/types_generic_alias_subscript.py),
+[inherited](../tests/errors/reflection/types_generic_alias_inherited_subscript.py)).
 
 `MappingProxyType(d)` is a read-only view of dict `d`, CPython's `mappingproxy`
 (`lib/_pystachy_mappingproxy.py`): indexing, `in`, `len()`, iteration (which fails as the dict's
@@ -2645,7 +2851,7 @@ Differences from CPython:
   metadata without `Version`. CPython 3.13 returns `None` with a `DeprecationWarning` that
   announces the `KeyError`
   ([deviation](../tests/deviations/lib_importlib_metadata_missing_key.py)).
-- `PackageNotFoundError` takes the name alone, and has no `args`.
+- `PackageNotFoundError` takes the name alone.
 - A message is not an `email.message.Message`: it has the methods above and no `json`. A
   `Content-Type` header does not change how the body is read.
 - Zip files and `.egg` directories on the path are not searched.

@@ -1,5 +1,5 @@
 # asyncio's functions that Pystachy's port leaves out raise NotImplementedError with a remedy,
-# where CPython runs them: wait(), as_completed(), shield(), to_thread(), loop.run_in_executor(),
+# where CPython runs them: shield(), to_thread(), loop.run_in_executor(),
 # gather(return_exceptions=True), gather() of no awaitables, and a Future that a program makes
 # given a result other than None (lib/compatibility.md#asyncio)
 import asyncio
@@ -16,13 +16,9 @@ def work() -> int:
 
 async def main() -> None:
     t = asyncio.create_task(one())
-    for name in ["wait", "as_completed", "shield", "to_thread", "run_in_executor", "return_exceptions", "empty", "set_result"]:
+    for name in ["shield", "to_thread", "run_in_executor", "return_exceptions", "empty", "set_result"]:
         try:
-            if name == "wait":
-                await asyncio.wait([t])
-            elif name == "as_completed":
-                asyncio.as_completed([t])
-            elif name == "shield":
+            if name == "shield":
                 asyncio.shield(t)
             elif name == "to_thread":
                 await asyncio.to_thread(work)

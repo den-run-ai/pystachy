@@ -26,6 +26,7 @@ __all__ = (
 import math
 from collections.abc import Callable  # Pystachy port: callbacks' type
 from types import GenericAlias
+from typing import Self  # Pystachy port: (_AsCompletedIterator's iterators)
 
 import _pystachy_coro  # Pystachy port: the step of a coroutine
 
@@ -34,6 +35,7 @@ from . import coroutines
 from . import events
 from . import exceptions
 from . import futures
+from . import queues
 from . import timeouts
 
 
@@ -377,7 +379,7 @@ FIRST_EXCEPTION = 'FIRST_EXCEPTION'
 ALL_COMPLETED = 'ALL_COMPLETED'
 
 
-async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED) -> tuple[set[futures.Future], set[futures.Future]]:  # Pystachy port: annotated, for the code that unpacks the two sets
+async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
     """Wait for the Futures or Tasks given by fs to complete.
 
     The fs iterable must not be empty.
@@ -391,8 +393,20 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED) -> tuple[set[futu
     Note: This does not raise TimeoutError! Futures that aren't done
     when the timeout occurs are returned in the second set.
     """
-    # Pystachy port: not supported
-    raise NotImplementedError("asyncio.wait() is not supported yet: await the tasks with asyncio.gather(), or each with asyncio.wait_for()")
+    if futures.isfuture(fs) or coroutines.iscoroutine(fs):
+        raise TypeError(f"expect a list of futures, not {type(fs).__name__}")
+    if not fs:
+        raise ValueError('Set of Tasks/Futures is empty.')
+    if return_when not in (FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED):
+        raise ValueError(f'Invalid return_when value: {return_when}')
+
+    fset = set(fs)  # Pystachy port: a name of its own for the set (fs keeps its type)
+
+    # Pystachy port: no coroutines, which have no hash() here, so that set() of them is an error
+    # at compile time
+
+    loop = events.get_running_loop()
+    return await _wait(fset, timeout, return_when, loop)
 
 
 def _release_waiter(waiter: futures.Future) -> None:  # Pystachy port: annotated, no other arguments
@@ -451,6 +465,48 @@ async def wait_for(fut, timeout):
 # Pystachy port: no _wait() (wait())
 
 
+async def _wait(fs, timeout, return_when, loop: "base_events.BaseEventLoop"):  # Pystachy port: annotated
+    """Internal helper for wait().
+
+    The fs argument must be a collection of Futures.
+    """
+    assert fs, 'Set of Futures is empty.'
+    waiter = loop.create_future()
+    timeout_handle: "events.TimerHandle | None" = None  # Pystachy port: annotated
+    if timeout is not None:
+        timeout_handle = loop.call_later(timeout, _release_waiter, waiter)
+    counter = len(fs)
+
+    def _on_completion(f: futures.Future) -> None:  # Pystachy port: annotated
+        nonlocal counter
+        counter -= 1
+        if (counter <= 0 or
+            return_when == FIRST_COMPLETED or
+            return_when == FIRST_EXCEPTION and (not f.cancelled() and
+                                                f.exception() is not None)):
+            if timeout_handle is not None:
+                timeout_handle.cancel()
+            if not waiter.done():
+                waiter.set_result(None)
+
+    for f in fs:
+        f.add_done_callback(_on_completion)
+
+    try:
+        await waiter
+    finally:
+        if timeout_handle is not None:
+            timeout_handle.cancel()
+        for f in fs:
+            f.remove_done_callback(_on_completion)
+
+    # Pystachy port: the two sets made by comprehensions, which give them the futures' type, as
+    # the loop that adds each to one of them
+    done = {f for f in fs if f.done()}
+    pending = {f for f in fs if not f.done()}
+    return done, pending
+
+
 async def _cancel_and_wait(fut):
     """Cancel the *fut* future or task and wait until it completes."""
 
@@ -471,13 +527,111 @@ async def _cancel_and_wait(fut):
         fut.remove_done_callback(cb)
 
 
-# Pystachy port: no _AsCompletedIterator (as_completed())
+class _AsCompletedIterator:
+    """Iterator of awaitables representing tasks of asyncio.as_completed.
+
+    As an asynchronous iterator, iteration yields futures as they finish. As a
+    plain iterator, new coroutines are yielded that will return or raise the
+    result of the next underlying future to complete.
+    """
+    # Pystachy port: a class template of the awaitables' type. Its queue holds the index of each
+    # done future in _futs, and -1 for the timeout's sentinel, where CPython's holds the future
+    # and None (a Queue names its items' type); _todo marks which futures are still to be done
+    # (CPython's set), _todo_count how many
+
+    def __init__(self, aws, timeout) -> None:
+        self._done = queues.Queue[int]()  # Pystachy port: (see above)
+        self._timeout_handle: "events.TimerHandle | None" = None  # Pystachy port: annotated
+        loop = events.get_event_loop()
+        # Pystachy port: each awaitable once, found by identity (a coroutine has no hash()), in
+        # their order, where CPython makes a set of them
+        futs = []
+        for i, aw in enumerate(aws):
+            first = 0
+            while aws[first] is not aw:
+                first += 1
+            if first == i:
+                futs.append(ensure_future(aw, loop=loop))
+        self._futs = futs
+        self._todo = [True for f in futs]
+        self._todo_count = len(futs)
+        for f in futs:
+            f.add_done_callback(self._handle_completion)
+        if futs and timeout is not None:
+            self._timeout_handle = (
+                loop.call_later(timeout, self._handle_timeout)
+            )
+        self._todo_left = len(futs)
+
+    def __aiter__(self) -> Self:  # Pystachy port: annotated
+        return self
+
+    def __iter__(self) -> Self:  # Pystachy port: annotated
+        return self
+
+    async def __anext__(self):
+        if not self._todo_left:
+            raise StopAsyncIteration
+        assert self._todo_left > 0
+        self._todo_left -= 1
+        return await self._wait_for_one()
+
+    def __next__(self):
+        if not self._todo_left:
+            raise StopIteration
+        assert self._todo_left > 0
+        self._todo_left -= 1
+        return self._wait_for_one_result()  # Pystachy port: (see _wait_for_one())
+
+    def _handle_timeout(self) -> None:
+        for i in range(len(self._futs)):  # Pystachy port: (see __init__)
+            if self._todo[i]:
+                self._futs[i].remove_done_callback(self._handle_completion)
+                self._done.put_nowait(-1)  # Sentinel for _wait_for_one().
+                self._todo[i] = False
+        self._todo_count = 0
+
+    def _handle_completion(self, f: futures.Future) -> None:  # Pystachy port: annotated
+        if not self._todo_count:
+            return  # _handle_timeout() was here first.
+        # Pystachy port: the index of f in _futs, which _todo marks done (see __init__)
+        i = 0
+        while self._futs[i] is not f:
+            i += 1
+        self._todo[i] = False
+        self._todo_count -= 1
+        self._done.put_nowait(i)
+        if not self._todo_count and self._timeout_handle is not None:
+            self._timeout_handle.cancel()
+
+    async def _wait_for_one(self):
+        # Wait for the next future to be done and return it unless resolve is
+        # set, in which case return either the result of the future or raise
+        # an exception.
+        # Pystachy port: resolve is _wait_for_one_result(), as what each returns has a type of
+        # its own
+        i = await self._done.get()
+        if i < 0:
+            # Dummy value from _handle_timeout().
+            raise exceptions.TimeoutError
+        return self._futs[i]
+
+    async def _wait_for_one_result(self):
+        # Pystachy port: _wait_for_one(resolve=True)
+        f = await self._wait_for_one()
+        return f.result()
 
 
 def as_completed(fs, *, timeout=None):
     """Create an iterator of awaitables or their results in completion order."""
-    # Pystachy port: not supported
-    raise NotImplementedError("asyncio.as_completed() is not supported yet: await the tasks with asyncio.gather()")
+    # Pystachy port: a future or coroutine is no iterable of awaitables, as inspect.isawaitable()
+    # finds it
+    if futures.isfuture(fs) or coroutines.iscoroutine(fs):
+        raise TypeError(
+            f"expects an iterable of awaitables, not {type(fs).__name__}"
+        )
+
+    return _AsCompletedIterator(fs, timeout)
 
 
 class _PystachySleep0:
@@ -662,6 +816,30 @@ def gather(*coros_or_futures, return_exceptions=False):
     if not coros_or_futures:
         # Pystachy port: not supported (the list's items have no type)
         raise NotImplementedError("asyncio.gather() of no awaitables is not supported yet")
+    return _pystachy_gather(coros_or_futures, return_exceptions)  # Pystachy port: (below)
+
+
+def _pystachy_gather_list(coros_or_futures, return_exceptions=False):
+    # Pystachy port: gather(*aws) of a list aws, which the compiler calls with the list
+    # (specs.STAR_LISTS), where CPython's * puts its items in a tuple: _pystachy_gather() reads
+    # them only while this call runs, which runs no code of the program, so later changes to the
+    # list change nothing; an empty list gives CPython's [] (its items' type is the list's), in a
+    # gathering of no children
+    if return_exceptions:
+        raise NotImplementedError("asyncio.gather(return_exceptions=True) is not supported yet: catch the exceptions in the coroutines, and return them in their results")
+    if not coros_or_futures:
+        loop = events.get_event_loop()
+        children = [ensure_future(arg, loop=loop) for arg in coros_or_futures]
+        outer = _GatheringFuture([child for child in children], loop=loop)
+        gathering = _PystachyGathering(outer, children)
+        gathering._results = [child.result() for child in children]
+        outer.set_result(None)
+        return gathering
+    return _pystachy_gather(coros_or_futures, return_exceptions)
+
+
+def _pystachy_gather(coros_or_futures, return_exceptions):
+    # Pystachy port: the rest of gather(), for its tuple of awaitables or a list's copy
 
     # Pystachy port: the children and outer are made before _done_callback(), which reads them
     # where it is defined, and which is added to the children after, where CPython adds it to
@@ -732,7 +910,14 @@ def gather(*coros_or_futures, return_exceptions=False):
             # Pystachy port: each child has a result, which return_exceptions=False, the only
             # one supported, leaves (the first exception or cancellation set outer's
             # exception); a comprehension, whose list takes the results' type, also None
-            results = [child.result() for child in children]
+            try:
+                results = [child.result() for child in children]
+            except OverflowError as exc:
+                # Pystachy port: a result past 64 bits, which a task of lib/ cannot hold where a
+                # module opts in to promoting ints (lib/compatibility.md#asyncio): the error
+                # that awaiting the task raises, where CPython's results are all there
+                outer.set_exception(exc)
+                return
 
             if outer._cancel_requested:
                 # If gather is being cancelled we must propagate the

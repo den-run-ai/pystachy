@@ -6,7 +6,7 @@ from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, EXCARGS, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -72,6 +72,7 @@ from src.pystachy_compiler.utils import (
     lib_standin,
     clone,
     elem,
+    empty_ann,
     empty_display,
     gelem,
     any_item,
@@ -300,10 +301,11 @@ def gen_ann(self, n: Node) -> str:
         return self.iface_spec(n.kids[0].s, n.kids[1])  # (P[X] of a generic Protocol: interfaces.py)
     elif k == "index" and n.kids[0].kind == "name" and n.kids[0].s in self.tparams:
         return self.generic_ann(n.kids[0].s, n.kids[1])
-    elif k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and bare_base(self, n.kids[0]) == "" and self.ann(n.kids[0]) in self.galias:
+    elif k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and bare_base(self, n.kids[0]) == "" and self.galias_class(self.ann(n.kids[0])):
         # (not the list of list[int], which is no such class and no annotation: BAREANN)
         # C[...] of a class whose body binds __class_getitem__ = classmethod(GenericAlias), CPython's
-        # idiom for a generic class (generic_aliases), which re.Pattern and re.Match follow too: the
+        # idiom for a generic class (generic_aliases), which re.Pattern and re.Match follow too, or
+        # that inherits it (galias_class): the
         # class, whose fields have one type each whatever the subscript names. CPython does not
         # check the arguments: constants are any (C[1], C[None], C[int, ...]), and the others
         # annotations, whose names must be bound (a string is a forward reference: Loader.qann)
@@ -416,6 +418,23 @@ def gen_ann(self, n: Node) -> str:
         BARELINES[n.line] = True
         BARELINES[self.line] = True
     return "!unsupported type annotation"
+
+def gen_galias_class(self, c: str) -> bool:
+    # do subscripts of class c make types.GenericAlias: its body binds __class_getitem__ =
+    # classmethod(GenericAlias) (galias, generic_aliases), or it inherits that from the base of its
+    # single inheritance, which CPython looks the classmethod up in, through classes whose bodies
+    # bind no __class_getitem__ of their own and that have no secondary base
+    seen: dict[str, bool] = {}
+    while c in self.classes and c not in seen:
+        if c in self.galias:
+            return True
+        seen[c] = True
+        ci = self.classes[c]
+        if len(ci.roles) > 0 or "__class_getitem__" in self.body_names(ci.node):
+            return False
+        c = ci.base
+    return False
+
 
 def bare_base(self, n: Node) -> str:
     # the container that annotation n names bare, in a module that compiles Any as dyn: list, dict,
@@ -1298,6 +1317,17 @@ def split_chains(body: list[Node]) -> list[Node]:
     return out if len(out) > len(body) else body
 
 
+def aug_run(body: list[Node], i: int) -> int:
+    # (typing_forms) how many augmented assignments of the name that statement i of class body
+    # body binds follow it right after it (x = v; x += w; x -= u: 2), which class_fields folds into
+    # it where their values keep its type (fold_aug)
+    n = 0
+    x = body[i].kids[0]
+    while i + 1 + n < len(body) and body[i + 1 + n].kind == "augassign" and body[i + 1 + n].kids[0].kind == "name" and x.kind == "name" and body[i + 1 + n].kids[0].s == x.s:
+        n += 1
+    return n
+
+
 def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     # class-body expression e, where each name it reads in the class scope that names one of the
     # body's constants bound before it (consts) is that constant, as CPython reads it from the
@@ -1343,6 +1373,14 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
             for p in st.kids[0].kids:
                 if p.kind == "param":
                     put_kid(p, 1, class_consts(p.kids[1], consts))  # (a default: evaluated where the def runs)
+        elif len(consts) > 0 and st.kind == "augassign" and st.kids[0].kind == "name":
+            # (x += w: w reads the class's names as a value does, but x, whose folded value
+            # class_fields computes in the statement that binds it, fold_aug)
+            other: dict[str, Node] = {}
+            for nm in consts:
+                if nm != st.kids[0].s:
+                    other[nm] = consts[nm]
+            put_kid(st, 1, class_consts(st.kids[1], other))
         stub = self.stub(m, st)
         self.line = st.line
         if stub and st.s in defs:
@@ -1396,11 +1434,12 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
         if v is not None and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and is_const(v) and v.kind != "noann":
             consts[st.kids[0].s] = v
-        elif v is not None and cname != "" and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and v.kind != "noann" and v.kind != "name" and not st.kids[0].s.startswith("__"):
-            # (a value that is no constant: class cname's attribute, which the class statement has
-            # bound by then, read through the class, C.x, as CPython reads the namespace's value,
-            # where no binding of the class's name, still unbound, is checked: class_ready; not a
-            # name, which may be a method's alias)
+        elif v is not None and cname != "" and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 + aug_run(body, i) and (aug_run(body, i) > 0 or not is_const(v)) and v.kind != "noann" and v.kind != "name" and not st.kids[0].s.startswith("__"):
+            # (a value that is no constant, or one that the augmented assignments right after it
+            # change, x = v; x += w, which class_fields folds into it: class cname's attribute,
+            # which the class statement has bound by then, read through the class, C.x, as CPython
+            # reads the namespace's value, where no binding of the class's name, still unbound, is
+            # checked: class_ready; not a name, which may be a method's alias)
             cn = mk("name", cname, st.line, [])
             cn.made = True
             consts[st.kids[0].s] = mk("attr", st.kids[0].s, st.line, [cn])
@@ -2379,7 +2418,12 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         # what its constructor sets (exc_object): its ExcClass, str(e) and the text between repr(e)'s
         # parentheses, and a SystemExit's status and whether its code is one (None, an int or a bool)
         xs = EXCFIELDS.split()
-        for x in xs if exc_derives(ci.exc, "SystemExit") else xs[:3]:
+        own = xs if exc_derives(ci.exc, "SystemExit") else xs[:3]
+        if EXCARGS[0]:
+            # (and e.args, in a program that reads an exception's args: the fourth, where runtime.c's
+            # pys_exc_oargs finds it, which the constructor stores: exc_keep)
+            own = own[:3] + ["argv:vtuple[dyn]"] + own[3:]
+        for x in own:
             self.add_field(ci, " " + x[: x.find(":")], x[x.find(":") + 1 :])
     if self.enum_intlike(ci.name) and " enum int" not in ci.ftypes:
         # CPython's immutable int payload is distinct from the mutable _value_ attribute.
@@ -2708,7 +2752,31 @@ def class_none_type(self, ci: ClassInfo, name: str, cbase: str) -> str:
         for st in c.node.kids[0].kids:
             if (st.kind == "def" and st.s == name) or ((st.kind == "assign" or st.kind == "annassign") and st.kids[0].kind == "name" and st.kids[0].s == name and st.kids[-1].kind != "None"):
                 return ""  # (a class deriving from ci binds it again, to a value guess does not type)
-    return "" if self.set_elsewhere(ci, name) else NONEVAR
+    for mod in self.inits:
+        if class_store(self.inits[mod].node, name, names):
+            return ""  # (C.name = v, C.name += v or setattr(C, "name", v) of a value guess does not type)
+    # (else only None so far: what the objects store, self.name = v of an unannotated parameter
+    # or a.name = b, types it where that store is compiled, none_field, as it types a field that
+    # __init__ sets to None; and where no code stores to it, it holds None)
+    return NONEVAR
+
+def class_store(n: Node, name: str, names: dict[str, bool]) -> bool:
+    # (class_none_type) does code n, everywhere in it, store a value but None to attribute name of
+    # a class in names through the class's name: C.name = v, C.name += v, a for or with target, or
+    # setattr(C, "name", v)
+    ts: list[Node] = n.kids[:-1] if n.kind == "assign" and n.kids[-1].kind != "None" else [n.kids[0]] if (n.kind == "augassign" or n.kind == "for" or (n.kind == "annassign" and len(n.kids) == 3 and n.kids[2].kind != "None")) and len(n.kids) > 0 else [n.kids[-1]] if n.kind == "withitem" and len(n.kids) == 2 else []
+    while len(ts) > 0:
+        t = ts.pop()
+        if t.kind == "tuple" or t.kind == "list" or t.kind == "starred":
+            ts.extend(t.kids)
+        elif t.kind == "attr" and t.s == name and t.kids[0].kind == "name" and t.kids[0].s in names:
+            return True
+    if n.kind == "call" and len(n.kids) == 4 and n.kids[0].kind == "name" and n.kids[0].s == "setattr" and n.kids[1].kind == "name" and n.kids[1].s in names and n.kids[2].kind == "str" and n.kids[2].s == name and n.kids[3].kind != "None":
+        return True
+    for k in n.kids:
+        if class_store(k, name, names):
+            return True
+    return False
 
 def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
     # x op= w in class ci's body right after statement b, which binds class attribute x to a value
@@ -4178,6 +4246,10 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
         # compiled so far, see a null pointer, dynamic.py)
         self.err(f"field '{name}' of {shown(ci.name)} holds None until it is given an Any value here; annotate it (self.{name}: Any = None)")
     root = self.field_root(ci, name)
+    if "pending " + root.name + "." + name in self.nonereads:
+        # (code compiled before read the field provisionally, none_field: the next pass declares
+        # it t from the start, as a join does, and compiles that code again; #2283)
+        self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
             self.set_ftype(c, name, t)
@@ -4214,6 +4286,14 @@ def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
         self.nonereads[key] = where(self.line)
         return "None"
     if cmp:
+        return NONEVAR
+    if not self.last_pass() and not self.rtmode and self.xtry == "" and not self.hint_has(f"none-field-strict:{self.stable(root.name)}.{name}"):
+        # a read whose type a store compiled later gives: provisional, as a global's is
+        # (none_global). That store asks for the next pass, which declares the field with its
+        # type from the start (none_field_store), as if annotated, so no code compiled before
+        # it reads the field as None (#2283). An error before that store asks for a pass in
+        # which this read is an error again (gen_err_retry: none-field-strict)
+        self.nonereads["pending " + key] = where(self.line)
         return NONEVAR
     self.err(f"cannot infer the type of field '{name}' from None here, before a value of another type is assigned to it; annotate it (self.{name}: T | None = None)")
     return ""
@@ -4695,7 +4775,7 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
             self.set_store(o.v, self.set_coerce(v, selem(t)), selem(t))
             return Val("null", "None")
     kind = "list of None" if NONE_ITEM in o.t else "list" if is_list(o.t) else "set" if is_set(o.t) else "dict"
-    self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: T = ...)")
+    self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: {empty_ann(o.t) if kind != 'list of None' else 'list[T | None] = ...'})")
     return Val("null", "None")
 
 def gen_field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
@@ -4795,7 +4875,8 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     if o.t not in self.classes or self.classes[o.t].ftypes.get(name, "") != NONEVAR or v.t == "None" or v.t == NONEVAR:
         return
     ci = self.classes[o.t]
-    key = self.field_root(ci, name).name + "." + name
+    root = self.field_root(ci, name)
+    key = root.name + "." + name
     if key in self.nonereads:
         self.err(f"field '{name}' of {shown(o.t)} was read as None at {self.nonereads[key]}, where nothing seemed to give it another value; annotate it (self.{name}: T | None = None)")
     if "?" in v.t:
@@ -4803,7 +4884,7 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     t = self.optional(v.t)
     if t == "":
         self.err(f"field '{name}' is assigned None and {typestr(v.t)}, and None/Optional is only supported for {OPTTYPES}")
-    self.refine_field(ci, name, t)
+    self.refine_field(ci, name, t)  # (and a provisional read's hint: refine_field)
 
 def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
     if is_clsval(unopt(o.t)):
@@ -4812,6 +4893,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
         self.err(f"the attributes of the class of an exception (type[BaseException]) other than __name__ are not supported (.{name})")
     if name == "__class__" and (o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "")):
         self.err("e.__class__ of an exception is not supported; type(e).__name__ is")
+    if o.t == "exc" and name == "args" and store:
+        self.err("assigning an exception's args (e.args = ...) is not supported; reading them is")
     if o.t == "exc":
         # (isinstance() does not change the type of the name an except clause binds)
         fl = [c for c in self.classes.values() if c.exc != "" and name in c.ftypes]
@@ -4840,9 +4923,15 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
         self.err(f"property '{name}' of '{short(o.t)}' is read-only")
     if store and ci.slotlimit and name not in ci.slots:
         self.err(f"field '{name}' is outside __slots__ of '{short(ci.name)}'")
+    if name in ci.ftypes and self.nested_class(o.t, name) != "":
+        # (an object's attribute of the name its class binds to a nested class template, which
+        # CPython reads where the object's own is not set: program.nested_templates)
+        self.err(f"attribute '{name}' of '{short(o.t)}' objects is not supported: their class binds {name} to a nested class template ({short(self.nested_class(o.t, name))}), which CPython reads where the object's own is unset; rename the attribute")
     if name not in ci.ftypes or (name == " enum int" and self.enum_intlike(o.t)) or (name == " enum str" and self.derives(o.t, "enum$StrEnum")):
         if name in ci.methods:
             self.err(f"{shown(o.t)}.{name} is a method: call it, {name}(...) (methods are not values)")
+        if not store and self.nested_class(o.t, name) != "":
+            self.err(self.class_value_problem(self.nested_class(o.t, name)))  # (a nested class template: program.nested_templates)
         if ci.exc != "":
             sub = [c for c in self.classes.values() if c.name != o.t and name in c.ftypes and self.derives(c.name, o.t)]
             if len(sub) > 0:
@@ -4893,7 +4982,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             self.hole_early(o.t, name)
         if "?" in ci.ftypes[name]:
             kind = "list of None" if NONE_ITEM in ci.ftypes[name] else tname(ci.ftypes[name])
-            self.err(f"cannot infer the type of field '{name}', an empty {kind} so far, where it is read here before code that fills it; annotate it (self.{name}: T = ...)")
+            ann = "list[T | None] = ..." if NONE_ITEM in ci.ftypes[name] else empty_ann(ci.ftypes[name])
+            self.err(f"cannot infer the type of field '{name}', an empty {kind} so far, where it is read here before code that fills it; annotate it (self.{name}: {ann})")
     return Val(self.fgep(o, ci.fpos[name]), ci.ftypes[name])
 
 def gen_glue_field(self, o: Val, name: str) -> None:

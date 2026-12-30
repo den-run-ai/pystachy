@@ -1,6 +1,6 @@
 """Expressions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
+from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BSETARITH, BTRUTH, bborrow, bfamily, bopen, bparameter, bset
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
@@ -27,6 +27,7 @@ from src.pystachy_compiler.specs import (
     FOPS,
     FRT,
     GALIASSUB,
+    FILE_ATTRS,
     HASATTR,
     ICMP,
     IFACE_BOUND,
@@ -564,8 +565,8 @@ def gen_has(self, t: str, a: str) -> int:
             return -2
         if a in ci.methods or a in ci.ftypes:
             return -1
-        if nested_owner(self, t, a) != "":
-            return -1  # (a class its body nests, which no class attribute holds: Loader's nested_classes)
+        if nested_owner(self, t, a) != "" or self.nested_class(t, a) != "":
+            return -1  # (a class its body nests, which no class attribute holds: Loader's nested_classes, program.nested_templates)
         if t in self.nts:
             self.err(f"hasattr() of '{a}' on a NamedTuple is not supported")
         if (a == "__dict__" or a == "__weakref__") and ci.slotlimit:
@@ -601,6 +602,8 @@ def gen_has(self, t: str, a: str) -> int:
         return -1 if self.is_dc(t) and a in "__dataclass_fields__ __dataclass_params__".split() else 0
     b = "list" if is_list(t) else "dict" if is_dict(t) else "tuple" if is_tuple(t) or is_vtuple(t) else "int" if t == "bool" else "generator" if is_gen(t) else t
     b = t[: t.find("[")] if is_set(t) else b
+    if b == "file" and a in FILE_ATTRS.split() and a not in HASATTR["file"].split():
+        self.err(f"hasattr() of '{a}' on a {tname(t)} is not supported: CPython's has it, which Pystachy's file does not")
     if b in HASATTR:
         return 1 if a in HASATTR[b].split() else 0
     self.err(f"hasattr() of '{a}' on a {tname(t)} is not supported")
@@ -859,7 +862,10 @@ def gen_cabc_exact(self, c: str, k: str) -> int:
     # (CABCS); -1 where c binds such a name to a class attribute, whose value decides
     o = self.classes[c].origin if self.classes[c].origin != "" else c
     base = self.bkind(c)
-    if base != "" and self.cabc_isinst("list[?]" if base == "list" else "dict[?,?]", k) == 1:
+    if base == "frozenset" and k == "Hashable":
+        # (frozenset's __hash__, but where the class defines __eq__ alone, or __hash__ = None)
+        return 0 if self.unhashable(c) or self.classes[c].ftypes.get("__hash__", "") == "None" else 1
+    if base != "" and self.cabc_isinst(bopen(base, False), k) == 1:
         return 1  # (the builtin's registered ABCs also recognize its subclass)
     if o == RANGEC:
         return 1 if k in ["Hashable", "Iterable", "Reversible", "Sized", "Container", "Collection", "Sequence"] else 0
@@ -874,6 +880,8 @@ def gen_cabc_exact(self, c: str, k: str) -> int:
         return 1 if k in ["Hashable", "Iterable", "Reversible", "Sized", "Container", "Collection", "Sequence"] else 0
     if o == "collections$deque" and lib_source(self.classes[o].node.line, self.libdir, "collections/__init__.py") and (k == "Sequence" or k == "MutableSequence"):
         return 1
+    if o == "array$array" and lib_source(self.classes[o].node.line, self.libdir, "_pystachy_array.py") and k in ["Reversible", "Sequence", "MutableSequence"]:
+        return 1  # (arraymodule.c registers MutableSequence)
     if o == CABCS + "$KeysView" or o == CABCS + "$ItemsView":
         if k == "Set" or k == "MappingView":
             return 1  # (CPython's derive from MappingView and Set)
@@ -1521,8 +1529,9 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
             self.class_ready(n.kids[0])
             return self.expr(mk("call", "", n.line, [mk("attr", "_members_view_", n.line, [self.enum_view(c, n.line)])]), "")  # (its EnumType object's)
         # (C.__qualname__ and C.__module__: where a module opts in to dynamic Any, and those of a
-        # class whose class object is a value, class_values.py)
-        metadata = c in self.classes and self.classes[c].exc == "" and n.s in ["__qualname__", "__module__"] and (self.dyn_policy(n.line) or self.class_value_problem(c) == "")
+        # class whose class object is a value, class_values.py, or of a class template, whose names
+        # are its own whatever its specializations, as type(x).__name__ gives them)
+        metadata = c in self.classes and self.classes[c].exc == "" and n.s in ["__qualname__", "__module__"] and (self.dyn_policy(n.line) or self.class_value_problem(c) == "" or (c in self.tmpl and self.classes[c].bad == ""))
         inherited_meta = metadata and n.s in self.classes[c].fdefault and self.default_home(self.classes[c], n.s) is not self.classes[c]
         if c in self.classes and ((c in self.nts and (n.s == "_fields" or n.s == "_field_defaults")) or (c not in self.nts and n.s in self.classes[c].fdefault and not inherited_meta)):
             return self.class_attr(n.kids[0], n.s)
@@ -1540,6 +1549,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         if c in self.classes:
             self.no_class_attr(c, n.s)
         o = self.expr(n.kids[0], "")
+        if n.s == "args" and self.exc_args_read(o):
+            return self.exc_args_of(o, n)  # (e.args of an exception: exceptions.py)
         if self.reference_union(o.t) or (self.rolex != o.v and self.role_field(o.t, n.s)):
             # Share getattr's exact-class arms, including property calls and
             # missing-field errors, without boxing any native field storage. An attribute
@@ -2186,6 +2197,10 @@ def gen_class_ready(self, cn: Node) -> ClassInfo:
 def gen_class_call(self, cn: Node, m: str, args: list[Node], want: str, resultsoft: bool = False) -> Val:
     # C.m(...): a static or class method called through its class (cls.m(...) in a class method)
     ci = self.class_ready(cn)
+    if self.nested_class(cn.s, m) != "":
+        # (C.Inner(...) of a nested class template, which no class attribute holds: its objects,
+        # made as Inner(...) makes them, program.nested_templates)
+        return self.class_new(self.nested_class(cn.s, m), args, want, resultsoft)
     if m not in ci.methods and m in ci.fdefault and cn.s not in self.nts:
         return self.obj_call(self.class_attr(cn, m), args, want, resultsoft)  # (C.k(args) of a class attribute k)
     if m not in ci.methods and m == "register" and self.abc_class(cn.s):
@@ -3893,7 +3908,7 @@ def gen_usubscript(self, n: Node, o: Val) -> Val:
         if bad != "":
             self.raise_("TypeError", self.sconst(bad))
         elif is_dict(m) and (targs(m)[0] == "str") != (kt == "str"):
-            self.raise_("KeyError", self.repr(index).v, self.sconst("KeyError"))  # (no key of that type)
+            self.key_error(index)  # (no key of that type)
         else:
             item = self.uget(Val(o.v, t), m)
             # (a sequence's index as an int: a bool's, or a promoting int's, bigints.py)
@@ -3922,7 +3937,7 @@ def gen_index(self, n: Node, want: str = "") -> Val:
         # os.environ[name]: the variable's value, or KeyError (the mapping itself is no value)
         name = self.coerce(self.expr(n.kids[1], "str"), "str", "the name in os.environ[...]")
         return Val(self.rt("pys_environ_get", "ptr", [f"ptr {name.v}"]), "str")
-    if c.kind == "name" and c.s in self.galias and c.s not in self.ltype:
+    if c.kind == "name" and c.s not in self.ltype and self.galias_class(c.s):
         self.err(GALIASSUB.replace("NAME", short(c.s)))
     f = c.kids[0] if c.kind == "call" else c
     if c.kind == "call" and n.kids[1].kind == "int" and n.kids[1].s == "0" and f.kind == "attr" and f.s == "split" and len(c.kids) <= 3 and plain_args(c.kids[1:]) and self.dotted(f) == "" and (f.kids[0].kind != "name" or self.static_type(f.kids[0]) == "str") and not is_super(f.kids[0]):
@@ -4518,6 +4533,13 @@ def boolop_type(self, op: str, at: str, bt: str, want: str = "") -> str:
     return rt
 
 
+def scalar_arms(self, at: str, bt: str) -> bool:
+    # are at and bt two of the scalar types int, float and str, the second of which no
+    # conversion gives the first: arms of a conditional expression that only their union holds
+    scalars = ["int", "float", "str"]
+    return at in scalars and bt in scalars and at != bt and not self.widens(bt, at) and not self.converts(bt, at) and not self.boxes(bt, at)
+
+
 def gen_ifexp(self, n: Node, want: str, resultsoft: bool = False, kept: list[str] | None = None) -> Val:
     # kept: see left_operand. Arms of one scalar type then make no union, and kept takes want;
     # arms of two types make it as they do otherwise, the first boxed at its edge once the
@@ -4600,6 +4622,8 @@ def gen_ifexp(self, n: Node, want: str, resultsoft: bool = False, kept: list[str
         t = self.class_join(a.t, b.t, want)  # (objects of two classes of one hierarchy: of their base)
     if e1 != "" and e2 != "" and a.t != b.t and want == "" and self.is_iface(self.iter_join(a.t, b.t)):
         t = self.iter_join(a.t, b.t)  # (distinct iterators: each boxed in its arm as their Iterator[T], interfaces.py)
+    if e1 != "" and e2 != "" and want == "" and t == a.t and scalar_arms(self, a.t, b.t):
+        t = self.union_type([a.t, b.t])  # (an int and a float, or a str and an int, where nothing expects a type: their union, each boxed in its arm, as a display's items join)
     wface = unopt(want)
     if e1 != "" and e2 != "" and a.t != b.t and t == a.t and self.is_iface(wface) and a.t in self.classes and not self.is_iface(a.t) and ((b.t in self.classes and not self.is_iface(b.t) and not self.derives(b.t, a.t)) or b.t == wface):
         t = wface  # (objects of classes the first's type cannot hold, or the second already the protocol's value, where one is expected: each boxed as it in its arm, interfaces.py)
@@ -6162,12 +6186,13 @@ def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         if error != "" and a.infer_from == "" and b.infer_from == "":
             self.raise_("TypeError", self.sconst(error))
             return Val("undef", "int")
-    if len(self.bsubn) > 0 and op in ["+", "*", "|"]:
+    if len(self.bsubn) > 0 and (op in ["+", "*", "|"] or (op in ["&", "-", "^"] and (bset(self.bkind(a.t)) or bset(self.bkind(b.t))))):
         # Only this operator's forward or reflected method can replace builtin dispatch.
-        # When calling a user method, keep its existing argument representations.
+        # When calling a user method, keep its existing argument representations. (A set's
+        # &, - and ^ as its |: builtin_bases.py)
         m = DUNDER[op]
         custom = (a.t in self.classes and m in self.classes[a.t].methods) or (a.t != b.t and b.t in self.classes and "__r" + m[2:] in self.classes[b.t].methods)
-        own = BARITH if custom else []
+        own = (BARITH if op in ["+", "*", "|"] else BSETARITH) if custom else []
         a = self.bdecay(a, own)
         b = self.bdecay(b, own)
     if a.t == "int" and b.t == "int" and a.lit and b.lit and dynamic_program():

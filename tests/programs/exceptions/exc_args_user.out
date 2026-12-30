@@ -1,0 +1,13 @@
+Plain ('p', 1) ('p', 1) Plain('p', 1)
+Plain ()  Plain()
+NoSuper (3, 'x') (3, 'x') NoSuper(3, 'x')
+WithSuper ('y:4',) y:4 WithSuper('y:4')
+Twice (7, 8) (7, 8) Twice(7, 8)
+Missing ('key',) 'key' Missing('key')
+Disk ()  Disk()
+Disk2 (5, 'io') [Errno 5] io: '/q' Disk2(5, 'io')
+Plain ()  Plain()
+('z:1',) 1
+(9, 'w') 9
+[('v:2',), ('u:5',)]
+[exit 0]

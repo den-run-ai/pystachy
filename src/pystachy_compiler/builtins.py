@@ -1,7 +1,7 @@
 """Builtins component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 import os
-from src.pystachy_compiler.builtin_bases import BITER, bfamily
+from src.pystachy_compiler.builtin_bases import BITER, bfamily, bread
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
@@ -12,7 +12,7 @@ from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
 from src.pystachy_compiler.names import ENUMCLASSES, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.reflection import VARS_USES, hook_of
-from src.pystachy_compiler.bigints import held, narrow_type, search_type
+from src.pystachy_compiler.bigints import held, narrow_type, promoting_arg, search_type
 from src.pystachy_compiler.specs import (
     is_excname,
     ARITY,
@@ -90,6 +90,10 @@ from src.pystachy_compiler.utils import (
     nones as only_nones,
     numeric_identity,
     pure_arg,
+    still_arg,
+    int_arg,
+    typed_alike,
+    walrus_args,
     rtt,
     runtime_format,
     selem,
@@ -185,6 +189,42 @@ def gen_modattr(self, path: str) -> Val:
 FSPRIMS: dict[str, str] = {"__pys_stat_mode": "pathlib shutil", "__pys_touch": "pathlib", "__pys_copyfile": "shutil", "__pys_copymode": "shutil",
                             "__pys_rmtree": "shutil"}
 
+def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -> Val:
+    # dict(k=v, ...) and dict(source, k=v, ...): a new dict of source's items (a mapping's, or
+    # its (key, value) pairs), then each keyword's name and value, in order, as CPython's dict()
+    # takes them: source is evaluated first, then the keyword values, then source's items are
+    # taken (here, dict(source) as without keywords) and the keywords stored after them, a name
+    # already there keeping its place and taking the keyword's value. A lazy source (a
+    # generator expression, zip(), map(), ...), whose items this takes before the keyword values,
+    # takes constant ones only
+    line = self.line
+    pos = [a for a in args if a.kind != "kw"]
+    kws = [a for a in args if a.kind == "kw"]
+    if len(pos) == 0:
+        kids: list[Node] = []
+        for a in kws:
+            kids.append(mk("str", a.s, a.line, []))
+            kids.append(a.kids[0])
+        return self.expr(mk("dict", "", line, kids), want, resultsoft=resultsoft)
+    p = pos[0]
+    lazy = self.iterator_call(p) or self.is_mapcall(p) or (p.kind == "listcomp" and p.s == "gen")
+    if lazy and len([a for a in kws if not pure_arg(a.kids[0])]) > 0:
+        self.err("dict() of an iterator and keyword arguments that are not constants is not supported (CPython evaluates them before it takes the items): make the dict first, d = dict(...), then d.update(k=v)")
+    src = p if lazy else self.vnode(self.expr(p, ""))
+    vals: list[Node] = []
+    for a in kws:
+        vals.append(a.kids[0] if pure_arg(a.kids[0]) else self.vnode(self.expr(a.kids[0], "")))
+    self.line = line
+    made = self.builtin("dict", [src], "", resultsoft)
+    if not is_dict(made.t):
+        self.err(f"dict() of a {typestr(made.t)} with keyword arguments is not supported: of a dict or (key, value) pairs it is")
+    kids = [mk("dstar", "", line, [self.vnode(made)])]
+    for i in range(len(kws)):
+        kids.append(mk("str", kws[i].s, kws[i].line, []))
+        kids.append(vals[i])
+    return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
+
+
 def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool = False) -> Val:
     # retval's open-result marker belongs to forwarding calls, not to the
     # arguments a builtin consumes (sorted/list/dict may reuse their context).
@@ -227,6 +267,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.expr(mk("list", "", self.line, [mk("str", d, self.line, []) for d in self.moddirs]), "list[str]")
     if (name == "min" or name == "max") and len([a for a in args if a.kind == "kw" and a.s == "default"]) > 0:
         return self.minmax_default(name, args)
+    if name == "dict" and len([a for a in args if a.kind == "kw"]) > 0 and len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) == 0 and len([a for a in args if a.kind != "kw"]) <= 1:
+        return dict_keywords(self, args, want, resultsoft)
     if name == "__pys_ctypes_value":
         # ctypes' generic conversion helpers keep concrete scalars unboxed, but
         # must not accept int(float), float(str), or arbitrary conversion methods.
@@ -420,6 +462,37 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if bsig[1] == "bool":
             return self.num_cmp('!=', Val(self.rt(bsig[0], "i64", bvs), "int"), Val('0', "int"))
         return Val(self.rt(bsig[0], rtt(bsig[1]), bvs), bsig[1])
+    if name.startswith("__pys_tempfile_"):
+        # lib/_pystachy_tempfile.py's temporary files, in that module only: a new file made as
+        # tempfile's _mkstemp_inner() makes it (runtime.c's pys_mkstemp), named by a directory,
+        # a prefix and a suffix, whose name the module opens; and mkstemp()'s exclusive open of a
+        # name (pys_open_excl), its descriptor or -1 where the name exists
+        if self.curfn.mod != "_pystachy_tempfile" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_tempfile.py"):
+            self.err(f"name '{name}' is not defined")
+        count = 3 if name == "__pys_tempfile_mkstemp" else 1 if name == "__pys_tempfile_open" else -1
+        if len(args) != count or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+            self.err(f"name '{name}' is not defined")
+        tvs: list[str] = []
+        for a in args:
+            v = self.expr(a, "str")
+            if v.t != "str":
+                self.err(f"invalid argument to private temporary file primitive {name}: expected str, got {typestr(v.t)}")
+            tvs.append("ptr " + v.v)
+        if name == "__pys_tempfile_open":
+            return Val(self.rt("pys_open_excl", "i64", tvs), "int")
+        return Val(self.rt("pys_mkstemp", rtt("str"), tvs), "str")
+    if name == "__pys_urandom":
+        # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
+        # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled
+        randfiles = {"secrets": "secrets.py", "_pystachy_tempfile": "_pystachy_tempfile.py"}
+        if self.curfn.mod not in randfiles or not lib_source(self.curfn.node.line, self.libdir, randfiles[self.curfn.mod]):
+            self.err(f"name '{name}' is not defined")
+        if len(args) != 1 or args[0].kind in ["kw", "starred", "dstar"]:
+            self.err(f"name '{name}' is not defined")
+        v = self.expr(args[0], "int")
+        if v.t != "int":
+            self.err(f"invalid argument to private random primitive {name}: expected int, got {typestr(v.t)}")
+        return Val(self.rt("pys_urandom", rtt("bytes"), ["i64 " + v.v]), "bytes")
     if name.startswith("__pys_complex_"):
         # lib/_pystachy_complex.py's primitives, in that module only: runtime.c's division, power,
         # absolute value and hash of complex numbers, each given as its two floats
@@ -1149,8 +1222,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (promoting ints: bigints.py)
         if bv.t != "":
             return bv
-        if not ((name == "min" or name == "max") and (keyv.t != "" or BIGOPT in [v.t for v in vals])):
-            vals = [self.big_narrow(v) for v in vals]  # (keyed min/max and int | None compare their values as they are)
+        if not ((name == "min" or name == "max") and (keyv.t != "" or len([v for v in vals if v.t == BIGOPT or v.t == "opt[int]"]) > 0)):
+            # (keyed min/max, and an int | None, promoting or a container's 64-bit item, compare
+            # their values as they are: CPython's TypeError for None, else the int, exactly)
+            vals = [self.big_narrow(v) for v in vals]
     if (name == "sum" or name == "math.prod") and len(vals) == 2 and vals[1].t == "bool":
         self.err(f"{name}() with a bool start is not supported: it returns the bool for an empty iterable, else a number; use int(start) for a numeric result")
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and self.sum_objects(gelem(vals[0].t) if is_gen(vals[0].t) else self.iter_elem(unopt(vals[0].t)), vals[1].t if len(vals) == 2 else ""):
@@ -1250,7 +1325,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (an int | None's promoting int, or a float, unwrapped: bigints.py)
         if bv.t != "":
             return bv
-        if not ((name == "min" or name == "max") and (keyv.t != "" or BIGOPT in [v.t for v in vals])):
+        if not ((name == "min" or name == "max") and (keyv.t != "" or len([v for v in vals if v.t == BIGOPT or v.t == "opt[int]"]) > 0)):
             vals = [self.big_narrow(v) for v in vals]
     if name not in ["str", "repr", "ascii", "hash", "bool", "min", "max"]:
         vals = [self.big_opt_narrow(v) for v in vals]  # (the others take an int | None's 64-bit int: bigints.py)
@@ -2690,8 +2765,9 @@ def gen_consume(self, n: Node, want: str, arg: IterArg | None = None, resultsoft
         return self.listcomp(n, want, "", "", arg, resultsoft=resultsoft)
     if not self.iterator_call(n):
         # (an object of a class deriving from a builtin container, which leaves iteration to it:
-        # the container, None too, whose error each caller raises as for an optional one: builtin_bases.py)
-        return self.bdecay(self.expr(n, want, resultsoft=resultsoft), BITER)
+        # the container, None too, whose error each caller raises as for an optional one; a
+        # frozenset's as a set, whose items only its consumer reads: builtin_bases.py)
+        return bread(self, self.expr(n, want, resultsoft=resultsoft), BITER)
     if n.kids[0].s == "range":
         # The runtime backing is pointer-free: keep list[int] regardless of want.
         # Optional/union item storage needs a fresh scanned allocation, never retyping.
@@ -3663,6 +3739,31 @@ def gen_none_special(self, o: Val, m: str, args: list[Node], want: str, resultso
     return self.numeric_phi(result, [r, nv], [e1, e2])  # (a hash's int: its identity, as a conditional's arms join it)
 
 
+def args_first(self, args: list[Node]) -> list[Node]:
+    # (bmethod) the arguments of a builtin method, compiled in order to their values (vnode), where
+    # one before the last may be a promoting int that the method takes as 64 bits (an index, a width
+    # or a count: OverflowError past them) and one after it may run code: CPython evaluates every
+    # argument before the method converts any (#2236). Arguments that run nothing (still_arg) and
+    # displays stay as they are. [] where nothing need change, in a dry run (which runs nothing, and
+    # types the call as it is: each dry run would dry the arguments again), or where an argument
+    # that may run code is one the method's expected type may type (typed_alike): CPython's order
+    # is kept only where the types are
+    if len(args) < 2 or self.drying > 0 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
+        return []
+    vs = [a.kids[0] if a.kind == "kw" else a for a in args]
+    if walrus_args(vs) or any([still_arg(v) == 0 and not typed_alike(v, self.funcs) for v in vs]):
+        return []
+    last = max([i if still_arg(vs[i]) == 0 else 0 for i in range(len(vs))])  # (the last that may run code)
+    bigs = [i < last and int_arg(vs[i], self.funcs) and promoting_arg(self, vs[i]) for i in range(len(vs))]
+    if True not in bigs:
+        return []
+    out: list[Node] = []
+    for i in range(len(args)):
+        v = self.vnode(self.expr(vs[i], "")) if bigs[i] or still_arg(vs[i]) == 0 else vs[i]
+        out.append(mk("kw", args[i].s, args[i].line, [v]) if args[i].kind == "kw" else v)
+    return out
+
+
 def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> Val:
     # (first: s.split(...)[0], which index() asks for: only the first part, a str)
     # o.m(x) as a statement, whose value is dropped: the call that statements.py compiles as the
@@ -3670,6 +3771,9 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
     # after the statement, of a method value w = o.m)
     mc = self.mcall
     dropped = mc is not None and mc is self.stmtexpr and len(args) == 1 and len(mc.kids) == 2 and args[0] is mc.kids[1]
+    early = args_first(self, args)
+    if len(early) > 0:
+        return self.bmethod(o, m, early, first)
     if is_set(o.t):
         return self.smethod(o, m, args)
     if is_dict(o.t) and targs(o.t)[0] == "int" and m in ["get", "pop", "setdefault"]:
@@ -3727,7 +3831,9 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
         return Val("null", "None")
     if is_dict(o.t) and m == "update":
         return self.update(o, args)
-    if o.t == "str" and (m == "format" or m == "format_map"):
+    if o.t == "str" and m == "format":
+        return self.runtime_str_format(o, args, "")  # (of a format computed at run time: calls.py)
+    if o.t == "str" and m == "format_map":
         self.err(runtime_format(m))
     if (is_tuple(o.t) or is_vtuple(o.t)) and (m == "index" or m == "count"):
         tm = self.tmethod(o, m, args)
@@ -4052,6 +4158,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 v = self.held_default(v, pt, V)  # (get()'s and setdefault()'s, a tuple of ints as the dict holds it: bigints.py)
             if key == "dict.setdefault" and i == 0 and held(K) != K:
                 v = self.list_hold(v, K)  # (the key it stores, a tuple of ints as the dict holds it: bigints.py)
+            if (key == "list.append" or key == "list.insert") and p == "*T" and mc is not None and mc.kids[0].kind == "attr" and mc.kids[0].s == m:
+                self.items_remedy(mc.kids[0].kids[0], o.t, v.t)  # (xs.append(2.5) of a list of ints: the union to annotate xs with)
             v = self.coerce(v, pt, f"argument {i + 1} of {tname(o.t)}.{m}()" if is_opt(v.t) else "")
             if self.list_id_kind(o.t) != 0 and p == "*T":
                 idstore = v

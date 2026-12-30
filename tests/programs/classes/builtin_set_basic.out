@@ -1,0 +1,16 @@
+2 ['a', 'b'] True True False True
+Tags True False True
+True False True
+['a', 'c', 'd'] True True True True False
+set ['a', 'c', 'd', 'x'] ['c', 'd'] ['a', 'c'] ['c', 'd', 'q']
+set set ['a', 'c', 'd', 'y'] False
+Tags() Tags() False 0
+Tags({'solo'}) Tags({'solo'}) Tags({'solo'})
+a
+c
+d
+['A', 'C', 'D'] ['c', 'd']
+True True True
+['c', 'd'] True 1
+0 True Tags()
+[exit 0]

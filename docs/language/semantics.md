@@ -146,15 +146,28 @@ applied to a tuple display with one item for each, is evaluated as CPython 3.11+
 as an f-string: each item just before its conversion. Any other `%` evaluates all its
 arguments first.
 
-`str.format()` and `str.format_map()` (also `str.format(FMT, ...)`) also require a literal format
-string or such a module global, compiled like an f-string: automatic and manual numbering, keyword
+`str.format()` and `str.format_map()` (also `str.format(FMT, ...)`) of a literal format string or
+such a module global are compiled like an f-string: automatic and manual numbering, keyword
 fields, `.attr` and `[key]` lookups, `!r`, `!s`, `!a` and nested fields in a spec. The arguments
 are evaluated first, then the fields are formatted left to right; a malformed format, mixed
 numbering, a missing argument or an unknown conversion raises CPython's error when that field is
 reached. `*` unpacks a tuple, or a list after the other positional arguments; `**` unpacks a
 function's `**kwargs`, a dict display with string keys or one `dict[str, T]`. `"...".format` can
-be `map()`'s function, but neither method is otherwise a value, and `fmt.format(value)` of another
-variable format string is rejected.
+be `map()`'s function, but neither method is otherwise a value.
+
+`fmt.format(...)` (and `str.format(fmt, ...)`) of a format string computed at run time is
+formatted by lib's `_pystachy_format`, a port of CPython's parser of format strings: the same
+fields, conversions, nested specs and errors, each field parsed and formatted in turn, so that a
+malformed later field raises after an earlier field's `__format__` has run. The receiver is
+evaluated first, then the arguments in order (a sole `*` pack once the keywords are evaluated);
+they are passed as [`object` values](typing.md#object-storage), which `format()`, `str()` and
+`repr()` format as their own types do, a class's own `__format__`, `__str__` and `__repr__`
+included. An argument that cannot be an `object` value (a typed list, dict or set held in a
+variable, `bytes`) is a compile-time error that names `str(x)` or `repr(x)` as the remedy. `**`
+takes a function's `**kwargs`, a dict display with string keys, or one `dict[str, T]` alone; a
+name given twice raises CPython's `TypeError`. Attribute and item fields raise
+`NotImplementedError` ([deviation](compatibility.md#formatting-limits)). `format_map()` of a
+computed format is rejected.
 
 ## Operators and containers
 
@@ -458,7 +471,9 @@ no `send()`). A generator the program drops while it is suspended is not closed 
 
 `async def`, `await`, `async with`, `async for` and asynchronous comprehensions compile natively
 (PEP 492, PEP 530). A coroutine runs on the program's one thread and suspends only where it
-awaits; async generators, asynchronous generator expressions and `asyncio` are not supported yet.
+awaits; `asyncio` runs coroutines as tasks on that thread, without I/O
+([differences](../../lib/compatibility.md#asyncio)). Async generators and asynchronous generator
+expressions are not supported yet.
 
 | Form | Behavior |
 |---|---|
@@ -830,6 +845,10 @@ hierarchy's base,
 `getattr(o, "name")` of an attribute only a subclass has reads it where the object has it and
 raises CPython's `AttributeError` elsewhere. Where the object's class defines `__getattr__`,
 each of these lookups calls it as CPython does ([attribute fallback](#attribute-fallback)).
+`hasattr()` of a text file (also `sys.stdout`) answers as CPython's `TextIOWrapper` for the
+attributes Pystachy's file has (`name`, `mode`, `closed`, its methods, iteration and `with`) and
+for names CPython's lacks; one CPython's has that Pystachy's lacks, such as `encoding`, is a
+compile-time error ([test](../../tests/programs/io/file_hasattr.py)).
 
 A `for` loop, or a list comprehension, over a constant set of names unrolls where its body uses
 the name with `getattr`, `setattr`, `hasattr` or `operator.attrgetter`/`methodcaller`: a tuple
@@ -953,7 +972,26 @@ values](#exception-classes-as-values)).
 `UnicodeEncodeError(...)` (of a str, whose characters `start` and `end` count) take CPython's
 five arguments and give its message, which names the byte or character at `start` or the range
 to `end`. `ImportError`, `AttributeError` and `NameError` accept their supported keyword
-arguments. Exception attributes such as `args` are unsupported; `__cause__` is supported.
+arguments. Other exception attributes are unsupported; `__cause__` is supported.
+
+`e.args` is CPython's: the constructor's positional arguments (`BaseException.__new__`,
+also for a user class whose `__init__` does not call `super().__init__()`), then what
+`super().__init__(...)` passes; `()` for `raise E`; an `OSError`'s first two of three
+arguments where the filename is not `None`. An exception the runtime raises has its message
+as its one argument, a `KeyError` its key, an `OSError` its `(errno, strerror)`, a
+`UnicodeEncodeError` its five arguments and a `SystemExit` its code. Re-raising, chaining and
+storing keep them. The value is a `tuple[object, ...]` of
+[object values](typing.md#object-storage) (`Any` values in a module that opts in to dynamic
+`Any`). A program that reads `.args` of an exception keeps every exception's arguments that
+way; one that never reads them compiles as if `args` did not exist. In such a program an
+argument that cannot be an object value (a typed `dict`, a `bytes`) is a compile error. Args
+that hold a value no object value holds raise `NotImplementedError` where they are read: a
+`UnicodeDecodeError`'s `bytes`
+([deviation](../../tests/deviations/exc_args_decode_error.py)), the key of a `KeyError` the
+runtime raises for an object of the program's classes or a `bytes` key, and the args of
+lib's exceptions that differ from CPython's
+([deviation](../../tests/deviations/exc_args_unknown.py)). A name that can only hold such an
+exception (`except UnicodeDecodeError as e`) has its `args` read rejected at compile time.
 
 ### Control flow
 

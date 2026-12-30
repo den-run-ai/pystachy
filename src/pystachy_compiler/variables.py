@@ -15,6 +15,7 @@ from src.pystachy_compiler.analysis import (
     genexp_names,
     genexp_walrus,
     globals_in,
+    inert_table,
     lambda_def,
     lambda_flags,
     local_names,
@@ -22,9 +23,12 @@ from src.pystachy_compiler.analysis import (
     none_display,
     none_sites,
     only_none,
+    own_container,
+    own_field,
     rebound_after,
     scope_binds,
     shows_items,
+    spell_counts,
     stmt_binds,
     typed_default,
     walrus_values,
@@ -121,13 +125,19 @@ def gen_load_name(self, name: str) -> Val:
         return Val("null", "None")
     if "?" in self.qtype(name) and not self.allowq and self.lookahead(name) == "":
         t = self.qtype(name)
-        if self.unfilled(name) and self.dead and not aliases(self.curfn.node.kids[2], name):
+        u = self.unfilled(name)
+        if u and self.dead and not aliases(self.curfn.node.kids[2], name):
             # only code these argument types leave out fills it, and nothing else gets it to
             # fill: it is always empty here
             self.refine(name, "list[int]" if is_list(t) else "set[int]" if is_set(t) else "dict[int,int]")
             self.guessed[self.curfn.ll] = f"'{name}' of {short(self.curfn.name)}() is always empty for these arguments, and taken as {typestr(self.ltype[name])}: annotate it ({name}: {empty_ann(t)})"
         elif not self.globread(name) or self.copying or "?" in self.early(name):
-            self.no_type(name)
+            if self.never_filled(name, u):
+                # nothing fills it, and no read depends on what it would hold: any item type
+                # gives what CPython does (and no diagnostic names the type taken)
+                self.refine(name, "list[int]" if is_list(t) else "set[int]" if is_set(t) else "dict[int,int]", name not in self.ltype)
+            else:
+                self.no_type(name)
     if name in self.ltype:
         t = self.ltype[name]
         if t == NONEVAR:
@@ -590,10 +600,14 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
             t = "None"
         elif x in self.ltype:
             t = self.ltype[x]
+            was = t
             if t == NONEVAR or "?" in t:
                 t = self.lookahead(x, True) if "?" in t else t
             if t == NONEVAR or "?" in t or t == "":
-                self.err(f"cannot infer the type of '{x}', which {'the lambda' if n.kind == 'lambda' else name + '()'} reads, where it is defined: annotate it ({x}: T = ...)")
+                # (an empty container that the nested function fills: its annotation, as for one
+                # that nothing fills; None so far: T | None)
+                ann = empty_ann(was) if "?" in was and NONE_ITEM not in was else "T | None = None" if was == NONEVAR else "T = ..."
+                self.err(f"cannot infer the type of '{x}', which {'the lambda' if n.kind == 'lambda' else name + '()'} reads, where it is defined: annotate it ({x}: {ann})")
         else:
             self.err(f"{'the lambda' if n.kind == 'lambda' else name + '()'} reads '{x}', which is not assigned yet where it is defined: not supported (assign it before)")
         if x in dels and not (n.pyname == "<genexpr>" and x in self.fn.build.delflags):
@@ -1215,6 +1229,14 @@ def gen_modchk(self, n: Node) -> None:
             # After a fresh import a bare read would return the module, not
             # the exception. Modules are not first-class values.
             self.guard(self.mload("bool", self.imp_flag(p[0], True)), f"NotImplementedError: module '{p[1]}' cannot be used as a value")
+            continue
+        if p[2] == "D":
+            # (from m import x of function or class x, which a circular import runs while m's code has
+            # not run x's def or class statement yet: its flag, which that statement sets, Loader.early_take)
+            if p[0] in self.gflag:
+                f = self.mfile[owner(p[0])]
+                where = os.path.realpath(f) if f.endswith(".py") else "unknown location"
+                self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{p[0]}.def'), 'bool'), Val('true', 'bool')]), f"ImportError: cannot import name '{p[1]}' from '{owner(p[0])}' ({where})")
             continue
         if p[2] == "C":
             # (a submodule that imports this code's module, read as its package's attribute while
@@ -2071,6 +2093,40 @@ def gen_lookahead(self, name: str, ahead: bool = False) -> str:
     self.line = here
     return r
 
+def gen_never_filled(self, name: str, unfilled: bool) -> bool:
+    # is name an empty list, set or dict without a type, in a function or in the main module's
+    # code, that only empty displays bind and whose every read is one inert_table allows (which
+    # leaves out fills, aliases, returns, closures and passing it on; == and != only with an
+    # empty display of its own kind), so that its item type cannot change what the program does.
+    # (Where load_name asks, no look-ahead types it. unfilled: what unfilled said of a local,
+    # that only empty displays bind it and nothing fills it)
+    t = self.qtype(name)
+    if NONE_ITEM in t or not (is_list(t) or is_set(t) or is_dict(t)) or name in self.compvars or self.copying:
+        return False
+    body = self.curfn.node.kids[2] if self.curfn.node.kind == "def" else self.curfn.node
+    if self.curfn.node.kind == "def":
+        if name not in self.ltype or not unfilled:
+            return False
+    elif self.curfn.name != "<module>" or self.curfn.mod != "" or name in self.ltype or not self.only_empties(body.kids, name):
+        return False
+    calls: list[str] = []
+    for c in ["print", "len", "str", "repr", "bool"]:
+        if not self.bound(c):
+            calls.append(c)
+    key = " ".join(calls)
+    if self.curfn.inertkey != key:
+        # (one walk of the body for all its variables, kept with the function: inert_table)
+        spelled: dict[str, int] = {}
+        spell_counts(body, spelled)
+        table: dict[str, str] = {}
+        inert_table(body, calls, spelled, table)
+        self.curfn.inert = table
+        self.curfn.inertkey = key
+    if self.curfn.node.kind != "def" and ("globals" in self.curfn.inert or "vars" in self.curfn.inert or "locals" in self.curfn.inert):
+        return False  # (module code that may reach its globals by name)
+    v = self.curfn.inert.get(name, "")
+    return v == "" or v == ("list" if is_list(t) else "dict" if is_dict(t) else "-")
+
 def gen_unfilled(self, name: str) -> bool:
     # is name a local empty list or dict without a type, which no use in its function's source
     # types here (lookahead) and nothing in the function fills or rebinds, so that it is empty
@@ -2287,7 +2343,7 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         found.append(n.kids[0].kids[0].kids[1])
         found.append(mk("set", "", n.line, [n.kids[-1]]))
         return
-    if n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s == name:
+    if n.kind == "call" and n.kids[0].kind == "attr" and self.fill_receiver(n.kids[0].kids[0], name):
         m = n.kids[0].s
         a = n.kids[1:]
         if (m == "append" and len(a) == 1) or (m == "insert" and len(a) == 2) or (m == "add" and len(a) == 1):
@@ -2310,6 +2366,17 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         # (not the operand of a conditional expression, and or or that the types leave out)
         if s < 0 or not ((n.kind == "ifexp" and i == (2 if s == 1 else 1)) or (n.kind == "boolop" and i == 1 and (s == 1) == (n.s == "or"))):
             self.fill_calls(n.kids[i], name, found)
+
+def gen_fill_receiver(self, r: Node, name: str) -> bool:
+    # is r, the object of a method call, variable name: name itself, or an arm of a conditional
+    # expression that may give it ((evens if i % 2 == 0 else odds).append(i), whose item fills
+    # whichever it gives; not an arm that the types leave out)
+    if r.kind == "name":
+        return r.s == name
+    if r.kind != "ifexp":
+        return False
+    s = self.static_whole(r.kids[0], r.line)
+    return (s != 0 and self.fill_receiver(r.kids[1], name)) or (s != 1 and self.fill_receiver(r.kids[2], name))
 
 def item_of(e: Node, name: str) -> bool:
     # is e an item of variable name, name[k]
@@ -2509,6 +2576,53 @@ def gen_none_field_empty(self, x: Node, kind: str) -> str:
             return ""
         return t
     return ""
+
+def gen_items_remedy(self, target: Node, container: str, vt: str) -> None:
+    # the error for a value of type vt stored into container, a list (an item) or a dict (a
+    # value), whose items have another of the scalar types int, float and str, which no
+    # conversion takes: one that names their union, to annotate the container target names (a
+    # variable, or o.name of an object's field) with. Nothing where the store may succeed, or
+    # where target's own type is not container (a class deriving from list, which such an
+    # annotation would not take)
+    it = elem(container) if is_list(container) else targs(container)[1] if is_dict(container) else ""
+    scalars = ["int", "float", "str"]
+    if it not in scalars or vt not in scalars or it == vt or self.widens(vt, it) or self.converts(vt, it) or self.boxes(vt, it):
+        return
+    if self.joinkind != "" or self.drying > 0 or self.curfn.ll in self.guessed:
+        return  # (a store a join may widen, coerce's join_hint; one dry() types; or a container whose type is a guess, which coerce's error names)
+    if target.kind == "name" and target.s in self.curfn.params:
+        return  # (a parameter's type is its argument's or its annotation's: coerce's error, as before)
+    ot = self.qtype(target.kids[0].s) if target.kind == "attr" and target.kids[0].kind == "name" else ""
+    if target.kind == "name" and self.qtype(target.s) == container and self.own_binding(target.s):
+        label = short(target.s)
+        at = label
+    elif ot in self.classes and self.classes[ot].ftypes.get(target.s, "") == container and self.own_field_stores(target.s):
+        label = target.kids[0].s + "." + target.s
+        at = "self." + target.s  # (the field, annotated where a method assigns it)
+    else:
+        return  # (an object of a class deriving from list or dict, a narrowed variable, an item, a container another holds too: coerce's error, as before)
+    u = " | ".join([s for s in scalars if s == it or s == vt])
+    ann = f"list[{u}]" if is_list(container) else f"dict[{typestr(targs(container)[0])}, {u}]"
+    self.err(f"expected {typestr(it)}, got {typestr(vt)}: '{label}' holds {typestr(it)} {'items' if is_list(container) else 'values'}; annotate {'it' if at == label else 'the field'} with their union ({at}: {ann} = ...)")
+
+def gen_own_binding(self, name: str) -> bool:
+    # does variable name, a local of the function compiled here or a global that module code
+    # reads, hold a container of its own (own_container): what items_remedy's annotation types
+    if name in self.ltype and self.curfn.node.kind == "def":
+        return own_container(self.curfn.node.kids[2].kids, name)
+    if name not in self.ltype and self.curfn.name == "<module>" and self.curfn.node.kind == "block":
+        return own_container(self.curfn.node.kids, name)
+    return False  # (a global that a function reads: its bindings are elsewhere)
+
+def gen_own_field_stores(self, field: str) -> bool:
+    # does every module of the program but lib's own store only new containers to an attribute
+    # named field, and give none away (own_field): what items_remedy's annotation of the field types
+    lib = self.libdir + "/"
+    lib = lib[2:] if lib.startswith("./") else lib
+    for m in self.inits:
+        if (self.libdir == "" or not self.mfile.get(m, "").startswith(lib)) and not own_field(self.inits[m].node, field):
+            return False
+    return True
 
 def gen_typed_now(self, e: Node, own: str = "") -> bool:
     # can e be compiled here: every variable it reads has its type already (but own, the
@@ -3193,6 +3307,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             o = self.unwrap(o, nosub)
             if inferred_container_item(self, t.kids[0], o.t, v.t):
                 return
+            self.items_remedy(t.kids[0], o.t, v.t)
             self.list_store(o, self.list_hold(v, elem(o.t)), "set", ix.v)
         elif is_dict(unopt(o.t)):
             kv = targs(unopt(o.t))
@@ -3201,6 +3316,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             o = self.unwrap(o, nosub)
             if inferred_container_item(self, t.kids[0], o.t, v.t):
                 return
+            self.items_remedy(t.kids[0], o.t, v.t)
             self.dict_put(o, kc, ks, self.list_hold(v, kv[1]), kv)  # (a tuple of ints: held, bigints.py)
         elif o.t in self.classes:
             # o[k] = v: o.__setitem__(k, v), once v, o and k are evaluated (a tuple display k in

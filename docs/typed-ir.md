@@ -485,7 +485,7 @@ one, whatever block defines it.
 | `class` | a class read as a class derived from it, as one of its bases or as a class derived from a base that has a common derived class with it; a closed union read as one with a common member |
 | `runtime bool` | an rt op's bool result, which the runtime ABI passes as an int, read as an int; an int read as an rt op's bool operand |
 | `method` | a bound method fn[m:C.f] or fn[d:f:C] read as its receiver C, and back; a closure fn[c:...] read as its env |
-| `builtin base` | an object of a class deriving from list or dict read as that container, list[T] or dict[K, V] as Gen.bview reads it, and back |
+| `builtin base` | an object of a class deriving from list, dict, set or frozenset read as that container, list[T], dict[K, V], set[T] or frozenset[T] as Gen.bview reads it, and back |
 
 | Cast kind | Reads |
 |---|---|
@@ -898,7 +898,7 @@ temporaries, variable tuple traversal, string headers and bytes. Storage retains
 types or one of the finite machine types (`%ptr`, `%byte`, `%i32`); addresses carry
 explicit operands and indices. For a DynType address the index selects the name, class id or
 flags field of the runtime record. A classrec index selects the reflection record flags.
-A `list.header` or `dict.header` index selects a member of a fresh builtin container when initializing a subclass.
+A `list.header`, `dict.header`, `set.header` or `frozenset.header` index selects a member of a fresh builtin container when initializing a subclass.
 Lowering uses the target ABI to place those fields. String alias/range metadata and in-bounds addressing are finite
 choices checked before lowering.
 

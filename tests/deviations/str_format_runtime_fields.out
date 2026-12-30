@@ -1,0 +1,5 @@
+NotImplementedError: the field {0.real} of a format string computed at run time reads an attribute or an item of an argument, which is not supported: pass that value as an argument of its own
+NotImplementedError: the field {0[1]} of a format string computed at run time reads an attribute or an item of an argument, which is not supported: pass that value as an argument of its own
+NotImplementedError: the field {cfg.host} of a format string computed at run time reads an attribute or an item of an argument, which is not supported: pass that value as an argument of its own
+ValueError: Only '.' or '[' may follow ']' in format field specifier
+[exit 0]

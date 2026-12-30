@@ -560,7 +560,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             # (runtime mode: a field of one of runtime.c's records, or the address past it)
             element = rt_record_ll(i.s[4:])
             index = f"i32 0, i32 {i.a[1].v}" if int(i.a[1].v) < len(RTRECORDS[i.s[4:]].split()) else "i64 1"
-        elif i.s in ("list.header", "dict.header"):
+        elif i.s.endswith(".header") and i.s[:-7] in CONTAINER_HEADERS:
             element = "{" + ", ".join([lt(t) for t in CONTAINER_HEADERS[i.s[:-7]]]) + "}"
             index = f"i32 0, i32 {i.a[1].v}"
         else:

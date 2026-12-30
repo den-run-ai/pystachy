@@ -1592,6 +1592,18 @@ def number_literal(n: Node) -> bool:
     return n.kind == "int" or n.kind == "float" or (n.kind == "unary" and n.s == "-" and len(n.kids) == 1 and number_literal(n.kids[0]))
 
 
+def zip_packs(n: Node) -> bool:
+    # may code n call the builtin zip() with a starred argument, zip(*rows), whose iterables lib's
+    # generator steps through where only the run time knows how many (Loader.program)? Any call of
+    # the name so may (a false True only loads the module); only reading the tree
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == "zip" and len([k for k in n.kids[1:] if k.kind == "starred"]) > 0:
+        return True
+    for k in n.kids:
+        if zip_packs(k):
+            return True
+    return False
+
+
 def object_values(n: Node) -> bool:
     # may code n call the builtin object(), which makes an object of lib's class (Loader.program)?
     # Any call of the name may (a false True only loads the module); only reading the tree
@@ -2864,15 +2876,157 @@ def aliases(n: Node, name: str) -> bool:
     for i in range(len(n.kids)):
         kid = n.kids[i]
         if kid.kind == "name" and kid.s == name:
-            if (n.kind == "assign" or n.kind == "annassign") and i == len(n.kids) - 1 and i > 0:
-                return True
-            if n.kind == "call" and i > 0 and not (n.kids[0].kind == "name" and n.kids[0].s in NOREF):
-                return True
-            if n.kind in "kw list tuple dict boolop".split() or (n.kind == "ifexp" and i > 0):
+            if given(n, i):
                 return True
         elif aliases(kid, name):
             return True
     return False
+
+
+def given(n: Node, i: int) -> bool:
+    # does n give the value of its operand n.kids[i] to something that keeps or fills it: the
+    # value assigned, an argument (but of the builtins NOREF), a keyword argument, an item of a
+    # display, an operand of and or or, an arm of a conditional expression (see aliases)
+    if (n.kind == "assign" or n.kind == "annassign") and i == len(n.kids) - 1 and i > 0:
+        return True
+    if n.kind == "call" and i > 0 and not (n.kids[0].kind == "name" and n.kids[0].s in NOREF):
+        return True
+    return n.kind in "kw list tuple dict boolop".split() or (n.kind == "ifexp" and i > 0)
+
+
+def fresh_container(v: Node) -> bool:
+    # is v a new list, dict or set of its own: a display, a comprehension, or list(), dict() or
+    # set() without arguments
+    if v.kind == "list" or v.kind == "dict" or v.kind == "set" or v.kind == "listcomp" or v.kind == "dictcomp" or v.kind == "setcomp":
+        return True
+    return v.kind == "call" and len(v.kids) == 1 and v.kids[0].kind == "name" and v.kids[0].s in ["list", "dict", "set"]
+
+
+def own_container(body: list[Node], name: str) -> bool:
+    # does each statement of body (into its blocks) that binds variable name assign it, alone, a
+    # new container (fresh_container), and none give it away (aliases) or read it in a function,
+    # class or lambda it defines: so that an annotation of its binding types the one container
+    # it holds, which nothing else holds
+    for st in body:
+        if def_reads(st, name) or aliases(st, name):
+            return False
+        if stmt_binds(st, name):
+            single = (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)
+            if not (single and st.kids[0].kind == "name" and fresh_container(st.kids[-1])):
+                return False
+        for kid in st.kids:
+            if kid.kind == "block" and not own_container(kid.kids, name):
+                return False
+            if kid.kind == "except" and not own_container(kid.kids[1].kids, name):
+                return False
+    return True
+
+
+def def_reads(n: Node, name: str) -> bool:
+    # does a function, class or lambda in n (n too) read variable name
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return mentions(n, [name])
+    for k in n.kids:
+        if def_reads(k, name):
+            return True
+    return False
+
+
+def own_field(n: Node, field: str) -> bool:
+    # does each store to an attribute named field in n (of any object) assign it, alone, a new
+    # container (fresh_container), and no read of one give the container away (given): so that
+    # an annotation of the field's store types the one container it holds
+    k = n.kind
+    if k == "assign" or k == "annassign" or k == "augassign":
+        tgts = n.kids[:-1] if k == "assign" else n.kids[:1]
+        for t in tgts:
+            if attr_target(t, field):
+                single = (k == "assign" and len(n.kids) == 2) or (k == "annassign" and len(n.kids) == 3)
+                if not (single and t.kind == "attr" and fresh_container(n.kids[-1])):
+                    return False
+    for i in range(len(n.kids)):
+        kid = n.kids[i]
+        if kid.kind == "attr" and kid.s == field and given(n, i):
+            return False
+        if not own_field(kid, field):
+            return False
+    return True
+
+
+def attr_target(t: Node, field: str) -> bool:
+    # does assignment target t store an attribute named field (not an item of one)
+    if t.kind == "attr":
+        return t.s == field
+    if t.kind == "tuple" or t.kind == "list":
+        for x in t.kids:
+            if attr_target(x, field):
+                return True
+    return t.kind == "starred" and attr_target(t.kids[0], field)
+
+
+def inert_table(n: Node, calls: list[str], spelled: dict[str, int], out: dict[str, str]) -> None:
+    # for each variable n reads, outside the functions, classes and lambdas it defines: out gets
+    # "x" where a read of it is not one whose result leaves what its empty container would hold
+    # unread (see inert_kind), else the kinds of the empty displays ("list", "dict") that == or
+    # != compares it with, space-separated, or "". A name that a function, class or lambda n
+    # defines reads (as its own, or as a closure's) is "x". spelled: spell_counts of the body
+    for i in range(len(n.kids)):
+        k = n.kids[i]
+        if k.kind == "name":
+            v = inert_kind(n, i, calls, spelled)
+            had = out.get(k.s, "")
+            if v == "x" or had == "x":
+                out[k.s] = "x"
+            elif v != "" and v not in had.split():
+                out[k.s] = (had + " " + v).strip()
+            else:
+                out[k.s] = had
+        elif k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda":
+            seen: dict[str, bool] = {}
+            name_nodes(k, seen)
+            for s in seen:
+                out[s] = "x"
+        else:
+            inert_table(k, calls, spelled, out)
+
+
+def inert_kind(p: Node, i: int, calls: list[str], spelled: dict[str, int]) -> str:
+    # inert_table's verdict on the read p.kids[i] of a variable: "" where it is a target (the
+    # binding of its empty container, only_empties), an argument of one of the builtins calls
+    # (print's, or the one of len, str, repr and bool), a truth test (if, while, a conditional
+    # expression's test, assert, not), is or is not None, or the iterable of a for loop whose
+    # variable nothing else spells; "list" or "dict" where == or != compares it with that empty
+    # display; else "x"
+    k = p.kind
+    if (k == "assign" or k == "annassign") and i < len(p.kids) - 1:
+        return ""
+    if k == "call" and i > 0 and p.kids[0].kind == "name" and p.kids[0].s in calls and (p.kids[0].s == "print" or len(p.kids) == 2):
+        return ""
+    if (k == "if" or k == "while" or k == "ifexp" or k == "assert") and i == 0:
+        return ""
+    if k == "unary" and p.s == "not":
+        return ""
+    if k == "cmp" and len(p.kids) == 2 and "," not in p.s:
+        o = p.kids[1 - i]
+        if (p.s == "==" or p.s == "!=") and (o.kind == "list" or o.kind == "dict") and len(o.kids) == 0:
+            return o.kind
+        if (p.s == "is" or p.s == "is not") and o.kind == "None":
+            return ""
+    if k == "for" and i == 1 and p.kids[0].kind == "name" and spelled.get(p.kids[0].s, 0) == 1:
+        return ""
+    return "x"
+
+
+def spell_counts(n: Node, out: dict[str, int]) -> None:
+    # how many nodes of n spell each name, as templates.name_uses counts them: reads, bindings,
+    # parameters, keyword arguments, strings and decorators, not attributes
+    if n.kind != "attr":
+        out[n.s] = out.get(n.s, 0) + 1
+        first = n.s.split(".")[0]
+        if n.kind == "deco" and first != n.s:
+            out[first] = out.get(first, 0) + 1
+    for k in n.kids:
+        spell_counts(k, out)
 
 
 def shows_items(n: Node, name: str) -> bool:

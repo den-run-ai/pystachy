@@ -1,0 +1,16 @@
+http://x:8080/index.html 100% http://x:%(port)s/%(path)s
+http://x:9/index.html [('port', '8080'), ('url', 'http://x:8080/a.html'), ('path', 'a.html'), ('pct', '100%')]
+[('port', '8080'), ('url', 'http://x:%(port)s/%(path)s'), ('path', 'index.html'), ('pct', '100%%')]
+/Users/Library/Frameworks $80 [('home_dir', '/Users'), ('library_dir', '/Users/Library'), ('cost', '$80')]
+%(x)s 100% free % [('v', '%(x)s 100%'), ('n', 'free %')]
+%(x)s ${y} 50%
+PYSTACHY pystachy PYSTACHY
+InterpolationMissingOptionError | Bad value substitution: option 'a' in section 's' contains an interpolation key 'nope' which is not a valid option name. Raw value: '%(nope)s' | a s
+InterpolationSyntaxError | '%' must be followed by '%' or '(', found: '%' | a s
+InterpolationSyntaxError | bad interpolation variable reference '%(b' | a s
+InterpolationDepthError | Recursion limit exceeded in value substitution: option 'a' in section 's' contains an interpolation key which cannot be substituted in 10 steps. Raw value: '%(b)s' | a s
+ValueError invalid interpolation syntax in '50%' at position 2
+ValueError invalid interpolation syntax in '$x' at position 0
+InterpolationSyntaxError | More than one ':' found: ''
+InterpolationMissingOptionError | Bad value substitution: option 'b' in section 's' contains an interpolation key 'nope:q' which is not a valid option name. Raw value: '${nope:q}'
+[exit 0]

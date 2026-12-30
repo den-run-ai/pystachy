@@ -2764,6 +2764,16 @@ def ucode(s: str, i: int) -> int:
     return uchar(s, i, len(s)) >> 3
 
 
+def spec_digit(s: str, i: int, n: int) -> int:
+    # the value of the character at byte i of format spec s (of n bytes) as a decimal digit of a
+    # width or precision, or -1: an ASCII digit or another Unicode decimal digit, as CPython's
+    # get_integer reads them (Py_UNICODE_TODECIMAL, #514)
+    c = _rt.byte(s, i)
+    if c < 128:
+        return c - 48 if digit(c) else -1
+    return decimal_value(uchar(s, i, n) >> 3)
+
+
 def tych(c: int) -> str:
     # a presentation type in a message, as CPython writes it: '\\x%x' outside 33..127
     if c > 32 and c < 128:
@@ -2856,9 +2866,9 @@ def fmt(kind: int, iv: int, fv: float, sv: str, spec: str) -> str:
                 align = 61
         p += 1
     width = 0
-    while p < n and digit(_rt.byte(spec, p)):
-        width = width * 10 + _rt.byte(spec, p) - 48
-        p += 1
+    while p < n and spec_digit(spec, p, n) >= 0:
+        width = width * 10 + spec_digit(spec, p, n)
+        p += 1 if _rt.byte(spec, p) < 128 else uchar(spec, p, n) & 7
         if width > 100000000:
             raise ValueError("Too many decimal digits in format string")
     sep = 0  # ',' then '_', as CPython reads them: a second ',' or '_' is the type, which it rejects below
@@ -2875,12 +2885,12 @@ def fmt(kind: int, iv: int, fv: float, sv: str, spec: str) -> str:
     prec = -1
     if p < n and _rt.byte(spec, p) == 46:
         p += 1
-        if p >= n or not digit(_rt.byte(spec, p)):
+        if p >= n or spec_digit(spec, p, n) < 0:
             raise ValueError("Format specifier missing precision")
         prec = 0
-        while p < n and digit(_rt.byte(spec, p)):
-            prec = prec * 10 + _rt.byte(spec, p) - 48
-            p += 1
+        while p < n and spec_digit(spec, p, n) >= 0:
+            prec = prec * 10 + spec_digit(spec, p, n)
+            p += 1 if _rt.byte(spec, p) < 128 else uchar(spec, p, n) & 7
             if prec > 100000000:
                 raise ValueError("Too many decimal digits in format string")
     if n - p > 1 and ulen(spec[p:]) > 1:
@@ -3658,14 +3668,14 @@ def pys_unicode_error_str(dec: int, encoding: str, obj: str, start: int, end: in
     return "'" + encoding + "' codec can't encode characters in position " + str(start) + "-" + str(end - 1) + ": " + reason
 
 
-def pys_rt_raise_args(kind: str, msg: str, args: str) -> None: ...
+def pys_rt_raise_args(kind: str, msg: str, args: str, enc: str, obj: str, start: int, end: int, reason: str) -> None: ...
 
 
 @_rt.unchecked
 def unicode_raise(dec: int, encoding: str, obj: str, start: int, end: int, reason: str, msg: str) -> None:
     # raise UnicodeDecodeError(encoding, obj, start, end, reason) (dec 1: obj a bytes) or
-    # UnicodeEncodeError(...), whose str() is msg, with the arguments repr(e) shows (runtime.c's
-    # pys_rt_raise_args)
+    # UnicodeEncodeError(...), whose str() is msg, with the arguments repr(e) shows, and those
+    # arguments themselves, which an encode error keeps as its args (runtime.c's pys_rt_raise_args)
     b = _rt.local("Buf")
     buf_open(b)
     pys_rt_repr_str(b, encoding)
@@ -3676,7 +3686,7 @@ def unicode_raise(dec: int, encoding: str, obj: str, start: int, end: int, reaso
         pys_rt_repr_str(b, obj)
     put_text(b, ", " + str(start) + ", " + str(end) + ", ")
     pys_rt_repr_str(b, reason)
-    pys_rt_raise_args("UnicodeDecodeError" if dec == 1 else "UnicodeEncodeError", msg, buf_done(b))
+    pys_rt_raise_args("UnicodeDecodeError" if dec == 1 else "UnicodeEncodeError", msg, buf_done(b), encoding, obj, start, end, reason)
 
 
 def encode_error(s: str, cps: list[int], pos: int, k: int, errors: str) -> str:
@@ -12959,11 +12969,21 @@ def pys_big_float(lo: int, hi: _rt.Ptr) -> float:
     # rounded once, to nearest even, as CPython's int.__float__
     if _rt.null(hi):
         return float(lo)
-    n = zn(hi)
-    k = n if n < 3 else 3
     bits = pys_mpz_bit_length(hi)
     if bits > 1024:
         raise OverflowError("int too large to convert to float")
+    r = scale2(big_frac(hi, bits), bits)
+    if _rt.float_bits(r) & 9223372036854775807 == 9218868437227405312:
+        raise OverflowError("int too large to convert to float")
+    return -r if zneg(hi) else r
+
+
+@_rt.unchecked
+def big_frac(hi: _rt.Ptr, bits: int) -> float:
+    # the magnitude of Mpz hi, of bits bits, as m * 2**bits: m rounded once, to nearest even, in
+    # [0.5, 1], 1 where the rounding carries into the next power of two
+    n = zn(hi)
+    k = n if n < 3 else 3
     # the top digits, at most 90 bits (thi:tlo), then 64 of them with a sticky bit for the rest
     thi = 0
     tlo = 0
@@ -12984,10 +13004,43 @@ def pys_big_float(lo: int, hi: _rt.Ptr) -> float:
         sticky |= 1 if tlo & (_rt.shl(1, s) - 1) != 0 else 0
         tlo = _rt.lshr(tlo, s) | _rt.shl(thi, 64 - s)
         e += s
-    r = scale2(u2f(tlo | sticky), e)  # 64 bits: the sticky bit is below the rounding
-    if _rt.float_bits(r) & 9223372036854775807 == 9218868437227405312:
-        raise OverflowError("int too large to convert to float")
-    return -r if zneg(hi) else r
+    return scale2(u2f(tlo | sticky), e - bits)  # 64 bits: the sticky bit is below the rounding
+
+
+def pys_m_log(x: float) -> float: ...
+def pys_m_log2(x: float) -> float: ...
+def pys_m_log10(x: float) -> float: ...
+
+
+def log_kind(x: float, kind: int) -> float:
+    # math.log (kind 0), log2 (1) or log10 (2) of x, with CPython's domain checks (runtime.c)
+    if kind == 1:
+        return pys_m_log2(x)
+    if kind == 2:
+        return pys_m_log10(x)
+    return pys_m_log(x)
+
+
+@_rt.unchecked
+def pys_big_log(lo: int, hi: _rt.Ptr, kind: int) -> float:
+    # math.log (kind 0), log2 (1) or log10 (2) of a promoting int, as CPython's loghelper takes an
+    # int: ValueError where it is not positive; else the logarithm of the int as a
+    # float, rounded once, or where that float would overflow, of its fraction m and its exponent
+    # e (the int is about m * 2**e, 0.5 <= m < 1): log(m) + log(2) * e
+    if _rt.null(hi):
+        if lo <= 0:
+            raise ValueError("math domain error")
+        return log_kind(float(lo), kind)
+    if zneg(hi):
+        raise ValueError("math domain error")
+    e = pys_mpz_bit_length(hi)
+    m = big_frac(hi, e)
+    if m == 1.0:
+        m = 0.5
+        e += 1
+    if e <= 1024:
+        return log_kind(scale2(m, e), kind)
+    return log_kind(m, kind) + log_kind(2.0, kind) * float(e)
 
 
 # ---------- dynamic values: arithmetic ----------

@@ -1,6 +1,6 @@
 """Containers component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BITER, BREPR, BSHOW, bfamily, bfamily_held
+from src.pystachy_compiler.builtin_bases import BITER, BREPR, BSHOW, bfamily, bfamily_held, bread, bset, bshown
 from src.pystachy_compiler.analysis import none_display, walrus_names
 from src.pystachy_compiler.bigints import big_tree, held, narrow_type
 from src.pystachy_compiler.conversions import ends_in_id
@@ -589,6 +589,7 @@ def gen_set_kind(self, et: str) -> str:
     # what tells the tables of sets of et from those of other elements (runtime.c's Set.kind): 0
     # ints, 1 strs or bytes, else the elements' descriptor (key_kind's, by its text)
     t = "int" if et == BIG else held(narrow_type(et))
+    self.excargs_key(t)  # (a program that reads an exception's args: what its KeyError keeps)
     return "0" if t == "int" else "1" if t == "str" or t == "bytes" else self.hash_desc(t)
 
 def gen_set_rekind(self, v: Val, et: str) -> Val:
@@ -635,6 +636,12 @@ def gen_sitems(self, v: Val, et: str, what: str, mode: str = "") -> Val:
     # "peer": the method compares the two sets (isdisjoint, issubset, issuperset): such a set is
     # taken as a set of both types (wider's), as which the caller then takes its own set
     v = self.unwrap(v, "TypeError: 'NoneType' object is not iterable")
+    if bset(self.bkind(v.t)) and not (what.endswith(".isdisjoint()") and "__iter__" in self.classes[v.t].methods):
+        # an object of a class deriving from set or frozenset: its table, which CPython's
+        # set_update_internal and the set methods read also where the class defines __iter__
+        # (but isdisjoint(), which iterates over any set that is not exactly one), as a set's
+        # (bread)
+        v = self.unwrap(bread(self, v, []), "TypeError: 'NoneType' object is not iterable")
     if v.t == "dyn" and (et == "dyn" or (et == "" and mode == "any")):
         # an Any value for a set of Any values (mode "any": set(x) and frozenset(x) that nothing
         # types, whose elements it decides) stays one: runtime.c's set.*_dyn take a set's or a
@@ -767,7 +774,7 @@ def gen_stake(self, o: Val, m: str, x: SetArg) -> Val:
         if m == "difference_update":
             self.rt("pys_set_shrink", "void", [f"ptr {o.v}"])
         return Val("", "")
-    if (x.gen.kind != "listcomp" or x.gen.s != "gen") and (m == "update" or m == "difference_update") and unopt(x.v.t) in self.classes and unopt(x.v.t) not in self.nts:
+    if (x.gen.kind != "listcomp" or x.gen.s != "gen") and (m == "update" or m == "difference_update") and unopt(x.v.t) in self.classes and unopt(x.v.t) not in self.nts and not bset(self.bkind(unopt(x.v.t))):
         # (an object's items as it gives them where it can: obj_into)
         v = self.as_list(self.unwrap(x.v, "TypeError: 'NoneType' object is not iterable"), "set", o, "set" if m == "update" else "discard")
         return Val("", "") if v.t == "None" else self.sitems(v, selem(o.t), what, mode)
@@ -834,7 +841,9 @@ def gen_set_new(self, name: str, args: list[Node], want: str, resultsoft: bool =
     it = self.iter_elem(v.t)
     t = self.ctype(name, [selem(w) if w != "" else "None" if it == NONE_ITEM else self.none_items(it)])  # (set([None, None]): set[None])
     if fz and is_fset(v.t) and not is_aset(v.t):
-        return Val(v.v, t)  # (frozenset(f) of a frozenset is f; an AbstractSet's value may be a set, and is copied)
+        # (frozenset(f) of a frozenset is f; an AbstractSet's value may be a set, and is copied, as
+        # is an object of a class deriving from frozenset, which siter gives as a set: bread)
+        return Val(v.v, t)
     if is_set(v.t):
         return Val(self.rt("pys_set_copy", "ptr", [f"ptr {v.v}"]), t)
     r = self.rt("pys_set_new", "ptr", [f"i64 {self.key_kind(selem(t))}"], t=self.ctype("set", [selem(t)]))
@@ -912,7 +921,7 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
             l2 = self.label()
             self.cbr(self.num_cmp('==', Val(self.rt('pys_set_has', 'i64', [ov, 'i64 ' + self.to_slot(k)], kx), "int"), Val('0', "int")).v, l1, l2)
             self.place(l1)
-            self.raise_("KeyError", self.repr(v).v)
+            self.key_error(v)
             self.place(l2)
             m = "discard"
         self.rt("pys_set_discard" if m == "discard" else "pys_set_remove", "void", [ov, "i64 " + self.to_slot(k)], kx)
@@ -967,7 +976,7 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
         if n == 0:
             return Val(self.rt("pys_set_copy", "ptr", [ov]), o.t)
         x = sa[0]
-        if (x.gen.kind == "listcomp" and x.gen.s == "gen") or unopt(x.v.t) in self.classes:
+        if (x.gen.kind == "listcomp" and x.gen.s == "gen") or (unopt(x.v.t) in self.classes and not bset(self.bkind(unopt(x.v.t)))):
             # code runs as its items are taken (a generator's, __iter__): CPython's
             # set_copy_and_difference has copied o before
             r = Val(self.rt("pys_set_copy", "ptr", [ov]), o.t)
@@ -1130,6 +1139,7 @@ def gen_key_kind(self, kt: str, dictionary: bool = False, built: bool = False) -
     # The marker preserves the original slots and records Python's hash/probe
     # scheme from insertion, including deletions; equality never rehashes keys.
     kt = "int" if kt == BIG else held(narrow_type(kt))  # (a promoting int's container holds ints, a tuple of them as a list holds it: bigints.py)
+    self.excargs_key(kt)  # (a program that reads an exception's args: what its KeyError keeps)
     if dictionary and dynamic_program() and not self.rtmode:
         if kt == "str" or kt == "bytes":
             return "3"  # 1 | KTAG: !s hashes, slots and probes, without a descriptor walk
@@ -1323,7 +1333,7 @@ def gen_bool_find(self, d: str, k: Val, key: str) -> str:
     l2 = self.label()
     self.cbr(self.num_cmp('<', Val(e, "int"), Val('0', "int")).v, l1, l2)
     self.place(l1)
-    self.raise_("KeyError", self.repr(k).v)
+    self.key_error(k)
     self.place(l2)
     return e
 
@@ -1362,7 +1372,7 @@ def gen_int_key_entry(self, o: Val, k: Val, required: bool = False) -> str:
         found = self.label()
         self.cbr(self.num_cmp("<", Val(e, "int"), Val("0", "int")).v, missing, found)
         self.place(missing)
-        self.raise_("KeyError", self.repr(k).v)
+        self.key_error(k)
         self.place(found)
     return e
 
@@ -1414,7 +1424,7 @@ def gen_dict_any_method(self, o: Val, m: str, args: list[Node]) -> Val:
         self.incoming(ph, default.v, self.cur)
         self.br(end)
     else:
-        self.raise_("KeyError", self.repr(k).v)
+        self.key_error(k)
     self.place(end)
     result = Val(self.phi(ph), rt)
     if self.read_policy():
@@ -1519,7 +1529,8 @@ def gen_to_str(self, v: Val) -> Val:
     if t == "None" or t == NONEVAR:
         return Val(self.sconst("None"), "str")  # (also a local that only None has reached so far: none_read)
     if self.bdecays(t, BSHOW):
-        return self.to_str(self.bview(v))  # (the builtin container's, which its class derives from: builtin_bases.py)
+        # (the builtin container's, which its class derives from; a set's names the class: builtin_bases.py)
+        return bshown(self, v) if bset(self.bkind(t)) else self.to_str(self.bview(v))
     if t in self.classes:
         return self.obj_str(v, "__str__")
     if t == "opt[str]":
@@ -1684,6 +1695,8 @@ def gen_hash_value(self, v: Val) -> Val:
         return Val(self.rt("pys_hash", "i64", ["i64 " + self.to_slot(v, True), f"ptr {self.sconst(self.hash_desc(t))}"]), "int")
     if is_tuple(t) and BIG in t:
         return self.big_tuple_hash(v)  # (of promoting ints, item by item: bigints.py)
+    if self.bkind(t) == "frozenset" and "__hash__" not in self.classes[t].methods and "__hash__" not in self.classes[t].ftypes and not self.unhashable(t):
+        return self.hash_value(self.bview(v))  # (frozenset's hash of the object's table: builtin_bases.py)
     if self.key_class(t):
         return self.obj_hash(v)
     if t == "None":
@@ -1790,7 +1803,8 @@ def gen_repr(self, v: Val) -> Val:
     if self.object_union(v.t):
         return self.uop(v, "repr")  # (the member's: unions.py)
     if self.bdecays(v.t, BREPR):
-        return self.repr(self.bview(v))  # (the builtin container's, which its class derives from: builtin_bases.py)
+        # (the builtin container's, which its class derives from; a set's names the class: builtin_bases.py)
+        return bshown(self, v) if bset(self.bkind(v.t)) else self.repr(self.bview(v))
     if v.t in self.classes:
         return self.obj_str(v, "__repr__")
     if v.t == "None" or v.t == NONEVAR:
