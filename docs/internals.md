@@ -737,8 +737,13 @@ return `True` instead of raising `StopIteration`: the value stays in `c`'s promi
 the value word, which nothing reads once a coroutine has finished, marks it kept. The frame is
 scanned while `c` is reachable, so the kept value survives collections until
 `__pys_coro_result(c)` takes it, which clears it; one that is not kept (not finished, or taken
-already) raises `RuntimeError`. They are made of the generator ops (`gen.promise`, `gen.resume`)
-and memory ops, whose effects those ops declare.
+already) raises `RuntimeError`. `__pys_coro_peek(c)` reads the kept value and keeps it: asyncio's
+`Task` holds its coroutine, and reads its result as often as asked, as CPython's task holds its
+`_result`. They are made of the generator ops (`gen.promise`, `gen.resume`) and memory ops, whose
+effects those ops declare. `__pys_coro_is(x)` is a test of `x`'s static type, which `gen_static`
+decides, so that an `if` on it compiles only the branch for a coroutine or the one for anything
+else (asyncio's `ensure_future()`: a future whose static type is a class may be `None`, so its
+`isinstance()` is decided as the program runs, and both branches would compile).
 
 `StopIteration.value` needs a static type, which a builtin exception's attribute has not. A `try`
 statement whose body drives one coroutine variable and can raise `StopIteration` nowhere else

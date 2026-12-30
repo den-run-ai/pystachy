@@ -10,6 +10,15 @@ the coroutine finished, keeping its value until result() takes it (docs/internal
   throw(), and a coroutine that has finished raises RuntimeError.
 - result(coro) returns what finished coro returned, once; a coroutine that has not finished, or
   whose result was taken already, raises RuntimeError.
+- peek(coro) returns what finished coro returned, and keeps it; a coroutine that has not finished,
+  or whose result was taken, raises RuntimeError.
+
+And two tests that the static type of a value decides, so that asyncio compiles only what a
+coroutine needs, or only what a future needs:
+
+- iscoroutine(obj) tells whether obj is a coroutine.
+- ensure(obj, loop) wraps coroutine obj in a task of loop (loop.create_task(obj), closing obj
+  where that raises RuntimeError) and returns any other obj as it is (asyncio's ensure_future()).
 """
 
 
@@ -23,3 +32,21 @@ def throw(coro, exc) -> bool:
 
 def result(coro):
     return __pys_coro_result(coro)
+
+
+def peek(coro):
+    return __pys_coro_peek(coro)
+
+
+def iscoroutine(obj) -> bool:
+    return __pys_coro_is(obj)
+
+
+def ensure(obj, loop):
+    if __pys_coro_is(obj):
+        try:
+            return loop.create_task(obj)
+        except RuntimeError:
+            obj.close()
+            raise
+    return obj

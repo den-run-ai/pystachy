@@ -798,6 +798,16 @@ def is_coro(t: str) -> bool:
     return t.startswith("coro[")
 
 
+def coro_is(t: str) -> int:
+    # whether a value of static type t is a coroutine: 1 or 0 where t decides, -1 where the value
+    # does (Any, an optional coroutine or a union with one), as gen_static's tests answer
+    if t == "" or t == "dyn" or (is_opt(t) and is_coro(unopt(t))):
+        return -1
+    if is_union(t) and len([m for m in umembers(t) if is_coro(m) or m == "dyn"]) > 0:
+        return -1
+    return 1 if is_coro(t) else 0
+
+
 def is_handle(t: str) -> bool:
     # a generator or a coroutine: an LLVM coroutine's handle, whose promise gen.promise addresses
     return t.startswith("gen[") or t.startswith("coro[")

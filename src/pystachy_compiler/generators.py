@@ -898,16 +898,18 @@ def gen_gen_value_type(self, t: str) -> str:
     return BIG if t == "int" and int_program() and self.read_policy() else t
 
 
-def gen_gen_returned(self, h: Val, r: str) -> Val:
+def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # the value that finished generator h returned, of type r (the value of a yield from): a
-    # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget)
+    # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget), but where
+    # keep asks to keep it (lib/_pystachy_coro.py's peek: coroutines.py)
     pr = self.gen_promise(h)
     s = self.mload("int", self.maddr("int", pr, str(GENRET)))
     if r == BIG:
         v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
     else:
         v = self.from_word(s, r)
-    self.gen_forget(pr)
+    if not keep:
+        self.gen_forget(pr)
     return v
 
 

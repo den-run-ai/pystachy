@@ -4631,8 +4631,8 @@ class Gen:
     def coro_prim(self, name: str, args: list[Node]) -> Val:
         return coroutines_coro_prim(self, name, args)
 
-    def coro_returned(self, h: Val, r: str) -> Val:
-        return coroutines_coro_returned(self, h, r)
+    def coro_returned(self, h: Val, r: str, keep: bool = False) -> Val:
+        return coroutines_coro_returned(self, h, r, keep)
 
     def coro_settle(self, f: FnInfo) -> None:
         return coroutines_coro_settle(self, f)
@@ -4764,8 +4764,8 @@ class Gen:
     def gen_value_type(self, t: str) -> str:
         return generators_gen_value_type(self, t)
 
-    def gen_returned(self, h: Val, r: str) -> Val:
-        return generators_gen_returned(self, h, r)
+    def gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
+        return generators_gen_returned(self, h, r, keep)
 
     def gen_forget(self, p: str) -> None:
         return generators_gen_forget(self, p)
