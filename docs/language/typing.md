@@ -2355,10 +2355,14 @@ module code ([subclasses](../../tests/programs/classes/class_attr_none_subclass.
 [stores](../../tests/programs/classes/class_attr_none_store.py),
 [class methods](../../tests/programs/classes/class_attr_none_classmethod.py)). Objects read their
 own class's value until they assign their own, as for an annotated attribute
-([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). A store through another object
-(`box.item = v`) types nothing
-([rejection](../../tests/errors/classes/class_attr_none_other_object.py)), and a class body that
-binds a value of another type is rejected
+([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). Where only stores of its objects
+give it values that guess does not type (`self.owner = owner` of an unannotated parameter,
+`a.nxt = b`), the first of them that the program compiles types it, as it types a field that
+`__init__` sets to `None` ([test](../../tests/programs/classes/class_attr_none_instance_fill.py),
+[another object](../../tests/programs/classes/class_attr_none_other_object.py)); a store through
+the class of such a value is rejected
+([rejection](../../tests/errors/classes/class_attr_none_class_store.py)), as is a class body that
+binds a value of another type
 ([rejection](../../tests/errors/classes/class_attr_none_types.py)). Where no code gives it another
 value, it holds `None` ([test](../../tests/programs/classes/class_attr_none_only.py)). A special
 method's name bound to `None` (`__hash__ = None`), which CPython reads as the absence of the
