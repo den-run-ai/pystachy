@@ -1298,6 +1298,17 @@ def split_chains(body: list[Node]) -> list[Node]:
     return out if len(out) > len(body) else body
 
 
+def aug_run(body: list[Node], i: int) -> int:
+    # (typing_forms) how many augmented assignments of the name that statement i of class body
+    # body binds follow it right after it (x = v; x += w; x -= u: 2), which class_fields folds into
+    # it where their values keep its type (fold_aug)
+    n = 0
+    x = body[i].kids[0]
+    while i + 1 + n < len(body) and body[i + 1 + n].kind == "augassign" and body[i + 1 + n].kids[0].kind == "name" and x.kind == "name" and body[i + 1 + n].kids[0].s == x.s:
+        n += 1
+    return n
+
+
 def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     # class-body expression e, where each name it reads in the class scope that names one of the
     # body's constants bound before it (consts) is that constant, as CPython reads it from the
@@ -1343,6 +1354,14 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
             for p in st.kids[0].kids:
                 if p.kind == "param":
                     put_kid(p, 1, class_consts(p.kids[1], consts))  # (a default: evaluated where the def runs)
+        elif len(consts) > 0 and st.kind == "augassign" and st.kids[0].kind == "name":
+            # (x += w: w reads the class's names as a value does, but x, whose folded value
+            # class_fields computes in the statement that binds it, fold_aug)
+            other: dict[str, Node] = {}
+            for nm in consts:
+                if nm != st.kids[0].s:
+                    other[nm] = consts[nm]
+            put_kid(st, 1, class_consts(st.kids[1], other))
         stub = self.stub(m, st)
         self.line = st.line
         if stub and st.s in defs:
@@ -1396,11 +1415,12 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
         if v is not None and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and is_const(v) and v.kind != "noann":
             consts[st.kids[0].s] = v
-        elif v is not None and cname != "" and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and v.kind != "noann" and v.kind != "name" and not st.kids[0].s.startswith("__"):
-            # (a value that is no constant: class cname's attribute, which the class statement has
-            # bound by then, read through the class, C.x, as CPython reads the namespace's value,
-            # where no binding of the class's name, still unbound, is checked: class_ready; not a
-            # name, which may be a method's alias)
+        elif v is not None and cname != "" and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 + aug_run(body, i) and (aug_run(body, i) > 0 or not is_const(v)) and v.kind != "noann" and v.kind != "name" and not st.kids[0].s.startswith("__"):
+            # (a value that is no constant, or one that the augmented assignments right after it
+            # change, x = v; x += w, which class_fields folds into it: class cname's attribute,
+            # which the class statement has bound by then, read through the class, C.x, as CPython
+            # reads the namespace's value, where no binding of the class's name, still unbound, is
+            # checked: class_ready; not a name, which may be a method's alias)
             cn = mk("name", cname, st.line, [])
             cn.made = True
             consts[st.kids[0].s] = mk("attr", st.kids[0].s, st.line, [cn])
@@ -2707,7 +2727,31 @@ def class_none_type(self, ci: ClassInfo, name: str, cbase: str) -> str:
         for st in c.node.kids[0].kids:
             if (st.kind == "def" and st.s == name) or ((st.kind == "assign" or st.kind == "annassign") and st.kids[0].kind == "name" and st.kids[0].s == name and st.kids[-1].kind != "None"):
                 return ""  # (a class deriving from ci binds it again, to a value guess does not type)
-    return "" if self.set_elsewhere(ci, name) else NONEVAR
+    for mod in self.inits:
+        if class_store(self.inits[mod].node, name, names):
+            return ""  # (C.name = v, C.name += v or setattr(C, "name", v) of a value guess does not type)
+    # (else only None so far: what the objects store, self.name = v of an unannotated parameter
+    # or a.name = b, types it where that store is compiled, none_field, as it types a field that
+    # __init__ sets to None; and where no code stores to it, it holds None)
+    return NONEVAR
+
+def class_store(n: Node, name: str, names: dict[str, bool]) -> bool:
+    # (class_none_type) does code n, everywhere in it, store a value but None to attribute name of
+    # a class in names through the class's name: C.name = v, C.name += v, a for or with target, or
+    # setattr(C, "name", v)
+    ts: list[Node] = n.kids[:-1] if n.kind == "assign" and n.kids[-1].kind != "None" else [n.kids[0]] if (n.kind == "augassign" or n.kind == "for" or (n.kind == "annassign" and len(n.kids) == 3 and n.kids[2].kind != "None")) and len(n.kids) > 0 else [n.kids[-1]] if n.kind == "withitem" and len(n.kids) == 2 else []
+    while len(ts) > 0:
+        t = ts.pop()
+        if t.kind == "tuple" or t.kind == "list" or t.kind == "starred":
+            ts.extend(t.kids)
+        elif t.kind == "attr" and t.s == name and t.kids[0].kind == "name" and t.kids[0].s in names:
+            return True
+    if n.kind == "call" and len(n.kids) == 4 and n.kids[0].kind == "name" and n.kids[0].s == "setattr" and n.kids[1].kind == "name" and n.kids[1].s in names and n.kids[2].kind == "str" and n.kids[2].s == name and n.kids[3].kind != "None":
+        return True
+    for k in n.kids:
+        if class_store(k, name, names):
+            return True
+    return False
 
 def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
     # x op= w in class ci's body right after statement b, which binds class attribute x to a value

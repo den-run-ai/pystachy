@@ -24,6 +24,7 @@ from src.pystachy_compiler.specs import (
     EXCEPTIONS,
     EXCKW,
     HELD,
+    NONEVAR,
     PYBUILTINS,
     STALE,
     exc_base_of,
@@ -1314,7 +1315,9 @@ def gen_class_defaults(self, o: Val) -> None:
                 self.dyn_id_read(v, self.class_slot(ci, fl, True).v)
             if is_callable(unopt(t)):
                 v = self.instance_callback(o, fl, v)  # (an optional Callable's too)
-            self.setfield(o, self.field(o, fl), fl, v)
+            # (a class attribute bound to None that only its objects' stores type, class_none_type:
+            # its None is stored as a field's that __init__ sets to None is, before that type is known)
+            self.setfield(o, self.field(o, fl, t == NONEVAR), fl, v)
 
 def gen_exc_keep(self, o: Val, vals: list[Val], coded: bool = True) -> None:
     # what exception object o keeps of its args vals (BaseException.__new__, and its __init__
