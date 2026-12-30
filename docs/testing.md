@@ -1136,10 +1136,12 @@ bootstrap's interface is then made in that module, not in each double.
 Generated-user and generated-runtime ASan controls run in the existing x86-64
 `safety-1` worker on code PRs and `gc-jit-0` on main pushes and manual runs, using
 LLVM 18 and its compiler-rt runtime. All four tests in `tools/test_runtime_asan.py` run there;
-every other `test_runtime_*.py` file runs in the second native JIT/variant worker on PRs
-and the x86-64 `gc-jit-0` job on full runs. Those controls retain real-driver C-cache
+every other `test_runtime_*.py` file runs in the second variants worker on PRs
+and the x86-64 `gc-jit-0` job on full runs, each module in a process of its own, four at once
+(`tools/run_test_modules.py`, which fails when any module does; in one process they took 214 s,
+130 of them `test_runtime_c_cache.py`). Those controls retain real-driver C-cache
 integration, sanitizer setup, and both positive and negative CPU-buffer ownership probes.
-They run after each worker's existing checks, with at most the C-cache test's two
+They run after each worker's existing checks, the C-cache test with at most its two
 concurrent producers. This preserves code verification coverage with the same jobs,
 workers and 15-minute timeouts while keeping native controls out of Lint's budget.
 Each controls step is required by its job's result and the aggregate gate;
