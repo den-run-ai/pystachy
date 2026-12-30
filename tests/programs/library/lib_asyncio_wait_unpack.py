@@ -1,5 +1,5 @@
-# asyncio.wait()'s two sets unpacked, as CPython's documentation shows: the program compiles, and
-# the call raises NotImplementedError with a remedy where CPython runs it (lib/compatibility.md#asyncio)
+# asyncio.wait()'s two sets unpacked, as CPython's documentation shows: done, pending = await
+# asyncio.wait(fs), here inside a try whose except clause does not run.
 import asyncio
 
 

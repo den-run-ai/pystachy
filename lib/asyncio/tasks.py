@@ -377,7 +377,7 @@ FIRST_EXCEPTION = 'FIRST_EXCEPTION'
 ALL_COMPLETED = 'ALL_COMPLETED'
 
 
-async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED) -> tuple[set[futures.Future], set[futures.Future]]:  # Pystachy port: annotated, for the code that unpacks the two sets
+async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
     """Wait for the Futures or Tasks given by fs to complete.
 
     The fs iterable must not be empty.
@@ -391,8 +391,20 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED) -> tuple[set[futu
     Note: This does not raise TimeoutError! Futures that aren't done
     when the timeout occurs are returned in the second set.
     """
-    # Pystachy port: not supported
-    raise NotImplementedError("asyncio.wait() is not supported yet: await the tasks with asyncio.gather(), or each with asyncio.wait_for()")
+    if futures.isfuture(fs) or coroutines.iscoroutine(fs):
+        raise TypeError(f"expect a list of futures, not {type(fs).__name__}")
+    if not fs:
+        raise ValueError('Set of Tasks/Futures is empty.')
+    if return_when not in (FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED):
+        raise ValueError(f'Invalid return_when value: {return_when}')
+
+    fset = set(fs)  # Pystachy port: a name of its own for the set (fs keeps its type)
+
+    # Pystachy port: no coroutines, which have no hash() here, so that set() of them is an error
+    # at compile time
+
+    loop = events.get_running_loop()
+    return await _wait(fset, timeout, return_when, loop)
 
 
 def _release_waiter(waiter: futures.Future) -> None:  # Pystachy port: annotated, no other arguments
@@ -449,6 +461,48 @@ async def wait_for(fut, timeout):
         return await fut
 
 # Pystachy port: no _wait() (wait())
+
+
+async def _wait(fs, timeout, return_when, loop: "base_events.BaseEventLoop"):  # Pystachy port: annotated
+    """Internal helper for wait().
+
+    The fs argument must be a collection of Futures.
+    """
+    assert fs, 'Set of Futures is empty.'
+    waiter = loop.create_future()
+    timeout_handle: "events.TimerHandle | None" = None  # Pystachy port: annotated
+    if timeout is not None:
+        timeout_handle = loop.call_later(timeout, _release_waiter, waiter)
+    counter = len(fs)
+
+    def _on_completion(f: futures.Future) -> None:  # Pystachy port: annotated
+        nonlocal counter
+        counter -= 1
+        if (counter <= 0 or
+            return_when == FIRST_COMPLETED or
+            return_when == FIRST_EXCEPTION and (not f.cancelled() and
+                                                f.exception() is not None)):
+            if timeout_handle is not None:
+                timeout_handle.cancel()
+            if not waiter.done():
+                waiter.set_result(None)
+
+    for f in fs:
+        f.add_done_callback(_on_completion)
+
+    try:
+        await waiter
+    finally:
+        if timeout_handle is not None:
+            timeout_handle.cancel()
+        for f in fs:
+            f.remove_done_callback(_on_completion)
+
+    # Pystachy port: the two sets made by comprehensions, which give them the futures' type, as
+    # the loop that adds each to one of them
+    done = {f for f in fs if f.done()}
+    pending = {f for f in fs if not f.done()}
+    return done, pending
 
 
 async def _cancel_and_wait(fut):
