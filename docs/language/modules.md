@@ -363,6 +363,12 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
 - `tuple.index()` with start and stop, and `tuple.count()`, also of NamedTuples and
   runtime-length tuples.
 - `int.bit_length()` and `int.bit_count()`, including on a `bool`.
+- `x.to_bytes(length=1, byteorder="big", *, signed=False)` and `int.from_bytes(bytes,
+  byteorder="big", *, signed=False)`, with the byte order by position or by name, of `bytes` and
+  of lists and tuples of ints, with CPython's errors
+  ([test](../../tests/programs/numbers/int_bytes.py)). Without the
+  [promoting-int](../python-int.md) opt-in, a `from_bytes()` value past 64 bits raises
+  `OverflowError` ([deviation](../../tests/deviations/int_from_bytes_64bit.py)).
 - `x.__repr__()`, `x.__str__()`, `x.__len__()`, `x.__hash__()` and `x.__bool__()` of a builtin
   value, as `repr(x)`, `str(x)`, `len(x)`, `hash(x)` and `bool(x)`, where its type defines the
   method. A value that may be `None`, such as an `int | None`, answers for `None` as CPython

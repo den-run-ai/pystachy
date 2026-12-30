@@ -3040,6 +3040,76 @@ def gen_bytes_method(self, o: Val, m: str, args: list[Node]) -> Val:
     sep = self.unwrap(sep, "TypeError: object of type 'NoneType' has no len()")
     return Val(self.rt("pys_bytes_hex_sep", "ptr", [f"ptr {o.v}", f"ptr {sep.v}", f"i64 {chars}", f"i64 {per.v}"]), "str")
 
+def gen_int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
+    # o.to_bytes(length=1, byteorder="big", *, signed=False) of an int o (a bool, a promoting int),
+    # and int.from_bytes(bytes, byteorder="big", *, signed=False), where o is the class int: their
+    # arguments by position and by name as CPython takes them, evaluated in order, with its
+    # TypeErrors here and its other errors as the program runs (runtime.c's pys_int_to_bytes and
+    # pys_int_from_bytes, whose result past 64 bits raises OverflowError; in a module whose ints
+    # promote, runtime.py's pys_big_from_bytes, and pys_big_to_bytes of a promoting int)
+    fname = m + "()"
+    if any(a.kind == "starred" or a.kind == "dstar" for a in args):
+        self.err(f"int.{m}() of unpacked arguments is not supported")
+    names = ["length" if m == "to_bytes" else "bytes", "byteorder", "signed"]
+    given = [-1, -1, -1]  # (the index in args of each)
+    npos = len([a for a in args if a.kind != "kw"])
+    for i in range(len(args)):
+        a = args[i]
+        k = i
+        if a.kind == "kw":
+            if a.s not in names:
+                self.err(f"{fname} got an unexpected keyword argument '{a.s}'")
+            k = names.index(a.s)
+        elif i >= 2:
+            self.err(f"{fname} takes at most 2 positional arguments ({npos} given)")
+        if given[k] >= 0:
+            self.err(f"argument for {fname} given by name ('{names[k]}') and position ({k + 1})")
+        given[k] = i
+    if m == "from_bytes" and given[0] < 0:
+        self.err("from_bytes() missing required argument 'bytes' (pos 1)")
+    first = Val("1", "int")  # (the length, or the bytes)
+    order = Val(self.sconst("big"), "str")
+    sign = "0"
+    for i in range(len(args)):
+        a = args[i]
+        n = a.kids[0] if a.kind == "kw" else a
+        k = given.index(i)
+        if k == 0 and m == "from_bytes":
+            # (CPython's PyObject_Bytes(), which, unlike bytes(n), makes nothing of an int or a str)
+            data = self.consume(n, "")
+            st = unopt(data.t) if is_opt(data.t) else data.t
+            if st in ["int", "bool", BIG, "float", "str"]:
+                self.err(f"cannot convert '{tname(st)}' object to bytes")
+            first = self.bytes_([self.vnode(data)])
+        elif k == 0:
+            first = self.expr(n, "int")
+            ft = unopt(first.t) if is_opt(first.t) else first.t
+            if ft != "int" and ft != "bool" and ft != BIG:
+                self.err(f"'{tname(ft)}' object cannot be interpreted as an integer")
+            first = self.unwrap(first, "TypeError: 'NoneType' object cannot be interpreted as an integer")
+            if first.t == BIG:
+                self.guard(self.scalar("xor", [Val(self.big_fits([first]), "bool"), Val("true", "bool")]),
+                           "OverflowError: Python int too large to convert to C ssize_t")
+                first = self.big_lo(first)
+            else:
+                first = self.as_int(first)
+        elif k == 1:
+            order = self.expr(n, "str")
+            ot = unopt(order.t) if is_opt(order.t) else order.t
+            if ot != "str":
+                self.err(f"{fname} argument 'byteorder' must be str, not {tname(ot)}")
+            order = self.unwrap(order, f"TypeError: {fname} argument 'byteorder' must be str, not None")
+        else:
+            sign = self.scalar_cast('zext', Val(self.truth(self.expr(n, "")), 'bool'), 'int')
+    if m == "from_bytes":
+        if self.int_policy(self.line):
+            return Val(self.rt("pys_big_from_bytes", BIGLL, [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), BIG)
+        return Val(self.rt("pys_int_from_bytes", "i64", [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "int")
+    if o.t == BIG:
+        return Val(self.rt("pys_big_to_bytes", "ptr", [f"i64 {self.big_lo(o).v}", f"ptr {self.big_hi(o).v}", f"i64 {first.v}",
+                                                       f"ptr {order.v}", f"i64 {sign}"]), "bytes")
+    return Val(self.rt("pys_int_to_bytes", "ptr", [f"i64 {self.as_int(o).v}", f"i64 {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "bytes")
+
 def gen_reverse_arg(self, n: Node, name: str) -> str:
     return self.reverse_val(self.expr(n, "bool"), name)
 

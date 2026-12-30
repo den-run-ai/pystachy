@@ -34,17 +34,14 @@ def randbits(k: int) -> int:
         raise OverflowError("randbits() of more than 63 bits is not supported: Pystachy's ints are "
                             "64-bit; use token_bytes() for more random bits")
     numbytes = (k + 7) // 8                       # bits / 8 and rounded up
-    # Pystachy port: int.from_bytes(b) >> e, CPython's, spelled out (big endian) and computed
-    # without its bits past 64: as e, the excess bits, is under 8, it is the int of b[:-1] shifted
-    # left by 8 - e, with b[-1] >> e
+    # Pystachy port: int.from_bytes(b) >> e, CPython's, computed without its bits past 64: as e,
+    # the excess bits, is under 8, it is int.from_bytes(b[:-1]) shifted left by 8 - e, with
+    # b[-1] >> e (b[:-1] has at most 7 bytes, which fit)
     if numbytes == 0:
         return 0
     b = _urandom(numbytes)
     excess = numbytes * 8 - k
-    x = 0
-    for byte in b[:-1]:
-        x = (x << 8) | byte
-    return (x << (8 - excess)) | (b[-1] >> excess)
+    return (int.from_bytes(b[:-1]) << (8 - excess)) | (b[-1] >> excess)
 
 def _randbelow(n: int) -> int:
     "Return a random int in the range [0,n).  Defined for n > 0."

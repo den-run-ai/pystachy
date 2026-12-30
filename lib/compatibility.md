@@ -1628,7 +1628,9 @@ replace it. `binomialvariate` calls `math.lgamma`, provided by the native runtim
   `int | float`: its low bound where the mode's fraction of the range divides by zero, as in
   CPython, and a float otherwise.
 
-Seeds of `str`, `bytes` or `bytearray` (SHA-512 into a long integer), `randbytes`,
+`randbytes(n)` gives CPython's bytes for any `n`: it takes `getrandbits(n * 8)` a 32-bit word at
+a time, as `getrandbits()` draws them ([test](../tests/programs/library/lib_random_randbytes.py)).
+Seeds of `str`, `bytes` or `bytearray` (SHA-512 into a long integer),
 `SystemRandom` (absent from `__all__`), subclasses of `Random` (its
 `__init_subclass__` chooses how they draw integers) and pickling are unsupported.
 An integer passed as `choices`' weights is a compile error rather than CPython's

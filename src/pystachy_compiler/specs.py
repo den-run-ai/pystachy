@@ -1366,6 +1366,7 @@ RUNTIME: dict[str, str] = {
     "big.bit_length": "int:int,%ptr||", "big.mod_keeps": "int:int,%ptr,int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
     "big.powmod": "int+:int,%ptr,int,%ptr,int,%ptr|R A|", "big.sum": "int+:list[T],int,%ptr|R A rL|",
     "big.box": "opt[int+]:int,%ptr|A|",
+    "big.to_bytes": "bytes:int,%ptr,int,str,int|R A|", "big.from_bytes": "int+:bytes,str,int|R A|",
     # a list of ints whose items may be promoting ints past 64 bits (runtime.c's BIGIDS: -2**63 in
     # the item's slot, its Mpz in the list's companion), in a program where int_lists() holds
     "list.set_big": "None:S,int,%ptr|R A rL wL|", "list.append_big": "None:S,%ptr|R A rL wL|",
@@ -1632,7 +1633,7 @@ RUNTIME: dict[str, str] = {
     "islink": "bool:str|I|", "lexists": "bool:str|I|", "samefile": "bool:str,str|R A I|", "stat_mode": "int:str,int|R A I|",
     "touch": "None:str,int,int|R A I|", "copyfile": "None:str,str|R A I|", "copymode": "None:str,str|R A I|", "rmtree": "None:str,int|R A I|",
     "getsize": "int:str|R A I|", "getmtime": "float:str|R A I|", "getctime": "float:str|R A I|",
-    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
+    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "int_to_bytes": "bytes:int,int,str,int|R A|", "int_from_bytes": "int:bytes,str,int|R A|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
     "process_time": "float:|I|", "process_time_ns": "int:|I|", "sleep": "None:float|R I|", "sleep_int": "None:int|R I|",
     "select": "tuple[list[int],list[int],list[int]]:list[int],list[int],list[int],float,int|R A I rL wL|",
     "setrecursionlimit": "None:int|R I|", "getrecursionlimit": "int:|I|",

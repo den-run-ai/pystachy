@@ -330,7 +330,16 @@ class Random(_random.Random):
 
     def randbytes(self, n):
         """Generate n random bytes."""
-        return self.getrandbits(n * 8).to_bytes(n, 'little')
+        # Pystachy port: getrandbits(n * 8).to_bytes(n, 'little') a 32-bit word at a time, in the
+        # order getrandbits() draws its words (the least significant first, the last one's top
+        # bits), so that no int passes 64 bits: the same bytes of the same draws
+        if n <= 0:
+            return self.getrandbits(n * 8).to_bytes(n, 'little')
+        words, rem = divmod(n, 4)
+        chunks = [self.getrandbits(32).to_bytes(4, 'little') for _ in range(words)]
+        if rem:
+            chunks.append(self.getrandbits(8 * rem).to_bytes(rem, 'little'))
+        return b''.join(chunks)
 
 
     ## -------------------- integer methods  -------------------
