@@ -411,7 +411,12 @@ items are not tuple displays.
 keeping its place and taking the keyword's value. CPython's order holds: the source, then the
 keyword values, are evaluated before the source's items are taken; a lazy source (a generator
 expression, `zip()`, `map()`, ...) takes only constant keyword values, and the source's values
-and the keywords' must share one type. `collections.Counter(name=count, ...)` counts those names.
+and the keywords' must share one type. One `**` of a `dict[str, T]` whose keys only run time
+knows (`dict(d, **e)`, `dict(**f())`, or of an optional dict, CPython's `TypeError` for `None`)
+is merged among the keywords in their order, with CPython's `TypeError` for a key that two of
+them give ([test](../../tests/programs/containers/dict_keywords_dstar.py)); a lazy source takes
+none.
+`collections.Counter(name=count, ...)` counts those names.
 
 `dict.fromkeys()` can omit `v`, or use `None`, when an annotation provides an optional value
 type. Its keys cannot be a generator expression, `zip()`, `enumerate()` or `reversed()`;
@@ -419,9 +424,9 @@ an empty `()` or `{}` takes the expected dict's key type.
 
 A dict display with `**` merges dicts of one type into a new dict, or `**kwargs` records
 (with string keys) into a record that prints as a dict and can be forwarded.
-Unsupported operations include `a | b` of dicts of different types and `dict()` of a `**`
-mapping other than a display or a `**kwargs` record. Supported iteration contexts and other restrictions are in the
-[language guide](../language.md#expressions).
+Unsupported operations include `a | b` of dicts of different types, `dict()` with such a `**`
+and another one, and a `**` of a mapping that is not a dict. Supported iteration contexts and
+other restrictions are in the [language guide](../language.md#expressions).
 
 ## Builtin modules and files
 

@@ -6,7 +6,7 @@ from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
-from src.pystachy_compiler.frames import IterArg, Reduce
+from src.pystachy_compiler.frames import FmtArgs, IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
 from src.pystachy_compiler.names import ENUMCLASSES, short
@@ -198,6 +198,8 @@ def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -
     # generator expression, zip(), map(), ...), whose items this takes before the keyword values,
     # takes constant ones only
     line = self.line
+    if len([a for a in args if a.kind == "dstar"]) > 0:
+        return dict_merge(self, args, want, resultsoft)
     pos = [a for a in args if a.kind != "kw"]
     kws = [a for a in args if a.kind == "kw"]
     if len(pos) == 0:
@@ -222,6 +224,61 @@ def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -
     for i in range(len(kws)):
         kids.append(mk("str", kws[i].s, kws[i].line, []))
         kids.append(vals[i])
+    return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
+
+
+def dict_merge(self, args: list[Node], want: str, resultsoft: bool) -> Val:
+    # dict(source, k=v, **d), as dict_keywords, with a ** of a dict d (of str keys, or an optional
+    # one: CPython's TypeError for None), which calls.py's dict_dstar sends here: CPython
+    # evaluates the source, then each keyword's value and d in turn, raising TypeError for a
+    # name that two of them give as it merges each (format_kw, format_merge, as str.format()'s),
+    # and then takes the source's items and the keywords' after them, in their order. One ** is
+    # merged; a lazy source takes none (its items would be taken after the keywords' values)
+    line = self.line
+    pos = [a for a in args if a.kind != "kw" and a.kind != "dstar"]
+    if len(pos) == 1 and pos[0] is not args[0]:
+        self.err("dict() with a ** is supported where its positional argument comes first")
+    if len(pos) == 1 and (self.iterator_call(pos[0]) or self.is_mapcall(pos[0]) or (pos[0].kind == "listcomp" and pos[0].s == "gen")):
+        self.err("dict() of an iterator and keyword arguments that are not constants is not supported (CPython evaluates them before it takes the items): make the dict first, d = dict(...), then d.update(k=v)")
+    src = self.vnode(self.expr(pos[0], "")) if len(pos) == 1 else None
+    fa = FmtArgs("dict()")
+    kids: list[Node] = []
+    at = len(pos)
+    while at < len(args):
+        a = args[at]
+        at += 1
+        if a.kind == "kw":
+            # (the keywords up to the next ** are evaluated, then each name checked in turn, as
+            # CPython builds a dict of them and merges it)
+            run = [a]
+            while at < len(args) and args[at].kind == "kw":
+                run.append(args[at])
+                at += 1
+            vals: list[Val] = [self.expr(k.kids[0], "") for k in run]
+            for j in range(len(run)):
+                if not self.format_kw(fa, run[j].s, vals[j]):
+                    self.err(f"keyword argument repeated: {run[j].s}")  # (the parser's SyntaxError)
+                kids.append(mk("str", run[j].s, run[j].line, []))
+                kids.append(self.vnode(vals[j]))
+            continue
+        v = self.expr(a.kids[0], "")
+        self.line = a.line
+        if is_kw(v.t):
+            v = self.kw_dict(v)  # (a function's **kwargs, as a new dict)
+        v = self.unwrap(v, "TypeError: dict() argument after ** must be a mapping, not NoneType")
+        if not is_dict(v.t) or targs(v.t)[0] != "str":
+            self.err(f"** of a {typestr(v.t)} into the arguments of dict() is not supported (of a dict[str, T] or a function's **kwargs, it is)")
+        if fa.kd.t != "":
+            self.err("** of more than one dict into the arguments of dict() is not supported")
+        fa.kd = self.bmethod(v, "copy", [])  # (its items where it is merged: a later keyword's value may change it)
+        self.format_merge(fa)
+        kids.append(mk("dstar", "", a.line, [self.vnode(fa.kd)]))
+    self.line = line
+    if src is not None:
+        made = self.builtin("dict", [src], "", resultsoft)
+        if not is_dict(made.t):
+            self.err(f"dict() of a {typestr(made.t)} with keyword arguments is not supported: of a dict or (key, value) pairs it is")
+        kids = [mk("dstar", "", line, [self.vnode(made)])] + kids
     return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
 
 
@@ -267,7 +324,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.expr(mk("list", "", self.line, [mk("str", d, self.line, []) for d in self.moddirs]), "list[str]")
     if (name == "min" or name == "max") and len([a for a in args if a.kind == "kw" and a.s == "default"]) > 0:
         return self.minmax_default(name, args)
-    if name == "dict" and len([a for a in args if a.kind == "kw"]) > 0 and len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) == 0 and len([a for a in args if a.kind != "kw"]) <= 1:
+    if name == "dict" and len([a for a in args if a.kind == "kw" or a.kind == "dstar"]) > 0 and len([a for a in args if a.kind == "starred"]) == 0 and len([a for a in args if a.kind != "kw" and a.kind != "dstar"]) <= 1:
         return dict_keywords(self, args, want, resultsoft)
     if name == "__pys_ctypes_value":
         # ctypes' generic conversion helpers keep concrete scalars unboxed, but

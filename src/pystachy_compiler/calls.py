@@ -165,6 +165,8 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         r = self.struct_call(f.s, args, want)
         if r is not None:
             return r
+    if f.kind == "name" and f.s == "dict" and not self.bound("dict") and len([a for a in args if a.kind == "starred"]) == 0 and dict_dstar(self, args):
+        return self.builtin("dict", args, want, resultsoft)  # (dict(d, **e) of a dict e: builtins.py's dict_keywords)
     if len([a for a in args if (a.kind == "starred" and a.s != "packed") or a.kind == "dstar"]) > 0:
         if f.kind == "attr" and f.s == "__init__" and f.kids[0].kind == "call" and f.kids[0].kids[0].kind == "name" and f.kids[0].kids[0].s == "super" and not self.bound("super"):
             return self.super_call(f.kids[0], f.s, args)
@@ -318,6 +320,20 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         # (a union's value that a test narrowed to its Callable member is that Callable here)
         self.not_callable(f.s, self.now_type(f.s) if is_union(unopt(self.ltype[f.s])) else self.ltype[f.s])
     return self.obj_call(self.expr(f, ""), args, want, resultsoft)
+
+def dict_dstar(self, args: list[Node]) -> bool:
+    # does a call of dict() with args have a ** of a dict (or of an optional one), whose keys only
+    # run time knows: dict_keywords merges it. A ** of a display with str keys, or of a
+    # function's **kwargs, star_call turns into keyword arguments, as for any call
+    for a in args:
+        if a.kind == "dstar" and not (a.kids[0].kind == "dict" and len([i for i in range(0, len(a.kids[0].kids), 2) if a.kids[0].kids[i].kind != "str"]) == 0):
+            # (a local's type as it is, which typing it speculatively would give too, without
+            # the temporaries dry() numbers: a function's **kwargs is one)
+            k = a.kids[0]
+            t = self.ltype[k.s] if k.kind == "name" and k.s in self.ltype else self.dry(k)
+            if is_dict(unopt(t)):
+                return True
+    return False
 
 def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str = "") -> Val:
     # f(a, *t, k=v): the items a star unpacks are positional arguments. CPython evaluates the
