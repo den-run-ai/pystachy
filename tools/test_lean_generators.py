@@ -1,8 +1,9 @@
 """Generators in the union and field checks (check_lean_guards, check_lean_fields).
 
 A call of a generator function returns at gen.start, before its body runs, and its caller runs
-while it is suspended. Each refutation corrupts actual compiler IR of examples/generators.py as a
-compiler bug could; Lean must reject it while the original stays proved.
+while it is suspended. Each refutation corrupts actual compiler IR of examples/generators.py (or of
+UNION_ITEMS, compiled in the test's temporary directory) as a compiler bug could; Lean must reject it
+while the original stays proved.
 """
 import copy
 import os
@@ -21,6 +22,27 @@ from test_lean_boundary import instruction as op
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = boundary.DEFAULT_CHECKER
 EXAMPLE = ROOT / "tools/lean_boundary/examples/generators.py"
+# (a generator of a union: consume unpacks each word it yields as int | str and tests its tag)
+UNION_ITEMS = '''from typing import Iterator
+
+
+def items(n: int) -> Iterator[int | str]:
+    yield n
+    yield "x" * n
+
+
+def consume() -> int:
+    total = 0
+    for v in items(3):
+        if isinstance(v, int):
+            total += v
+        else:
+            total += len(v)
+    return total
+
+
+print(consume())
+'''
 
 
 def inspect(program, directory):
@@ -44,6 +66,9 @@ class GeneratorTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.temp.cleanup)
         cls.snapshot = inspect(EXAMPLE, Path(cls.temp.name) / "generators")
+        source = Path(cls.temp.name) / "union_items.py"
+        source.write_text(UNION_ITEMS)
+        cls.union_items = inspect(source, Path(cls.temp.name) / "union_items")
 
     def sample(self):
         return copy.deepcopy(self.snapshot)
@@ -111,6 +136,24 @@ class GeneratorTests(unittest.TestCase):
         suspends = next(block for block in bump["blocks"] if block["operations"][-1]["op"] == "gen.yield")
         suspends["operations"][-1] = op("br", targets=suspends["operations"][-1]["targets"])
         self.assertEqual(self.union(snapshot, "@f.bump.1")["status"], "accepted")
+
+    def test_a_generator_yields_only_words_of_its_union(self):
+        # items yields packed boxes of int | str; consume reads each word's tag. A yield of the str's
+        # raw word or of a literal word is no box: its packed domain is not proved, and the read rejected.
+        self.assertEqual(self.union(copy.deepcopy(self.union_items), "@f.consume")["status"], "accepted")
+        for case in ("raw str word", "literal word"):
+            with self.subTest(case=case):
+                snapshot = copy.deepcopy(self.union_items)
+                items = self.function(snapshot, "@f.items.1")
+                producers = {f"%t{n}": operation for block in items["blocks"] for operation in block["operations"]
+                             for n in operation["results"]}
+                yields = [operation for block in items["blocks"] for operation in block["operations"]
+                          if operation["op"] == "gen.yield"]
+                box = producers[producers[yields[1]["operands"][0]["value"]]["operands"][0]["value"]]
+                self.assertEqual((box["op"], box["text"]), ("rt", "ubox"))
+                word = box["operands"][1]["value"] if case == "raw str word" else "0"
+                yields[1]["operands"][0] = {"value": word, "type": "%slot"}
+                self.assertEqual(self.union(snapshot, "@f.consume")["status"], "rejected")
 
     def test_a_generator_call_returns_before_its_body(self):
         # A layout that lets Tally's code read total unflagged, and __init__ reading it right after

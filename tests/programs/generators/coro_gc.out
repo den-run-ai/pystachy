@@ -1,0 +1,8 @@
+rounds 4
+branch0 ['000', 'leaf0', 'after0', '100100100+leaf100+after100']
+branch1 ['111', 'leaf1', 'after1', '101101101+leaf101+after101']
+branch2 ['222', 'leaf2', 'after2', '102102102+leaf102+after102']
+branch3 ['333', 'leaf3', 'after3', '103103103+leaf103+after103']
+branch4 ['444', 'leaf4', 'after4', '104104104+leaf104+after104']
+branch5 ['555', 'leaf5', 'after5', '105105105+leaf105+after105']
+[exit 0]

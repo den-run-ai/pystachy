@@ -1133,6 +1133,9 @@ the Git index and tests the gate against temporary repositories. It checks track
 files even when ignored; local untracked experiments are outside the merge gate.
 Review still checks for research dumps, transient handoffs and unapplied patches
 in other directories; curated reports and maintained tests are allowed.
+[`check_doc_links.py`](../tools/check_doc_links.py) checks that every relative link in the
+tracked Markdown names a tracked path, and that each anchor names a heading or an `<a id>` of
+its Markdown file, as GitHub derives anchors; it skips external links and code.
 It also validates every GitHub Actions workflow with actionlint 1.7.12, installed
 from its SHA-256-verified release archive. To run the same check locally, install
 that [upstream version](https://github.com/rhysd/actionlint/releases/tag/v1.7.12)

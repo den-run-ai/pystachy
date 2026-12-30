@@ -26,9 +26,11 @@ for its outward actions: merging, dispatching workflows and publishing.
 4. Set `VERSION` and add `docs/releases/VERSION.md` per the
    [writing guide](../../../docs/writing.md#release-notes); run
    `python3 tools/release_notes.py check docs/releases/VERSION.md`.
-5. Refresh `tools/lean_boundary/REPORT.md` with `make lean-report` (Lean from `elan`, about
-   20 minutes with `LEAN_REPORT_FLAGS="--jobs 3"`). It refuses untracked importable files,
-   so keep `irsame` references outside the checkout. Compare its rejected and unproved
+5. Refresh `tools/lean_boundary/REPORT.md` with `make lean-report` (Lean from `elan`).
+   The report states the worker time its checks took (117 minutes in the one committed on
+   28 December): at least half an hour with the default four processes, longer on busy CPUs. It needs a checkout without uncommitted changes to the
+   compiler, checkers or corpus, and refuses untracked importable files: commit first and
+   keep `irsame` references outside the checkout. Compare its rejected and unproved
    counts with the previous release's report. Then rewrite the Lean ratchet's baseline from
    the same run (`python3.13 tools/lean_ratchet.py --from-records build/lean-report.jsonl`),
    which drops functions now proved; explain any function it adds.
@@ -57,8 +59,10 @@ for its outward actions: merging, dispatching workflows and publishing.
 9. Dispatch **Release** again from a ref the `pypi` environment allows (so far
    `release/pypi-v0.2.0`, whose workflow has no `npm` input: leave it out), with the same
    `version` and `pypi` set to `publish`.
-   Dispatch it once more from `main` with `npm` set to `verify`, then `stage` or `publish`,
-   for code mode's `pystachy` npm package; a maintainer approves a staged version on npmjs.com.
+   Dispatch it once more from `main` with the same `version` and `npm` set to `publish`, for
+   code mode's `pystachy` npm package: one run verifies and publishes it. Use `npm=stage`
+   only if the token cannot bypass two-factor authentication; a maintainer then approves the
+   staged version on npmjs.com.
 
 ## Audit what was published
 

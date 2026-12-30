@@ -1,0 +1,3 @@
+TypeError 's' is no str here: the function that owns it bound it again after this closure's test
+[0]
+[exit 0]

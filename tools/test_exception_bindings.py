@@ -140,9 +140,10 @@ class BindingIndexTests(unittest.TestCase):
         self.assertEqual(found, {"outer": True})
         self.assertFalse(analysis.binds_other([node], "private"))
 
-    def test_async_wrappers_keep_the_original_scanner_policy(self):
-        # Unsupported async syntax can be present in a dropped/nested scope. Match
-        # binds_other's existing traversal rather than extending its binding rules.
+    def test_async_statements_bind_as_for_and_with_do(self):
+        # The parser leaves async for and async with as their for and with nodes, marked async,
+        # once the symbol table has checked them: they bind their targets and what their blocks
+        # bind as for and with statements do, now that coroutines compile them.
         body = parsed("""
             async def owner():
                 async for private in (iterable := stream):
@@ -150,7 +151,7 @@ class BindingIndexTests(unittest.TestCase):
                 async with (manager := context) as alias:
                     hidden_with = 2
         """)[0].kids[2].kids
-        self.check_body(body, {"iterable", "manager"})
+        self.check_body(body, {"iterable", "manager", "private", "hidden_loop", "alias", "hidden_with"})
 
 
 class BindingCompileTests(unittest.TestCase):

@@ -1,0 +1,47 @@
+tick a
+suspended 1
+tock a
+tick b
+suspended 2
+tock b
+returned AB after 2
+tick a
+suspended 1
+tock a
+tick b
+suspended 2
+tock b
+returned AB after 2
+send: cannot reuse already awaited coroutine
+throw: cannot reuse already awaited coroutine
+close of a finished coroutine: no error
+tick g
+returned handled boom
+tick p
+KeyError 'k'
+send: cannot reuse already awaited coroutine
+OSError never started
+send: cannot reuse already awaited coroutine
+tick c
+finally runs
+closed
+tick s
+tick after exit
+close: coroutine ignored GeneratorExit
+closed twice
+tick p
+await: coroutine is being awaited already
+tick p
+suspended 1
+tock p
+returned 1 after 1
+await: cannot reuse already awaited coroutine
+leak: coroutine raised StopIteration
+ValueError coroutine already executing
+TypeError object int can't be used in 'await' expression
+TypeError object NoneType can't be used in 'await' expression
+TypeError object str can't be used in 'await' expression
+TypeError object list can't be used in 'await' expression
+TypeError object Plain can't be used in 'await' expression
+TypeError __await__() returned non-iterator of type 'int'
+[exit 0]

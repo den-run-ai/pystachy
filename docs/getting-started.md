@@ -9,7 +9,7 @@ arbitrary Python packages may require adaptation or the explicit
 
 ## Install and run
 
-Follow [installation](install.md) for a native archive, Docker or a source build.
+Follow [installation](install.md) for pip or uv, a native archive, Docker or a source build.
 After installation, save this as `squares.py`:
 
 ```python
@@ -35,8 +35,8 @@ pystachy build squares.py -o squares
 Each execution prints `285`. `run` compiles and executes the program with JIT;
 `build` produces a native executable you can run again without compiling. This
 example does not need Python at runtime once built. `pystachy --help` lists every
-command; settings such as the optimization level are
-[environment variables](internals.md#environment-variables), not options.
+command. Settings are [environment variables](internals.md#environment-variables); `build`
+also takes `-O0`, `-O1` or `-O2` and `-g` for one build.
 
 From a source checkout, use `./pystachy` after `make`, or replace `pystachy` with
 `python3 -m pystachy` to use the hosted compiler before bootstrapping.

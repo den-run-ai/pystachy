@@ -1,0 +1,7 @@
+no thread
+RuntimeError: deadlock: acquire() would wait for ever, as Pystachy runs no other thread to release the lock
+RuntimeError: deadlock: acquire() would wait for ever, as Pystachy runs no other thread to release the lock
+RuntimeError: deadlock: acquire() would wait for ever, as Pystachy runs no other thread to release the lock
+RuntimeError: deadlock: acquire() would wait for ever, as Pystachy runs no other thread to release the lock
+0 1 0 1
+[exit 0]

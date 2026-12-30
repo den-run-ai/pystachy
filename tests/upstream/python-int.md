@@ -37,9 +37,10 @@ same head: a module without the comment calls a function of one that opts in
 (`tests/python_int_modules/promoting_module.py`) and computes with and prints the int past
 64 bits that it returns. Its original wide list display is preserved in the plain module
 `tests/python_int_modules/fixed_import_list.py`, called by `python_int_lists.py`. This separates
-typed wide-list storage from the 64-bit boundary imposed by a program using dynamic `Any`;
-`tests/deviations/python_int_any_list.py` records that boundary for the same display. Both
-differential recordings were regenerated with the pinned interpreter after the split.
+typed wide-list storage from a program using dynamic `Any`, which
+[python_int_any_list.py](../programs/numbers/python_int_any_list.py) tests with the same
+display. Both differential recordings were regenerated with the pinned interpreter after the
+split.
 
 [python_int_recursion.py](../programs/numbers/python_int_recursion.py) and
 [python_int_forward_ref.py](../programs/numbers/python_int_forward_ref.py) come from the same
