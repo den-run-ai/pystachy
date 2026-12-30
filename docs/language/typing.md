@@ -2558,7 +2558,10 @@ defines before. A class inside a function that may run more than once, which CPy
 each time ([test](../../tests/errors/classes/local_class_called_twice.py)), one whose methods
 read the function's variables ([test](../../tests/errors/classes/local_class_capture.py)), and
 one inside a loop, an `if` or a nested function stay errors, which name the reason. A program
-that names functions or attributes at run time (`getattr()`, `globals()`) keeps them all errors.
+that names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
+keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
+`getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
+([test](../../tests/programs/classes/local_class_literal_getattr.py)).
 
 ## Single inheritance
 
