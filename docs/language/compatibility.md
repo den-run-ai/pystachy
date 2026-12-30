@@ -347,6 +347,15 @@ argument `__str__`/`__repr__` failures replace the intended exception. Missing-k
 `SyntaxError`, `IndentationError` and `TabError` also test the argument's truth
 immediately ([deviation](../../tests/deviations/exc_syntax_error_truth.py)).
 
+`e.args` holds object values ([semantics](semantics.md#exceptions)). A `UnicodeDecodeError`'s
+args hold the `bytes` it could not decode, which no object value holds: reading them raises
+`NotImplementedError`, though catching, `str(e)` and `repr(e)` are CPython's
+([deviation](../../tests/deviations/exc_args_decode_error.py)). So does a `KeyError`'s raised
+for a key that no object value made by the runtime holds, which only a table that lib's code
+makes can have. A program that reads `args` is rejected where an exception's argument cannot be
+an object value, where a `dict` or `set` is keyed by objects of its classes, and where a name
+that only `except UnicodeDecodeError` binds has its `args` read.
+
 For user exceptions, redundant formatting is omitted when `__init__` is proven
 to replace it: its first initializer call must be `super().__init__(...)` or
 `Base.__init__(self, ...)`, an unconditional standalone statement without starred arguments;
@@ -1037,7 +1046,7 @@ See [user exception classes](semantics.md#user-exception-classes) and
   `OSError.errno/strerror/filename/filename2`, `ImportError.msg`). Fields set by builtin
   initialization (`StopIteration.value`, `AttributeError.name/obj`, `NameError.name`,
   `ImportError.name/path/name_from`) must be assigned after it or given class-body defaults.
-- **Attributes:** exception metadata beyond `__cause__`; user-exception `__cause__` (catch as
+- **Attributes:** exception metadata beyond `args` and `__cause__`; user-exception `__cause__` (catch as
   a builtin exception); absent builtin fields; BaseException methods beyond `__str__` /
   `__repr__`; derived fields after `isinstance`, which does not narrow exception values.
 - **Initialization:** `x.__init__()` when a subclass overrides it; explicit calls naming

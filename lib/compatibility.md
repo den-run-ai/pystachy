@@ -2797,7 +2797,7 @@ Differences from CPython:
   metadata without `Version`. CPython 3.13 returns `None` with a `DeprecationWarning` that
   announces the `KeyError`
   ([deviation](../tests/deviations/lib_importlib_metadata_missing_key.py)).
-- `PackageNotFoundError` takes the name alone, and has no `args`.
+- `PackageNotFoundError` takes the name alone.
 - A message is not an `email.message.Message`: it has the methods above and no `json`. A
   `Content-Type` header does not change how the body is read.
 - Zip files and `.egg` directories on the path are not searched.

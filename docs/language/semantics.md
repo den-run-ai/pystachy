@@ -951,7 +951,24 @@ values](#exception-classes-as-values)).
 `UnicodeEncodeError(...)` (of a str, whose characters `start` and `end` count) take CPython's
 five arguments and give its message, which names the byte or character at `start` or the range
 to `end`. `ImportError`, `AttributeError` and `NameError` accept their supported keyword
-arguments. Exception attributes such as `args` are unsupported; `__cause__` is supported.
+arguments. Other exception attributes are unsupported; `__cause__` is supported.
+
+`e.args` is CPython's: the constructor's positional arguments (`BaseException.__new__`,
+also for a user class whose `__init__` does not call `super().__init__()`), then what
+`super().__init__(...)` passes; `()` for `raise E`; an `OSError`'s first two of three
+arguments where the filename is not `None`. An exception the runtime raises has its message
+as its one argument, a `KeyError` its key, an `OSError` its `(errno, strerror)`, a
+`UnicodeEncodeError` its five arguments and a `SystemExit` its code. Re-raising, chaining and
+storing keep them. The value is a `tuple[object, ...]` of
+[object values](typing.md#object-storage) (`Any` values in a module that opts in to dynamic
+`Any`). A program that reads `.args` of an exception keeps every exception's arguments that
+way; one that never reads them compiles as if `args` did not exist. In such a program an
+argument that cannot be an object value (a typed `dict`, a `bytes`) is a compile error, and
+so is a `dict` or `set` keyed by objects of the program's classes (a missing key's
+`KeyError` would need the object). A `UnicodeDecodeError`'s args hold a `bytes`: reading them
+raises `NotImplementedError`
+([deviation](../../tests/deviations/exc_args_decode_error.py)), and a name that only
+`except UnicodeDecodeError` binds is rejected at compile time.
 
 ### Control flow
 

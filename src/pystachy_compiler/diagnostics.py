@@ -82,6 +82,10 @@ FORCEJSON: dict[str, bool] = {}
 # whether an attempt compiled a str's format() of a format computed at run time: lib's formatter is
 # loaded from the next attempt of the program on (NeedFormats, Loader.formats), not before
 FORMATTED: list[bool] = [False]
+# whether an attempt compiled a read of an exception's args (e.args): from the next attempt of the
+# program on, its exceptions keep their arguments as object values (NeedArgs, exceptions.gen_excargs),
+# which a program that never reads them does not pay for
+EXCARGS: list[bool] = [False]
 JSONTYPED: dict[str, bool] = {}
 
 # A class body's field annotated Iterable[X] (span: Iterable[int], #1404). 0: the
@@ -276,8 +280,9 @@ def dynamic_program() -> bool:
 
 
 def object_program() -> bool:
-    # does a value annotated object hold a Dyn box in the program (OBJSTORE)
-    return len(OBJSTORE) > 0
+    # does a value annotated object hold a Dyn box in the program (OBJSTORE), or its exceptions'
+    # args, which are object values (EXCARGS)
+    return len(OBJSTORE) > 0 or EXCARGS[0]
 
 
 def int_program() -> bool:
@@ -656,6 +661,12 @@ class NeedFormats(Exception):
     # A str's format() of a format string that only the run time knows, where lib's formatter is
     # not loaded: the driver compiles the program again from the start with it (FORMATTED), so
     # that a program that never needs it loads nothing more (calls.gen_runtime_str_format)
+    pass
+
+
+class NeedArgs(Exception):
+    # A read of an exception's args in an attempt that does not keep them: the driver compiles the
+    # program again from the start keeping them (EXCARGS), as for NeedFormats
     pass
 
 

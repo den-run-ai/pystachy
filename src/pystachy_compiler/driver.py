@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, FORCEJSON, FORMATTED, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedFormats, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, EXCARGS, FORCEDYN, FORCEJSON, FORMATTED, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedArgs, NeedFormats, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text, utf8len
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -1910,6 +1910,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     FORCEDYN.clear()
     FORCEJSON.clear()
     FORMATTED[0] = False
+    EXCARGS[0] = False
     JSONTYPED.clear()
     ITERFIELDS[0] = 0
     BAREANN[0] = 0
@@ -2055,13 +2056,16 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             handlers_trial = False
             admit_trial = False
             diagnostics.TRIAL = False
-        except NeedFormats:
+        except (NeedFormats, NeedArgs) as need:
             # (compiled again from the start, as after a Fallback, whose modules stay opted in, with
-            # lib's formatter of run-time formats loaded: no warning, as nothing the program says
-            # changes)
+            # lib's formatter of run-time formats loaded, or keeping exceptions' args: no warning,
+            # as nothing the program says changes)
             around = None
             WRITES.clear()
-            FORMATTED[0] = True
+            if isinstance(need, NeedArgs):
+                EXCARGS[0] = True
+            else:
+                FORMATTED[0] = True
             second = facts.iterfields
             third = facts.bareann
             facts = Facts()

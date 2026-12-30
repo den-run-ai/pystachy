@@ -6,7 +6,7 @@ from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, EXCARGS, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -2418,7 +2418,12 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         # what its constructor sets (exc_object): its ExcClass, str(e) and the text between repr(e)'s
         # parentheses, and a SystemExit's status and whether its code is one (None, an int or a bool)
         xs = EXCFIELDS.split()
-        for x in xs if exc_derives(ci.exc, "SystemExit") else xs[:3]:
+        own = xs if exc_derives(ci.exc, "SystemExit") else xs[:3]
+        if EXCARGS[0]:
+            # (and e.args, in a program that reads an exception's args: the fourth, where runtime.c's
+            # pys_exc_oargs finds it, which the constructor stores: exc_keep)
+            own = own[:3] + ["argv:vtuple[dyn]"] + own[3:]
+        for x in own:
             self.add_field(ci, " " + x[: x.find(":")], x[x.find(":") + 1 :])
     if self.enum_intlike(ci.name) and " enum int" not in ci.ftypes:
         # CPython's immutable int payload is distinct from the mutable _value_ attribute.
@@ -4888,6 +4893,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
         self.err(f"the attributes of the class of an exception (type[BaseException]) other than __name__ are not supported (.{name})")
     if name == "__class__" and (o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "")):
         self.err("e.__class__ of an exception is not supported; type(e).__name__ is")
+    if o.t == "exc" and name == "args" and store:
+        self.err("assigning an exception's args (e.args = ...) is not supported; reading them is")
     if o.t == "exc":
         # (isinstance() does not change the type of the name an except clause binds)
         fl = [c for c in self.classes.values() if c.exc != "" and name in c.ftypes]

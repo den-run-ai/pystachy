@@ -1,0 +1,12 @@
+12
+NOT A NUMBER abab 3
+['not', 'a', 'number']
+NOT A NUMBER xx 2
+['not', 'a', 'number']
+B
+None ()
+0 (0,)
+'bye' ('bye',)
+(1, 2) (1, 2)
+3.5 (3.5,)
+[exit 0]
