@@ -737,6 +737,21 @@ or two ASCII `str`s in time that depends on the second one's length only.
 - The `HMAC` class takes the hash's name; a constructor goes through `new()` or `digest()`. A
   module as `digestmod` (PEP 247) is not supported.
 
+### `secrets`
+
+`secrets` is CPython 3.13.16's `Lib/secrets.py` with marked edits. Its functions draw from
+`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`, private to this
+module and `tempfile`'s; Pystachy's `os` has none): `token_bytes()`, `token_hex()`,
+`token_urlsafe()`, `randbelow()`, `randbits()`, `choice()` of a sequence and `compare_digest()`
+(`hmac`'s) give CPython's lengths, alphabets, ranges and errors
+([test](../tests/programs/library/lib_secrets.py)). `randbits()`, `_randbelow()` and `choice()`
+are `SystemRandom`'s methods as functions, where CPython binds those of its `_sysrand`.
+
+- `SystemRandom` is not compiled, as Pystachy compiles no subclass of `random.Random`: the
+  module has no such name ([error test](../tests/errors/library/lib_secrets_systemrandom.py)).
+- Ints are 64-bit: `randbits(k)` of a `k` over 63 raises `OverflowError`, every time, where
+  CPython returns a bigger int ([deviation](../tests/deviations/lib_secrets_randbits.py)).
+
 ### `codecs`
 
 `codecs` is CPython 3.13.16's `Lib/codecs.py` with three marked edits, on `_pystachy_codecs`,
@@ -1623,6 +1638,14 @@ Supported APIs are `fmean` (including weights), `geometric_mean`, `median`,
 `covariance` and `linear_regression` for the compatible sequence types, and `correlation`
 (linear and ranked) of floats. Weighted `fmean` and `linear_regression` use the port of
 CPython's `math.sumprod` algorithm; unsupported iterators are materialized first.
+
+- `mean`, `variance`, `pvariance`, `stdev` and `pstdev` are compile-time errors
+  ([error test](../tests/errors/library/lib_statistics_mean.py)). CPython sums the data exactly,
+  as `Fraction`s whose terms pass 64 bits (a float's denominator can be `2**1074`), and rounds
+  once, so its float results are correctly rounded. A float path would have to match that for
+  every input, sums and squares that overflow or underflow included; one built on `math.fsum`
+  rounds twice. `fmean` is supported: it rounds the `math.fsum` of the data, then the quotient,
+  and can differ from CPython's `mean` in the last place.
 
 - `median` of ints or bools returns their union with `float`, as CPython returns the middle
   item of an odd number of them and the mean of the two middle ones otherwise. `quantiles` of
