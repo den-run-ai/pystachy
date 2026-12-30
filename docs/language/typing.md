@@ -2989,10 +2989,54 @@ conversion is reported instead of silently erasing the stored object's class.
 Other conversions into a declared base-container layout, dynamic `Any` storage, and
 `copy.copy()` or `copy.deepcopy()` remain rejected; `list(x)` and `dict(x)` explicitly copy
 the items. Ordinary compatible parameter annotations keep the subclass, and a helper that
-returns its specialized parameter returns that original object. Other builtin bases
-(`set`, `str`, `int`, `tuple`, ...), a class
+returns its specialized parameter returns that original object. `issubclass(C, list)` and
+`issubclass(C, dict)` hold ([test](../../tests/programs/classes/builtin_subclass_issubclass.py)).
+Other builtin bases than these and [`set` and `frozenset`](#subclasses-of-set-and-frozenset)
+(`str`, `int`, `tuple`, ...), a class
 deriving from such a class, such a class in multiple inheritance or with a decorator, a
 `TypeVar` item type, `__new__`, `C.fromkeys()`, special methods called through `super()` other
 than `__init__`, `__getitem__`, `__setitem__`, `__delitem__`, `__contains__`, `__len__`,
 `__repr__` and `__str__` (`__iter__`, `__eq__`, ...), slices of an object whose class defines
 `__getitem__`, and sequence patterns in `match` on such an object are unsupported.
+
+### Subclasses of set and frozenset
+
+A class may name `set`, `set[T]`, `frozenset` or `frozenset[T]` as its one base. Its objects
+begin with a set's header, as those of a [list or dict subclass](#subclasses-of-list-and-dict)
+begin with theirs, and are sets or frozensets to every operation the class does not define:
+`len()`, truth, `in`, iteration and the builtins that iterate, the comparisons (subset tests,
+also against a frozenset or a set), the operators `|`, `&`, `-` and `^`, and the builtin's
+methods ([set](../../tests/programs/classes/builtin_set_basic.py),
+[frozenset](../../tests/programs/classes/builtin_frozenset_basic.py),
+[methods](../../tests/programs/classes/builtin_set_methods.py)). The operators, `copy()` and
+`union()` make a plain set, or a plain frozenset where the left operand is a frozenset or derives
+from one, as in CPython; `frozenset(x)` and `x.copy()` of a frozenset subclass's object make a new
+frozenset. `set(x)`, `frozenset(x)`, `update()`, `union()`, `|=` and the other operators and
+methods read the object's own elements also where its class defines `__iter__`, as CPython's do;
+`in`, `len()`, iteration and `isdisjoint()` call the class's `__contains__`, `__len__` and
+`__iter__` ([test](../../tests/programs/classes/builtin_set_override.py)). `|=`, `&=`, `-=` and
+`^=` change a set subclass's object in place and keep it. `repr()` and `str()` name the class,
+`Tags({1, 2})` or `Tags()`, as CPython's do for any object that is not exactly a set.
+
+A set subclass is made by `C()` or `C(items)` where it defines no `__init__`; its own `__init__`
+may call `super().__init__(items)`, which clears the object and adds the items, or not call it
+([test](../../tests/programs/classes/builtin_set_init.py)). A frozenset subclass takes its items
+from the constructor's first argument, as `frozenset.__new__` does, before its own `__init__`
+receives the same arguments; `super().__init__()` there takes no arguments
+([test](../../tests/programs/classes/builtin_frozenset_init.py)). A bare base takes its element
+type from the first element stored by `add()`, `update()`, `|=`, `C(items)` or
+`super().__init__(items)` ([test](../../tests/programs/classes/builtin_set_bare.py)).
+A set subclass's objects are unhashable unless the class defines `__hash__`; a frozenset
+subclass's objects hash as frozensets do, so they serve as dict keys and set elements, unless the class
+defines `__eq__` alone ([test](../../tests/programs/classes/builtin_frozenset_hash.py)).
+`isinstance()`, `issubclass()` and the `collections.abc` classes answer as for the builtin, and a
+`set[T]` or `frozenset[T]` parameter compiles for the subclass's object
+([test](../../tests/programs/classes/builtin_set_params.py)). Objects are collected as a set's
+are ([test](../../tests/programs/classes/builtin_set_gc.py)).
+
+Storing or passing such an object where a plain set, a frozenset or a dynamic `Any` value is
+expected, returning a specialized `set[T]` parameter, `copy.copy()`, `copy.deepcopy()`, a class
+deriving from such a class, multiple inheritance, a decorator, `__new__`, class patterns in
+`match`, an in-place operator on a frozenset subclass's object (CPython rebinds the variable to a
+new frozenset), `super().__init__(items)` in a frozenset subclass (CPython raises `TypeError`)
+and a frozenset subclass whose `__init__` has unannotated parameters are rejected at compile time.

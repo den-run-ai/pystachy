@@ -830,8 +830,8 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   in that body that reads a nested class; reading a nested enum class, or a class nested in a
   dataclass or `NamedTuple`, through an object or `getattr()`
   ([nested classes](typing.md#nested-classes)).
-- **Builtin bases:** a base other than `list`, `list[T]`, `dict` or `dict[K, V]` (`set`,
-  `str`, `int`, `tuple`, ...); for a [list or dict
+- **Builtin bases:** a base other than `list`, `list[T]`, `dict`, `dict[K, V]`, `set`,
+  `set[T]`, `frozenset` or `frozenset[T]` (`str`, `int`, `tuple`, ...); for a [list or dict
   subclass](typing.md#subclasses-of-list-and-dict), storing or passing its object where a
   dynamic `Any` value is expected, `copy.copy()` and
   `copy.deepcopy()` of it, a class deriving from it, multiple inheritance or a decorator with
@@ -840,7 +840,11 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   `super()`, a slice of an object whose class defines `__getitem__`, `C.fromkeys()`, `match`
   sequence patterns, a key that `__missing__` would see converted (a `bool` among `int` keys),
   and a bare base whose objects receive no item, or items of different types (name the types
-  in the base).
+  in the base). For a [set or frozenset subclass](typing.md#subclasses-of-set-and-frozenset),
+  the same storage, copy, inheritance and decorator limits, returning a specialized `set[T]`
+  parameter, class patterns in `match`, an in-place operator on a frozenset subclass's object,
+  `super().__init__(items)` in a frozenset subclass and a frozenset subclass whose `__init__`
+  has unannotated parameters.
 - **Inherited members:** outside the [template-class method support](typing.md#subclasses-of-class-templates),
   assigning inherited class attributes through subclasses without their own defaults, or
   inherited `cls`-using classmethods through base-typed objects, across modules or with

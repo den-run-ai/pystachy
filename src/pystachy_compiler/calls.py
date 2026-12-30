@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts
-from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
+from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
@@ -550,6 +550,10 @@ def gen_class_new(self, c: str, args: list[Node], want: str, resultsoft: bool = 
             ts = self.super_arg_types(init, args, self.curfn)
             if "!" not in ts and len(ts) == len(init.ptypes) - 1 and ts != init.ptypes[1:]:
                 return self.class_new(self.specialize(c, ts, {}, False, {}, True), args, want, resultsoft)
+    if c in self.tmpl and self.bkind(c) == "frozenset":
+        # (frozenset.__new__ fills the object before __init__ runs, where a template's object
+        # is made by the instance call_fn picks: builtin_bases.gen_bfrozen)
+        self.err(f"a class that derives from frozenset and whose __init__ has unannotated parameters is not supported: annotate them ({short(c)}.__init__)")
     if c in self.tmpl:
         # a class template: the types of the arguments pick the specialization, whose
         # object call_fn makes once it has them (in made[0])
@@ -562,6 +566,8 @@ def gen_class_new(self, c: str, args: list[Node], want: str, resultsoft: bool = 
         return self.call_fn(self.funcs[BYTEARRAYS + "$_new"], [], args, want, resultsoft=resultsoft)
     if self.bkind(c) != "" and not has_def(self.classes[c].node, "__init__"):
         return self.bmake(c, args)  # (the builtin container's __init__: builtin_bases.py)
+    if self.bkind(c) == "frozenset":
+        return self.bfrozen(c, args)  # (frozenset.__new__, then the class's __init__: builtin_bases.py)
     o = self.new_obj(c)
     self.init_result(self.call_fn(self.classes[c].methods["__init__"], [o], args, direct=True))
     return o
@@ -2064,7 +2070,7 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
             # a method that a class deriving from a builtin container does not define: the
             # container's own, on the object as that container (builtin_bases.py)
             self.bfill(o.t, m, args)
-            return self.method(self.bview(o), m, args, want, resultsoft)
+            return bmethod(self, o, m, args, want, resultsoft)
         if m not in ci.methods and has_hook(self, o.t) and hook_missing(self, o.t, m):
             # (what its class's __getattr__ returns, called: found before the arguments are evaluated)
             return self.obj_call(hook_read(self, o, m), args, want, resultsoft)

@@ -1,7 +1,7 @@
 """Builtins component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 import os
-from src.pystachy_compiler.builtin_bases import BITER, bfamily
+from src.pystachy_compiler.builtin_bases import BITER, bfamily, bread
 from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
@@ -2746,8 +2746,9 @@ def gen_consume(self, n: Node, want: str, arg: IterArg | None = None, resultsoft
         return self.listcomp(n, want, "", "", arg, resultsoft=resultsoft)
     if not self.iterator_call(n):
         # (an object of a class deriving from a builtin container, which leaves iteration to it:
-        # the container, None too, whose error each caller raises as for an optional one: builtin_bases.py)
-        return self.bdecay(self.expr(n, want, resultsoft=resultsoft), BITER)
+        # the container, None too, whose error each caller raises as for an optional one; a
+        # frozenset's as a set, whose items only its consumer reads: builtin_bases.py)
+        return bread(self, self.expr(n, want, resultsoft=resultsoft), BITER)
     if n.kids[0].s == "range":
         # The runtime backing is pointer-free: keep list[int] regardless of want.
         # Optional/union item storage needs a fresh scanned allocation, never retyping.
