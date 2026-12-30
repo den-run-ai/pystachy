@@ -10,6 +10,7 @@ from src.pystachy_compiler.names import own_name, retoken, short
 from src.pystachy_compiler.specs import (
     BIG,
     FIELDVAR,
+    NONEVAR,
     SPECIAL,
     SPECSHOW,
     TEMPLATE_BYTES,
@@ -1345,7 +1346,8 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # return keeps to it, or the next pass compiles it with what that returns: recursed)
                 seed = self.recursion_seed(f, g)
                 if seed == "":
-                    self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type")
+                    hint = self.recursion_hint(f, g)
+                    self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type{' (-> ' + hint + ')' if hint != '' else ''}")
                 g.ret = seed
         if g.ll in self.building:
             self.retseen[g.ll] = True  # (a return of None can no longer make it T | None)
@@ -1975,6 +1977,11 @@ def return_arms(body: list[Node], out: list[Node]) -> None:
                 return_arms(kid.kids[1].kids, out)
 
 
+def own_call(e: Node, own: str) -> bool:
+    # is e a call of the function named own: what return e returns is what that function does
+    return e.kind == "call" and e.kids[0].kind == "name" and e.kids[0].s == own
+
+
 def always_ends(body: list[Node]) -> bool:
     # does code body always end in a return or raise: its last statement is one, or an if whose
     # branches both always end
@@ -2015,6 +2022,59 @@ def names_own(e: Node, name: str) -> bool:
         if names_own(k, name):
             return True
     return False
+
+
+def gen_recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
+    # for the error where recursion_seed gives instance g of f no type: the union of what its
+    # returns that do not depend on the recursion return, None among them where one returns None
+    # or it may end without a return, as the return annotation that would type it; "" where one
+    # of those values cannot be typed here, a return depends on the recursion otherwise than as
+    # what a call of f returns or arithmetic on that and an int or float that does not (return
+    # f(n - 1) + 1, where the union holds what that makes of its numbers: a float of an int
+    # divided by /, or of an int and a float, only where it holds float), or g is not the
+    # function being compiled
+    if f.gen or f.node.kind != "def" or g.ll != self.curfn.ll:
+        return ""
+    own = short(f.name)
+    own = own[own.rfind(".") + 1 :]
+    vals: list[Node] = []
+    return_arms(f.node.kids[2].kids, vals)
+    ts: list[str] = []
+    nones = not always_ends(f.node.kids[2].kids)
+    arith = False
+    floats = False  # (arithmetic that makes a float of an int)
+    for e in vals:
+        if e.kind == "None":
+            nones = True
+            continue
+        if own_call(e, own):
+            continue  # (return f(n - 1): what the union types)
+        if e.kind == "binop" and e.s in ["+", "-", "*", "/", "//"] and (own_call(e.kids[0], own) or own_call(e.kids[1], own)):
+            other = e.kids[1] if own_call(e.kids[0], own) else e.kids[0]
+            if names_own(other, own) or self.calls_open(other, {}) or not self.typed_now(other):
+                return ""
+            ot = self.dry(other)
+            if ot != "int" and ot != "float":
+                return ""
+            arith = True  # (return f(n - 1) + 1)
+            floats = floats or e.s == "/" or ot == "float"
+            continue
+        if names_own(e, own) or self.calls_open(e, {}):
+            return ""
+        if not self.typed_now(e):
+            return ""
+        t = self.dry(e)
+        if t == "" or "?" in t or t == NONEVAR:
+            return ""
+        if t == "None":
+            nones = True
+        elif t not in ts:
+            ts.append(t)
+    if arith and (("int" not in ts and "float" not in ts) or len([t for t in ts if t not in ["int", "float", "str"]]) > 0 or (floats and "int" in ts and "float" not in ts)):
+        return ""  # (arithmetic on None alone, on a value of another type, or making a float the union does not hold)
+    if len(ts) == 0:
+        return "None" if nones else ""  # (each return returns None, or it ends without one)
+    return " | ".join([typestr(t) for t in ts] + (["None"] if nones else []))
 
 
 def gen_recursion_seed(self, f: FnInfo, g: FnInfo) -> str:

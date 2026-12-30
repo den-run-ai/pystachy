@@ -1586,6 +1586,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_hint as templates_recursion_hint,
     gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
     gen_mapping_ann as templates_mapping_ann,
@@ -1662,6 +1663,7 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_items_remedy as variables_items_remedy,
     gen_item_fill_calls as variables_item_fill_calls,
     gen_item_fills as variables_item_fills,
     gen_live_blocks as variables_live_blocks,
@@ -4534,6 +4536,9 @@ class Gen:
     def none_field_empty(self, x: Node, kind: str) -> str:
         return variables_none_field_empty(self, x, kind)
 
+    def items_remedy(self, target: Node, container: str, vt: str) -> None:
+        return variables_items_remedy(self, target, container, vt)
+
     def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
         return declarations_field_default_typed(self, c, x, args)
 
@@ -6631,6 +6636,9 @@ class Gen:
 
     def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_seed(self, f, g)
+
+    def recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_hint(self, f, g)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)

@@ -586,10 +586,14 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
             t = "None"
         elif x in self.ltype:
             t = self.ltype[x]
+            was = t
             if t == NONEVAR or "?" in t:
                 t = self.lookahead(x, True) if "?" in t else t
             if t == NONEVAR or "?" in t or t == "":
-                self.err(f"cannot infer the type of '{x}', which {'the lambda' if n.kind == 'lambda' else name + '()'} reads, where it is defined: annotate it ({x}: T = ...)")
+                # (an empty container that the nested function fills: its annotation, as for one
+                # that nothing fills; None so far: T | None)
+                ann = empty_ann(was) if "?" in was and NONE_ITEM not in was else "T | None = None" if was == NONEVAR else "T = ..."
+                self.err(f"cannot infer the type of '{x}', which {'the lambda' if n.kind == 'lambda' else name + '()'} reads, where it is defined: annotate it ({x}: {ann})")
         else:
             self.err(f"{'the lambda' if n.kind == 'lambda' else name + '()'} reads '{x}', which is not assigned yet where it is defined: not supported (assign it before)")
         if x in dels:
@@ -2278,6 +2282,34 @@ def gen_none_field_empty(self, x: Node, kind: str) -> str:
         return t
     return ""
 
+def gen_items_remedy(self, target: Node, container: str, vt: str) -> None:
+    # the error for a value of type vt stored into container, a list (an item) or a dict (a
+    # value), whose items have another of the scalar types int, float and str, which no
+    # conversion takes: one that names their union, to annotate the container target names (a
+    # variable, or o.name of an object's field) with. Nothing where the store may succeed, or
+    # where target's own type is not container (a class deriving from list, which such an
+    # annotation would not take)
+    it = elem(container) if is_list(container) else targs(container)[1] if is_dict(container) else ""
+    scalars = ["int", "float", "str"]
+    if it not in scalars or vt not in scalars or it == vt or self.widens(vt, it) or self.converts(vt, it) or self.boxes(vt, it):
+        return
+    if self.joinkind != "" or self.drying > 0 or self.curfn.ll in self.guessed:
+        return  # (a store a join may widen, coerce's join_hint; one dry() types; or a container whose type is a guess, which coerce's error names)
+    if target.kind == "name" and target.s in self.curfn.params:
+        return  # (a parameter's type is its argument's or its annotation's: coerce's error, as before)
+    ot = self.qtype(target.kids[0].s) if target.kind == "attr" and target.kids[0].kind == "name" else ""
+    if target.kind == "name" and self.qtype(target.s) == container:
+        label = short(target.s)
+        at = label
+    elif ot in self.classes and self.classes[ot].ftypes.get(target.s, "") == container:
+        label = target.kids[0].s + "." + target.s
+        at = "self." + target.s  # (the field, annotated where a method assigns it)
+    else:
+        return  # (an object of a class deriving from list or dict, a narrowed variable, an item: coerce's error, as before)
+    u = " | ".join([s for s in scalars if s == it or s == vt])
+    ann = f"list[{u}]" if is_list(container) else f"dict[{typestr(targs(container)[0])}, {u}]"
+    self.err(f"expected {typestr(it)}, got {typestr(vt)}: '{label}' holds {typestr(it)} {'items' if is_list(container) else 'values'}; annotate {'it' if at == label else 'the field'} with their union ({at}: {ann} = ...)")
+
 def gen_typed_now(self, e: Node, own: str = "") -> bool:
     # can e be compiled here: every variable it reads has its type already (but own, the
     # variables of the comprehensions around e, space-separated)
@@ -2949,6 +2981,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             o = self.unwrap(o, nosub)
             if inferred_container_item(self, t.kids[0], o.t, v.t):
                 return
+            self.items_remedy(t.kids[0], o.t, v.t)
             self.list_store(o, self.list_hold(v, elem(o.t)), "set", ix.v)
         elif is_dict(unopt(o.t)):
             kv = targs(unopt(o.t))
@@ -2957,6 +2990,7 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
             o = self.unwrap(o, nosub)
             if inferred_container_item(self, t.kids[0], o.t, v.t):
                 return
+            self.items_remedy(t.kids[0], o.t, v.t)
             self.dict_put(o, kc, ks, self.list_hold(v, kv[1]), kv)  # (a tuple of ints: held, bigints.py)
         elif o.t in self.classes:
             # o[k] = v: o.__setitem__(k, v), once v, o and k are evaluated (a tuple display k in

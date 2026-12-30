@@ -920,7 +920,7 @@ class CheckDiagnostics(unittest.TestCase):
                                   "2: expected str, got int",
                                   "6: unsupported operand type(s) for +: 'int' and 'str'",
                                   "10: expected int, got str",
-                                  "12: expected int, got str",
+                                  "12: expected int, got str: 'ys' holds int items; annotate it with their union (ys: list[int | str] = ...)",
                                   "20: unsupported call len(int)"])
         self.assertEqual((run.returncode, run.stdout, other), (1, "", []))
 

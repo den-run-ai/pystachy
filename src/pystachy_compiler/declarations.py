@@ -71,6 +71,7 @@ from src.pystachy_compiler.utils import (
     lib_standin,
     clone,
     elem,
+    empty_ann,
     empty_display,
     gelem,
     any_item,
@@ -4548,7 +4549,7 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
             self.set_store(o.v, self.set_coerce(v, selem(t)), selem(t))
             return Val("null", "None")
     kind = "list of None" if NONE_ITEM in o.t else "list" if is_list(o.t) else "set" if is_set(o.t) else "dict"
-    self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: T = ...)")
+    self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: {empty_ann(o.t) if kind != 'list of None' else 'list[T | None] = ...'})")
     return Val("null", "None")
 
 def gen_field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
