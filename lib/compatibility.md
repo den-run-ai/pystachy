@@ -2024,6 +2024,42 @@ include `abspath`, `relpath`, `expanduser` and `commonprefix`.
 
 `stat` supports constants, `S_IS*`, `S_IMODE` and `S_IFMT`, but not `filemode`.
 
+### `tempfile`
+
+`tempfile` is a compiler builtin, whose `mkdtemp()` the runtime makes. A call of
+`tempfile.TemporaryFile()` or `tempfile.NamedTemporaryFile()` whose mode is a literal (or which gives
+none, `"w+b"`), and of `tempfile.gettempdir()`, through a name that the module's top-level
+`import tempfile` (with `as` or without) or `from tempfile import ...` binds and nothing else in it
+does, is a call of `lib/_pystachy_tempfile.py`'s function for it: the runtime
+makes the file as CPython's `_mkstemp_inner()` does (exclusively, with mode `0o600`, named in
+`gettempdir()` or `dir` by the prefix, `"tmp"`, 8 of `[a-z0-9_]` and the suffix), and the module
+opens it with the class CPython's `open()` makes for the mode. A named file's object reads, writes,
+seeks and iterates through its file's methods, has its `name` and `file`, and deletes the file as
+it is closed, at the end of a `with` statement (also after an exception), never with
+`delete=False`, and only at the end of the `with` statement with `delete_on_close=False`; buffering,
+`encoding` and `newline` are `open()`'s, with CPython's errors
+([test](../tests/programs/library/lib_tempfile_named.py),
+[`TemporaryFile()` and `gettempdir()`](../tests/programs/library/lib_tempfile_temporary.py)).
+
+- A mode that is not a literal is a compile-time error, as it decides whether the file is a text
+  or a binary one ([error test](../tests/errors/library/lib_tempfile_mode_variable.py)), as are
+  the functions as values and calls through an import in a function. `SpooledTemporaryFile`,
+  `TemporaryDirectory`, `mkstemp()` and the module's other names remain unsupported.
+- `TemporaryFile()`'s file is named by the absolute path of the file it made and deleted at once,
+  where CPython's is named by its descriptor, an int
+  ([deviation](../tests/deviations/lib_tempfile_name.py)).
+- A named file's object is of a class template, specialized by the file it wraps: `type()` of
+  it is a compile-time error ([error test](../tests/errors/library/lib_tempfile_wrapper_type.py)),
+  and its methods are those of the file that Pystachy has (a text file has no `seek()`, `tell()`
+  or `truncate()`). An object that a program drops without closing it keeps its file, where
+  CPython deletes it as it collects the object.
+- `errors=` of a text file raises `NotImplementedError`, as Pystachy's text files are UTF-8. An
+  `x` mode opens the new file as `w` does, so the file's `mode` is `w`'s.
+- `gettempdir()` keeps the directory it finds at its first call, but `mkdtemp()` finds it again
+  at each call: where `$TMPDIR` changes after `mkdtemp()` alone has run, CPython's `gettempdir()`
+  keeps the directory that `mkdtemp()` found ([deviation](../tests/deviations/lib_tempfile_tempdir.py)).
+  Assigning `tempfile.tempdir` is unsupported.
+
 ### `pathlib`
 
 `pathlib` is Pystachy's own subset (`lib/pathlib.py`) of CPython 3.13.16's package, for POSIX: its

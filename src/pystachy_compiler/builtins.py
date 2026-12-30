@@ -418,6 +418,21 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if bsig[1] == "bool":
             return self.num_cmp('!=', Val(self.rt(bsig[0], "i64", bvs), "int"), Val('0', "int"))
         return Val(self.rt(bsig[0], rtt(bsig[1]), bvs), bsig[1])
+    if name.startswith("__pys_tempfile_"):
+        # lib/_pystachy_tempfile.py's temporary files, in that module only: a new file made as
+        # tempfile's _mkstemp_inner() makes it (runtime.c's pys_mkstemp), named by a directory,
+        # a prefix and a suffix, whose name the module opens
+        if self.curfn.mod != "_pystachy_tempfile" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_tempfile.py"):
+            self.err(f"name '{name}' is not defined")
+        if name != "__pys_tempfile_mkstemp" or len(args) != 3 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+            self.err(f"name '{name}' is not defined")
+        tvs: list[str] = []
+        for a in args:
+            v = self.expr(a, "str")
+            if v.t != "str":
+                self.err(f"invalid argument to private temporary file primitive {name}: expected str, got {typestr(v.t)}")
+            tvs.append("ptr " + v.v)
+        return Val(self.rt("pys_mkstemp", rtt("str"), tvs), "str")
     if name.startswith("__pys_complex_"):
         # lib/_pystachy_complex.py's primitives, in that module only: runtime.c's division, power,
         # absolute value and hash of complex numbers, each given as its two floats

@@ -73,6 +73,7 @@ from src.pystachy_compiler.specs import (
     ABSTRACT_DECOS,
     ANNKINDS,
     BOPENS,
+    TEMPCALLS,
     CBUILTIN,
     CTYPES,
     GENERICS,
@@ -2568,6 +2569,106 @@ def binary_opens(n: Node) -> None:
     n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
 
 
+def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
+    # (tempfile_calls) the TEMPCALLS name for call n of the builtin tempfile's TemporaryFile() or
+    # NamedTemporaryFile() through a name of mods (tempfile.TemporaryFile(...)) or funcs (bound by
+    # from tempfile import ...), whose mode is a literal or which gives none (a binary file's
+    # "w+b"), or of gettempdir() without arguments; else ""
+    if n.kind != "call" or len(n.kids) == 0:
+        return ""
+    f = n.kids[0]
+    what = ""
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in mods:
+        what = f.s
+    elif f.kind == "name" and f.s in funcs:
+        what = funcs[f.s]
+    if what == "gettempdir":
+        return "_pys_tempfile_gettempdir" if len(n.kids) == 1 else ""
+    if what != "TemporaryFile" and what != "NamedTemporaryFile":
+        return ""
+    mode = mk("str", "w+b", n.line, [])
+    pos = 0
+    for a in n.kids[1:]:
+        if a.kind == "starred" or a.kind == "dstar":
+            return ""
+        if a.kind == "kw" and a.s == "mode":
+            mode = a.kids[0]
+        elif a.kind != "kw":
+            pos += 1
+            mode = a if pos == 1 else mode
+    if mode.kind != "str":
+        return ""
+    kind = "binary" if mode.s.find("b") >= 0 else "text"
+    return "_pys_tempfile_" + ("named_" if what == "NamedTemporaryFile" else "temporary_") + kind
+
+
+def tempfile_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], sites: list[Node]) -> None:
+    # (tempfile_calls) the calls in tree n that tempfile_call() names
+    for k in n.kids:
+        tempfile_sites(k, mods, funcs, sites)
+    if tempfile_call(n, mods, funcs) != "":
+        sites.append(n)
+
+
+def name_reads(n: Node, name: str) -> int:
+    # (tempfile_calls) how many times tree n names name
+    c = 1 if n.kind == "name" and n.s == name else 0
+    for k in n.kids:
+        c += name_reads(k, name)
+    return c
+
+
+def tempfile_calls(n: Node) -> None:
+    # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
+    # mode is a literal or which give none, and of gettempdir(), through a name that a top-level
+    # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
+    # tempfile import NamedTemporaryFile as N): each is made a call of the TEMPCALLS name for its
+    # function and mode, lib/_pystachy_tempfile.py's function, imported after the module's docstring
+    # and __future__ imports; a from import whose name is only called so drops it. Another call, a
+    # call with a star argument or a mode that is not a literal, stays tempfile's, which the
+    # compiler rejects, as it rejects the module's other names
+    mods: dict[str, bool] = {}
+    funcs: dict[str, str] = {}
+    for st in n.kids:
+        for a in st.kids if st.kind == "import" else NOKIDS:
+            if a.kind != "alias" or len(a.kids) == 0:
+                continue
+            mod = st.s == "" and a.kids[0].s == "tempfile"
+            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir"]
+            if (not mod and not fn) or bind_count(n.kids, a.s) != 2 or local_binds(n, a.s):
+                continue
+            if mod:
+                mods[a.s] = True
+            else:
+                funcs[a.s] = a.kids[0].s[len("tempfile."):]
+    if len(mods) == 0 and len(funcs) == 0:
+        return
+    sites: list[Node] = []
+    tempfile_sites(n, mods, funcs, sites)
+    for nm in list(funcs):
+        if name_reads(n, nm) != len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]):
+            del funcs[nm]  # (named other than by a call that can be made: tempfile's name, rejected as before)
+    sites = [c for c in sites if c.kids[0].kind == "attr" or c.kids[0].s in funcs]
+    if len(sites) == 0:
+        return
+    used: dict[str, int] = {}
+    for c in sites:
+        name = tempfile_call(c, mods, funcs)
+        c.kids[0] = mk("name", name, c.kids[0].line, [])
+        if name not in used or c.line < used[name]:
+            used[name] = c.line
+    for st in n.kids:
+        if st.kind == "import" and st.s == "from":
+            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or len(a.kids) != 2 or a.kids[1].s != "tempfile"]
+    n.kids = [st for st in n.kids if st.kind != "import" or st.s != "from" or len(st.kids) > 0]
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    first = min([used[k] for k in used])
+    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in TEMPCALLS if k in used]) + "\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
+
+
 def bytearray_import(n: Node) -> None:
     # module body n whose code may read the builtin name bytearray (analysis.module_reads: nothing
     # at the module's top level binds it): the class is lib/_pystachy_bytearray.py's, which the
@@ -2820,6 +2921,7 @@ class Loader:
         FILES.append(path)
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
+        tempfile_calls(m.body)
         binary_opens(m.body)
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(m.body)
@@ -3242,6 +3344,7 @@ class Loader:
                     cm_private_fields(st)
         tb_import(self.parsed[key])
         safepoint()
+        tempfile_calls(self.parsed[key])
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])

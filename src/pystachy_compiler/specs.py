@@ -130,12 +130,18 @@ OPAQUE: dict[str, bool] = {"_weakref": True, "_pystachy_mappingproxy": True, "_p
 # io defines is the C module _io's in CPython, as are the binary files of _pystachy_bfile),
 # mappingproxy, a builtin type, and enum's FlagBoundary and EnumCheck (lib/_pystachy_enum.py)
 TYPEMODS: dict[str, str] = {"_weakref": "weakref", "io": "_io", "_pystachy_mappingproxy": "builtins", "_pystachy_bfile": "_io", "_pystachy_enum": "enum",
-                            "_pystachy_collections_abc": "collections.abc"}
+                            "_pystachy_collections_abc": "collections.abc", "_pystachy_tempfile": "tempfile"}
 # binary files (lib/_pystachy_bfile.py): the names the loader binds a module's open() of a literal binary
 # mode to (binary_opens), each to the factory of the class CPython's open() makes for that mode, and their type
 BOPENS: dict[str, str] = {"_pys_bfile_reader": "open_reader", "_pys_bfile_writer": "open_writer",
                           "_pys_bfile_random": "open_random", "_pys_bfile_raw": "open_raw"}
 BFILE = "_pystachy_bfile$BinaryIO"  # (the type of each: its objects are of the class open() makes, which derives from it)
+# temporary files (lib/_pystachy_tempfile.py): the names the loader binds a module's calls of the builtin
+# tempfile's TemporaryFile(), NamedTemporaryFile() and gettempdir() to (tempfile_calls), each to the
+# function for the call and, for a file, whether its mode is binary or text
+TEMPCALLS: dict[str, str] = {"_pys_tempfile_temporary_binary": "temporary_binary", "_pys_tempfile_temporary_text": "temporary_text",
+                             "_pys_tempfile_named_binary": "named_binary", "_pys_tempfile_named_text": "named_text",
+                             "_pys_tempfile_gettempdir": "gettempdir"}
 
 
 # the kinds of nodes whose code calls no function or method of the program (Loader.raises_in())
@@ -1617,7 +1623,7 @@ RUNTIME: dict[str, str] = {
     "islink": "bool:str|I|", "lexists": "bool:str|I|", "samefile": "bool:str,str|R A I|", "stat_mode": "int:str,int|R A I|",
     "touch": "None:str,int,int|R A I|", "copyfile": "None:str,str|R A I|", "copymode": "None:str,str|R A I|", "rmtree": "None:str,int|R A I|",
     "getsize": "int:str|R A I|", "getmtime": "float:str|R A I|", "getctime": "float:str|R A I|",
-    "mkdtemp": "str:|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
+    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
     "process_time": "float:|I|", "process_time_ns": "int:|I|", "sleep": "None:float|R I|", "sleep_int": "None:int|R I|",
     "select": "tuple[list[int],list[int],list[int]]:list[int],list[int],list[int],float,int|R A I rL wL|",
     "setrecursionlimit": "None:int|R I|", "getrecursionlimit": "int:|I|",
