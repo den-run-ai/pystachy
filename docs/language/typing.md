@@ -493,7 +493,14 @@ items, whose optional form is a box; annotate it then.
 Before inference succeeds, length and truth tests are allowed. A read earlier in the source
 may obtain its type from a later operation when that operation's item type is known.
 In a template, only code that runs for the selected argument types contributes to inference.
-If a local container is never filled, its use context may supply its type.
+If a local container is never filled, its use context may supply its type. One that nothing
+fills, in a function or the main module's code, that only empty displays bind, and that is read
+only where what it would hold cannot matter compiles as CPython runs it. Those reads are
+`print()` and one-argument `len()`, `str()`, `repr()` and `bool()`, a truth test, `==` or `!=`
+with an empty display of its kind, `is` or `is not None`, and a `for` loop whose variable
+nothing reads ([test](../../tests/programs/containers/empty_never_filled.py)). With any
+other read, such as an alias, an argument of another call or a nested function's read, the
+rules above apply ([rejection](../../tests/errors/containers/empty_never_filled_passed.py)).
 
 A field of a class, of the main module or an imported one, works the same way when the class
 assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the

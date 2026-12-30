@@ -1673,6 +1673,7 @@ from src.pystachy_compiler.variables import (
     gen_modchk as variables_modchk,
     gen_modframe as variables_modframe,
     gen_modtype as variables_modtype,
+    gen_never_filled as variables_never_filled,
     gen_new_closure as variables_new_closure,
     gen_new_global as variables_new_global,
     gen_no_type as variables_no_type,
@@ -4496,6 +4497,9 @@ class Gen:
 
     def unfilled(self, name: str) -> bool:
         return variables_unfilled(self, name)
+
+    def never_filled(self, name: str, unfilled: bool) -> bool:
+        return variables_never_filled(self, name, unfilled)
 
     def retval(self, e: Node, want: str) -> Val:
         return variables_retval(self, e, want)

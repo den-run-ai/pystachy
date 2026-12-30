@@ -2690,6 +2690,71 @@ def aliases(n: Node, name: str) -> bool:
     return False
 
 
+def inert_table(n: Node, calls: list[str], spelled: dict[str, int], out: dict[str, str]) -> None:
+    # for each variable n reads, outside the functions, classes and lambdas it defines: out gets
+    # "x" where a read of it is not one whose result leaves what its empty container would hold
+    # unread (see inert_kind), else the kinds of the empty displays ("list", "dict") that == or
+    # != compares it with, space-separated, or "". A name that a function, class or lambda n
+    # defines reads (as its own, or as a closure's) is "x". spelled: spell_counts of the body
+    for i in range(len(n.kids)):
+        k = n.kids[i]
+        if k.kind == "name":
+            v = inert_kind(n, i, calls, spelled)
+            had = out.get(k.s, "")
+            if v == "x" or had == "x":
+                out[k.s] = "x"
+            elif v != "" and v not in had.split():
+                out[k.s] = (had + " " + v).strip()
+            else:
+                out[k.s] = had
+        elif k.kind == "def" or k.kind == "class" or k.kind == "subclass" or k.kind == "lambda":
+            seen: dict[str, bool] = {}
+            name_nodes(k, seen)
+            for s in seen:
+                out[s] = "x"
+        else:
+            inert_table(k, calls, spelled, out)
+
+
+def inert_kind(p: Node, i: int, calls: list[str], spelled: dict[str, int]) -> str:
+    # inert_table's verdict on the read p.kids[i] of a variable: "" where it is a target (the
+    # binding of its empty container, only_empties), an argument of one of the builtins calls
+    # (print's, or the one of len, str, repr and bool), a truth test (if, while, a conditional
+    # expression's test, assert, not), is or is not None, or the iterable of a for loop whose
+    # variable nothing else spells; "list" or "dict" where == or != compares it with that empty
+    # display; else "x"
+    k = p.kind
+    if (k == "assign" or k == "annassign") and i < len(p.kids) - 1:
+        return ""
+    if k == "call" and i > 0 and p.kids[0].kind == "name" and p.kids[0].s in calls and (p.kids[0].s == "print" or len(p.kids) == 2):
+        return ""
+    if (k == "if" or k == "while" or k == "ifexp" or k == "assert") and i == 0:
+        return ""
+    if k == "unary" and p.s == "not":
+        return ""
+    if k == "cmp" and len(p.kids) == 2 and "," not in p.s:
+        o = p.kids[1 - i]
+        if (p.s == "==" or p.s == "!=") and (o.kind == "list" or o.kind == "dict") and len(o.kids) == 0:
+            return o.kind
+        if (p.s == "is" or p.s == "is not") and o.kind == "None":
+            return ""
+    if k == "for" and i == 1 and p.kids[0].kind == "name" and spelled.get(p.kids[0].s, 0) == 1:
+        return ""
+    return "x"
+
+
+def spell_counts(n: Node, out: dict[str, int]) -> None:
+    # how many nodes of n spell each name, as templates.name_uses counts them: reads, bindings,
+    # parameters, keyword arguments, strings and decorators, not attributes
+    if n.kind != "attr":
+        out[n.s] = out.get(n.s, 0) + 1
+        first = n.s.split(".")[0]
+        if n.kind == "deco" and first != n.s:
+            out[first] = out.get(first, 0) + 1
+    for k in n.kids:
+        spell_counts(k, out)
+
+
 def shows_items(n: Node, name: str) -> bool:
     # does n (outside the functions and classes it defines) assign variable name, or fill the
     # container it holds: name[k] = v, name[a:b] = xs, name += xs, name.append(v), insert,
