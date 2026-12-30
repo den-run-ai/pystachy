@@ -90,6 +90,9 @@ from src.pystachy_compiler.utils import (
     nones as only_nones,
     numeric_identity,
     pure_arg,
+    still_arg,
+    int_arg,
+    walrus_args,
     rtt,
     runtime_format,
     selem,
@@ -3661,6 +3664,28 @@ def gen_none_special(self, o: Val, m: str, args: list[Node], want: str, resultso
     return self.numeric_phi(result, [r, nv], [e1, e2])  # (a hash's int: its identity, as a conditional's arms join it)
 
 
+def args_first(self, args: list[Node]) -> list[Node]:
+    # (bmethod) the arguments of a builtin method, compiled in order to their values (vnode), where
+    # one before the last may be a promoting int that the method takes as 64 bits (an index, a width
+    # or a count: OverflowError past them) and one after it may run code: CPython evaluates every
+    # argument before the method converts any (#2236). Arguments that run nothing (still_arg) and
+    # displays stay as they are; [] where nothing need change
+    if len(args) < 2 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
+        return []
+    vs = [a.kids[0] if a.kind == "kw" else a for a in args]
+    if walrus_args(vs):
+        return []
+    last = max([i if still_arg(vs[i]) == 0 else 0 for i in range(len(vs))])  # (the last that may run code)
+    bigs = [i < last and int_arg(vs[i], self.funcs) and self.dry(vs[i]) == BIG for i in range(len(vs))]
+    if True not in bigs:
+        return []
+    out: list[Node] = []
+    for i in range(len(args)):
+        v = self.vnode(self.expr(vs[i], "")) if bigs[i] or still_arg(vs[i]) == 0 else vs[i]
+        out.append(mk("kw", args[i].s, args[i].line, [v]) if args[i].kind == "kw" else v)
+    return out
+
+
 def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> Val:
     # (first: s.split(...)[0], which index() asks for: only the first part, a str)
     # o.m(x) as a statement, whose value is dropped: the call that statements.py compiles as the
@@ -3668,6 +3693,9 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
     # after the statement, of a method value w = o.m)
     mc = self.mcall
     dropped = mc is not None and mc is self.stmtexpr and len(args) == 1 and len(mc.kids) == 2 and args[0] is mc.kids[1]
+    early = args_first(self, args)
+    if len(early) > 0:
+        return self.bmethod(o, m, early, first)
     if is_set(o.t):
         return self.smethod(o, m, args)
     if is_dict(o.t) and targs(o.t)[0] == "int" and m in ["get", "pop", "setdefault"]:
