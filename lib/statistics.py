@@ -1186,6 +1186,16 @@ def kde(data, h, kernel='normal', *, cumulative=False):
 # position is that fewer options make for easier choices and that
 # external packages can be used for anything more advanced.
 
+def _cut_points(first, n, k):
+    # Pystachy port: (quantiles()) a list of k cut points, each first: of floats where data holds
+    # floats, else of ints and floats (the int data point it repeats, the floats it interpolates);
+    # cut takes a float on a path never run (n >= 1), which gives its type the floats too
+    cut = first
+    if n < 1:
+        cut = cut / n
+    return [cut] * k
+
+
 def quantiles(data, *, n=4, method='exclusive'):
     """Divide *data* into *n* continuous intervals with equal probability.
 
@@ -1210,12 +1220,12 @@ def quantiles(data, *, n=4, method='exclusive'):
     ld = len(data)
     if ld < 2:
         if ld == 1:
-            return data * (n - 1)
+            return _cut_points(data[0], n, n - 1)  # Pystachy port: (data * (n - 1))
         raise StatisticsError('must have at least one data point')
 
     if method == 'inclusive':
         m = ld - 1
-        result = []
+        result = _cut_points(data[0], n, 0)  # Pystachy port: (result = [])
         for i in range(1, n):
             j, delta = divmod(i * m, n)
             interpolated = (data[j] * (n - delta) + data[j + 1] * delta) / n
@@ -1224,7 +1234,7 @@ def quantiles(data, *, n=4, method='exclusive'):
 
     if method == 'exclusive':
         m = ld + 1
-        result = []
+        result = _cut_points(data[0], n, 0)  # Pystachy port: (result = [])
         for i in range(1, n):
             j = i * m // n                               # rescale i to m/n
             j = 1 if j < 1 else ld-1 if j > ld-1 else j  # clamp to 1 .. ld-1
