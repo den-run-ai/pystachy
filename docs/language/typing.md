@@ -542,6 +542,14 @@ revisits its earlier reads and copies, including across calls to template setter
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:
 `last: str | None = None`, `self.next: Node | None = None`.
 
+An empty container that a local, global or field given `None` is given later (`acc = None`, then
+`if acc is None: acc = []`) takes its type from the first fill of the variable or field after
+it in the same function (`acc.append(i)`, `acc[k] = v`, `acc.add(v)`), as an empty container
+alone does, and the variable or field holds `list[int] | None` from then on, as if annotated so
+([test](../../tests/programs/optional/none_then_empty_local.py),
+[fields](../../tests/programs/optional/none_then_empty_field.py),
+[rejection](../../tests/errors/optional/none_then_empty_unfilled.py)).
+
 Class types already permit `None`: `C` and `C | None` use the same nullable type. Exceptions
 may be optional too, builtin ones such as `Exception | None` and `BaseException | None` as well
 as the program's own exception classes.

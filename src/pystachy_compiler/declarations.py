@@ -4070,8 +4070,8 @@ def gen_field_fill(self, root: ClassInfo, name: str) -> str:
     for i in range(0, len(found), 2):
         x = found[i]
         e = found[i + 1]
-        if e.kind == "None" or empty_display(e) or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
-            continue
+        if e.kind == "None" or self.empty_of(e) != "" or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
+            continue  # (an empty container, set() as [], shows nothing: none_field_empty types it where it is stored)
         c = unopt(self.dry(x))
         if c not in self.classes or name not in self.classes[c].ftypes or self.field_root(self.classes[c], name) is not root:
             continue
@@ -4088,14 +4088,14 @@ def gen_field_modfill(self, root: ClassInfo, name: str) -> str:
         body = self.inits[mod].node.kids
         found: list[Node] = []
         attr_fills(body, name, found)
-        if len([i for i in range(1, len(found), 2) if found[i].kind != "None" and not empty_display(found[i])]) == 0:
+        if len([i for i in range(1, len(found), 2) if found[i].kind != "None" and self.empty_of(found[i]) == ""]) == 0:
             continue
         fr = self.modframe(mod, self.line)
         t = ""
         for i in range(0, len(found), 2):
             x = found[i]
             e = found[i + 1]
-            if t != "" or e.kind == "None" or empty_display(e) or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
+            if t != "" or e.kind == "None" or self.empty_of(e) != "" or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
                 continue
             c = unopt(self.dry(x))
             if c in self.classes and name in self.classes[c].ftypes and self.field_root(self.classes[c], name) is root:

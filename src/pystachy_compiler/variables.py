@@ -676,6 +676,9 @@ def gen_none_type(self, name: str) -> str:
     for st in self.nonesites[name] if name in self.nonesites else []:
         self.none_values(st, name, found)
     for e in found:
+        et = self.empty_fill_type(name, self.empty_of(e)) if self.empty_of(e) != "" else ""
+        if et != "":
+            return self.optional(et)  # (x = None, then x = [], which a fill after it types)
         if e.kind != "None" and not empty_display(e) and self.typed_now(e) and not self.calls_open(e, {}):
             # (typed as where it is assigned, under tests of the optional locals it reads)
             pre = self.narrowed
@@ -2222,6 +2225,80 @@ def gen_empty_default_typed(self, f: Node, args: list[Node], want: str) -> bool:
     if (f.s != "setdefault" and f.s != "get") or len(args) != 2 or args[1].kind == "kw" or self.empty_of(args[1]) == "" or (want != "" and "?" not in want):
         return False
     return is_dict(self.rtype(f.kids[0].s)) and self.lookahead(f.kids[0].s) != ""
+
+def gen_empty_fill_type(self, name: str, kind: str) -> str:
+    # the type of the empty container of kind ("list", "dict" or "set") that variable name, which
+    # only None has held so far, is given (x = None, then x = []): what the first fill of name in
+    # this function's source shows (append, insert, add, x[k] = v, extend, x += xs, a dict's
+    # update), as lookahead finds it, where the code the fill reads has its types here; "" if
+    # there is none
+    body = self.curfn.node.kids[2].kids if self.curfn.node.kind == "def" else self.curfn.node.kids
+    found: list[Node] = []
+    self.live = True
+    self.dead = False
+    self.fills(body, name, found)
+    self.live = False
+    if len(found) < 2:
+        return ""
+    for x in found:
+        if not self.typed_now(x) or self.calls_open(x, {}):
+            return ""
+    e = found[-1]
+    if self.empty_of(e) != "" or e.kind == "None":
+        return ""
+    it = self.dry(e)
+    r = ""
+    if found[0].kind == "omit" and found[0].s == "update":
+        r = self.ctype("dict", targs(it)) if kind == "dict" and is_dict(it) else ""
+    elif found[0].kind == "omit":
+        r = it if kind == "list" and is_list(it) else ""
+    elif kind == "dict":
+        r = self.ctype("dict", [self.dry(found[0]), it])
+    else:
+        r = self.ctype(kind, [it])
+    if r == "" or "?" in r or "None" in targs(r) or self.optional(r) == "":
+        return ""
+    return r
+
+def gen_none_field_empty(self, x: Node, kind: str) -> str:
+    # o.name = [] (an empty container of kind) on field name of o's class, which only None has
+    # held so far (self.items = None in __init__, then if self.items is None: self.items = [] and
+    # self.items.append(v)): what the first fill of o.name in this function's source shows, as
+    # field_lookahead finds it, where the code it reads has its types here; "" if there is none.
+    # The field then holds T | None, as for its annotation
+    o = x.kids[0]
+    if o.kind != "name" or self.curfn.node.kind != "def" or "?" in self.rtype(o.s) or self.rtype(o.s) == "":
+        return ""
+    c = unopt(self.rtype(o.s))
+    if c not in self.classes or self.classes[c].ftypes.get(x.s, "") != NONEVAR:
+        return ""
+    sites: list[Node] = []
+    self.field_fills(self.curfn.node.kids[2].kids, x.s, sites)
+    for i in range(0, len(sites), 2):
+        s = sites[i]
+        v = sites[i + 1]
+        f = s.kids[0] if s.kind == "index" else s.kids[0].kids[0]
+        if f.kids[0].kind != "name" or f.kids[0].s != o.s:
+            continue  # (a fill of another object's field)
+        if v.kind == "lambda" or v.kind == "None" or self.empty_of(v) != "" or not self.typed_now(v) or self.calls_open(v, {}):
+            return ""
+        if s.kind == "index" and (not self.typed_now(s.kids[1]) or self.calls_open(s.kids[1], {})):
+            return ""
+        m = "set" if s.kind == "index" else s.kids[0].s
+        vt = self.dry(v)
+        t = ""
+        if kind == "list" and (m == "append" or m == "insert"):
+            t = self.ctype("list", [vt])
+        elif kind == "list" and m == "extend" and is_list(vt):
+            t = vt
+        elif kind == "dict" and m == "set":
+            t = self.ctype("dict", [self.dry(s.kids[1]), vt])
+        elif kind == "set" and m == "add":
+            t = self.ctype("set", [vt])
+        if t == "" or "?" in t or "None" in targs(t) or self.optional(t) == "":
+            return ""
+        return t
+    return ""
 
 def gen_typed_now(self, e: Node, own: str = "") -> bool:
     # can e be compiled here: every variable it reads has its type already (but own, the

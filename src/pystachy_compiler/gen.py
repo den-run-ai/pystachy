@@ -1648,6 +1648,7 @@ from src.pystachy_compiler.variables import (
     gen_early as variables_early,
     gen_empty as variables_empty,
     gen_empty_default_typed as variables_empty_default_typed,
+    gen_empty_fill_type as variables_empty_fill_type,
     gen_empty_of as variables_empty_of,
     gen_fill as variables_fill,
     gen_fill_calls as variables_fill_calls,
@@ -1674,6 +1675,7 @@ from src.pystachy_compiler.variables import (
     gen_new_global as variables_new_global,
     gen_no_type as variables_no_type,
     gen_none_ends as variables_none_ends,
+    gen_none_field_empty as variables_none_field_empty,
     gen_none_read as variables_none_read,
     gen_none_resolve as variables_none_resolve,
     gen_none_type as variables_none_type,
@@ -4525,6 +4527,12 @@ class Gen:
 
     def empty_default_typed(self, f: Node, args: list[Node], want: str) -> bool:
         return variables_empty_default_typed(self, f, args, want)
+
+    def empty_fill_type(self, name: str, kind: str) -> str:
+        return variables_empty_fill_type(self, name, kind)
+
+    def none_field_empty(self, x: Node, kind: str) -> str:
+        return variables_none_field_empty(self, x, kind)
 
     def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
         return declarations_field_default_typed(self, c, x, args)

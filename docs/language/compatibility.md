@@ -839,7 +839,8 @@ See [optional operations and narrowing](typing.md#optional-values-and-narrowing)
 - Reads needing the type of a local/global/field assigned only `None` when neither later
   assignments nor context can supply it yet, including assignments in uncompiled templates
   or later module code. Annotate the optional type.
-- Unannotated empty containers assigned after `None`; all-`None` displays without context or
+- Unannotated empty containers assigned after `None` that no fill after them in the same
+  function types; all-`None` displays without context or
   a typed fill before use; filling such lists with scalar `extend` / `+=`; first filling an
   empty list with `append(None)`. Annotate the container.
 

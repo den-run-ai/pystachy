@@ -885,9 +885,18 @@ def gen_stmt_main(self, n: Node) -> None:
         t0 = n.kids[0]
         self.copying = n.s == "from" and self.foreign(val.s)
         ekind = self.empty_of(val)
-        if len(n.kids) == 2 and t0.kind == "name" and ekind != "" and self.ltype.get(t0.s, "") == NONEVAR and not self.is_global(t0.s):
+        nonempty = len(n.kids) == 2 and t0.kind == "name" and ekind != "" and (self.ltype.get(t0.s, "") == NONEVAR if not self.is_global(t0.s) else self.gtypes.get(t0.s, "") == NONEVAR)
+        net = self.empty_fill_type(t0.s, ekind) if nonempty else ""
+        if net == "" and len(n.kids) == 2 and t0.kind == "attr" and ekind != "":
+            net = self.none_field_empty(t0, ekind)
+        if nonempty and net == "" and not self.is_global(t0.s):
             self.err(f"cannot infer the type of '{t0.s}' from None and an empty {ekind}; annotate it ({t0.s}: {ekind}[{'K, V' if ekind == 'dict' else 'T'}] | None = None)")
-        if len(n.kids) == 2 and t0.kind == "name" and t0.s in self.curfn.rlocals and val.kind != "name":
+        if net != "":
+            # (x = None, then x = [], o.name = [] of a field given None: what the fill after it
+            # shows types the container, which the variable or field holds as T | None from here
+            # on, as if annotated so)
+            self.assign(t0, self.expr(val, net))
+        elif len(n.kids) == 2 and t0.kind == "name" and t0.s in self.curfn.rlocals and val.kind != "name":
             v = self.expr(val, self.curfn.rctx) if val.kind == "call" and ekind == "" else self.retval(val, self.target_type(t0))
             self.assign(t0, v)
         elif appends_to(n) and self.owns(t0.s):
