@@ -18,7 +18,12 @@ closures and class fields are described in [typing](typing.md); imports and buil
 
 `+=` on a list extends it in place. Object in-place operators use `__iadd__` and the
 corresponding methods when supported. Deleting a variable makes later reads raise
-`NameError` or `UnboundLocalError`; deleting a global from a function is unsupported.
+`NameError` or `UnboundLocalError`; deleting a global from a function is unsupported. A
+generator expression has its own scope, as CPython's does: where its element or a later clause
+reads a variable of the function around it that is unbound, it raises `NameError` for a free
+variable, while its first iterable, read where the expression is, and a comprehension's clauses
+raise `UnboundLocalError`
+([test](../../tests/programs/language/genexp_unbound_free.py)).
 
 A starred target, as in `head, *body, tail = xs`, gets a new list of the items the other targets
 leave. It takes what a `for` loop iterates, and `range()`, `enumerate()`, `zip()`, `map()`,

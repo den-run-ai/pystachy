@@ -1725,6 +1725,7 @@ def clone(n: Node) -> Node:
     c.outer = n.outer
     c.depth = n.depth
     c.made = n.made
+    c.free = n.free
     c.src = n.src
     return c
 

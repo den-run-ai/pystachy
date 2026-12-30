@@ -4294,6 +4294,14 @@ def gen_iter_ret(self, e: Node) -> Val:
         self.err(f"iter() of {typestr(v.t)} in {self.curfn.name} is not supported: return iter(xs) of a list xs of the items")
     return v
 
+def mark_free(n: Node, own: list[str]) -> None:
+    # the reads in n of names that are not a generator expression's own variables (own): Node.free
+    if n.kind == "name" and n.s not in own:
+        n.free = True
+    for k in n.kids:
+        mark_free(k, own)
+
+
 def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: IterArg | None = None, kind: str = "list", resultsoft: bool = False) -> Val:
     self.path_void()  # (a loop: no attribute's fact outlasts its start, unions.py)
     # [e for t in it if c] runs as a loop appending to a fresh list (or to list into, of type
@@ -4318,6 +4326,12 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     comp_names(n, names)
     if comp_unbound(n, names) != "":
         self.err(comp_unbound(n, names))
+    if n.s == "gen":
+        # (a generator expression's own scope, unlike a comprehension's (PEP 709): its element and
+        # later clauses read the function's variables as free variables; its first iterable is
+        # evaluated where the expression is, Node.free)
+        for k in [n.kids[0]] + n.kids[3:]:
+            mark_free(k, names)
     saved: list[str] = []
     held: list[int] = []
     boxes: list[str] = []
