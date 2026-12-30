@@ -162,8 +162,9 @@ and what `slot.pack` and phis make of them; their member is the box's (whose tag
 changes), the pair load's or, for a phi, each edge's. Every other use reads them as a
 member and is an obligation: `slot.unpack` and a typed select as their type, an operand as
 its annotated type (an encoded `*element` as its element), a scalar box as the type all its
-uses give it; on a phi's edge a word literal is the bits of the phi's own type. A use with no member
-type is unsupported. A `ubox` with a literal tag requires bits of that member: a word
+uses give it, a `gen.yield` as its generator's element type (what its consumer unpacks); on a
+phi's edge a word literal is the bits of the phi's own type. A use with no member type is
+unsupported. A `ubox` with a literal tag requires bits of that member: a word
 literal holds an int's or a bool's, a value of its type (a `slot.pack` operand's, a fixed
 tuple's item or a proved dynamic payload, as their text names it, a list's encoded item or
 a generic one of the receiver's item type), a phi its operands'; `ubox_opt` with `deref`
@@ -469,7 +470,8 @@ stored into, or a load as a class of a slot or word declared another type (but a
 reads the box, and a field address of it lies in the box. An object that holds union words is
 no pun: a store at its field writes the object. Where it finds none, no execution changes a
 box's tag: pys_ubox and pys_ubox_opt alone make boxes (a fresh allocation with a fixed
-tag, running no user code: a trusted ABI contract), the compiler treats them as immutable
+tag, running no user code: a trusted ABI contract; `vtuple.make`, like them, returns fresh
+memory, a vtuple of its operands and no box), the compiler treats them as immutable
 values, and the runtime functions it passes them to read them or store them whole. Writes and calls then leave the finite-tag state alone but for escaped slots,
 which the graph does not track. This rests on typed memory (a field, list or tuple
 address lies in its object, and indexing stays in bounds), the runtime ABI, complete
