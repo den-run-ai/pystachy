@@ -162,8 +162,11 @@ Items of other types are rejected. The generators `get_grouped_opcodes()`, `unif
 keyword arguments; the upstream generator and grouping algorithm are unchanged.
 `tests/programs/upstream/upstream_difflib_context.py` checks selected CPython output-format
 assertions and empty, insertion, deletion, replacement, grouping and Unicode cases.
-`ndiff()` and `Differ.compare()` still fail because their recursive `_fancy_helper()`
-generator yields a type the compiler cannot infer. `HtmlDiff`'s class attributes now take
+`ndiff()` and `Differ` (also `linejunk` and `charjunk`) work on lists of `str`
+([test](../tests/programs/library/lib_difflib_ndiff.py)): `_fancy_helper()`, which
+`_fancy_replace()` calls before either yields, is annotated `-> Iterator[str]` and yields from
+each branch's generator. Tuples of lines are rejected, as `Differ` indexes them by a variable
+([error test](../tests/errors/library/lib_difflib_ndiff_tuple.py)). `HtmlDiff`'s class attributes now take
 their module constants' types, but `make_table()` still fails: `_make_prefix()` sets a field
 (`self._prefix`) that `__init__` does not.
 
