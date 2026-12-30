@@ -12,7 +12,7 @@ docs/internals.md#generators.
 """
 from __future__ import annotations
 from src.pystachy_compiler.analysis import bound_in, closure_free, comp_shared, comp_unbound, deleted, globals_in, loads_name, names_name, walrus_names
-from src.pystachy_compiler.diagnostics import FILES, dynamic_program, int_program
+from src.pystachy_compiler.diagnostics import FILES, NORETURNS, STRICT, dynamic_program, int_program, stub_key
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
 from src.pystachy_compiler.ir import Blk, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -216,7 +216,7 @@ def gen_gen_declare(self, f: FnInfo, d: Node) -> str:
         f.gtry = f.gtry or has_kind(st, "try")
     f.gclose = f.gclose or f.gtry
     if len(d.kids) > 3 and d.kids[3].s == "async":
-        return "async generators are not supported"
+        return "async generators are not supported yet: give the items from a class whose __aiter__ returns an object with an async def __anext__, which async for takes"
     if d.kids[1].kind == "noann":
         f.generic = True  # (its first yield decides what it yields, for each call's argument types)
         f.ret = ""
@@ -397,7 +397,13 @@ def gen_gen_end(self, f: FnInfo) -> None:
     # StopIteration as RuntimeError (PEP 479), by a raise or throw that the generator has finished
     # (finished: lowering clears its frame first, as at gen.ret, which nothing reads after)
     fn = self.fn
-    if not self.term:
+    if not self.term and f.aio and f.gret != "" and f.gret != "None" and self.optional(f.gret) != f.gret and not (f.gretinfer and self.none_null(f.gret)):
+        # (a coroutine whose return type cannot hold None, whose end is reached, where an async
+        # with's __aexit__ may suppress what its block raises: as a function's end, functions.py)
+        if STRICT[0]:
+            NORETURNS[stub_key(f.node.line, short(f.name))] = True
+        self.raise_("RuntimeError", self.sconst(f"{short(f.name)}() ended without returning a value"))
+    elif not self.term:
         self.gen_none_end()
         self.gen_ret(Val("null", "None"))
     if f.ret == "" and not f.aio:

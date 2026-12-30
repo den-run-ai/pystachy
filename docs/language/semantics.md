@@ -441,9 +441,9 @@ no `send()`). A generator the program drops while it is suspended is not closed 
 
 ## Coroutines
 
-`async def` and `await` compile natively (PEP 492). A coroutine runs on the program's one
-thread and suspends only where it awaits; `async with`, `async for`, asynchronous comprehensions,
-async generators and `asyncio` are not supported yet.
+`async def`, `await`, `async with`, `async for` and asynchronous comprehensions compile natively
+(PEP 492, PEP 530). A coroutine runs on the program's one thread and suspends only where it
+awaits; async generators, asynchronous generator expressions and `asyncio` are not supported yet.
 
 | Form | Behavior |
 |---|---|
@@ -454,11 +454,19 @@ async generators and `asyncio` are not supported yet.
 | A coroutine awaited where it is suspended, or resumed while it runs | `RuntimeError: coroutine is being awaited already`; `ValueError: coroutine already executing` |
 | `except StopIteration as e: ... e.value ...` | What the coroutine returned, where the `try` statement's body is `N.send(None)` or `N.throw(E)` of one coroutine variable `N` (`E` a builtin exception, or a call of one with literal arguments), `x += k` and `x -= k` of a local number and an int literal, `print()` of literals and of local numbers, bools and strs, `pass` and `while True:` loops of those: nothing else there can raise `StopIteration`. The clause must not bind `e` again |
 | `Coroutine[Y, S, R]` | An annotation of a variable, parameter, field or list item (`typing`'s or `collections.abc`'s) with `None` or `Any` as `Y` and `S` |
+| `async with A() as a, B() as b:` | Awaits `__aenter__()`, binds its value, then awaits `__aexit__()` as the block ends: with the exception that leaves it (`type, value, tb`), which a true result suppresses, or with `None, None, None` at its end and where it `break`s, `continue`s or `return`s. The managers are objects of the program's classes that define both methods, which CPython looks up before `__aenter__()` runs |
+| `async for x in it: ... else: ...` | Calls `it.__aiter__()` once, then awaits its `__anext__()` for each item until that raises `StopAsyncIteration`, which ends the loop as exhaustion does (the `else` block runs); a `StopAsyncIteration` that the body raises goes on. `it` is an object of a class that defines `__aiter__`, which returns one whose class defines `__anext__` |
+| `[e async for x in it if c]`, `{...}`, `{k: v ...}` | Asynchronous comprehensions: `async for` clauses, first or later, mixed with `for` and `if` clauses, and `await` in the element and conditions |
+| An object without the protocol | CPython 3.13's message, at compile time where the manager's or iterable's class lacks a method (`'X' object does not support the asynchronous context manager protocol (missed __aexit__ method)`, `'async for' requires an object with __aiter__ method, got list`), and as the program runs where `__aenter__()`, `__aexit__()` or `__anext__()` gives something that is not awaitable (`'async for' received an invalid object from __anext__: int`) |
 
 A coroutine yields `None` to the code that runs it, and is sent `None`: an `__await__` that
 yields a value, `send()` of a value other than `None`, `@types.coroutine` generators and the
 coroutine's attributes (`cr_await`, `cr_frame`, `__name__`) are compile-time errors, and so are
-`await` of an `Any` value and of a union, and `e.value` of a `StopIteration` anywhere else. A
+`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, async
+generators (an `async def` that yields) and asynchronous generator expressions
+(`(x async for x in it)`, or an `await` in a generator expression). A coroutine whose return type
+cannot hold `None` and that reaches its end, as where an `async with`'s `__aexit__` suppresses
+what its block raises, raises `RuntimeError`, as such a function does. A
 coroutine that is never awaited writes no `RuntimeWarning`, one that the program drops while it
 is suspended is not closed, and the `StopIteration` of one that returns a value other than a
 number, a bool or a str shows no value in `str()` and `repr()` (see

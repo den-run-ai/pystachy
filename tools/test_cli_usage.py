@@ -141,7 +141,7 @@ class CommandLine(unittest.TestCase):
                 result = self.pystachy(*args, llvm=str(self.root / "no LLVM"))
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 # (the error is in a declaration, which the check cannot leave out to go on)
-                self.assertEqual(result.stderr, "a.py:1: error: async generators are not supported\n"
+                self.assertEqual(result.stderr, "a.py:1: error: async generators are not supported yet: give the items from a class whose __aiter__ returns an object with an async def __anext__, which async for takes\n"
                                                 "pystachy check: note: stopped at the last error: it is in the program's syntax, "
                                                 "imports or declarations, not in a statement that the check can leave out; "
                                                 "other errors may remain\n")

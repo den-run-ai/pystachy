@@ -825,7 +825,7 @@ UNSUPPORTED: dict[str, str] = {
     "ellipsis": "Ellipsis (...) is not supported", "complex": "complex numbers are not supported",
     "await": "an await in a parameter's default value is not supported: await it before the def statement",
     "async": "'async' statements are not supported",
-    "asynccomp": "asynchronous comprehensions are not supported",
+    "asynccomp": "asynchronous generator expressions are not supported yet: use an asynchronous list comprehension, [... async for ...]",
     "sliceitem": "a slice inside a tuple subscript (x[a:b, c]) is not supported", "match": "'match' statements are not supported",
     "typealias": "'type' statements are only supported at a module's top level, for a name that no other statement binds",
 }

@@ -1,0 +1,3 @@
+value 1
+RuntimeError value() ended without returning a value
+[exit 0]
