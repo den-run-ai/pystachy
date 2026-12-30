@@ -2367,9 +2367,29 @@ operation, and `None` that hides a method stay errors
 [rejection](../../tests/errors/classes/class_attr_none_hides.py)).
 
 In a module-level class without decorators or a `NamedTuple` base, a later class-body value
-or method default may read a name the body binds once to a constant (`op_str = {ADD: "+"}`),
-as CPython reads the class namespace; lambdas and comprehensions past their first iterable
-do not see it.
+or method default may read a name the body binds once before it, as CPython reads the class
+namespace: a constant is that constant (`op_str = {ADD: "+"}`), and another value is the class
+attribute it bound, the same object (`CASES = ROUNDTRIP + ("x",)`, `SAME = TAGS`;
+[test](../../tests/programs/classes/class_body_reads.py),
+[imported](../../tests/programs/imports/class_body_forms_import.py)). Lambdas and comprehensions
+past their first iterable do not see it, and a name the body binds twice is not read so
+([rejection](../../tests/errors/classes/class_body_reads_twice.py)).
+
+A class body's chained assignment of a constant or a name (`tol = rel = 0`,
+`__add__ = __radd__ = plus`) binds each name in turn, as CPython binds them all to the one value
+([test](../../tests/programs/classes/class_body_chained.py)); one of another value, which binds
+every name to one object (`a = b = []`), is rejected
+([rejection](../../tests/errors/classes/class_body_chained_display.py)). An augmented assignment
+right after the statement that binds its name to a `str`, `bytes`, `int` or `float`
+(`rawdata = b"..."`, then `rawdata += bytes(range(256))`) binds the name to the result where the
+other operand's builtin type keeps that type: these types have no in-place operation, so CPython
+computes the same value, in the same order
+([test](../../tests/programs/classes/class_body_augassign.py)). Others, such as a list's, which
+extends it in place, and one after another statement are rejected
+([rejection](../../tests/errors/classes/class_body_augassign_list.py),
+[rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
+that holds one is left out, an error only where the program uses it
+([test](../../tests/programs/imports/class_body_leftout_import.py)).
 
 A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
 `grow = scale`) names that method twice: either name calls it, through the class, an object or
