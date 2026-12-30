@@ -2035,12 +2035,14 @@ def runs_late(v: Node, x: str) -> bool:
 
 
 def clause_reader(top: list[Node], h: Node, x: str) -> str:
-    # what may run in the handler of except clause h (except E as x) of module code top and read
-    # the module's global x, not the variable of its own that the clause binds where x has
-    # another type, which is a name of the module bound to a lambda or a generator expression
-    # that reads x where it runs ("f()" for f = lambda: ..., "g" for g = (... for ...), what a
-    # load of it in the handler may call or iterate), or there a call of such a lambda, or such a
-    # generator expression iterated by next(), a for statement or a comprehension; "" if none
+    # what runs in the handler of except clause h (except E as x) of module code top and reads the
+    # module's global x, not the variable of its own that the clause binds where x has another
+    # type, which is a name of the module bound to a lambda or a generator expression that reads x
+    # where it runs ("f()" for f = lambda: ..., "g" for g = (... for ...)) that the handler calls
+    # or iterates (runs_name), or there a call of such a lambda, or such a generator expression
+    # iterated by next(), a for statement or a comprehension; "" if none. A lambda or generator
+    # that the handler reaches otherwise (through another name, a container or a function) is not
+    # seen, and reads the global (docs/language/compatibility.md)
     held: dict[str, str] = {}
     pending = list(top)
     while len(pending) > 0:
@@ -2051,11 +2053,29 @@ def clause_reader(top: list[Node], h: Node, x: str) -> str:
             held[n.kids[0].s] = "lambda" if n.kids[1].kind == "lambda" else "gen"
         pending.extend(n.kids)
     body = h.kids[1]
-    none = mk("pass", "", h.line, [])
     for v in sorted(held):
-        if v != x and loads_name(body, v, none):
+        if v != x and runs_name(body, v, held[v] == "gen"):
             return v + ("()" if held[v] == "lambda" else "")
     return clause_runs(body, x)
+
+
+def runs_name(n: Node, v: str, gen: bool) -> bool:
+    # (clause_reader) does code n run what name v holds, outside the defs, classes and lambdas it
+    # defines: a call of v, or, for a generator (gen), v iterated by a for statement or a
+    # comprehension, or given to a call as an argument (next(v), list(v), "".join(v))
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return False
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name" and n.kids[0].s == v:
+        return True
+    if gen and k == "call" and len([a for a in n.kids[1:] if a.kind == "name" and a.s == v]) > 0:
+        return True
+    if gen and (k == "for" or k == "listcomp") and len(n.kids) > 2 and n.kids[1 if k == "for" else 2].kind == "name" and n.kids[1 if k == "for" else 2].s == v:
+        return True
+    for kid in n.kids:
+        if runs_name(kid, v, gen):
+            return True
+    return False
 
 
 def clause_runs(n: Node, x: str) -> str:

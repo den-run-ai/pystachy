@@ -7,4 +7,7 @@ caught boom ['boom0', 'boom1'] boom-boom
 NameError name 'a' is not defined
 NameError name 'a' is not defined
 ['again0', 'again1'] again!
+failed: a
+1
+NameError name 'x' is not defined
 [exit 0]

@@ -1,8 +1,10 @@
 # What a module's except clause that binds a global of another type leaves as it was: a generator
 # expression consumed in place, before the clause or in it; a stored one that has finished before
 # it; a lambda called before the clause, or after it (CPython's NameError), also one defined in
-# the clause; a global bound again; and a generator of another global. Compare
-# except_as_global_genexpr.py and tests/errors/exceptions/except_as_global_*.py.
+# the clause, or one the clause stores under another name or in a list without calling it; a
+# global bound again; and a generator of another global. Compare except_as_global_genexpr.py and
+# tests/errors/exceptions/except_as_global_*.py.
+from collections.abc import Callable
 a = "start"
 print(list(a + str(i) for i in range(2)))
 done = (a + str(i) for i in range(2))
@@ -28,3 +30,18 @@ except NameError as err:
     print("NameError", err)
 a = "again"
 print(list(a + str(i) for i in range(2)), f())
+
+x = 5
+fx = lambda: x + 1
+cbs: list[Callable[[], int]] = []
+try:
+    raise ValueError("a")
+except ValueError as x:
+    gx = fx
+    cbs.append(fx)
+    print("failed:", x)
+print(len(cbs))
+try:
+    print(gx())
+except NameError as err:
+    print("NameError", err)
