@@ -624,3 +624,51 @@ L19:
   %t9 = mem.load(&int %t8) : int
   ret(int %t9)
 }
+
+; (a closure's cell that only its owner stores, which does not run during a call this function
+; makes, ownedcells: a call of unknown effects keeps what a test showed of it, #2277; not where the
+; attribute names another word)
+function @an_owned_cell_read_after_a_call_of_unknown_effects(.env: env) -> int ownedcells=[0] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &Base
+  %t6 = mem.load(&Base %t5) : Base
+  %t7 = mach.load(%ptr %t6) : int
+  %t8 = num.cmp == (int %t7, int 3) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  call callee=@a_function_without_a_summary : None
+  %t11 = mem.load(&Base %t5) : Base
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ret(int %t13)
+L10:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_call_where_another_word_is_owned(.env: env) -> int ownedcells=[1] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &Base
+  %t6 = mem.load(&Base %t5) : Base
+  %t7 = mach.load(%ptr %t6) : int
+  %t8 = num.cmp == (int %t7, int 3) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  call callee=@a_function_without_a_summary : None
+  %t11 = mem.load(&Base %t5) : Base
+  ; expected-error {{field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf}}
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ret(int %t13)
+L10:
+  ret(int 0)
+}

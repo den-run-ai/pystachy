@@ -6,7 +6,7 @@ stable. It keeps one state per block, not a product of whole-function execution 
 """
 from __future__ import annotations
 from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
-from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, slot_register, tmpname
+from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, owned_cell_casts, slot_register, tmpname
 from src.pystachy_compiler.specs import BIG, FXBIT, RAWW, RUNTIME
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_state import LiveAt, UnionState, intersect_tags, pkey, union_join, union_tags
@@ -673,6 +673,9 @@ class UnionProof:
         for v in list(self.cells):
             if not self.env_word(self.defs[v].a[0].v):
                 del self.cells[v]
+        # (of those, the cells that no call this function makes stores: IFn.ownedcells)
+        self.calm: dict[str, bool] = {}
+        owned = owned_cell_casts(fn)
         if len(self.cells) > 0:
             words: dict[str, bool] = {}
             for v in self.cells:
@@ -695,6 +698,9 @@ class UnionProof:
             for v in list(self.cells):
                 if not words[self.defs[v].a[0].v]:
                     del self.cells[v]
+        for v in self.cells:
+            if v in owned:
+                self.calm[v] = True
         for b in fn.blocks:
             for i in b.code:
                 if (i.op == "rt" and len(i.r) == 1) or i.op == "list.load":
@@ -1100,12 +1106,13 @@ class UnionProof:
         e = self.defs[d.a[0].v]
         return e.op == "mach.addr" and len(e.a) > 0 and self.native.get(e.a[0].v, "") == "env"
 
-    def killmem(self, s: UnionState, address: str = "", effects: int = -1) -> None:
+    def killmem(self, s: UnionState, address: str = "", effects: int = -1, call: bool = False) -> None:
         # forget what storage that a write may change held: a store's to address (whose root, if
         # known, limits it), or a call's whose effects give the storage classes it writes (-1:
         # any). A global's storage changes only by a write of globals (wG), a field's that a
         # field key names only by one of objects (wO), and a cell's by one of objects too
-        # (cells). A store to a slot that only loads and stores name (direct) changes that
+        # (cells), but by no call where only its owner, which does not run then, stores it
+        # (calm). A store to a slot that only loads and stores name (direct) changes that
         # slot alone, and one to any slot of the function (ownslots) no global, field or cell
         own = address in self.ownslots
         if effects & FXBIT["wG"] != 0 and not own:
@@ -1140,6 +1147,8 @@ class UnionProof:
                 if own and (k[3:] in self.cells or k[3:].startswith("@g.")):
                     continue
                 if address == "" and effects != -1 and effects & FXBIT["wO"] == 0 and k[3:] in self.cells:
+                    continue
+                if call and k[3:] in self.calm:
                     continue
                 root = self.roots.get(k[3:], "")
                 gone = root == written if address in self.direct else written == "" or root == "" or root == written
@@ -1471,7 +1480,7 @@ class UnionProof:
         if (op == "rt" or op == "call" or op == "icall" or op == "init" or op == "gen.resume"):
             effects = self.call_effects(i)
             if effects < 0 or effects & (RAWW | FXBIT["wG"]) != 0:
-                self.killmem(s, "", effects & (RAWW | FXBIT["wG"]) if effects >= 0 else -1)
+                self.killmem(s, "", effects & (RAWW | FXBIT["wG"]) if effects >= 0 else -1, True)
             elif effects & FXBIT["wB"] != 0 and len(a) > 0 and a[-1].v in self.ownslots:
                 # (its callee's store of the result's identity box, through the slot passed last)
                 self.killmem(s, a[-1].v)
