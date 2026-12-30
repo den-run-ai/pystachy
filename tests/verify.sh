@@ -438,9 +438,9 @@ stop_jobs() {
   for p; do wait "$p" 2> /dev/null; done
 }
 # bgjobs: 1 where ps lists this shell's processes, as jobtree needs to find what a job started; without
-# it the background jobs below (the bootstrap's IR runs, runtime-cache's native run, the contracts'
-# runtime builds and lanes) run in the foreground instead, one after another, as every other step
-# does, which a Ctrl-C reaches
+# it the background jobs below (the bootstrap's IR runs, the Python-free and sanitized rebuilds,
+# runtime-cache's native run, the contracts' runtime builds and lanes) run in the foreground instead,
+# one after another, as every other step does, which a Ctrl-C reaches
 bgjobs=
 if ps -A -o pid= -o ppid= 2> /dev/null | awk -v shell=$$ '$1 == shell { found = 1 } END { exit !found }'; then
   bgjobs=1
@@ -453,7 +453,7 @@ cancel_gc() {
     wait "$gcpid" 2> /dev/null
   fi
   # shellcheck disable=SC2086 # (lists of PIDs)
-  stop_jobs ${bootpids:-} ${warmpid:-} ${lanepids:-} ${cachepid:-}
+  stop_jobs ${bootpids:-} ${pfpid:-} ${ubpid:-} ${warmpid:-} ${lanepids:-} ${cachepid:-}
   exit 130
 }
 trap cancel_gc INT TERM
@@ -543,6 +543,68 @@ if want gc-self && [ -x "$V/pystachy2" ]; then
 fi
 }
 start_gc_self
+
+# ---- the Python-free and sanitized rebuilds, which python-free and ubsan (below) test with
+# Each rebuild is one process at a time (the compiler, then clang's steps), as a build of the
+# bootstrap is. Unless gc-self runs (its bound wants its CPU to itself), each starts here as a
+# background job, beside the steps before its own, which keep every other CPU busy; its step waits for
+# it. Without bgjobs, or beside gc-self, each runs in its step. Each writes its status to a file.
+pf_wanted() { want python-free-0 || want python-free-1 || want python-free-2 || want python-free-3; }
+ub_wanted() { want ubsan-0 || want ubsan-1 || want ubsan-2 || want ubsan-3 || want ubsan-4; }
+tool() { # tool NAME [DIR]: symlink NAME into $NP, from DIR if given, else from $PATH
+  for d in $2 $(echo "$PATH" | tr ':' ' '); do
+    [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && { ln -s "$d/$1" "$NP/$1"; return 0; }
+  done
+  echo "tool not found: $1"; return 1
+}
+nopy() { env -i PATH="$NP" TMPDIR="${TMPDIR:-/tmp}" PYSTACHY_HOME="$V/home" ${PYSTACHY_LLVM:+PYSTACHY_LLVM="$PYSTACHY_LLVM"} ${PYSTACHY_JOBS:+PYSTACHY_JOBS="$PYSTACHY_JOBS"} "$@"; }
+# python_free_build: $NP's tools, then the compiler rebuilt with only them on PATH; writes
+# build/verify/python-free.status: 1 if built (else 0), whether python is on that PATH, the seconds
+python_free_build() {
+  pb_start=$(now); ok=1; pb_built=0; pb_py=true
+  for t in clang opt lli llvm-link llvm-as; do tool $t "$PYSTACHY_LLVM" || ok=0; done
+  # clang's system linker; the driver's shell commands (pystachy run's rmdir too); tests/run.sh; the rm,
+  # mkfifo, sleep, ln (shutil's symbolic links), ls (tempfile's file and directory modes) and uname
+  # (platform's oracle) test programs run; the native-agent example's permission preservation and
+  # bounded visible check use chmod and timeout.
+  for t in ld sh mkdir mktemp sed mv chmod timeout rm rmdir test cat cmp diff head tail grep dirname basename mkfifo sleep ln ls nproc stat cp ldd flock touch sha256sum uname; do tool $t || ok=0; done
+  echo "PATH=$NP"; ls -l "$NP" | sed 1d
+  if nopy sh -c 'command -v python3 || command -v python'; then ok=0; echo "python is reachable"
+  else pb_py=false; echo "python3, python: not found on PATH"; fi
+  [ $ok = 1 ] &&
+    nopy PYSTACHY_IRCHECK=0 "$V/pystachy2" build pystachy.py -o "$V/pystachy-nopy" && ls "$V/home/build" &&
+    nopy PYSTACHY_IRCHECK=0 "$V/pystachy-nopy" ir pystachy.py -o "$V/stage-nopy.ll" &&
+    cmp "$V/stage1.ll" "$V/stage-nopy.ll" && echo "rebuilt compiler emits the stage1 IR" &&
+    nopy "$V/pystachy-nopy" rt runtime.py -o "$V/rt-nopy.ll" && cmp "$V/rt1.ll" "$V/rt-nopy.ll" &&
+    echo "rebuilt compiler emits the rt1 IR of runtime.py" && pb_built=1
+  echo "$pb_built $pb_py $(secs "$pb_start" "$(now)")" > "$V/python-free.status"
+}
+UBSO=$("${LLVM}clang" -print-file-name="libclang_rt.ubsan_standalone-$(uname -m).so")
+# ubsan_build: the sanitized compiler and its instrumented runtime; writes build/verify/ubsan.status:
+# 1 if built (else 0), the seconds
+ubsan_build() {
+  ub_start=$(now); ub_built=0
+  echo 'int main(void) { return 0; }' | "${LLVM}clang" -x c $UBSAN - -o "$V/ubsan-probe" ||
+    { echo "clang cannot link $UBSAN: install the UBSan runtime (Ubuntu: libclang-rt-18-dev)"; false; } &&
+    PYSTACHY_IRCHECK=0 PYSTACHY_HOME="$V/ubsan-home" PYSTACHY_CFLAGS="$UBSAN" "$V/pystachy2" build pystachy.py -o "$V/pystachy-ubsan" &&
+    PYSTACHY_IRCHECK=0 "$V/pystachy-ubsan" ir pystachy.py -o "$V/stage-ubsan.ll" &&
+    cmp "$V/stage1.ll" "$V/stage-ubsan.ll" && echo "sanitized compiler emits the stage1 IR" &&
+    ls "$V/ubsan-home/build" && test -z "$(grep -L __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc)" &&
+    grep -q __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc && echo "cached runtime bitcode is instrumented" && ub_built=1
+  echo "$ub_built $(secs "$ub_start" "$(now)")" > "$V/ubsan.status"
+}
+pfpid=; ubpid=; pfs=; ubs=; NP=
+if [ -n "$bgjobs" ] && ! want gc-self; then
+  if pf_wanted; then
+    NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
+    python_free_build > "$V/python-free-build.log" 2>&1 &
+    pfpid=$!
+  fi
+  if ub_wanted; then
+    ubsan_build > "$V/ubsan-build.log" 2>&1 &
+    ubpid=$!
+  fi
+fi
 
 # ---- differential tests with both compilers
 # tests-cpython: the CPython-hosted compiler must compile every case of the corpus exactly as stage 2
@@ -732,39 +794,22 @@ step runtime-cache $r "$s" "$L" ', "compilers": ["stage2", "CPython-hosted"]'"$x
 fi
 
 # ---- python-free: the native compiler and the tests with only LLVM + POSIX tools on PATH
-# The compiler is rebuilt once; each shard runs its quarter of the corpus with it.
-if want python-free-0 || want python-free-1 || want python-free-2 || want python-free-3; then
-pfs=$(now); PB=$V/python-free-build.log; built=0; py=true
-NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
-tool() { # tool NAME [DIR]: symlink NAME into $NP, from DIR if given, else from $PATH
-  for d in $2 $(echo "$PATH" | tr ':' ' '); do
-    [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && { ln -s "$d/$1" "$NP/$1"; return 0; }
-  done
-  echo "tool not found: $1"; return 1
-}
-nopy() { env -i PATH="$NP" TMPDIR="${TMPDIR:-/tmp}" PYSTACHY_HOME="$V/home" ${PYSTACHY_LLVM:+PYSTACHY_LLVM="$PYSTACHY_LLVM"} ${PYSTACHY_JOBS:+PYSTACHY_JOBS="$PYSTACHY_JOBS"} "$@"; }
-{
-  ok=1
-  for t in clang opt lli llvm-link llvm-as; do tool $t "$PYSTACHY_LLVM" || ok=0; done
-  # clang's system linker; the driver's shell commands (pystachy run's rmdir too); tests/run.sh; the rm,
-  # mkfifo, sleep, ln (shutil's symbolic links), ls (tempfile's file and directory modes) and uname
-  # (platform's oracle) test programs run; the native-agent example's permission preservation and
-  # bounded visible check use chmod and timeout.
-  for t in ld sh mkdir mktemp sed mv chmod timeout rm rmdir test cat cmp diff head tail grep dirname basename mkfifo sleep ln ls nproc stat cp ldd flock touch sha256sum uname; do tool $t || ok=0; done
-  echo "PATH=$NP"; ls -l "$NP" | sed 1d
-  if nopy sh -c 'command -v python3 || command -v python'; then ok=0; echo "python is reachable"
-  else py=false; echo "python3, python: not found on PATH"; fi
-  [ $ok = 1 ] &&
-    nopy PYSTACHY_IRCHECK=0 "$V/pystachy2" build pystachy.py -o "$V/pystachy-nopy" && ls "$V/home/build" &&
-    nopy PYSTACHY_IRCHECK=0 "$V/pystachy-nopy" ir pystachy.py -o "$V/stage-nopy.ll" &&
-    cmp "$V/stage1.ll" "$V/stage-nopy.ll" && echo "rebuilt compiler emits the stage1 IR" &&
-    nopy "$V/pystachy-nopy" rt runtime.py -o "$V/rt-nopy.ll" && cmp "$V/rt1.ll" "$V/rt-nopy.ll" &&
-    echo "rebuilt compiler emits the rt1 IR of runtime.py" && built=1
-} > "$PB" 2>&1
+# The compiler is rebuilt once (python_free_build, above, as a background job where it could start
+# early); each shard runs its quarter of the corpus with it.
+if pf_wanted; then
+PB=$V/python-free-build.log
+if [ -n "$pfpid" ]; then
+  pfs=$(now); wait "$pfpid"; pfpid=
+else
+  pfs=$(now); NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
+  python_free_build > "$PB" 2>&1
+fi
+read -r built py pf_seconds < "$V/python-free.status" || { built=0; py=true; pf_seconds=0; }
 pft=$(ls "$NP" | while read -r t; do printf '"%s", ' "$t"; done | sed 's/, $//')
 for shard in 0 1 2 3; do
   want python-free-$shard || continue
-  # (the first shard's time includes the rebuild)
+  # (the first shard's time includes the rebuild, or what of it was left when the steps before it ended:
+  # rebuild_seconds is the rebuild's own)
   L=$V/python-free-$shard.log; s=${pfs:-$(now)}; pfs=; r=fail; suite_ok=0
   configuration_cases $shard "$PYTHON_FREE_SHARDS" "$V/python-free-$shard-cases.log"
   set --
@@ -779,29 +824,27 @@ for shard in 0 1 2 3; do
   } > "$L" 2>&1
   x=""
   [ $# = 0 ] || x=$(tests "$(checks "jit aot" "$@")" "$L" 2>> "$L") && [ $suite_ok = 1 ] && r=pass
-  step python-free-$shard $r "$s" "$L" "$(printf ', "python_on_path": %s, "path_tools": [%s], "ir_identical": %s, "shard_index": %s, "shard_count": %s' \
-    "$py" "$pft" "$(same "$V/stage1.ll" "$V/stage-nopy.ll")" "$shard" "$PYTHON_FREE_SHARDS")$x$(case_fields "$V/python-free-$shard-cases.log")"
+  step python-free-$shard $r "$s" "$L" "$(printf ', "python_on_path": %s, "path_tools": [%s], "ir_identical": %s, "rebuild_seconds": %s, "shard_index": %s, "shard_count": %s' \
+    "$py" "$pft" "$(same "$V/stage1.ll" "$V/stage-nopy.ll")" "$pf_seconds" "$shard" "$PYTHON_FREE_SHARDS")$x$(case_fields "$V/python-free-$shard-cases.log")"
 done
 rm -rf "$NP"
 fi
 
 # ---- ubsan: sanitized runtime in every program, the compiler included
-# The sanitized compiler is built once; each shard runs its fifth of the corpus in both modes.
-if want ubsan-0 || want ubsan-1 || want ubsan-2 || want ubsan-3 || want ubsan-4; then
-ubs=$(now); UB=$V/ubsan-build.log; built=0
-UBSO=$("${LLVM}clang" -print-file-name="libclang_rt.ubsan_standalone-$(uname -m).so")
-{
-  echo 'int main(void) { return 0; }' | "${LLVM}clang" -x c $UBSAN - -o "$V/ubsan-probe" ||
-    { echo "clang cannot link $UBSAN: install the UBSan runtime (Ubuntu: libclang-rt-18-dev)"; false; } &&
-    PYSTACHY_IRCHECK=0 PYSTACHY_HOME="$V/ubsan-home" PYSTACHY_CFLAGS="$UBSAN" "$V/pystachy2" build pystachy.py -o "$V/pystachy-ubsan" &&
-    PYSTACHY_IRCHECK=0 "$V/pystachy-ubsan" ir pystachy.py -o "$V/stage-ubsan.ll" &&
-    cmp "$V/stage1.ll" "$V/stage-ubsan.ll" && echo "sanitized compiler emits the stage1 IR" &&
-    ls "$V/ubsan-home/build" && test -z "$(grep -L __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc)" &&
-    grep -q __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc && echo "cached runtime bitcode is instrumented" && built=1
-} > "$UB" 2>&1
+# The sanitized compiler is built once (ubsan_build, above, as a background job where it could start
+# early); each shard runs its fifth of the corpus in both modes.
+if ub_wanted; then
+UB=$V/ubsan-build.log
+if [ -n "$ubpid" ]; then
+  ubs=$(now); wait "$ubpid"; ubpid=
+else
+  ubs=$(now); ubsan_build > "$UB" 2>&1
+fi
+read -r built ub_seconds < "$V/ubsan.status" || { built=0; ub_seconds=0; }
 for shard in 0 1 2 3 4; do
   want ubsan-$shard || continue
-  # (the first shard's time includes the sanitized build)
+  # (the first shard's time includes the sanitized build, or what of it was left when the steps before
+  # it ended: rebuild_seconds is the build's own)
   L=$V/ubsan-$shard.log; s=${ubs:-$(now)}; ubs=; r=fail
   configuration_cases $shard "$UBSAN_SHARDS" "$V/ubsan-$shard-cases.log"
   set --
@@ -824,7 +867,7 @@ for shard in 0 1 2 3 4; do
   x=""
   [ $# = 0 ] || x=$(tests $(($(checks aot "$@") + $(checks jit "$@"))) "$V/ubsan-$shard-aot.log" "$V/ubsan-$shard-jit.log" 2>> "$L") &&
     [ $built = 1 ] && [ $# != 0 ] && r=pass
-  step ubsan-$shard $r "$s" "$L" ", \"cflags\": $(js "$UBSAN"), \"modes\": [\"aot\", \"jit\"], \"jit_preload\": $(js "$UBSO"), \"ir_identical\": $(same "$V/stage1.ll" "$V/stage-ubsan.ll"), \"shard_index\": $shard, \"shard_count\": $UBSAN_SHARDS$x$(case_fields "$V/ubsan-$shard-cases.log")"
+  step ubsan-$shard $r "$s" "$L" ", \"cflags\": $(js "$UBSAN"), \"modes\": [\"aot\", \"jit\"], \"jit_preload\": $(js "$UBSO"), \"ir_identical\": $(same "$V/stage1.ll" "$V/stage-ubsan.ll"), \"rebuild_seconds\": $ub_seconds, \"shard_index\": $shard, \"shard_count\": $UBSAN_SHARDS$x$(case_fields "$V/ubsan-$shard-cases.log")"
 done
 fi
 
