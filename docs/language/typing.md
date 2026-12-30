@@ -536,7 +536,11 @@ arm of a value that reads the global itself (`n = 1 if n is None else n + 1`); f
 the class's `self.x = v` assignments, typed as `__init__`'s are. Otherwise a function or method
 that assigns it, unless it is a template (a parameter without an annotation), is compiled
 first; `self.x = v` in a method of an unrelated class assigns that class's own field, not this
-one. A comparison with `None` by `is` needs no type. A global or field that no code gives
+one. Where none of these finds it, as for a class template's method that only its call compiles,
+the read is provisional: once the store that gives the field its type is compiled, the program is
+compiled again with the field's `T | None` from the start, so no code reads it as `None` alone
+([test](../../tests/programs/classes/none_field_template_bool.py)). A comparison with `None` by
+`is` needs no type, and a test of such a field for `None` narrows nothing until its type is known. A global or field that no code gives
 another value reads as `None`. If a later compiled store reveals a global's type, inference
 revisits its earlier reads and copies, including across calls to template setters. This
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:

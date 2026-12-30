@@ -4056,6 +4056,14 @@ def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
         return "None"
     if cmp:
         return NONEVAR
+    if not self.last_pass() and not self.rtmode and self.xtry == "" and not self.hint_has(f"none-field-strict:{self.stable(root.name)}.{name}"):
+        # a read whose type a store compiled later gives: provisional, as a global's is
+        # (none_global). That store asks for the next pass, which declares the field with its
+        # type from the start (none_field_store), as if annotated, so no code compiled before
+        # it reads the field as None (#2283). An error before that store asks for a pass in
+        # which this read is an error again (gen_err_retry: none-field-strict)
+        self.nonereads["pending " + key] = where(self.line)
+        return NONEVAR
     self.err(f"cannot infer the type of field '{name}' from None here, before a value of another type is assigned to it; annotate it (self.{name}: T | None = None)")
     return ""
 
@@ -4636,7 +4644,8 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     if o.t not in self.classes or self.classes[o.t].ftypes.get(name, "") != NONEVAR or v.t == "None" or v.t == NONEVAR:
         return
     ci = self.classes[o.t]
-    key = self.field_root(ci, name).name + "." + name
+    root = self.field_root(ci, name)
+    key = root.name + "." + name
     if key in self.nonereads:
         self.err(f"field '{name}' of {shown(o.t)} was read as None at {self.nonereads[key]}, where nothing seemed to give it another value; annotate it (self.{name}: T | None = None)")
     if "?" in v.t:
@@ -4644,6 +4653,10 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     t = self.optional(v.t)
     if t == "":
         self.err(f"field '{name}' is assigned None and {typestr(v.t)}, and None/Optional is only supported for {OPTTYPES}")
+    if "pending " + key in self.nonereads:
+        # (code compiled before this store read the field provisionally, none_field: the next
+        # pass declares it T | None from the start, as a join does, and compiles that code again)
+        self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
     self.refine_field(ci, name, t)
 
 def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
