@@ -6866,10 +6866,9 @@ I pys_open_excl(Str *path) {
   if (fd < 0) oserr(path->s);
   return fd;
 }
-/* os.urandom(n), for lib/secrets.py and lib/_pystachy_tempfile.py alone (Pystachy's os has none): n
-   bytes of getentropy(), 256 at a time, as CPython's os.urandom() reads getrandom(). A negative n
-   raises CPython's ValueError, and a system without entropy to give its OSError (never a weaker
-   source) */
+/* os.urandom(n), which secrets and tempfile's names draw from too: n bytes of getentropy(), 256 at
+   a time, as CPython's os.urandom() reads getrandom(). A negative n raises CPython's ValueError,
+   and a system without entropy to give its OSError (never a weaker source) */
 Str *pys_urandom(I n) {
   if (n < 0) pys_fail("ValueError: negative argument not allowed");
   Buf b = {0};

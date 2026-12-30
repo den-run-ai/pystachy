@@ -259,7 +259,7 @@ CALLS: dict[str, str] = {
     "os.environ.get(str,str)": "pys_getenv:str", "os.makedirs(str,int,bool)": "pys_makedirs:None",
     "ffi.bytes_at(int,int)": "pys_bytes_at:bytes", "ffi.load_library(str)": "pys_load_library:int",
     "ffi.untrack(int)": "pys_untrack:None", "ffi.collected()": "pys_collected:int",
-    "os.remove(str)": "pys_remove:None", "os.rmdir(str)": "pys_rmdir:None", "tempfile.mkdtemp()": "pys_mkdtemp:str",
+    "os.remove(str)": "pys_remove:None", "os.rmdir(str)": "pys_rmdir:None", "tempfile.mkdtemp()": "pys_mkdtemp:str", "os.urandom(int)": "pys_urandom:bytes",
     "os.unlink(str)": "pys_remove:None", "os.listdir()": "pys_listdir_cwd:list[str]", "os.listdir(str)": "pys_listdir:list[str]",
     "os.mkdir(str)": "pys_mkdir_default:None", "os.mkdir(str,int)": "pys_mkdir:None",
     "os.rename(str,str)": "pys_rename:None", "os.replace(str,str)": "pys_replace:None",

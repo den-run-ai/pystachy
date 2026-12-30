@@ -17,13 +17,11 @@ import base64
 
 from hmac import compare_digest
 
-# Pystachy port: no random.SystemRandom, a subclass of Random, which Pystachy does not compile (nor
-# has its os a urandom()): _urandom() is os.urandom(), the compiler primitive __pys_urandom, private
-# to this module and tempfile's, and randbits(), _randbelow() and choice() are SystemRandom's
-# getrandbits(), _randbelow() and choice() as functions, where CPython binds the methods of its
-# _sysrand. Ints are 64-bit: randbits(k) of a k over 63 raises OverflowError, whatever the bits
-def _urandom(n: int) -> bytes:
-    return __pys_urandom(n)
+# Pystachy port: no random.SystemRandom, a subclass of Random, which Pystachy does not compile:
+# randbits(), _randbelow() and choice() are SystemRandom's getrandbits(), _randbelow() and choice()
+# as functions over os.urandom(), where CPython binds the methods of its _sysrand. Ints are 64-bit:
+# randbits(k) of a k over 63 raises OverflowError, whatever the bits
+from os import urandom as _urandom
 
 def randbits(k: int) -> int:
     """getrandbits(k) -> x.  Generates an int with k random bits."""

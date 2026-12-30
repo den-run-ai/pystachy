@@ -511,18 +511,6 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if statpath.t != "str" or statfollow.t != "int":
             self.err(f"invalid argument to private stat primitive {name}: expected str and int, got {typestr(statpath.t)} and {typestr(statfollow.t)}")
         return Val(self.rt("pys_stat_fields", "ptr", [f"ptr {statpath.v}", f"i64 {statfollow.v}"]), "list[int]")
-    if name == "__pys_urandom":
-        # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
-        # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled
-        randfiles = {"secrets": "secrets.py", "_pystachy_tempfile": "_pystachy_tempfile.py"}
-        if self.curfn.mod not in randfiles or not lib_source(self.curfn.node.line, self.libdir, randfiles[self.curfn.mod]):
-            self.err(f"name '{name}' is not defined")
-        if len(args) != 1 or args[0].kind in ["kw", "starred", "dstar"]:
-            self.err(f"name '{name}' is not defined")
-        v = self.expr(args[0], "int")
-        if v.t != "int":
-            self.err(f"invalid argument to private random primitive {name}: expected int, got {typestr(v.t)}")
-        return Val(self.rt("pys_urandom", rtt("bytes"), ["i64 " + v.v]), "bytes")
     if name.startswith("__pys_complex_"):
         # lib/_pystachy_complex.py's primitives, in that module only: runtime.c's division, power,
         # absolute value and hash of complex numbers, each given as its two floats

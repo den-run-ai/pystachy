@@ -742,8 +742,8 @@ or two ASCII `str`s in time that depends on the second one's length only.
 ### `secrets`
 
 `secrets` is CPython 3.13.16's `Lib/secrets.py` with marked edits. Its functions draw from
-`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`, private to this
-module and `tempfile`'s; Pystachy's `os` has none): `token_bytes()`, `token_hex()`,
+`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`):
+`token_bytes()`, `token_hex()`,
 `token_urlsafe()`, `randbelow()`, `randbits()`, `choice()` of a sequence and `compare_digest()`
 (`hmac`'s, which compares every byte of the second argument and raises CPython's `TypeError`s
 for a non-ASCII `str` and for a `str` with `bytes`) give CPython's lengths, alphabets, ranges and
@@ -1632,7 +1632,7 @@ replace it. `binomialvariate` calls `math.lgamma`, provided by the native runtim
 `randbytes(n)` gives CPython's bytes for any `n`: it takes `getrandbits(n * 8)` a 32-bit word at
 a time, as `getrandbits()` draws them ([test](../tests/programs/library/lib_random_randbytes.py)).
 Seeds of `str`, `bytes` or `bytearray` (SHA-512 into a long integer),
-`SystemRandom` (absent from `__all__`), subclasses of `Random` (its
+`SystemRandom` (absent from `__all__`, though `os.urandom()` exists), subclasses of `Random` (its
 `__init_subclass__` chooses how they draw integers) and pickling are unsupported.
 An integer passed as `choices`' weights is a compile error rather than CPython's
 hint to pass `k=`.
