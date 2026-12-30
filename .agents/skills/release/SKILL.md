@@ -27,8 +27,8 @@ for its outward actions: merging, dispatching workflows and publishing.
    [writing guide](../../../docs/writing.md#release-notes); run
    `python3 tools/release_notes.py check docs/releases/VERSION.md`.
 5. Refresh `tools/lean_boundary/REPORT.md` with `make lean-report` (Lean from `elan`).
-   v0.14.0's report took 117 minutes of worker time: at least half an hour with the default
-   four processes, longer on busy CPUs. It needs a checkout without uncommitted changes to the
+   The report states the worker time its checks took (117 minutes in the one committed on
+   28 December): at least half an hour with the default four processes, longer on busy CPUs. It needs a checkout without uncommitted changes to the
    compiler, checkers or corpus, and refuses untracked importable files: commit first and
    keep `irsame` references outside the checkout. Compare its rejected and unproved
    counts with the previous release's report. Then rewrite the Lean ratchet's baseline from
