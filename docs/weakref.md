@@ -128,7 +128,10 @@ not kept: once code no longer reads them, their objects may be collected before 
 collect them. A suspended generator keeps its bound locals, as CPython's frame does, until it
 finishes, is closed or is destroyed
 ([#2154](https://github.com/den-run-ai/pystachy/issues/2154),
-[lib_weakref_generator_local.py](../tests/programs/library/lib_weakref_generator_local.py)); a
+[lib_weakref_generator_local.py](../tests/programs/library/lib_weakref_generator_local.py)). A
+`for` loop or comprehension over a generator that its iterable has just made drops the
+generator where the loop is left, by an exception too, as CPython's loop drops it
+([lib_weakref_generator_after.py](../tests/programs/library/lib_weakref_generator_after.py)). A
 binding that a later statement of the generator replaces or deletes is not kept across the
 yields before that statement, as for a function's binding above. A binding of a
 generator or an iterator is kept like any other, and a finished generator or an exhausted
@@ -141,6 +144,18 @@ stack word still looks like its address. Clearing is not tied to `del`, scope
 exit or CPython's last counted reference. Repeatedly calling `r()` while waiting
 for collection can itself keep the target alive. `PYSTACHY_GC=off` prevents
 automatic clearing.
+
+A call of `r()` leaves its target's address in the calling frame's registers, so
+that frame can keep the target alive after a `del` of its last binding, the end
+of a loop over the generator that held it, or that generator's finish. A read in
+a function of its own avoids this when the program is run by JIT; AOT builds can
+inline that function and keep the address in a callee-saved register, so a
+reference read after `del o` there may still be alive. Calls deeper than the
+reading frame can likewise find an address that a finished call left on the
+stack. [lib_weakref_generator_after.py](../tests/programs/library/lib_weakref_generator_after.py)
+reads one local of each generator while it is suspended, and another only
+after it is exhausted, closed or dropped, past a deeper call that overwrites the
+stack.
 
 Allocations trigger collections, and the optimizer can remove some allocations.
 An unused object or fixed tuple whose fields or items are all `int`, `float` or

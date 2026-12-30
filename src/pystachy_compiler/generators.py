@@ -1056,15 +1056,18 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
     # a for loop over generators it owns (owned, made just now by calls), which are dropped
     # (gen.drop: closed, the last first, then destroyed) where the loop is left: at its end, at
     # break and at return, before the code after it, as CPython closes them once the loop drops
-    # them; with close (one may run code as it closes, gen_cleanup), also where an exception
-    # leaves the body: the loop is the body of a try statement whose finally block drops them.
-    # (Destroyed on every way out, LLVM's CoroElide may put their frames in this function's.)
+    # them; with exceptions on, also where an exception leaves the body: the loop is the body of
+    # a try statement whose finally block drops them (close: one may run code as it closes,
+    # gen_cleanup). (Destroyed on every way out, LLVM's CoroElide may put their frames in this
+    # function's, where a handler further on would otherwise find the locals that a destroyed
+    # frame no longer holds, #2154; with exceptions off, an exception ends the program.)
     drops = [mk("gendrop", "", self.line, [self.vnode(owned[j])]) for j in range(len(owned) - 1, -1, -1)]
     mark = Val("", "")
     slot = ""
     outer = self.handler
     hf = ""
-    if close:
+    catch = close or self.eh
+    if catch:
         mark = Val(self.rt("pys_try_mark", "i64", []), "int")
         if self.fn.gbase != "":
             mark = Val(self.scalar("sub", [mark, Val(self.mload("int", self.fn.gbase), "int")]), "int")
@@ -1076,7 +1079,7 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
     fx.nexcs = len(self.excs)
     self.exits.append(fx)
     tr = Try(self.label())
-    if close:
+    if catch:
         tr.final = hf
         self.fn.tries.append(tr)
         self.handler = hf
@@ -1101,7 +1104,7 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
         self.place(brk)
         self.stmts(drops)
         self.br(eb)
-    if close:
+    if catch:
         e = self.landing(hf, slot, mark)
         self.stmts(drops)
         self.throw(e)
