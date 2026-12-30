@@ -260,8 +260,8 @@ source compilation, a fresh guest in a warm host, and source-to-exit latency in 
 and fresh Node processes. It checks a distinct snippet for every sample, covering hello,
 a directly emitted tool-result filter, and two filters for the same JSON records.
 The [typed filter](../bench/startup/wasm_json_filter.py) uses `json.loads` and narrows its
-recursive `JSONValue` with `isinstance`; it runs directly. The original `json` benchmark
-uses the dynamic `Any` decoder; it now runs directly too. The typed decoder has the
+recursive `JSONValue` with `isinstance`; it runs directly, and so does the original `json`
+benchmark, which uses the dynamic `Any` decoder. The typed decoder has the
 [same integer and nesting limits](../docs/json.md) as on the native backend.
 
 `node --no-warnings bench/startup/codemode_compile.mjs` measures what code mode's own compiler,
