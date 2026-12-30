@@ -75,9 +75,8 @@ installs the tarball offline into an empty project and runs the package README's
 each export by name. `verify` stops there; the other two check the tested tarball's hash and
 submit it with provenance.
 
-- Use `npm=publish` to verify and publish in one run, as every release from v0.14.0-alpha.2
-  to v0.14.0 did. The token needs **Bypass two-factor authentication**; one without it fails
-  here with `E403` and can still
+- Use `npm=publish` to verify and publish in one run. The token needs **Bypass two-factor
+  authentication**; one without it fails here with `E403` and can still
   [stage with write access](https://docs.npmjs.com/cli/v11/commands/npm-stage/#token-behavior).
   The job checks the registry's tarball hash after publication, and waits up to ten
   minutes for npm to serve the new version.

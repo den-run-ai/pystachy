@@ -30,8 +30,8 @@ equivalence, exception semantics and LLVM lowering remain unproved.
 [REPORT.md](REPORT.md) gives every check's current counts over the whole test corpus and
 lists each function left unproved. `make lean-report` compiles each differential test program
 and deviation once, runs every check on it and rewrites that report; the report records the
-worker time its checks took (117 minutes for v0.14.0's, so at least half an hour with the
-default four processes). CI runs the same checks as a ratchet: `make lean-ratchet`
+worker time its checks took (117 minutes in the one committed on 28 December, so at least
+half an hour with the default four processes). CI runs the same checks as a ratchet: `make lean-ratchet`
 ([`lean_ratchet.py`](../lean_ratchet.py)) fails on a function a check leaves unproved that
 [BASELINE.json](BASELINE.json) does not list for its program, and on a program or check that
 does not complete ([testing](../../docs/testing.md#continuous-integration)). A change that
