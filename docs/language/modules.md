@@ -380,6 +380,12 @@ only up to it) and none makes an empty dict, of the expected dict type or else `
 Where a dict type is expected, such tuples are a type error at compile time when `map()`,
 `filter()` or `reversed()` makes them, or a display, comprehension or generator expression whose
 items are not tuple displays.
+`dict(k=v, ...)` is the dict of those names and values, as the display `{"k": v, ...}` is, and
+`dict(source, k=v, ...)` a new dict of the source's items, then the keywords, a name already there
+keeping its place and taking the keyword's value. CPython's order holds: the source, then the
+keyword values, are evaluated before the source's items are taken; a lazy source (a generator
+expression, `zip()`, `map()`, ...) takes only constant keyword values, and the source's values
+and the keywords' must share one type. `collections.Counter(name=count, ...)` counts those names.
 
 `dict.fromkeys()` can omit `v`, or use `None`, when an annotation provides an optional value
 type. Its keys cannot be a generator expression, `zip()`, `enumerate()` or `reversed()`;
@@ -387,8 +393,8 @@ an empty `()` or `{}` takes the expected dict's key type.
 
 A dict display with `**` merges dicts of one type into a new dict, or `**kwargs` records
 (with string keys) into a record that prints as a dict and can be forwarded.
-Unsupported operations include `a | b` of dicts of different types and `dict()` with keyword
-arguments. Supported iteration contexts and other restrictions are in the
+Unsupported operations include `a | b` of dicts of different types and `dict()` of a `**`
+mapping other than a display or a `**kwargs` record. Supported iteration contexts and other restrictions are in the
 [language guide](../language.md#expressions).
 
 ## Builtin modules and files

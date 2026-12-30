@@ -1592,6 +1592,18 @@ def number_literal(n: Node) -> bool:
     return n.kind == "int" or n.kind == "float" or (n.kind == "unary" and n.s == "-" and len(n.kids) == 1 and number_literal(n.kids[0]))
 
 
+def zip_packs(n: Node) -> bool:
+    # may code n call the builtin zip() with a starred argument, zip(*rows), whose iterables lib's
+    # generator steps through where only the run time knows how many (Loader.program)? Any call of
+    # the name so may (a false True only loads the module); only reading the tree
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == "zip" and len([k for k in n.kids[1:] if k.kind == "starred"]) > 0:
+        return True
+    for k in n.kids:
+        if zip_packs(k):
+            return True
+    return False
+
+
 def object_values(n: Node) -> bool:
     # may code n call the builtin object(), which makes an object of lib's class (Loader.program)?
     # Any call of the name may (a false True only loads the module); only reading the tree

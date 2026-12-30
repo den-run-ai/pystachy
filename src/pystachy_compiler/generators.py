@@ -1716,6 +1716,9 @@ def gen_genexp_value(self, n: Node) -> Val:
     # its first iterable: a value made here, or range(), enumerate(), zip() or reversed() of
     # arguments evaluated here (those are no values: the generator's loop makes them)
     first = n.kids[2]
+    packed = self.zip_pack(first)
+    if packed is not None:
+        first = packed  # (zip(*rows), made here as CPython makes it: calls.py)
     ps: list[Node] = [mk("param", ".0", line, [noann, noann])]
     itn = mk("name", ".0", line, [])
     if self.iterator_call(first):

@@ -1689,7 +1689,29 @@ Tuple arguments and list or tuple displays can be unpacked into any callable:
 `fn(*args)` or `fn(*[a, b])`. `print()` additionally accepts a list, string or dict through `*`.
 In dynamic-`Any` modules, a callable held in `Any` also accepts
 [runtime argument packs](../dynamic-any.md#runtime-argument-unpacking) for fixed signatures.
-Other runtime list unpacking remains unsupported.
+
+A pack whose length only the run time knows (a list, a `tuple[T, ...]`, a range, a str, a dict's
+keys, a set or a generator) can be unpacked into a function, lambda, closure, bound method,
+an object's method or an ordinary class's constructor: `f(*xs)`, `f(0, *xs, k=v)`,
+`obj.m(*xs)`, `Point(*coords)`. The arguments are evaluated first, in order: each pack is
+taken where it stands, except a sole one, which is taken once the keyword arguments are
+evaluated, as CPython takes it. The items then fill the positional parameters, and a count
+that the signature does not take raises CPython's `TypeError` at the call (a missing argument,
+too many, a keyword given twice); a callee with `*args` receives the items past its positional
+parameters as a `tuple[T, ...]`, whose item type must be one a
+[runtime-length tuple](#supported-types) holds. The calls with each count compile apart and must
+return one type. `max(*xs)` and `min(*xs)` take the items as CPython's do, for items that are
+numbers, strs or objects of classes that do not iterate.
+
+`zip(*rows)` of a run-time number of rows, which are lists, strs or tuples of one item type,
+is supported where `zip()` is: as a for loop's or a comprehension's iterable, the first
+iterable of a generator expression, and the argument of a consumer (`[sum(c) for c in
+zip(*m)]`, `list(zip(*m))`). Its items are runtime-length tuples, made by lib's
+`_pystachy_zip` generator from a new list of the rows taken at the call. `a, b = zip(*pairs)`
+unpacks the columns into names, also of rows that are tuples of different item types, with
+CPython's `ValueError` where the rows are empty or the counts differ. Unpacking a run-time
+pack into a builtin other than `print()`, `max()`, `min()` and `zip()`, or into a decorated
+function or a property, remains unsupported.
 
 `**kwargs` has a fixed set of keyword names and value types for each call. It supports
 indexing, `get()`, membership, length, truth tests, iteration and `keys()`. If its values
