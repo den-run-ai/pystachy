@@ -680,7 +680,8 @@ Other rejections:
   literal argument chooses between compile once per literal instead
   ([results chosen by literal arguments](typing.md#results-chosen-by-literal-arguments)).
   Recursive calls must follow the returns establishing the complete return type, including
-  optionality.
+  optionality, unless the returns that do not depend on the recursion all have one type that
+  is not `None` ([inference](typing.md#function-and-method-templates)).
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).
 - **`None` specialization:** unsupported operations such as `p.upper()` or `p[0]`, even

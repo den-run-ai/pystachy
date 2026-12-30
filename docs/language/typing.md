@@ -1478,12 +1478,21 @@ types; the first value-returning statement determines an inferred return type. A
 ([iterators](semantics.md#iterators)).
 An ordinary function or method with fully annotated parameters, including one with no
 arguments, uses the same inference when it has no return annotation and returns a value.
-Its recursive calls can retain the existing `None` signature; value-returning recursion
-before a result type is known requires an explicit return annotation.
 This also applies to `-> Any`: it requests inference, not a dynamic return value (but in a
 module that opts in to [dynamic `Any`](../dynamic-any.md)).
-For example, `return 1 if n <= 1 else n * fact(n - 1)` needs `-> int`, or a
-separate base-case `return 1` before the recursive return.
+A function that calls itself before a return statement has decided what it returns takes
+the type of its returns that do not depend on the recursion: its base case, or the arm of a
+conditional expression that does not recurse (`return n if n < 2 else fib(n - 1) + fib(n - 2)`).
+Those values must have one type, read only variables whose types are known at the recursive
+call, and none may be `None`; the function must end in a return on every path. Through
+another function of its module (mutual recursion), only literal values count. The first
+return compiled keeps to that type, as for an annotation. A generator function that
+delegates to itself before its first yield takes its items' type from its other yields the
+same way ([tests](../../tests/programs/inference/recursion_base_after.py),
+[generator](../../tests/programs/generators/gen_recursive_first.py),
+[rejection](../../tests/errors/inference/recursion_none_base.py)). Otherwise its recursive
+calls can retain the existing `None` signature, and value-returning recursion before a result
+type is known requires an explicit return annotation.
 Unsupported code becomes an error when that specialization needs it; syntax errors are
 checked regardless of use.
 
@@ -2204,8 +2213,9 @@ such a method needs a return annotation
 [later return](../../tests/programs/classes/generic_self_typevar_later_return.py),
 [`bool`](../../tests/errors/classes/generic_self_typevar_bool.py),
 [`None`](../../tests/errors/classes/generic_self_typevar_none.py)). An object of the generic
-class itself binds nothing, so such a method needs a return statement before it calls itself
-([error test](../../tests/errors/classes/generic_self_typevar_unbound.py)).
+class itself binds nothing, so such a method's returns that do not depend on the recursion give
+what it returns, as for any function that calls itself before a return
+([test](../../tests/programs/classes/generic_self_typevar_unbound.py)).
 
 Function and class specializations share a limit of 4,096 per compilation. Additional
 nesting and size limits are listed in [compatibility](compatibility.md#templates-and-empty-containers).

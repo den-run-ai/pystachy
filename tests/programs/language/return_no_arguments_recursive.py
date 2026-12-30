@@ -1,4 +1,5 @@
-# error: cannot infer what recursive() returns: recursion already used None; annotate its return type
+# A function without parameters that calls itself, dropping the result, before its return gives
+# a type: that return, 1, gives what it returns.
 remaining = 1
 
 

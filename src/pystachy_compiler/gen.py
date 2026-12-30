@@ -1586,6 +1586,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
     gen_mapping_ann as templates_mapping_ann,
     gen_generic_hint as templates_generic_hint,
@@ -6619,6 +6620,9 @@ class Gen:
 
     def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
         return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm)
+
+    def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_seed(self, f, g)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)
