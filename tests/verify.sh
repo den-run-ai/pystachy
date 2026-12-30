@@ -406,48 +406,6 @@ tests() {
   [ $np = "$want" ] || { echo "$np passed, where the suite holds $want checks (tests/verify.sh's checks)" >&2; false; }
 }
 
-# ---- bootstrap: fixed point of the self-hosting compiler
-L=$V/bootstrap.log; s=$(now); r=fail
-if [ -n "${VERIFY_BOOTSTRAP_DIR:-}" ]; then
-  # Never fall back silently: a corrupt or stale bundle is a verification failure.
-  [ "$GROUP" != bootstrap ] && [ "$GROUP" != all ] || {
-    echo 'verify: bootstrap and all must build their own fixed point' >&2; exit 2;
-  }
-  if ! $PY tools/verification_bootstrap.py restore "$VERIFY_BOOTSTRAP_DIR" > "$V/bootstrap-restore.log" 2>&1; then
-    cat "$V/bootstrap-restore.log" >&2
-    exit 1
-  fi
-  x=$($PY -c 'import json,sys; d=json.load(open(sys.argv[1])); print(", " + json.dumps(d)[1:-1])' "$V/bootstrap-reuse.json") || exit 1
-  step bootstrap pass "$s" "$V/bootstrap-restore.log" "$x"
-else
-# The compiler compiles itself without the IR check that a compilation runs by default: the check
-# takes 2.5 times as long under CPython and 1.8 times natively, and changes no IR. check-ir checks
-# the compiler's own IR, as do the other steps that compile it, each with PYSTACHY_IRCHECK=0.
-export PYSTACHY_IRCHECK=0
-{
-  $PY pystachy.py build pystachy.py -o "$V/pystachy1" &&
-    "$V/pystachy1" build pystachy.py -o "$V/pystachy2" &&
-    t0=$(now) && $PY pystachy.py ir pystachy.py -o "$V/stage1.ll" &&
-    t1=$(now) && "$V/pystachy1" ir pystachy.py -o "$V/stage2.ll" &&
-    t2=$(now) && tools/self_compile_once.sh "$V/pystachy2" "$V/stage3.ll" && t3=$(now) &&
-    cmp "$V/stage1.ll" "$V/stage2.ll" && cmp "$V/stage2.ll" "$V/stage3.ll" &&
-    echo "fixed point: stage1 == stage2 == stage3 ($(lines "$V/stage1.ll") lines of IR)" &&
-    $PY pystachy.py rt runtime.py -o "$V/rt1.ll" && "$V/pystachy1" rt runtime.py -o "$V/rt2.ll" &&
-    "$V/pystachy2" rt runtime.py -o "$V/rt3.ll" && cmp "$V/rt1.ll" "$V/rt2.ll" && cmp "$V/rt2.ll" "$V/rt3.ll" &&
-    echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($(lines "$V/rt1.ll") lines)" && r=pass
-} > "$L" 2>&1
-unset PYSTACHY_IRCHECK
-x=""
-[ $r = pass ] && x=$(printf ', "ir_identical": true, "ir_lines": %s, "ir_sha256": "%s", "native_compiler_bytes": %s, "cpython_self_compile_seconds": %s, "native_self_compile_seconds": %s' \
-  "$(lines "$V/stage1.ll")" "$(sha "$V/stage1.ll")" "$(wc -c < "$V/pystachy2" | tr -d ' ')" "$(secs "$t0" "$t1")" "$(secs "$t2" "$t3")")
-step bootstrap $r "$s" "$L" "$x"
-fi
-
-# Self-compilation has its own CI runner (a PR's gc-self job too); all/local runs can overlap
-# earlier checks.
-# Bound it separately from the CI job,
-# leaving time to write/upload a failed report. timeout forwards TERM to its process group,
-# including the compiler, so cancellation cannot leave the background self-compile running.
 gcpid=
 # jobtree PID...: those of the PIDs that are still this shell's children, and every process below them,
 # from one listing of each process's parent (POSIX ps; without it, the PIDs alone)
@@ -480,8 +438,9 @@ stop_jobs() {
   for p; do wait "$p" 2> /dev/null; done
 }
 # bgjobs: 1 where ps lists this shell's processes, as jobtree needs to find what a job started; without
-# it the background jobs below (runtime-cache's native run, the contracts' runtime builds and lanes) run
-# in the foreground instead, one after another, as every other step does, which a Ctrl-C reaches
+# it the background jobs below (the bootstrap's IR runs, runtime-cache's native run, the contracts'
+# runtime builds and lanes) run in the foreground instead, one after another, as every other step
+# does, which a Ctrl-C reaches
 bgjobs=
 if ps -A -o pid= -o ppid= 2> /dev/null | awk -v shell=$$ '$1 == shell { found = 1 } END { exit !found }'; then
   bgjobs=1
@@ -494,10 +453,71 @@ cancel_gc() {
     wait "$gcpid" 2> /dev/null
   fi
   # shellcheck disable=SC2086 # (lists of PIDs)
-  stop_jobs ${warmpid:-} ${lanepids:-} ${cachepid:-}
+  stop_jobs ${bootpids:-} ${warmpid:-} ${lanepids:-} ${cachepid:-}
   exit 130
 }
 trap cancel_gc INT TERM
+
+# ---- bootstrap: fixed point of the self-hosting compiler
+L=$V/bootstrap.log; s=$(now); r=fail
+if [ -n "${VERIFY_BOOTSTRAP_DIR:-}" ]; then
+  # Never fall back silently: a corrupt or stale bundle is a verification failure.
+  [ "$GROUP" != bootstrap ] && [ "$GROUP" != all ] || {
+    echo 'verify: bootstrap and all must build their own fixed point' >&2; exit 2;
+  }
+  if ! $PY tools/verification_bootstrap.py restore "$VERIFY_BOOTSTRAP_DIR" > "$V/bootstrap-restore.log" 2>&1; then
+    cat "$V/bootstrap-restore.log" >&2
+    exit 1
+  fi
+  x=$($PY -c 'import json,sys; d=json.load(open(sys.argv[1])); print(", " + json.dumps(d)[1:-1])' "$V/bootstrap-reuse.json") || exit 1
+  step bootstrap pass "$s" "$V/bootstrap-restore.log" "$x"
+else
+# The compiler compiles itself without the IR check that a compilation runs by default: the check
+# takes 2.5 times as long under CPython and 1.8 times natively, and changes no IR. check-ir checks
+# the compiler's own IR, as do the other steps that compile it, each with PYSTACHY_IRCHECK=0.
+export PYSTACHY_IRCHECK=0
+# Each build is one process at a time (the compiler, then clang's steps), so the runs that need only
+# a compiler already there go beside the build after them, each a background job of its own (in turn
+# without bgjobs): CPython's ir and rt beside stage 1's build, stage 1's beside stage 2's. A job's
+# output follows the builds' in bootstrap.log, and the fixed points are compared once all have ended.
+boot_cpython() {
+  t0=$(now) && $PY pystachy.py ir pystachy.py -o "$V/stage1.ll" && t1=$(now) &&
+    secs "$t0" "$t1" > "$V/stage1.seconds" && $PY pystachy.py rt runtime.py -o "$V/rt1.ll"
+}
+boot_stage1() { "$V/pystachy1" ir pystachy.py -o "$V/stage2.ll" && "$V/pystachy1" rt runtime.py -o "$V/rt2.ll"; }
+# boot_job NAME: boot_NAME, its output in build/verify/bootstrap-NAME.log and its exit status after it
+boot_job() { { "boot_$1"; echo "exit $?"; } > "$V/bootstrap-$1.log" 2>&1; }
+boot_bg() { if [ -n "$bgjobs" ]; then boot_job "$1" & bootpids="$bootpids $!"; else boot_job "$1"; fi; }
+bootpids=; built=0
+{
+  boot_bg cpython
+  if $PY pystachy.py build pystachy.py -o "$V/pystachy1"; then
+    boot_bg stage1
+    "$V/pystachy1" build pystachy.py -o "$V/pystachy2" &&
+      t2=$(now) && tools/self_compile_once.sh "$V/pystachy2" "$V/stage3.ll" && t3=$(now) &&
+      "$V/pystachy2" rt runtime.py -o "$V/rt3.ll" && built=1
+  fi
+  for p in $bootpids; do wait "$p"; done
+  bootpids=
+  for j in cpython stage1; do [ ! -f "$V/bootstrap-$j.log" ] || { echo "== $j"; cat "$V/bootstrap-$j.log"; }; done
+  [ $built = 1 ] && [ "$(tail -1 "$V/bootstrap-cpython.log")" = 'exit 0' ] && [ "$(tail -1 "$V/bootstrap-stage1.log")" = 'exit 0' ] &&
+    cmp "$V/stage1.ll" "$V/stage2.ll" && cmp "$V/stage2.ll" "$V/stage3.ll" &&
+    echo "fixed point: stage1 == stage2 == stage3 ($(lines "$V/stage1.ll") lines of IR)" &&
+    cmp "$V/rt1.ll" "$V/rt2.ll" && cmp "$V/rt2.ll" "$V/rt3.ll" &&
+    echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($(lines "$V/rt1.ll") lines)" && r=pass
+} > "$L" 2>&1
+unset PYSTACHY_IRCHECK
+x=""
+[ $r = pass ] && x=$(printf ', "ir_identical": true, "ir_lines": %s, "ir_sha256": "%s", "native_compiler_bytes": %s, "cpython_self_compile_seconds": %s, "native_self_compile_seconds": %s' \
+  "$(lines "$V/stage1.ll")" "$(sha "$V/stage1.ll")" "$(wc -c < "$V/pystachy2" | tr -d ' ')" "$(cat "$V/stage1.seconds")" "$(secs "$t2" "$t3")")
+step bootstrap $r "$s" "$L" "$x"
+fi
+
+# Self-compilation has its own CI runner (a PR's gc-self job too); all/local runs can overlap
+# earlier checks.
+# Bound it separately from the CI job,
+# leaving time to write/upload a failed report. timeout forwards TERM to its process group,
+# including the compiler, so cancellation cannot leave the background self-compile running.
 start_gc_self() {
 if want gc-self && [ -x "$V/pystachy2" ]; then
   # At 1000, self-compilation spent 23 minutes in 15,543 full-heap collections, and at 5000 the
