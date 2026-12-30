@@ -2393,6 +2393,9 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
         if it.kind == "tuple" and self.mixed_items(ev.t) and not self.hint_has(loop) and not self.last_pass():
             self.newhints[loop] = "1"  # (the next pass compiles the loop over a list display, above)
             raise Rejoin()
+        if it.kind == "tuple" and self.mixed_items(ev.t) and self.is_declined(loop) and self.hint_has("why:" + loop):
+            # (rejected as iterable rejects it, naming why the list display's loop failed)
+            self.err(f"cannot iterate over {typestr(ev.t)}: its items have different types; as a list display it fails with: {self.hint('why:' + loop)}")
         if ev.t == RANGEC:
             # a range object: its numbers, as for x in range(start, stop, step) takes them
             self.notnone(ev, "TypeError: 'NoneType' object is not iterable")
