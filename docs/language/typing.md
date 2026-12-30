@@ -2004,14 +2004,9 @@ is a `str | None`). Other pairs are errors that name both constructions and the 
 to write: an `int` and a `str`, an `int` and a `float` (CPython keeps the `int`), a `bool` or
 an `IntEnum` member and an `int`, and two classes. A parameter that no compiled construction
 passes keeps its "needs a type annotation" error, as does an exception class of an imported
-module. Each pass types one more base of a chain of such classes whose `__init__` passes its
-base's, so a chain deeper than the passes joins take (eight) needs annotations. Tests:
-[programs](../../tests/programs/exceptions/exc_init_join.py),
+module. Tests: [constructions](../../tests/programs/exceptions/exc_init_join.py),
 [handlers compiled first](../../tests/programs/exceptions/exc_init_join_handler_first.py),
-[optional types](../../tests/programs/exceptions/exc_init_join_optional.py),
-[subclasses](../../tests/programs/exceptions/exc_init_join_subclass.py),
-[class objects](../../tests/programs/exceptions/exc_init_join_class_value.py),
-[a chain of subclasses](../../tests/programs/exceptions/exc_init_join_depth.py),
+[promoting ints](../../tests/programs/exceptions/exc_init_join_bigint.py),
 [errors](../../tests/errors/exceptions/exc_init_join_types.py).
 
 ### Subclasses of class templates

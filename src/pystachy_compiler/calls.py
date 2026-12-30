@@ -2819,7 +2819,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     if f.ll not in self.called and f.ll in self.lazyat and not pending:
         hpush(self.wake, self.lazyat[f.ll])
     if not pending:
-        self.called[f.ll] = True  # (one whose parameter has no type yet compiles on a later pass: exc_join_call)
+        self.called[f.ll] = True  # (one whose parameter has no type yet is called once it has one: exc_join_call)
     special = False
     if f.cls in self.ifaces:
         # An operator looks up its method on the class. The same protocol may also
@@ -3052,7 +3052,12 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                 vals[j] = self.call_fn(self.classes[f.cls].methods[fl + ".factory"], [], [])
     self.line = line
     if len(f.joins) > 0 and cache is None and self.exc_join_call(f, vals):
-        return Val("undef", "None")  # (a construction whose argument types join its parameters': exc_join_call)
+        return Val("undef", "None")  # (a dry run's construction, whose types join nothing: exc_join_call)
+    if pending:
+        # (an exception class's __init__ that exc_join_call typed for the rest of this pass: called)
+        if f.ll not in self.called and f.ll in self.lazyat:
+            hpush(self.wake, self.lazyat[f.ll])
+        self.called[f.ll] = True
     if storage_retry:
         return Val("undef", f.ret if f.ret != "" else "None")
     if cache is not None:

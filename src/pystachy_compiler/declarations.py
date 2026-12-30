@@ -4385,7 +4385,8 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
             continue
         if len([j for j in m.joins if m.ptypes[j] == ""]) > 0:
             self.exc_join_early(m)  # (an exception class's __init__ that its constructions type first)
-            continue
+            if len([j for j in m.joins if m.ptypes[j] == ""]) > 0 or m.ll in self.compiled:
+                continue
         found: list[Node] = []
         # (a late field's annotated store too, whose annotation no class it names was made for:
         # gen_late_fields)

@@ -1,5 +1,0 @@
-AppError 500 boom ('boom',)
-NotFound 404 no /x ('no /x',)
-Teapot 418 teapot ('teapot',)
-/y 404
-[exit 0]

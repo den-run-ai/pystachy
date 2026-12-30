@@ -11,7 +11,7 @@ from src.pystachy_compiler.analysis import (
     other_bindings,
     reads,
 )
-from src.pystachy_compiler.diagnostics import EXCARGS, LISTSTUBS, STUBS, NeedArgs, dynamic_program, shown, stub_key, where
+from src.pystachy_compiler.diagnostics import EXCARGS, LISTSTUBS, STUBS, NeedArgs, Rejoin, dynamic_program, shown, stub_key, where
 from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.ir import Data, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -2224,14 +2224,17 @@ def gen_exc_tables(self) -> None:
 # An exception class of the program whose __init__ has parameters without annotations was an
 # error ("needs a type annotation"): exception classes are no class templates, as their objects
 # are raised, caught and printed by one class. Instead, one class takes each such parameter's
-# type from what the program's constructions pass it (a raise E(...), an E(...) call, a
-# subclass's super().__init__(...)), joined across the program's passes as a join's hint types
-# a location (unions.join_hint): the first pass declares the parameter untyped and leaves
-# __init__ uncompiled (lazy), each construction records the type of its argument (exc_join_call)
-# and is left out of that pass, which the hints end (Rejoin); the next pass declares the class
-# with the joined types, as if annotated. A construction that passes a type no join holds is an
-# error naming both sites; a parameter that no compiled construction reaches keeps the error it
-# had (exc_unjoined). Dry runs record no join, and a library's class is no such class.
+# type from what the program's constructions pass it (a raise E(...), an E(...) call, a call of
+# the class object, a subclass's super().__init__(...)), joined across the program's passes as a
+# join's hint types a location (unions.join_hint). The first pass declares the parameter
+# untyped and leaves __init__ uncompiled (lazy) until a construction gives it a type
+# (exc_join_call): the join's, for the rest of that pass too, which the join ends (Rejoin), so
+# that the constructions and field reads after it compile as the next pass compiles them, which
+# declares the class with the joined types, as if annotated. No construction is left out of a
+# pass that may be the last: a type wider than the pass compiled the class with ends it where
+# it is found. A type that no join holds is an error naming both sites; a parameter that no
+# compiled construction reaches keeps the error it had (exc_unjoined). Dry runs record no join,
+# and a library's class is no such class.
 def gen_exc_join_key(self, cls: str, d: Node, param: str) -> str:
     # (declare_fn) the hint that gives parameter param of def d, a method of class cls, its type,
     # where d is the __init__ of one of the main program's exception classes, or ""
@@ -2269,14 +2272,15 @@ def gen_join_param(self, a: str, b: str) -> str:
 def gen_exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
     # (call_fn) a call of f, an exception class's __init__ with parameters its constructions
     # type (declare_fn: FnInfo.joins), with arguments vals as they are: each such argument is
-    # converted to its parameter's type where that holds it, and else joins it (join_param,
-    # Gen.newhints, with the construction that first gave the type); True where this pass must
-    # leave the call out, as the next one compiles it. A dry run records no join; an argument of
-    # no type yet (an empty display's) gives none. Errors: a type that no join holds with the
-    # parameter's, naming both constructions and the annotation; and on the last pass, which
-    # has none after it, a parameter that has no type yet (as it was, where it had no
-    # annotation) or one that needs another join
-    stop = False
+    # converted to its parameter's type where that holds it; else its type joins the parameter's
+    # (join_param, Gen.newhints, with the construction that first gave it), which a parameter
+    # without one yet takes for the rest of this pass, the join's last, and a wider type ends this
+    # pass at once (Rejoin), as the class was compiled for a narrower one. True only in a dry run,
+    # which records no join and leaves the call out: it emits nothing. Errors: a type that no
+    # join holds with the parameter's, naming both constructions and the annotation; an argument
+    # of no type yet (an empty display's) for a parameter without one, and on the last pass, which
+    # has none after it, a parameter without a type (both as it was, where it had no annotation)
+    # or one that needs another join
     for j in f.joins:
         key = f.joins[j]
         t = vals[j].t
@@ -2284,10 +2288,9 @@ def gen_exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
         if cur != "" and (t == cur or "?" in t or self.join_param(cur, t) == cur):
             vals[j] = self.pcoerce(vals[j], cur, f, j)
             continue
-        if self.drying > 0 or t == "" or "?" in t:
-            stop = True
-            continue
-        if cur == "" and self.last_pass():
+        if self.drying > 0:
+            return True
+        if cur == "" and (self.last_pass() or t == "" or "?" in t):
             self.err(f"parameter '{f.params[j]}' of '{f.name}' needs a type annotation")
         prev = self.newhints.get(key, cur)
         joined = t if prev == "" else self.join_param(prev, t)
@@ -2298,8 +2301,11 @@ def gen_exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
         self.newhints[key] = joined
         if "excsite:" + key not in self.newhints and not self.hint_has("excsite:" + key):
             self.newhints["excsite:" + key] = where(self.line)
-        stop = True
-    return stop
+        if cur != "":
+            raise Rejoin()  # (the next pass compiles the class with the join)
+        f.ptypes[j] = joined
+        vals[j] = self.pcoerce(vals[j], joined, f, j)
+    return False
 
 
 def gen_exc_pending(self) -> str:
@@ -2350,9 +2356,8 @@ def gen_exc_join_early(self, m: FnInfo) -> None:
     # (exc_join_call) and that have no type yet, would be compiled for the type of a field that
     # code reads before any construction was compiled: the functions and methods that make
     # objects of the class (or of a class deriving from it) are compiled first, as field_early
-    # compiles those that store a field, so that their joins type the parameters on the next pass
-    # (which the error of the read then starts: gen_err_retry). Not templates, nor what is
-    # compiled or being compiled
+    # compiles those that store a field, so that their joins type the parameters (and field_early
+    # then compiles m with them). Not templates, nor what is compiled or being compiled
     key = "join " + m.cls
     if key in self.fieldbusy:
         return
