@@ -1404,6 +1404,15 @@ function is verified.
 - Bootstrap validation compares the CPython-hosted and native compilers; differential tests
   run supported programs against CPython through JIT and AOT.
 
+<a id="what-the-check-trusts"></a>
+What the check takes from the frontend without proving it:
+
+- A closure's cell keeps its union facts where the generator that reads it suspends
+  (`UnionProof.yieldcells`), though its owner may store the cell meanwhile: the frontend tests a
+  captured variable again after a yield where its owner may bind it
+  ([`specs.py`'s `STALE`](../src/pystachy_compiler/specs.py), `variables.py`'s `cell_stale`;
+  [#2276](https://github.com/den-run-ai/pystachy/issues/2276)).
+
 See the [testing guide](testing.md) for the full workflow. Historical corpus sizes and
 self-compile timings in the design log are not current test totals or performance claims.
 

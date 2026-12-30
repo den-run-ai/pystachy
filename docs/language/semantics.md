@@ -393,35 +393,37 @@ is also one that takes `None`. An unannotated generator function is a template: 
 | `x = yield v` | The value `send()` gave as it resumed the generator: `None` from `next()`, a loop or `throw()`. In a generator annotated `Generator[Y, S, R]` its type is `S \| None`; with a send type of `None`, `None` |
 
 A generator expression that no consumer takes directly, such as one stored in a variable or
-returned, is an anonymous generator: its first iterable is evaluated where it is written and
-the rest as it runs. Globals are read when it runs. Variables of the enclosing function that it
-reads must not be bound again (and must be assigned) where it is written: it reads their values
-then. A parameter may be bound once more, outside a loop. Where an assignment, an augmented
-assignment or a `with ... as` after the expression binds it, the generator reads the parameter
-when it runs, as in CPython, if the parameter's type is known where the expression is written
-and is not `None`, no test has narrowed it there, and the binding does not make it a dynamic
-`Any` variable. Two more conditions apply. No generator expression inside it that is itself
-made a value (yielded, passed to a function, iterated by a `for` clause) reads the parameter in
-its own code, which is all of it but its first iterable: where one does, each stored generator
-expression of the function takes that parameter's value. One that a consumer such as `sum()`
-or `sorted()` iterates in place reads the parameter as the expression around it does. And, for
-a parameter whose type a test can narrow (an optional, a
+returned, is an anonymous generator: its first iterable is evaluated where it is written and the
+rest as it runs. Globals are read when it runs. A variable of the enclosing function that it
+reads must be assigned where it is written. Where the function may bind the variable again after
+the expression (by an assignment, an augmented assignment, a `for` or `with` target, a `:=`,
+also in a comprehension or in a nested function's or lambda's default, or a `match` capture),
+the generator reads it when it runs, from the function's cell, as in CPython, if its type is
+known where the expression is written and is not `None`, no test has narrowed it there, no `del`
+or `except ... as` clause unbinds it, the function declares it neither `global` nor `nonlocal`,
+and no binding makes it a dynamic `Any` variable. Two more conditions apply. No generator
+expression inside it that is itself made a value (yielded, passed to a function, iterated by a
+`for` clause) reads the variable in its own code, which is all of it but its first iterable:
+where one does, each stored generator expression of the function takes that variable's value.
+One that a consumer such as `sum()` or `sorted()` iterates in place reads the variable as the
+expression around it does. And, for a variable whose type a test can narrow (an optional, a
 union, a class with subclasses, a protocol), the generator's own test of it must still hold
-where the generator reads it. It does where the generator cannot start before the parameter is
-bound: a statement of the function's own body assigns the expression, or one that it is the
-first iterable of (or an argument of the `zip()` or `enumerate()` call that is), to one name,
-nothing else
-in the function names that name until the statement that binds the parameter has run, and
+where the generator reads it. It does where the generator cannot start before the variable is
+bound for the last time: a statement of the function's own body assigns the expression, or one
+that it is the first iterable of (or an argument of the `zip()` or `enumerate()` call that is),
+to one name, nothing else in the function names that name until the statement that binds the
+variable last has run (the only statement after that one to bind it, binding it once), and
 neither a `match` capture nor a `:=` in the function, or in a function or lambda nested in it,
-has the parameter's name as its target. Elsewhere no
-`for` clause of the expression may follow an `if` clause that names the parameter (such a loop
-runs again after the generator has yielded), and, where the enclosing function is a generator,
-the expression may test the parameter nowhere: not in an `if` clause, a conditional
-expression's condition or an operand of `and` or `or`. In every other case, including a later
-`:=`, `match` capture, `except ... as` clause or `del`, the generator reads the value that the
-parameter has where the expression is written, which differs from CPython's result where the
-generator runs after the rebinding. Each expression decides for itself, and for each
-parameter, so one that reads a parameter when it runs may iterate one that took its value
+has the variable's name as its target. Elsewhere no `for` clause of the expression may follow an
+`if` clause that names the variable (such a loop runs again after the generator has yielded),
+and, where the enclosing function is a generator, the expression may test the variable nowhere:
+not in an `if` clause, a conditional expression's condition or an operand of `and` or `or`.
+Where these conditions do not hold, the expression is rejected where the bindings other than
+`:=` and `match` captures (a loop's counting twice) bind a parameter more than once or a local
+twice or more. Otherwise the generator reads the value that the variable has where the
+expression is written, which differs from CPython's result where the generator runs after the
+rebinding. Each expression decides for itself, and for each variable, so one that reads a
+variable when it runs may iterate one that took its value
 ([#2269](https://github.com/den-run-ai/pystachy/issues/2269); deviations:
 [the test may be out of date](../../tests/deviations/gen_expression_param_narrowed_early.py),
 [the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py),

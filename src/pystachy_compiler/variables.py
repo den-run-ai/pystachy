@@ -438,20 +438,21 @@ def gen_genexp_cells(self, f: FnInfo, body: list[Node]) -> list[str]:
     return [x for x in found if self.hint(own + x) != ""]
 
 def gen_genexp_late(self, f: FnInfo, body: list[Node]) -> list[str]:
-    # the parameters of function f, the one being compiled, that a generator expression of its
-    # body, made a value, reads where f binds them again after the expression: an earlier pass
-    # found it (generators.py's late_read, the LATE fact), so f keeps each in a cell, which the
-    # generator's closure reads when it runs, as CPython's does (#2265). Not one that an Any
-    # value makes dynamic from f's first store (dyn_widen), which no cell is: the generator takes
-    # its value there, as before. Nor one that a later pass found an expression cannot read so
-    # (LATEVALUE)
+    # the variables of function f, the one being compiled (its parameters, then its locals), that
+    # a generator expression of its body, made a value, reads where f may bind them again after
+    # the expression: an earlier pass found it (generators.py's late_read, the LATE fact), so f
+    # keeps each in a cell, which the generator's closure reads when it runs, as CPython's does
+    # (#2265, #2269). Not one that an Any value makes dynamic from f's first store (dyn_widen),
+    # which no cell is: the generator takes its value there, as before. Nor one that a later
+    # pass found an expression cannot read so (LATEVALUE)
     found: dict[str, bool] = {}
     for st in body:
         genexp_names(st, found)
     if len(found) == 0:
         return []
     own = self.fnkey(f) + LATE
-    return [x for x in f.params if x in found and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
+    out = [x for x in f.params if x in found and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
+    return out + [x for x in found if x not in f.params and self.hint(own + x) == LATECELL and not self.dyn_widened(x)]
 
 def gen_qualname(self, f: FnInfo) -> str:
     # f's __qualname__: a method's is Class.name, a closure's outer.<locals>.name

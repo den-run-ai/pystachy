@@ -564,8 +564,6 @@ default rejection 398
 394 tests/errors/generators/gen_close_value.py
 394 tests/errors/generators/gen_dict.py
 398 tests/errors/generators/gen_expression_comprehension.py
-398 tests/errors/generators/gen_expression_loop.py
-394 tests/errors/generators/gen_expression_rebound.py
 394 tests/errors/generators/gen_len.py
 398 tests/errors/generators/gen_mixed_yields.py
 398 tests/errors/generators/gen_print.py
