@@ -91,7 +91,8 @@ class Normalize:
                     {"parameter", "allocation", "definition", "constant", "held_value", "held_read", "held_pair", "big_popitem", "search_hold"},
                     "invalid representation source")
             bridge.name(source.get("value"), "representation value")
-            bridge.name(source.get("representation"), "representation type")
+            # (a type name: as long as an operand's, stat's _filemode_table is 406 characters)
+            bridge.name(source.get("representation"), "representation type", bridge.MAX_INSTRUCTION_TEXT)
             require(source["value"] not in seen_sources, "duplicate representation source")
             seen_sources.add(source["value"])
         self.defs = {}

@@ -309,6 +309,24 @@ class StorageSchemaTests(unittest.TestCase):
         with self.assertRaises((ValueError, storage.Unsupported)):
             storage.Normalize(fn).build()
 
+    def test_a_long_representation_type_is_a_type_name(self):
+        # (stat's _filemode_table, a tuple of tuples whose type name is 406 characters: a source's
+        # representation is as long as an operand's type may be, and its layout is parsed)
+        def made(typ):
+            fn = function([block("entry", ins("alloc.fixed", typ, result=1), ins("ret.none"))], parameters=())
+            fn["representation_metadata"]["sources"] = [{"value": "%t1", "representation": typ, "origin": "allocation"}]
+            return fn
+        long = "tuple[" + ",".join(["tuple[tuple[int,str],tuple[int,str]]"] * 12) + "]"
+        self.assertGreater(len(long), 256)
+        normalized = storage.Normalize(made(long))
+        self.assertEqual(normalized.layout_type("%t1"), long)
+        self.assertEqual(len(storage.targs(normalized.layout_type("%t1"))), 12)
+        normalized.build()
+        too_long = "tuple[" + ",".join(["tuple[int,str]"] * 300) + "]"
+        self.assertGreater(len(too_long), boundary.MAX_INSTRUCTION_TEXT)
+        with self.assertRaisesRegex((ValueError, storage.Unsupported), "invalid representation type"):
+            storage.Normalize(made(too_long))
+
     def test_unknown_operation_fails_closed(self):
         fn = guarded_low()
         fn["blocks"][1]["operations"].insert(0, ins("new.unknown.effect"))
