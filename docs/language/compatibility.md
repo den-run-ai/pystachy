@@ -802,7 +802,10 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 - **Properties and attributes:** getter decorators, duplicate/misnamed setters or deleters,
   `property()` calls, assigning `super().x`, deleting nonproperty attributes; unannotated
   dataclass/NamedTuple class attributes, writes to them through their classes or to other class
-  attributes lacking a class-body binding; reading a Python-function class attribute through an instance.
+  attributes lacking a class-body binding; reading a Python-function class attribute through an instance;
+  an unannotated class attribute bound to `None` that no other value types, a special method's
+  name bound to `None` (`__hash__ = None`) and `None` that hides a method
+  ([`None` class attributes](typing.md#fields-dataclasses-and-namedtuples)).
 - **Dataclass options:** `slots=True`, `weakref_slot`, nonliteral boolean options,
   `field(metadata=...)`, `InitVar`, factories beyond functions/classes/zero-argument lambdas;
   `fields()` outside loop iteration; custom factories or incompatible field joins in

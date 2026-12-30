@@ -2428,10 +2428,16 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             bt = self.classes[cbase].ftypes.get(st.kids[0].s, "") if cbase in self.classes else ""
             if t != "" and bt != "" and (self.widens(t, bt) or self.boxes(t, bt) or (t == "int" and bt == BIG)):
                 t = bt  # (a class attribute of the base bound again, with a value of its type)
+            why = ""
+            if t == "" and st.kids[1].kind == "None":
+                t = class_none_type(self, ci, st.kids[0].s, cbase)
+                why = t[1:] if t.startswith("!") else ""
+                t = "" if why != "" else t
             if t == "" and ci.mod == "":
-                self.err(f"cannot infer the type of class attribute '{st.kids[0].s}'; annotate it ({st.kids[0].s}: {'Final[T]' if st.s == 'Final' else 'T'} = ...)")
+                self.err(why if why != "" else f"cannot infer the type of class attribute '{st.kids[0].s}'; annotate it ({st.kids[0].s}: {'Final[T]' if st.s == 'Final' else 'T'} = ...)")
             if t == "":
-                ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: cannot infer the type of class attribute '{st.kids[0].s}'"
+                why = why if why != "" else f"cannot infer the type of class attribute '{st.kids[0].s}'"
+                ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
                 t = "int"
             self.add_field(ci, st.kids[0].s, t)
             ci.fdefault[st.kids[0].s] = st.kids[1]
@@ -2585,6 +2591,75 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             post = mk("attr", "__post_init__", d.line, [mk("name", me, d.line, [])])
             body.append(mk("expr", "", d.line, [mk("call", "", d.line, [post])]))
     ci.methods["__init__"] = f
+
+def class_none_type(self, ci: ClassInfo, name: str, cbase: str) -> str:
+    # the type of class attribute name that class ci's body binds to None without an annotation
+    # (name = None, which guess does not type), as if annotated: where base cbase binds it as a
+    # class attribute that may be None, its type (the class sets it back to None); else T | None
+    # for the first value of another type that the program gives it, as guess types it: in the
+    # body of a class deriving from ci (a test mixin's values = None, which its subclasses bind
+    # again), self.name = v or cls.name = v in a method of ci or of such a class, and C.name = v
+    # of such a class C in a method, a function or a module's code; NONEVAR, a pointer that reads
+    # as None (none_field), where no code of the program may give it another value (maxDiff =
+    # None); else "" (annotate it). Never for a special method's name, which CPython reads as the
+    # absence of the operation (__hash__ = None, __iter__ = None), or a method's, which None
+    # hides (test_x = None in a subclass): "!" and why
+    if cbase in self.classes and name in self.classes[cbase].ftypes:
+        b = self.classes[cbase]
+        bt = b.ftypes[name]
+        return bt if name in b.fdefault and name not in b.methods and self.widens("None", bt) else ""
+    if name.startswith("__") and name.endswith("__"):
+        how = "a class that defines __eq__ without __hash__ is unhashable already: remove the statement" if name == "__hash__" else "write a method that raises TypeError instead"
+        return f"!{name} = None in the body of class {short(ci.name)} is not supported: CPython reads None bound to a special method's name as the absence of the operation ({how})"
+    if name in ci.methods:
+        return f"!class attribute '{name}' = None hides method {name}() of {short(ci.methods[name].cls)} (not supported: CPython's lookup finds None, not the method)"
+    fam = [ci] + [c for c in self.classes.values() if c is not ci and self.derives(c.name, ci.name)]
+    names: dict[str, bool] = {}
+    for c in fam:
+        names[c.name] = True
+    for c in fam[1:]:
+        for st in c.node.kids[0].kids:
+            v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3 and st.kids[1].kind == "noann") else None
+            if v is not None and st.kids[0].kind == "name" and st.kids[0].s == name and v.kind != "None":
+                t = self.guess(v, FnInfo("", "", c.node, ""))
+                if none_fill(self, t):
+                    return self.optional(t)
+    for c in fam:
+        for m in c.methods.values():
+            if m.node.kind != "def" or m.bad != "":
+                continue
+            # (a class method's cls is its class's name in its body: declare_fn)
+            me = m.params[0] if takes_self(m) and len(m.params) > 0 else ""
+            found: list[Node] = []
+            attr_fills(m.node.kids[2].kids, name, found)
+            for i in range(0, len(found), 2):
+                x = found[i]
+                e = found[i + 1]
+                if x.kind == "name" and (x.s == me or x.s in names) and e.kind != "None" and e.kind != "index" and not empty_display(e):
+                    t = self.guess(e, m)
+                    if none_fill(self, t):
+                        return self.optional(t)
+    outer: list[FnInfo] = [f for f in self.funcs.values() if f.cls == "" and f.node.kind == "def" and f.bad == ""]
+    for f in outer + [self.inits[mod] for mod in self.inits]:
+        found = []
+        attr_fills(f.node.kids[2].kids if f.node.kind == "def" else f.node.kids, name, found)
+        for i in range(0, len(found), 2):
+            x = found[i]
+            e = found[i + 1]
+            if x.kind == "name" and x.s in names and e.kind != "None" and e.kind != "index" and not empty_display(e):
+                t = self.guess(e, f)
+                if none_fill(self, t):
+                    return self.optional(t)
+    for c in fam[1:]:
+        for st in c.node.kids[0].kids:
+            if (st.kind == "def" and st.s == name) or ((st.kind == "assign" or st.kind == "annassign") and st.kids[0].kind == "name" and st.kids[0].s == name and st.kids[-1].kind != "None"):
+                return ""  # (a class deriving from ci binds it again, to a value guess does not type)
+    return "" if self.set_elsewhere(ci, name) else NONEVAR
+
+def none_fill(self, t: str) -> bool:
+    # (class_none_type) is t, which guess gives a value stored to a class attribute that its class
+    # body binds to None, a type that T | None makes of it
+    return t != "" and t != "None" and t != "dyn" and t != NONEVAR and not t.startswith("!") and "?" not in t and self.optional(t) != ""
 
 def gen_nt_class(self, ci: ClassInfo) -> None:
     # class P(NamedTuple): a dataclass (its __init__ and __repr__) whose fields are never
