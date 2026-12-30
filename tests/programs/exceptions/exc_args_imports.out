@@ -1,0 +1,5 @@
+b'aGk=' x True False
+ValueError ('a', 1)
+KeyError (5,)
+RuntimeError ()
+[exit 0]

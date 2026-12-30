@@ -1,0 +1,5 @@
+20 20
+20
+TypeError: Base.area() takes 3 positional arguments but 5 were given
+5
+[exit 0]

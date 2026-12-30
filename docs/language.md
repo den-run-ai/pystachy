@@ -35,20 +35,20 @@ their own contracts; [interoperability](ffi.md) covers C, embedded CPython and e
 | Area | Status | Supported | 🔴 Major gaps | 🟠 Minor gaps |
 |---|---|---|---|---|
 | [Numbers](language/compatibility.md#numbers) | 🟢 Native<br>🧪 Big ints | Checked 64-bit `int`, `float` and `bool`; [`complex`](language/semantics.md#complex-numbers); unbounded `int` with [promoting ints](python-int.md) or explicit [`mpz`](mpz.md) | — | `int` overflow raises `OverflowError` unless the module opts in; numeric identity follows the [typed/dynamic boundary](dynamic-any.md#the-typeddynamic-contract) |
-| [Text and bytes](language/compatibility.md#text-and-file-positions) | 🟡 Bounded | `str` with code-point lengths, indexing and slicing; `bytes` and `bytearray`; f-strings, `%` and `str.format()`; UTF-8, Latin-1 and ASCII codecs; [binary files](../lib/compatibility.md#binary-files) | `memoryview` | `%` and `str.format()` need a constant format; no `\N{...}` escapes; library functions take `bytes`, not a `bytearray` |
+| [Text and bytes](language/compatibility.md#text-and-file-positions) | 🟡 Bounded | `str` with code-point lengths, indexing and slicing; `bytes` and `bytearray`; f-strings, `%` and `str.format()`; UTF-8, Latin-1 and ASCII codecs; [binary files](../lib/compatibility.md#binary-files) | `memoryview` | `%` needs a constant format; `str.format()` of a computed format reads no attribute or item fields; no `\N{...}` escapes; library functions take `bytes`, not a `bytearray` |
 | [Containers](language/semantics.md#operators-and-containers) | 🟢 Native<br>🟡 Union items | `list`, `dict`, `set`, `frozenset`, fixed-shape and runtime-length `tuple`; displays, comprehensions, slices with steps, unpacking | Slice objects | Keys and set elements are ints, strs, bytes, objects, frozensets or tuples (no floats); fixed tuples hold up to nine items; dict views are snapshots |
 | [Static typing](language/typing.md) | 🟢 Native<br>🟡 Unions | Inferred locals, returns and per-call specializations; closed unions; `T \| None` narrowing; `Callable`; generic functions and classes, including PEP 695; type aliases | General object unions | Mutable containers are invariant; empty containers need a type; recursive value aliases are a prototype |
 | [`Any` values](dynamic-any.md) | 🟢 Native<br>🧪 Dynamic | `Any` annotations specialize to concrete types; with `# pystachy: dynamic-any`, runtime-typed values with lazy iteration, comparisons and numeric protocols | Runtime-typed values in modules that do not opt in | Unsupported cross-type comparison bodies raise `TypeError`; some typed boundaries lose numeric identity |
-| [Functions](language/typing.md#functions-callables-and-closures) | 🟢 Native | Every parameter kind and default; lambdas, closures and `nonlocal`; function decorators; `*args` and `**kwargs` per call shape; `Callable` values and bound methods | — | `f(*xs)` of a list and run-time `**` expansion; `Callable[..., R]`; keyword calls through a `Callable` |
+| [Functions](language/typing.md#functions-callables-and-closures) | 🟢 Native | Every parameter kind and default; lambdas, closures and `nonlocal`; function decorators; `*args` and `**kwargs` per call shape; `Callable` values and bound methods | — | Run-time `**` expansion; `*args` of a run-time pack whose items a runtime-length tuple cannot hold; `Callable[..., R]`; keyword calls through a `Callable` |
 | [Classes](language/typing.md#single-inheritance) | 🟢 Native<br>🟡 Hierarchies | Fields, methods, properties, static and class methods, operator methods, dataclasses, `NamedTuple`, single inheritance with overrides and `super()`, method-only secondary bases and traits, classes as values (`type[C]`), two plain builtin exception bases, [`list` and `dict`](language/typing.md#subclasses-of-list-and-dict) or [`set` and `frozenset`](language/typing.md#subclasses-of-set-and-frozenset) as a base, `__slots__`, `abc`, `__getattr__` for [attributes a class does not define](language/semantics.md#attribute-fallback) | General multiple inheritance; subclasses of builtin types other than `list`, `dict`, `set` and `frozenset`; general metaclasses and class decorators; `__getattribute__`, `__setattr__` and `__delattr__` hooks | Reflected arithmetic only with an `int`, `float` or `bool` on the left; `NotImplemented` only from comparison methods |
 | [Reflection](language/semantics.md#reflection) | 🟡 Bounded | `getattr`, `setattr`, `hasattr`, `vars`, `dir` and `type(x).__name__` on classes the compiler knows | `eval`, `exec`; values of attributes named at run time | A run-time name works where only its text or a test is needed |
 | [Statements](language/semantics.md#statements) | 🟡 Bounded | Assignment and unpacking, `:=`, `if`, loops with `else`, `with`, `assert`, `del`, `global`, `nonlocal`; [bounded `match`](language/semantics.md#structural-patterns) | Mapping patterns and class patterns of class hierarchies; async generators | Deleting a global from a function |
 | [Generators and iterators](language/semantics.md#generators) | 🟢 Direct<br>🟡 Suspended | `yield`, `yield from`, `send()`, `throw()` and `close()`; generator expressions; iterator classes; lazy `itertools` | — | A dropped suspended generator is never closed; some consumers materialize their input |
-| [Exceptions](language/semantics.md#exceptions) | 🟡 Bounded | CPython 3.13's builtin hierarchy; user exception classes; `raise ... from`; `try` / `except` / `else` / `finally`; catchable `RecursionError` | `except*` and exception groups | No `e.args` or traceback objects; uncaught errors print CPython's traceback from executables and direct WebAssembly only, without chained exceptions; `MemoryError` and Ctrl-C end the program |
+| [Exceptions](language/semantics.md#exceptions) | 🟡 Bounded | CPython 3.13's builtin hierarchy; user exception classes; `raise ... from`; `try` / `except` / `else` / `finally`; catchable `RecursionError` | `except*` and exception groups | `e.args` holds object values, and a `UnicodeDecodeError`'s raises `NotImplementedError`; no traceback objects; uncaught errors print CPython's traceback from executables and direct WebAssembly only, without chained exceptions; `MemoryError` and Ctrl-C end the program |
 | [Modules](language/modules.md) | 🟡 Bounded | Modules and packages; relative, circular and optional imports; compile-time `__main__`, platform and version branches | CPython C extensions; imports chosen at run time (`importlib.import_module()` of a computed name, `__import__`) | A builtin module's import binds program-wide; a module whose code raises keeps its partial globals |
 | [Standard library](stdlib.md#library-support-at-a-glance) | 🟡 Bounded | [Common builtins](language/modules.md#builtins); `sys`, `os`, `math`, `time`, `errno`, `tempfile`, `select`; shipped `re`, `json`, `collections`, `itertools`, `functools`, `datetime`, `tomllib`, `logging` and more | Starting threads (`threading` runs one), `asyncio`, `socket`, `multiprocessing` and other unshipped modules | Each module supports its own API subset |
 | [Memory and lifetime](language/compatibility.md#memory-and-resource-lifetime) | 🟡 Bounded | Automatic memory through a conservative, batched collector; `with` closes files; experimental `weakref.ref` | Finalizers: `__del__` never runs | A dropped file closes at a later collection; no weak containers |
-| [Interop and concurrency](ffi.md) | 🧪 Experimental | C calls (`ffi`); CPython embedded through `pyobj`; extension modules that CPython imports, also in [process pools](concurrency.md) | Native threads; `asyncio` | `pyobj` converts scalars only; an extension runs only on the thread that imported it |
+| [Interop and concurrency](ffi.md) | 🧪 Experimental | C calls (`ffi`); CPython embedded through `pyobj`; extension modules that CPython imports, also in [process pools](concurrency.md); `asyncio`'s [event loop, tasks, locks and queues](../lib/compatibility.md#asyncio) without I/O | Native threads; `asyncio`'s I/O | `pyobj` converts scalars only; an extension runs only on the thread that imported it |
 
 The table describes the current source tree; the [release notes](releases/) record what changed
 between releases. [Unsupported features](#unsupported-features) and
@@ -253,7 +253,7 @@ program's classes (`__enter__` and `__exit__`), and `lib/contextlib` provides
 |---|---|
 | Arithmetic and comparisons | Checked integer arithmetic, floating point, bitwise operations, chained comparisons |
 | Assignment expressions | `x := v` in conditions, comprehensions, arguments and other expressions, binding `x` as `x = v` does |
-| Text formatting | F-strings, and `%` formatting and `str.format()` of a literal format string |
+| Text formatting | F-strings, `%` formatting of a literal format string, and `str.format()` |
 | Containers | List, dictionary, set and tuple displays, `*` items in list and tuple displays; list, set and dict comprehensions with any number of `for` and `if` clauses |
 | Indexing and slicing | Negative indices; string, list and tuple slices with optional steps; list slice assignment and `del` |
 | Iterator-like expressions | `range`, `enumerate`, `zip`, `reversed` in supported loops and consumers |
@@ -285,7 +285,9 @@ restrictions, evaluation order, protocols and [iterators](language/semantics.md#
   `isinstance()`, called and raised
   ([exception classes as values](language/semantics.md#exception-classes-as-values)).
 
-Exception attributes such as `e.args`, exception groups and `except*` are not supported.
+`e.args` is CPython's tuple of an exception's arguments, as object values
+([exception arguments](language/semantics.md#exceptions)); other exception attributes,
+exception groups and `except*` are not supported.
 Uncaught exceptions print CPython's traceback in an executable (`build`, or `run` with the
 program cache) or a directly emitted WebAssembly program, without chained exceptions'
 tracebacks; JIT-run programs print the final line.
@@ -371,8 +373,8 @@ can avoid compiling unused branches that contain one. The main gaps:
   generators ([coroutines](language/semantics.md#coroutines) compile), `except*` and unrestricted argument
   expansion.
 - **Run-time code:** `eval`, `exec` and imports chosen at run time.
-- **Concurrency:** native threads and `asyncio`; CPython can run compiled extension modules in
-  [process pools](concurrency.md) instead.
+- **Concurrency:** native threads, and `asyncio`'s I/O; CPython can run compiled
+  extension modules in [process pools](concurrency.md) instead.
 
 The [detailed restriction list](language/compatibility.md#rejected-rather-than-miscompiled)
 records the less common cases.

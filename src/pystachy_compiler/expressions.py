@@ -27,6 +27,7 @@ from src.pystachy_compiler.specs import (
     FOPS,
     FRT,
     GALIASSUB,
+    FILE_ATTRS,
     HASATTR,
     ICMP,
     IFACE_BOUND,
@@ -60,6 +61,7 @@ from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, m
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
+    coro_is,
     holds_dyn,
     holds_no_object,
     packed_item,
@@ -454,6 +456,10 @@ def gen_static(self, n: Node) -> int:
         if n.kids[0].s != "__pys_copy_is_object":
             return 1 if self.copy_own(t, n.kids[0].s == "__pys_deepcopy_is_own") == 1 else -1
         return 1 if t == "dyn" or unopt(t) in self.classes else 0
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_coro_is" and len(n.kids) == 2 and lib_prim(self, n, "_pystachy_coro"):
+        # (lib/_pystachy_coro.py's test of a coroutine, which its static type decides, so that
+        # asyncio compiles a coroutine's branch or a future's: coroutines.py's gen_coro_prim)
+        return coro_is(self.static_type(n.kids[1], True))
     if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == "__pys_is_any" and len(n.kids) == 2 and (lib_prim(self, n, "_pystachy_mappingproxy") or lib_prim(self, n, "_pystachy_bytearray") or lib_prim(self, n, "collections", "collections/__init__.py")):
         # (lib's test of an Any value: builtins.py)
         t = self.static_type(n.kids[1], True)
@@ -596,6 +602,8 @@ def gen_has(self, t: str, a: str) -> int:
         return -1 if self.is_dc(t) and a in "__dataclass_fields__ __dataclass_params__".split() else 0
     b = "list" if is_list(t) else "dict" if is_dict(t) else "tuple" if is_tuple(t) or is_vtuple(t) else "int" if t == "bool" else "generator" if is_gen(t) else t
     b = t[: t.find("[")] if is_set(t) else b
+    if b == "file" and a in FILE_ATTRS.split() and a not in HASATTR["file"].split():
+        self.err(f"hasattr() of '{a}' on a {tname(t)} is not supported: CPython's has it, which Pystachy's file does not")
     if b in HASATTR:
         return 1 if a in HASATTR[b].split() else 0
     self.err(f"hasattr() of '{a}' on a {tname(t)} is not supported")
@@ -872,6 +880,8 @@ def gen_cabc_exact(self, c: str, k: str) -> int:
         return 1 if k in ["Hashable", "Iterable", "Reversible", "Sized", "Container", "Collection", "Sequence"] else 0
     if o == "collections$deque" and lib_source(self.classes[o].node.line, self.libdir, "collections/__init__.py") and (k == "Sequence" or k == "MutableSequence"):
         return 1
+    if o == "array$array" and lib_source(self.classes[o].node.line, self.libdir, "_pystachy_array.py") and k in ["Reversible", "Sequence", "MutableSequence"]:
+        return 1  # (arraymodule.c registers MutableSequence)
     if o == CABCS + "$KeysView" or o == CABCS + "$ItemsView":
         if k == "Set" or k == "MappingView":
             return 1  # (CPython's derive from MappingView and Set)
@@ -1539,6 +1549,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         if c in self.classes:
             self.no_class_attr(c, n.s)
         o = self.expr(n.kids[0], "")
+        if n.s == "args" and self.exc_args_read(o):
+            return self.exc_args_of(o, n)  # (e.args of an exception: exceptions.py)
         if self.reference_union(o.t) or (self.rolex != o.v and self.role_field(o.t, n.s)):
             # Share getattr's exact-class arms, including property calls and
             # missing-field errors, without boxing any native field storage. An attribute
@@ -3896,7 +3908,7 @@ def gen_usubscript(self, n: Node, o: Val) -> Val:
         if bad != "":
             self.raise_("TypeError", self.sconst(bad))
         elif is_dict(m) and (targs(m)[0] == "str") != (kt == "str"):
-            self.raise_("KeyError", self.repr(index).v, self.sconst("KeyError"))  # (no key of that type)
+            self.key_error(index)  # (no key of that type)
         else:
             item = self.uget(Val(o.v, t), m)
             # (a sequence's index as an int: a bool's, or a promoting int's, bigints.py)
@@ -4521,6 +4533,13 @@ def boolop_type(self, op: str, at: str, bt: str, want: str = "") -> str:
     return rt
 
 
+def scalar_arms(self, at: str, bt: str) -> bool:
+    # are at and bt two of the scalar types int, float and str, the second of which no
+    # conversion gives the first: arms of a conditional expression that only their union holds
+    scalars = ["int", "float", "str"]
+    return at in scalars and bt in scalars and at != bt and not self.widens(bt, at) and not self.converts(bt, at) and not self.boxes(bt, at)
+
+
 def gen_ifexp(self, n: Node, want: str, resultsoft: bool = False, kept: list[str] | None = None) -> Val:
     # kept: see left_operand. Arms of one scalar type then make no union, and kept takes want;
     # arms of two types make it as they do otherwise, the first boxed at its edge once the
@@ -4603,6 +4622,8 @@ def gen_ifexp(self, n: Node, want: str, resultsoft: bool = False, kept: list[str
         t = self.class_join(a.t, b.t, want)  # (objects of two classes of one hierarchy: of their base)
     if e1 != "" and e2 != "" and a.t != b.t and want == "" and self.is_iface(self.iter_join(a.t, b.t)):
         t = self.iter_join(a.t, b.t)  # (distinct iterators: each boxed in its arm as their Iterator[T], interfaces.py)
+    if e1 != "" and e2 != "" and want == "" and t == a.t and scalar_arms(self, a.t, b.t):
+        t = self.union_type([a.t, b.t])  # (an int and a float, or a str and an int, where nothing expects a type: their union, each boxed in its arm, as a display's items join)
     wface = unopt(want)
     if e1 != "" and e2 != "" and a.t != b.t and t == a.t and self.is_iface(wface) and a.t in self.classes and not self.is_iface(a.t) and ((b.t in self.classes and not self.is_iface(b.t) and not self.derives(b.t, a.t)) or b.t == wface):
         t = wface  # (objects of classes the first's type cannot hold, or the second already the protocol's value, where one is expected: each boxed as it in its arm, interfaces.py)

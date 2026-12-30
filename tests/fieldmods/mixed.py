@@ -4,7 +4,7 @@
 
 
 def pick(c: bool, a: int, s: str):
-    return a if c else s
+    return a if c else [s]  # (an int and a list, which no inferred union holds)
 
 
 class Pick:

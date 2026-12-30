@@ -1,0 +1,12 @@
+True True True True True 8 True
+5 5
+hello
+True True True True 8 True
+True True True True True 8 True
+True True True True 8 True True
+True True True True 8 True
+True True True True 8 True
+mkstemp FileNotFoundError [Errno 2] No such file or directory:  missing
+mkdtemp FileNotFoundError [Errno 2] No such file or directory:  missing
+False
+[exit 0]

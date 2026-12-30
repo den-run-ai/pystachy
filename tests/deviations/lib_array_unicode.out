@@ -1,0 +1,4 @@
+NotImplementedError: array of type code 'w' is not supported: Pystachy's arrays hold ints and floats
+NotImplementedError: array of type code 'u' is not supported: Pystachy's arrays hold ints and floats
+TypeError: unhashable type: 'array'
+[exit 0]

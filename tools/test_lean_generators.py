@@ -55,6 +55,19 @@ def inspect(program, directory):
         raise AssertionError(result.stdout + result.stderr)
     return boundary.read_snapshot((directory / "typed-after.json"), boundary.MAX_PROGRAM_BYTES)[0]
 
+# (a generator that yields the int member of a union it tested: the yielded word is that member's
+# payload bits, which its consumer reads as the generator's element type)
+TESTED_YIELDS = '''from typing import Iterator
+
+
+def ints(xs: list[int | str]) -> Iterator[int]:
+    for x in xs:
+        if isinstance(x, int):
+            yield x
+
+
+print(list(ints([1, "a", 3, "b"])))
+'''
 
 class GeneratorTests(unittest.TestCase):
     @classmethod
@@ -69,6 +82,9 @@ class GeneratorTests(unittest.TestCase):
         source = Path(cls.temp.name) / "union_items.py"
         source.write_text(UNION_ITEMS)
         cls.union_items = inspect(source, Path(cls.temp.name) / "union_items")
+        source = Path(cls.temp.name) / "tested_yields.py"
+        source.write_text(TESTED_YIELDS)
+        cls.tested_yields = inspect(source, Path(cls.temp.name) / "tested_yields")
 
     def sample(self):
         return copy.deepcopy(self.snapshot)
@@ -154,6 +170,16 @@ class GeneratorTests(unittest.TestCase):
                 word = box["operands"][1]["value"] if case == "raw str word" else "0"
                 yields[1]["operands"][0] = {"value": word, "type": "%slot"}
                 self.assertEqual(self.union(snapshot, "@f.consume")["status"], "rejected")
+
+    def test_yielded_payload_bits_are_the_generators_element(self):
+        # ints yields x's payload bits where x's tag is int: an obligation at the generator's element
+        # type, int. With the tag test's branches swapped, it yields a str's bits as an int.
+        self.assertEqual(self.union(copy.deepcopy(self.tested_yields), "@f.ints.1")["status"], "accepted")
+        snapshot = copy.deepcopy(self.tested_yields)
+        tested, = self.tag_tests(self.function(snapshot, "@f.ints.1"))
+        branch = tested["operations"][-1]
+        branch["targets"] = branch["targets"][::-1]
+        self.assertEqual(self.union(snapshot, "@f.ints.1")["status"], "rejected")
 
     def test_a_generator_call_returns_before_its_body(self):
         # A layout that lets Tally's code read total unflagged, and __init__ reading it right after

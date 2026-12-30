@@ -47,6 +47,10 @@ Each shape is a family of programs whose size grows with N:
            and read in both branches (the union proof keeps a local's facts only where a load
            may still read it, and the values each block still reads are found by the words of
            bits that hold one)
+  pyintcalls one function of a python-int module whose result is a call of an imported module's
+           function of 64-bit int parameters, nested N / 25 deep, each the first argument of the
+           one around it (deciding whether each argument is a promoting int dried the calls inside
+           it again for each call around them: time exponential in the depth, #2236)
   nested   one function of defs nested in one another, each calling the one inside it and the
            innermost reading the outermost's parameter, sqrt(2N / 5) deep (14 and 20 for N = 500
            and 1000): N is the size of the program, whose text grows with the square of its
@@ -303,6 +307,14 @@ def loopunions(n):
     return {"main.py": src}
 
 
+def pyintcalls(n):
+    e = "n"
+    for _ in range(n // 25):
+        e = f"h({e}, g())"
+    main = ["# pystachy: python-int", "from m import h", "def g() -> int:", "    return 1", "def run(n: int) -> int:", f"    return {e}", "print(run(5))"]
+    return {"main.py": main, "m.py": ["def h(a: int, b: int) -> int:", "    return a + b"]}
+
+
 def nested(n):
     depth = math.isqrt(2 * n // 5)
     src = ["def outer(x):"] + ["    " * (i + 1) + f"def f{i}(y):" for i in range(depth)]
@@ -317,7 +329,7 @@ SHAPES = {"funcs": funcs, "globals": globals_, "both": both, "long": long, "top"
           "topelifs": topelifs, "strelifs": strelifs, "comps": comps, "chain": chain,
           "lookups": lookups, "gdicts": gdicts, "dropped": dropped, "nones": nones, "nulls": nulls,
           "handlers": handlers, "samehandlers": samehandlers, "rows": rows, "looplocals": looplocals, "loopunions": loopunions,
-          "nested": nested}
+          "pyintcalls": pyintcalls, "nested": nested}
 
 
 def write(d, files):

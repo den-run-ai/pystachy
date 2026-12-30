@@ -1,0 +1,5 @@
+caught UnicodeDecodeError
+'utf-8' codec can't decode byte 0xff in position 3: invalid start byte
+UnicodeDecodeError('utf-8', b'ok \xff', 3, 4, 'invalid start byte')
+NotImplementedError: e.args of this UnicodeDecodeError is not supported: its arguments hold a value that no object value can hold (a bytes); read str(e) or repr(e)
+[exit 0]

@@ -474,7 +474,12 @@ determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
 uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
 `evens, odds = [], []`, each name gets its own empty container, which its own first fill types
-([test](../../tests/programs/containers/empty_tuple_targets.py)).
+([test](../../tests/programs/containers/empty_tuple_targets.py)). A fill whose object is a
+conditional expression, `(evens if i % 2 == 0 else odds).append(i)`, fills each variable that it
+may give (not an arm that the types leave out); where the other arm already holds items of
+another type, the arms do not join
+([test](../../tests/programs/containers/empty_ifexp_receiver.py),
+[rejection](../../tests/errors/containers/empty_ifexp_receiver_typed.py)).
 
 A dict whose first fill stores an empty container as an item, `d[k] = []` (also `{}`, `set()`,
 or `d.setdefault(k, [])` on its own), takes its type from the first later use that shows what
@@ -494,7 +499,14 @@ items, whose optional form is a box; annotate it then.
 Before inference succeeds, length and truth tests are allowed. A read earlier in the source
 may obtain its type from a later operation when that operation's item type is known.
 In a template, only code that runs for the selected argument types contributes to inference.
-If a local container is never filled, its use context may supply its type.
+If a local container is never filled, its use context may supply its type. One that nothing
+fills, in a function or the main module's code, that only empty displays bind, and that is read
+only where what it would hold cannot matter compiles as CPython runs it. Those reads are
+`print()` and one-argument `len()`, `str()`, `repr()` and `bool()`, a truth test, `==` or `!=`
+with an empty display of its kind, `is` or `is not None`, and a `for` loop whose variable
+nothing reads ([test](../../tests/programs/containers/empty_never_filled.py)). With any
+other read, such as an alias, an argument of another call or a nested function's read, the
+rules above apply ([rejection](../../tests/errors/containers/empty_never_filled_passed.py)).
 
 A field of a class, of the main module or an imported one, works the same way when the class
 assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
@@ -537,7 +549,11 @@ arm of a value that reads the global itself (`n = 1 if n is None else n + 1`); f
 the class's `self.x = v` assignments, typed as `__init__`'s are. Otherwise a function or method
 that assigns it, unless it is a template (a parameter without an annotation), is compiled
 first; `self.x = v` in a method of an unrelated class assigns that class's own field, not this
-one. A comparison with `None` by `is` needs no type. A global or field that no code gives
+one. Where none of these finds it, as for a class template's method that only its call compiles,
+the read is provisional: once the store that gives the field its type is compiled, the program is
+compiled again with the field's `T | None` from the start, so no code reads it as `None` alone
+([test](../../tests/programs/classes/none_field_template_bool.py)). A comparison with `None` by
+`is` needs no type, and a test of such a field for `None` narrows nothing until its type is known. A global or field that no code gives
 another value reads as `None`. If a later compiled store reveals a global's type, inference
 revisits its earlier reads and copies, including across calls to template setters. This
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:
@@ -776,8 +792,11 @@ print(mean([1.5, 2.5]), half(4), half(5))  # 2.0 2 2.5
 ```
 
 `total` is an `int | float` here, which holds the int `0` and then floats, and `half()`
-returns an `int | float`. The members are `int`, `float`, `bool` and `str`, with `None`
-([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
+returns an `int | float`. So does a conditional expression whose arms are two of `int`,
+`float` and `str`, where nothing expects a type (`return 1 if n == 0 else n / 2`); where an
+annotation or a parameter expects one, each arm must have it
+([test](../../tests/programs/inference/ifexp_scalar_union.py)). The members are `int`,
+`float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a
 `list[tuple[str, int | float]]`. Tuples of other lengths join into a
@@ -787,7 +806,14 @@ makes a `list[tuple[str, tuple[int, ...]]]` (each a new tuple, as
 [conversions](compatibility.md#deviations-from-cpython) make; `(1,)` and `("a", "b")` do not join). A display whose items no inferred union holds, such as a
 list or an object among scalars, is an error that names the two remedies: an annotation with
 a [union that holds them](#mixed-scalar-and-container-unions), or the module's
-[dynamic `Any`](../dynamic-any.md) opt-in. A list made by a call of a function without a return
+[dynamic `Any`](../dynamic-any.md) opt-in. A list's or dict's items are not joined after the
+fact: one whose items have a type already, from its display or its first fill, given a scalar of
+another type later (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`) is an error
+that names the union to annotate it with (`xs: list[int | float] = ...`;
+[rejection](../../tests/errors/containers/items_union_append.py)), where the variable or field
+holds a container of its own, one that a display or comprehension of its binding made and that
+nothing else is given ([rejection](../../tests/errors/containers/items_union_alias.py)).
+A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a
 method called on a variable (`ops.scale(u, 0.5)`, `self.scale(...)`) whose class no other
@@ -1515,14 +1541,20 @@ the type of its returns that do not depend on the recursion: its base case, or t
 conditional expression that does not recurse (`return n if n < 2 else fib(n - 1) + fib(n - 2)`).
 Those values must have one type, read only variables whose types are known at the recursive
 call, and none may be `None`; the function must end in a return on every path. Through
-another function of its module (mutual recursion), only literal values count. The first
+another function of its module (mutual recursion), only literal values count. A function
+whose every return returns `None`, or what its own call returns, returns `None`
+([test](../../tests/programs/inference/recursion_void_returns.py)). The first
 return compiled keeps to that type, as for an annotation. A generator function that
 delegates to itself before its first yield takes its items' type from its other yields the
 same way ([tests](../../tests/programs/inference/recursion_base_after.py),
 [generator](../../tests/programs/generators/gen_recursive_first.py),
 [rejection](../../tests/errors/inference/recursion_none_base.py)). Otherwise its recursive
 calls can retain the existing `None` signature, and value-returning recursion before a result
-type is known requires an explicit return annotation.
+type is known requires an explicit return annotation. The error names that annotation where
+the other returns show it: the union of their types, with `None` where one returns `None` or
+the function may end without a return (`-> int | None`). Each recursive return must return the
+call's value, or the result of arithmetic on it and an int or a float that the union holds
+([remedies applied](../../tests/programs/containers/items_union_remedies.py)).
 Unsupported code becomes an error when that specialization needs it; syntax errors are
 checked regardless of use.
 
@@ -1698,7 +1730,29 @@ Tuple arguments and list or tuple displays can be unpacked into any callable:
 `fn(*args)` or `fn(*[a, b])`. `print()` additionally accepts a list, string or dict through `*`.
 In dynamic-`Any` modules, a callable held in `Any` also accepts
 [runtime argument packs](../dynamic-any.md#runtime-argument-unpacking) for fixed signatures.
-Other runtime list unpacking remains unsupported.
+
+A pack whose length only the run time knows (a list, a `tuple[T, ...]`, a range, a str, a dict's
+keys, a set or a generator) can be unpacked into a function, lambda, closure, bound method,
+an object's method or an ordinary class's constructor: `f(*xs)`, `f(0, *xs, k=v)`,
+`obj.m(*xs)`, `Point(*coords)`. The arguments are evaluated first, in order: each pack is
+taken where it stands, except a sole one, which is taken once the keyword arguments are
+evaluated, as CPython takes it. The items then fill the positional parameters, and a count
+that the signature does not take raises CPython's `TypeError` at the call (a missing argument,
+too many, a keyword given twice); a callee with `*args` receives the items past its positional
+parameters as a `tuple[T, ...]`, whose item type must be one a
+[runtime-length tuple](#supported-types) holds. The calls with each count compile apart and must
+return one type. `max(*xs)` and `min(*xs)` take the items as CPython's do, for items that are
+numbers, strs or objects of classes that do not iterate.
+
+`zip(*rows)` of a run-time number of rows, which are lists, strs or tuples of one item type,
+is supported where `zip()` is: as a for loop's or a comprehension's iterable, the first
+iterable of a generator expression, and the argument of a consumer (`[sum(c) for c in
+zip(*m)]`, `list(zip(*m))`). Its items are runtime-length tuples, made by lib's
+`_pystachy_zip` generator from a new list of the rows taken at the call. `a, b = zip(*pairs)`
+unpacks the columns into names, also of rows that are tuples of different item types, with
+CPython's `ValueError` where the rows are empty or the counts differ. Unpacking a run-time
+pack into a builtin other than `print()`, `max()`, `min()` and `zip()`, or into a decorated
+function or a property, remains unsupported.
 
 `**kwargs` has a fixed set of keyword names and value types for each call. It supports
 indexing, `get()`, membership, length, truth tests, iteration and `keys()`. If its values

@@ -1,0 +1,5 @@
+1 a early 0
+c p
+NameError: name 'Q' is not defined
+main 2 0 1 q
+[exit 0]

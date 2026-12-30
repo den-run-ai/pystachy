@@ -43,13 +43,27 @@ from src.pystachy_compiler.specs import (
     RTSYM,
     builtin_standin,
 )
-from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, put_s
+from src.pystachy_compiler.syntax import LEAVES, NOKIDS, Node, has_kind, put_s
 
 
 def generator_identity(t: str, tracking: bool) -> bool:
     # Numeric yield channels with a nullable object-identity companion. Optional
     # numbers keep their nullable representation box separately from identity.
     return tracking and t in ["int", "float", "opt[int]", "opt[float]"]
+
+
+def return_identity(t: str, tracking: bool) -> bool:
+    # A number that a generator or coroutine returns (its R; a promoting int's BIG as int) keeps
+    # its object's identity box in the same companion word, after the promise's words: gen.ret
+    # stores it once the frame is cleared, and the reader of the value (gen_returned) takes it
+    return generator_identity("int" if t == BIG else t, tracking)
+
+
+def promise_identity(f: FnInfo, tracking: bool) -> bool:
+    # does generator or coroutine function f's promise end with that word: it yields or returns
+    # a number. A consumer that knows only gen[Y] (no R) clears it where Y is a number
+    r = targs(f.ret)[2] if f.ret.startswith("coro[") else f.gret
+    return generator_identity(targs(f.ret)[0], tracking) or return_identity(r, tracking)
 
 
 def generator_slots(protocol: bool, promoting: bool, identity: bool) -> int:
@@ -799,6 +813,16 @@ def is_coro(t: str) -> bool:
     return t.startswith("coro[")
 
 
+def coro_is(t: str) -> int:
+    # whether a value of static type t is a coroutine: 1 or 0 where t decides, -1 where the value
+    # does (Any, an optional coroutine or a union with one), as gen_static's tests answer
+    if t == "" or t == "dyn" or (is_opt(t) and is_coro(unopt(t))):
+        return -1
+    if is_union(t) and len([m for m in umembers(t) if is_coro(m) or m == "dyn"]) > 0:
+        return -1
+    return 1 if is_coro(t) else 0
+
+
 def is_handle(t: str) -> bool:
     # a generator or a coroutine: an LLVM coroutine's handle, whose promise gen.promise addresses
     return t.startswith("gen[") or t.startswith("coro[")
@@ -841,6 +865,56 @@ def pure_arg(e: Node) -> bool:
     # constant or an empty display (Gen.star_call leaves it for its parameter to type)
     k = e.kind
     return k in INERT or ((k == "list" or k == "dict" or k == "tuple") and len(e.kids) == 0)
+
+
+def still_arg(n: Node) -> int:
+    # (builtins' args_first, calls' int_args_first) 1 for an argument that runs nothing (pure_arg: a
+    # constant or an empty display; a negative number; a name, whose read runs no code) or a value
+    # computed already (vnode), 2 for another display or a lambda, which stay as they are, typed by
+    # what takes them; else 0
+    if pure_arg(n) or n.kind == "val" or n.kind == "name" or (n.kind == "unary" and n.s == "-" and n.kids[0].kind in INERT):
+        return 1
+    if n.kind in ["list", "tuple", "dict", "set", "listcomp", "setcomp", "dictcomp", "nestedcomp", "lambda"]:
+        return 2
+    return 0
+
+
+def int_arg(n: Node, funcs: dict[str, FnInfo]) -> bool:
+    # (builtins' args_first, calls' int_args_first) may argument n be a promoting int, which dry()
+    # types wherever it stands: a name, a number, or an operator, an attribute, a subscript or a call
+    # of a function of the program (funcs) on such operands. (dry() of an argument that only some
+    # calls take, map() or an empty display, would report what another position does not take)
+    k = n.kind
+    if k == "name" or k == "int":
+        return True
+    if k == "unary" or k == "binop" or k == "index" or k == "attr":
+        return all([int_arg(x, funcs) for x in n.kids])
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in funcs:
+        return all([int_arg(x, funcs) for x in n.kids[1:]])
+    return False
+
+
+def typed_alike(n: Node, funcs: dict[str, FnInfo]) -> bool:
+    # (builtins' args_first) is argument n typed the same whatever type is expected of it, so that it
+    # may be compiled before the method that takes it: a name, a constant, an f-string, an operator,
+    # a comparison, an attribute or a subscript of such operands, or a call of a function of the
+    # program with such arguments. Not a conditional expression, a boolean operator, a display, a
+    # comprehension or a lambda, nor a method's or a builtin's call: the type the method expects may
+    # type them (an empty display in them, list()), so they stay where the method compiles them
+    k = n.kind
+    if k == "name" or k == "val" or k == "fstr" or (k in INERT and k != "None" and k != "ellipsis"):
+        return True
+    if k == "unary" or k == "binop" or k == "cmp" or k == "index" or k == "attr":
+        return all([typed_alike(x, funcs) for x in n.kids])
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s in funcs:
+        return all([typed_alike(x.kids[0] if x.kind == "kw" else x, funcs) for x in n.kids[1:]])
+    return False
+
+
+def walrus_args(vs: list[Node]) -> bool:
+    # (builtins' args_first, calls' int_args_first) does an argument bind a name with :=, which a dry
+    # run of the arguments does not bind (bmethod compiles such arguments in order itself, #1381)
+    return any([has_kind(v, "walrus") for v in vs])
 
 
 def has_method(base: str, m: str) -> bool:
@@ -1611,10 +1685,10 @@ def template_ok(name: str) -> bool:
     # may a method of this name be a template, its unannotated parameters typed by each call (M2)?
     # Not __init__, whose parameters type the fields it assigns, nor a special method that CPython
     # calls implicitly, but an operator's (SPECIAL's of two parameters) and __call__, __getitem__,
-    # __setitem__, __delitem__, __contains__, __enter__ and __exit__, which a call compiles as
-    # any other (a with statement's too: its __exit__ is called with an exception, and with
-    # None for each argument), and __deepcopy__, which lib/copy.py calls so (the memo that
-    # copy.deepcopy() gives it is an object of its own class)
+    # __setitem__, __delitem__, __contains__, __enter__, __exit__ and __aexit__, which a call
+    # compiles as any other (a with statement's too: its __exit__ is called with an exception, and
+    # with None for each argument, as async with's __aexit__ is), and __deepcopy__, which
+    # lib/copy.py calls so (the memo that copy.deepcopy() gives it is an object of its own class)
     if not (name.startswith("__") and name.endswith("__")):
         return True
     # Power may also declare an optional modulus parameter: normal call binding checks
@@ -1626,7 +1700,7 @@ def template_ok(name: str) -> bool:
     if name in "__radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rmatmul__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __rpow__ __rdivmod__".split():
         return True
     # divmod(o, x) calls __divmod__ as written, as round() calls __round__
-    return name in "__call__ __getitem__ __setitem__ __delitem__ __contains__ __enter__ __exit__ __pow__ __ipow__ __deepcopy__ __round__ __divmod__".split() or (name in SPECIAL and SPECIAL[name].startswith("2:"))
+    return name in "__call__ __getitem__ __setitem__ __delitem__ __contains__ __enter__ __exit__ __aexit__ __pow__ __ipow__ __deepcopy__ __round__ __divmod__".split() or (name in SPECIAL and SPECIAL[name].startswith("2:"))
 
 
 def takes_self(f: FnInfo) -> bool:

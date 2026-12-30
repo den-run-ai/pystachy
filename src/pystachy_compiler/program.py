@@ -7,7 +7,7 @@ from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
-from src.pystachy_compiler.coroutines import has_async
+from src.pystachy_compiler.coroutines import has_async, is_async
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.module import Mod
@@ -31,6 +31,7 @@ from src.pystachy_compiler.specs import (
     LIBS,
     LINKDL,
     MODATTRS,
+    NONEVAR,
     OBJECTS,
     PURE,
     PYBUILTINS,
@@ -1889,7 +1890,9 @@ def gen_class_problem(self, m: Mod, st: Node, exc: bool) -> str:
     if len(st.kids) > 2 or (len(st.kids) > 1 and (dc_args(st.kids[1]).startswith("!") or self.imported(st.kids[1].s) != "dataclasses.dataclass")):
         return f"its decorator @{short(st.kids[1].s)} is not supported"
     props: dict[str, bool] = {}  # (its properties, and their setters and deleters: x.setter)
-    for b in st.kids[0].kids:
+    for b0 in st.kids[0].kids:
+        # (an async def's async marker, its first "decorator", is none: coroutines.is_async)
+        b = mk(b0.kind, b0.s, b0.line, b0.kids[:3] + b0.kids[4:]) if is_async(b0) else b0
         if b.kind == "def":
             ps = b.kids[0].kids
             deco = b.kids[3].s if len(b.kids) == 4 and len(b.kids[3].kids) == 0 else ""
@@ -3065,6 +3068,64 @@ def base_reads(b: Node, out: list[Node]) -> None:
             base_reads(k, out)
 
 
+def imports_early(bymod: dict[str, Mod], c: str, name: str, edges: dict[str, list[str]], reach: dict[str, dict[str, bool]]) -> bool:
+    # (prep_admit) may the code of the module of class c, before c's class statement, import module
+    # name: itself or through the modules it imports, also in the functions they define (edges: the
+    # modules each module's code and functions import; reach: importers', by name and c's module)?
+    q = owner(c)
+    if q not in bymod or name not in bymod:
+        return False
+    key = name + " " + q
+    if key not in reach:
+        reach[key] = importers(bymod, name, q, edges)
+    for st in bymod[q].body.kids:
+        if (st.kind == "class" or st.kind == "subclass") and st.s == c:
+            return False
+        if imports_any(st, name, reach[key]):
+            return True
+    return False
+
+
+def importers(bymod: dict[str, Mod], name: str, skip: str, edges: dict[str, list[str]]) -> dict[str, bool]:
+    # (imports_early) the modules but skip whose code, or a function it defines, imports module name,
+    # itself or through such a module but skip (whose code runs already: its import goes on)
+    if len(edges) == 0:
+        for x in bymod:
+            found: list[str] = []
+            uimports_in(bymod[x].body, found)
+            edges[x] = found
+    out: dict[str, bool] = {}
+    more = True
+    while more:
+        more = False
+        for x in bymod:
+            if x != skip and x not in out and any([y == name or y in out for y in edges[x]]):
+                out[x] = True
+                more = True
+    return out
+
+
+def uimports_in(n: Node, out: list[str]) -> None:
+    # (importers) the modules that code n imports, also in the functions it defines
+    if n.kind == "uimport":
+        for x in n.kids:
+            out.append(x.s)
+    for k in n.kids:
+        uimports_in(k, out)
+
+
+def imports_any(n: Node, name: str, via: dict[str, bool]) -> bool:
+    # (imports_early) does code n import module name, or one of via, also in the functions it defines
+    if n.kind == "uimport":
+        for x in n.kids:
+            if x.s == name or x.s in via:
+                return True
+    for k in n.kids:
+        if imports_any(k, name, via):
+            return True
+    return False
+
+
 def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
     # Prepare's admission of the program's classes, after its normalizing of mods: each class's
     # ClassInfo, its problems and tag, the templates and the class hierarchies it admits
@@ -3183,10 +3244,26 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
         # function's import, an import in a branch not taken), so each class statement of the
         # imported modules checks the classes its bases name where it runs, as CPython reads
         # them there (statements' base_bound). Only in such a program, which was rejected
-        # before: the others' class statements are compiled as they were (#2155)
+        # before (#2152)
         for c in reads:
             if c in self.classes:
                 self.basereads[c] = reads[c]
+    else:
+        # Elsewhere, a class statement checks a base of another module's where that module's code,
+        # before the base's statement, may import the class's module (an import, also in a function
+        # that code may call, of the module or of one that imports it): CPython then finds the base
+        # unbound where the class statement runs first (#2155). The others' class statements are
+        # compiled as they were
+        bymod: dict[str, Mod] = {}
+        for m in mods:
+            bymod[m.name] = m
+        edges: dict[str, list[str]] = {}
+        reach: dict[str, dict[str, bool]] = {}
+        for c in reads:
+            if c in self.classes:
+                early = [b for b in reads[c] if b.s in self.classes and owner(b.s) != self.classes[c].mod and imports_early(bymod, b.s, self.classes[c].mod, edges, reach)]
+                if len(early) > 0:
+                    self.basereads[c] = early
     for ci in list(self.classes.values()):
         if ci.node.line in ORDERED:
             self.ordered_class(ci)  # (before the methods of the class bodies are declared)
@@ -3667,6 +3744,16 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
     # terminal). Finish these even if earlier fields used the ordinary join budget.
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
+    for k in [k[8:] for k in self.nonereads if k.startswith("pending ")]:
+        # (a field read provisionally, declarations.none_field, whose type a store gave it since,
+        # by whatever path: the next pass declares it so, as refine_field asks, and compiles
+        # the read again. No provisional read stays where its field has a type; none is made
+        # on the last pass; #2283)
+        owner_cls = k[: k.rfind(".")]
+        fname = k[k.rfind(".") + 1 :]
+        ft = self.classes[owner_cls].ftypes.get(fname, "") if owner_cls in self.classes else ""
+        if ft != "" and ft != NONEVAR and f"field:{self.stable(owner_cls)}.{fname}" not in self.newhints:
+            self.newhints[f"field:{self.stable(owner_cls)}.{fname}"] = ft
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
 

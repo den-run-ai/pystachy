@@ -6,7 +6,7 @@ from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
-from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, EXCARGS, LINES, OBJSTORE, Rejoin, Unmade, int_lists, shown, static_file, where
 from src.pystachy_compiler.dynamic import STATICMOD, comparison_record_write, comparison_storage_key
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
@@ -72,6 +72,7 @@ from src.pystachy_compiler.utils import (
     lib_standin,
     clone,
     elem,
+    empty_ann,
     empty_display,
     gelem,
     any_item,
@@ -1893,12 +1894,13 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     elif (cls == "" or tok or init) and not f.prop and f.acc == "" and not f.extern and not f.export and not f.pyexport:
         # in a module that compiles Any as dyn: an annotation that mentions Any where no Any value
         # can stand (Callable[..., Any], whose parameters no Callable type names) requests
-        # inference, as in a module that does not opt in, and so do __exit__'s, which a with
-        # statement gives an exception class and an exception, which no Any value holds yet
+        # inference, as in a module that does not opt in, and so do __exit__'s and __aexit__'s,
+        # which a with statement gives an exception class and an exception, which no Any value
+        # holds yet
         # (#775): the comment rejects no program that compiles without it (#782)
         for i in range(len(ps)):
             pa = ps[i].kids[0]
-            if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([pa]) and (d.s == "__exit__" or self.ann(pa).startswith("!")):
+            if not (cls != "" and i == 0 and f.deco != "staticmethod") and self.any_in([pa]) and (d.s == "__exit__" or d.s == "__aexit__" or self.ann(pa).startswith("!")):
                 put_kid(ps[i], 0, mk("noann", "", d.line, []))
                 f.anys.append(ps[i].s)
         if not init and self.any_in([d.kids[1]]):
@@ -2416,7 +2418,12 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         # what its constructor sets (exc_object): its ExcClass, str(e) and the text between repr(e)'s
         # parentheses, and a SystemExit's status and whether its code is one (None, an int or a bool)
         xs = EXCFIELDS.split()
-        for x in xs if exc_derives(ci.exc, "SystemExit") else xs[:3]:
+        own = xs if exc_derives(ci.exc, "SystemExit") else xs[:3]
+        if EXCARGS[0]:
+            # (and e.args, in a program that reads an exception's args: the fourth, where runtime.c's
+            # pys_exc_oargs finds it, which the constructor stores: exc_keep)
+            own = own[:3] + ["argv:vtuple[dyn]"] + own[3:]
+        for x in own:
             self.add_field(ci, " " + x[: x.find(":")], x[x.find(":") + 1 :])
     if self.enum_intlike(ci.name) and " enum int" not in ci.ftypes:
         # CPython's immutable int payload is distinct from the mutable _value_ attribute.
@@ -4239,6 +4246,10 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
         # compiled so far, see a null pointer, dynamic.py)
         self.err(f"field '{name}' of {shown(ci.name)} holds None until it is given an Any value here; annotate it (self.{name}: Any = None)")
     root = self.field_root(ci, name)
+    if "pending " + root.name + "." + name in self.nonereads:
+        # (code compiled before read the field provisionally, none_field: the next pass declares
+        # it t from the start, as a join does, and compiles that code again; #2283)
+        self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
             self.set_ftype(c, name, t)
@@ -4275,6 +4286,14 @@ def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
         self.nonereads[key] = where(self.line)
         return "None"
     if cmp:
+        return NONEVAR
+    if not self.last_pass() and not self.rtmode and self.xtry == "" and not self.hint_has(f"none-field-strict:{self.stable(root.name)}.{name}"):
+        # a read whose type a store compiled later gives: provisional, as a global's is
+        # (none_global). That store asks for the next pass, which declares the field with its
+        # type from the start (none_field_store), as if annotated, so no code compiled before
+        # it reads the field as None (#2283). An error before that store asks for a pass in
+        # which this read is an error again (gen_err_retry: none-field-strict)
+        self.nonereads["pending " + key] = where(self.line)
         return NONEVAR
     self.err(f"cannot infer the type of field '{name}' from None here, before a value of another type is assigned to it; annotate it (self.{name}: T | None = None)")
     return ""
@@ -4756,7 +4775,7 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
             self.set_store(o.v, self.set_coerce(v, selem(t)), selem(t))
             return Val("null", "None")
     kind = "list of None" if NONE_ITEM in o.t else "list" if is_list(o.t) else "set" if is_set(o.t) else "dict"
-    self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: T = ...)")
+    self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: {empty_ann(o.t) if kind != 'list of None' else 'list[T | None] = ...'})")
     return Val("null", "None")
 
 def gen_field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
@@ -4856,7 +4875,8 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     if o.t not in self.classes or self.classes[o.t].ftypes.get(name, "") != NONEVAR or v.t == "None" or v.t == NONEVAR:
         return
     ci = self.classes[o.t]
-    key = self.field_root(ci, name).name + "." + name
+    root = self.field_root(ci, name)
+    key = root.name + "." + name
     if key in self.nonereads:
         self.err(f"field '{name}' of {shown(o.t)} was read as None at {self.nonereads[key]}, where nothing seemed to give it another value; annotate it (self.{name}: T | None = None)")
     if "?" in v.t:
@@ -4864,7 +4884,7 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     t = self.optional(v.t)
     if t == "":
         self.err(f"field '{name}' is assigned None and {typestr(v.t)}, and None/Optional is only supported for {OPTTYPES}")
-    self.refine_field(ci, name, t)
+    self.refine_field(ci, name, t)  # (and a provisional read's hint: refine_field)
 
 def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
     if is_clsval(unopt(o.t)):
@@ -4873,6 +4893,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
         self.err(f"the attributes of the class of an exception (type[BaseException]) other than __name__ are not supported (.{name})")
     if name == "__class__" and (o.t == "exc" or (o.t in self.classes and self.classes[o.t].exc != "")):
         self.err("e.__class__ of an exception is not supported; type(e).__name__ is")
+    if o.t == "exc" and name == "args" and store:
+        self.err("assigning an exception's args (e.args = ...) is not supported; reading them is")
     if o.t == "exc":
         # (isinstance() does not change the type of the name an except clause binds)
         fl = [c for c in self.classes.values() if c.exc != "" and name in c.ftypes]
@@ -4960,7 +4982,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             self.hole_early(o.t, name)
         if "?" in ci.ftypes[name]:
             kind = "list of None" if NONE_ITEM in ci.ftypes[name] else tname(ci.ftypes[name])
-            self.err(f"cannot infer the type of field '{name}', an empty {kind} so far, where it is read here before code that fills it; annotate it (self.{name}: T = ...)")
+            ann = "list[T | None] = ..." if NONE_ITEM in ci.ftypes[name] else empty_ann(ci.ftypes[name])
+            self.err(f"cannot infer the type of field '{name}', an empty {kind} so far, where it is read here before code that fills it; annotate it (self.{name}: {ann})")
     return Val(self.fgep(o, ci.fpos[name]), ci.ftypes[name])
 
 def gen_glue_field(self, o: Val, name: str) -> None:

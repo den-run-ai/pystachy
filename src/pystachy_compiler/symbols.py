@@ -62,9 +62,11 @@ class FnBuild:
         # while its body compiles, the coroutine variable whose send(None)s keep what the coroutine
         # returns as it finishes, in a slot of this function (its register, "none" for None) of a
         # type (stoptype, "?" where they differ); while its except clause compiles, the name that
-        # clause binds, whose .value reads the slot (Gen.stop_read)
+        # clause binds, whose .value reads the slot (Gen.stop_read); stopid, a number's identity box
+        # (utils.return_identity), beside it
         self.stopname = ""
         self.stopslot = ""
+        self.stopid = ""
         self.stoptype = ""
         self.stopvar = ""
         # A closure's: the variables it takes whose narrowing its yield voids, and those whose
@@ -93,6 +95,8 @@ class FnInfo:
         self.defaults: list[Node] = []
         self.dglob: list[str] = []  # global holding a default evaluated at def time, or ""
         self.uflags: dict[str, bool] = {}  # locals some read may find unassigned
+        self.inert: dict[str, str] = {}  # how its code reads each variable (analysis.inert_table), for Gen.never_filled
+        self.inertkey = "-"  # the builtins unbound where inert was made (never_filled's calls), "-" before then
         self.ret = "None"  # "" while a template's function is being compiled, before its first return
         self.mod = ""  # the dotted name of its module ("" for the main program)
         self.npos = -1  # how many parameters may be passed by position (-1: all; the rest are keyword-only)
@@ -252,6 +256,10 @@ class Closure:
         # and those it reads late, each with the key of the fact that had the function it is
         # made in keep the variable in a cell (LATE)
         self.late: dict[str, str] = {}
+        # of those, the ones that a test narrowed where the expression is written, each with
+        # the type the test narrowed it to: stale from the start, as one whose own test a yield
+        # made stale is (specs.py's STALE), since the function may have bound it again
+        self.seed: dict[str, str] = {}
 
 
 class ClassInfo:

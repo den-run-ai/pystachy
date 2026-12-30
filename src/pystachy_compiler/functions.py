@@ -7,7 +7,7 @@ from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
-from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM
+from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM, STALE
 from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
@@ -458,6 +458,11 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             # (its env's word holds the address of the variable's cell)
             self.lreg[c.caps[i]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&" + c.ctypes[i], "bits").v
             self.ltype[c.caps[i]] = c.ctypes[i]
+            if c.caps[i] not in c.nlw and c.caps[i] not in c.resumed:
+                # (only the function that owns it stores the cell, and that one does not run
+                # during a call this one makes: a call keeps the narrowing of a test here, as the
+                # typed-IR check's proofs then do, IFn.ownedcells)
+                self.fn.ownedcells.append(i)
             if numeric_identity(c.ctypes[i]) and cell_boxes() and self.fn_identity(f):
                 self.idbox[c.caps[i]] = self.cast(Val(self.maddr('int', self.lreg[c.caps[i]], '2' if int_program() else '1', True), "%ptr"), "&dyn", "bits").v
         for j in range(len(c.iflags)):
@@ -473,6 +478,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                     self.fn.build.cellyield[cv] = True
                 if cv in c.resumed:
                     self.fn.build.cellcall[cv] = True
+        for cv in sorted(c.seed):
+            # (a stored generator expression's variable that a test narrowed where the expression
+            # is written: its function may have bound it again since, so the test is stale from
+            # the start, and a read tests it again or takes the variable's own type, cell_stale)
+            if cv in self.fn.build.cellyield:
+                self.narrowed = dict(self.narrowed)
+                self.narrowed[STALE + cv] = c.seed[cv]
         if len(self.fn.build.cellyield) > 0 or len(self.fn.build.cellcall) > 0:
             voidable: dict[str, bool] = {}
             for cv in self.fn.build.cellyield:

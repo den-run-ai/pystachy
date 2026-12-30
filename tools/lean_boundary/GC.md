@@ -34,6 +34,7 @@ its tags:
 | a parameter, a direct call's result | what its declared type allows: either for an array of numbers, scanned for one that may hold pointers; a callee's declared return type, not the use's view |
 | an unpacked word, an indirect call's result | no more than each type that describes it allows (the union of their tags): its own view, the word's `*T`, a `list.load`'s list item type, a `tuple.load`'s tuple item type, the yield type of the generator whose promise it was loaded from (`gen[T]`, by the generator's view and the call that made it), the pack type of each word the generator function that a direct call made returns (for its returned word), each return type its callee may declare (below); nothing for another word of a generator's frame, a returned word of another generator or a call of a symbol outside the snapshot |
 | a load of a memory word | what the program's stores of that word are checked to hold (below); nothing for an untyped word |
+| `alloc.fixed` of a list or dict subclass | nothing, until its last hidden header word is stored: then its source container's (below) |
 
 A use's obligation comes from its operand's type, and also from a callee's declared parameter
 type at a call, each parameter type its callee may declare at an indirect call, the pack's own
@@ -45,6 +46,16 @@ that compiled code makes values of the protocol's class with. A container passed
 call whose callee's types the IR does not give is unsupported. A value's
 type may be `S` (a runtime copy's receiver type), an optional or a bound builtin method
 (`fn[d:append:list[str]]` is its list): the adapter takes its family from its definition and uses.
+A list or dict subclass (`class Rows(list[str])`) is its builtin view, lowering's `builtin` type of
+its class or of the template it specializes (`origin`): its values' uses, parameters, results and
+memory are checked and assumed as that view's. Lowering makes one with `alloc.fixed` and stores into
+each of its hidden header words (` list.k`, ` dict.k`) word k of one container's header (`mach.load`
+of `mach.addr` with text `list.header` or `dict.header`), with only those addresses, loads and
+stores between the first load and the last store; the object then has that container's arrays
+(`header_copies`). Any other store into a subclass's header, and a raw store into a subclass object,
+is unsupported; a `field.addr` of an object uses no array. A program class whose name is a
+placeholder's (`class K`, `class T`) is a class wherever the IR types a value by it, but stays open
+where a runtime signature names that variable (an rt op's operand, by `spec_view`, and its result).
 A container that a runtime function takes as a pointer (`%ptr`) is used at its own type: the
 payload of an `Any` box that `dyn.ref` makes, `dyn.update`'s receiver, `list.keyed`'s keys and
 `dyn.list_of`'s source. A box of a builtin container DynType (`pys_dyntype_list`, `_dict`, `_set`,
@@ -106,7 +117,9 @@ slots, the exported type holes and key descriptors, the IR's declared, operand a
 Callable holding a function of its parameter and return types, a value of an interface class
 holding one of the tables made for that class and a receiver of the type its functions take, the
 generator frame's words (`GENVAL`, `GENRET`
-in specs.py), a value sent into a generator and
+in specs.py), lowering's `builtin` and `origin` of each class, that the words stored into a list or
+dict subclass's header form a valid header (as field initialization trusts it, which proves each
+word stored), a value sent into a generator and
 other words loaded through addresses that are no memory word's (a closure cell) being of their
 reader's view, a
 dynamic box's descriptor matching its payload's static type (which the payload checker's reads test;
@@ -148,7 +161,12 @@ reject each; disabling each rule makes a control fail. The weaker assumptions fo
 `list.load` or `tuple.load`, other generator frame words and calls outside the snapshot, and the
 refusals of an unknown callee and of an item word that no `slot.pack` here made, have no control.
 A second small program passes an atomic list through a protocol method whose table's function
-appends strs, and returns one from a generator that `yield from` reads as a list of strs.
+appends strs, and returns one from a generator that `yield from` reads as a list of strs. A third
+has a `list[str]` subclass whose method appends strs, a `dict[str,int]` subclass and a function
+writing keys of a class `K` into its `dict[K,int]` parameter: the list subclass's header copied
+from an atomic list, the dict subclass's from a dict of int keys, an int key kind for the dict of
+`K` keys and a use of the new object before its header is copied are rejected, and a header word
+copied from another list or not copied at all is unsupported.
 
 ## Run and coverage
 
@@ -193,7 +211,10 @@ elements in that source. The sixtieth failure, in `lib_enum_boundary`, is a
 different case: `_FlagType._missing_` loads a `dict[int,T]` field before
 `dict.set` at L429:25. The open value type leaves the value-array kind unproved.
 These diagnostics identify the missing allocation or element facts. They do
-not establish a runtime collection failure.
+not establish a runtime collection failure. The adapter now connects each subclass object to the
+container whose header lowering copies into it, and reads `T` there as the program's class
+`T(IntFlag)` (as it reads `dict_union_object_keys`'s class `K`): each such record of the
+2026-12-30 report is proved.
 
 The GC adapter also reports two unsupported initializers. Candidate inference
 reaches its resource bound for `getattr_hook_lookup`, and structural validation
