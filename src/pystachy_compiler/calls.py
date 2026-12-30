@@ -1162,14 +1162,14 @@ def gen_mixed_gather(self, n: Node, f: Node, args: list[Node], want: str, result
     # gather()'s, given the values (their types are their values', which no speculative typing
     # finds: its labels would number the rest of the function apart from gather()'s own code).
     # None where the call is another: unpacked or keyword arguments (return_exceptions) keep
-    # gather()'s code
+    # gather()'s code. More than MIXED_GATHER_MAX awaitables of different kinds are an error here
     if f.s.find("$") < 0:
         return None
     qual = self.funcs[f.s].mod + "." + short(f.s)
-    if qual not in MIXED_GATHERS or len(args) == 0 or len(args) > MIXED_GATHER_MAX or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
+    if qual not in MIXED_GATHERS or len(args) == 0 or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
         return None
     prefix = f.s[: f.s.rfind("$") + 1]
-    helper = prefix + MIXED_GATHERS[qual] + str(len(args))
+    helper = prefix + MIXED_GATHERS[qual] + str(min(len(args), MIXED_GATHER_MAX))
     ensure = prefix + "ensure_future"
     if helper not in self.funcs or ensure not in self.funcs:
         return None
@@ -1179,6 +1179,8 @@ def gen_mixed_gather(self, n: Node, f: Node, args: list[Node], want: str, result
     if len([t for t in ts if t != ts[0]]) == 0 and not no_future(self, ts[0]):
         self.copy_private(f.s)
         return self.call_fn(self.funcs[f.s], [], vals, want, resultsoft=resultsoft, quietret=quiet)
+    if len(args) > MIXED_GATHER_MAX:
+        self.err(f"asyncio.gather() of more than {MIXED_GATHER_MAX} awaitables of different kinds is not supported: gather tasks only, or coroutines only, or await some of them first")
     kids: list[Node] = []
     for i in range(len(args)):
         k = vals[i] if no_future(self, ts[i]) else mk("call", "", line, [mk("name", ensure, line, []), vals[i]])
