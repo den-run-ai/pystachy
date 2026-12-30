@@ -48,7 +48,7 @@ theorem changed. Every function of the corpus that was proved stays proved ([REP
 | [Closed-union reads](GUARDS.md) | Declared domains; typed union memory keys and their fixed point; functions whose address is taken; definition flags; functions that run only after `@main.init` stores a word; initialized classes; possible box writes; the read inventory; joins and slot pairing | Yes, at each of these | `test_lean_guards.py`, `test_lean_guard_mutations.py`, `test_lean_union_effects.py`, `test_lean_union_memory.py`, `test_lean_generators.py` (new: generator words, indirect arguments, Callable constants, definition flags, box writes through reloaded slots, machine reads of any type) |
 | [Union payload bits](GUARDS.md#payload-bits-and-split-locals) | The inspector's split-local records, operand and item types, the member type of each use | Yes: a split pair the record misnames | `test_lean_union_split.py`: wrong tags, swapped phi edges, a missing test, bits of another member, unrecorded pairs |
 | [Field initialization](GUARDS.md#field-initialization) | Class layouts and views; that only `alloc.fixed` makes objects of the program's classes; flags set after fields; the closure layout; escape exemptions; whether a contract lets its object escape (computed in Python) | Yes: a missed escape drops subclass fields from a call's obligation | `test_lean_fields.py`: a forgotten field, a read before its store, a flag before its field, a join, an escape before the store, calls below their contracts, closures; `test_lean_generators.py` |
-| [Collector scanning](GC.md) | Type holes, key descriptors, the producer tables, the `WRITES` and `FILLS` inventory, item types, memory word typing, `relevant()`'s choice of functions | Yes, at each of these | `test_lean_gc.py`: holes, allocators, key kinds, returns, stores, arguments, `list.store`, open globals, `empty.kind`, generators, boxes (new: packed and tuple items, generator consumers, untyped globals, Callable arguments) |
+| [Collector scanning](GC.md) | Type holes, key descriptors, the producer tables, the `WRITES` and `FILLS` inventory, item types, memory word typing, `relevant()`'s choice of functions, a protocol value's tables, lowering's builtin view of a list or dict subclass and that its copied header words form a valid header (as field initialization trusts) | Yes, at each of these | `test_lean_gc.py`: holes, allocators, key kinds, returns, stores, arguments, `list.store`, open globals, `empty.kind`, generators, boxes (new: packed and tuple items, generator consumers, untyped globals, Callable arguments) |
 | [Promoting-int fit claims](INT.md) | The inventory of null-digit selects of `pys_big_op`, operator codes, the condition's atoms | Yes: a claim in another form is not inventoried | `test_lean_int.py`: swapped select arms, a remainder, a shift, a sign without its fit, a commuted mask |
 | [Inline arithmetic](INT.md#actual-inline-overflow-tests) | The inventory of overflow words that reconstructions use; edges | Yes: an unchecked reconstruction outside the inventory | `test_lean_inline.py`: an unchecked reconstruction, a transport, a weakened guard, changed edges |
 | [Promoting-int storage](STORAGE.md) | Layouts, decoders, container helpers' digits, batching | Yes: a decode the adapter does not recognize as one | `test_lean_storage*.py`: a bypassed fit guard, an exception bypass, a missing marker or narrowing guard |
@@ -81,6 +81,27 @@ These are trusted and have no control, or are outside what the check covers:
 - Unchecked accesses and removed null checks rest on `RUNTIME`'s effects and the classes table.
   The independent body scan treats a raw machine store as writing anything, which keeps it sound
   but leaves some removals unproved (a bytearray's buffer store taken to write a global).
+
+## Why functions stay unproved
+
+Each function [REPORT.md](REPORT.md) left unproved at `63fdfa72` was classified on 2026-12-30 as a
+gap in the checker (the IR is safe for a reason the adapter or model does not state), a compiler
+defect (shown at run time) or outside the model (a resource bound or a documented limit). None is a
+compiler defect: each traced read is guarded on every path or holds a value the adapter has no fact
+for, and probes of the riskiest shapes ran as CPython does, also with `PYSTACHY_GC_STRESS_PROGRAM=1`,
+or were rejected at compile time. Groups are functions without their specialization number.
+
+| Check | Groups | Gap | Outside | Causes, by groups |
+|---|--:|--:|--:|---|
+| Removed null checks | 13 | 13 | 0 | a box payload reread after a call or field write (8; needs box immutability across calls); a protocol value's object word reloaded (5, proved since); bytearray buffer stores the effect scan takes for global writes (needs the buffer's index checks trusted); set keys hashed by identity and exception reprs whose descriptors may run user code no class of the program defines; a store through a `select` of two addresses; equality through dead temporaries |
+| Closed-union reads | 89 | 86 | 3 | domains that keep null for members that cannot be null (complex, Callable, vtuple, file: 14); field reads after their own flag test (8); boolean joins under a `with`, through `not` or `or`, or chained (11); closure cells (10); provenance tainted through stored values (10); bytearray buffer writes that make a program conservative (6); local definition flags (4); a class named `S` read as a generic word (4); defaults read where their store is not provably earlier (3); generator yields and `vtuple.make` (4, proved since); the block bounds (3) |
+| Field initialization | 22 | 11 | 11 | bound methods that hold an object under construction (2 groups in 16 programs); list and dict subclasses that pass `self` to `list.clear` or `dict.update` (8; needs a runtime contract); a join of possible objects (`logging.getLogger`); bounds (11), among them `re._parse` and `re._sre.sre_match` in 309 programs, whose certificates exceed the checker's 4 MiB input |
+| Collector scanning | 79 | 74 | 5 | builtin container subclasses, whose headers the adapter did not connect to the container they are copied from (55, and classes named `K` or `T` read as placeholders, 2: proved since); templates' empty results typed by their callers' `empty.kind` (11); call-cycle forwarders that declare open results (4); the copy memo's pun and the bounds (5) |
+| Unchecked accesses | 2 | 0 | 2 | the bound on facts at one point (both proved since) |
+
+A gap's smallest extension needs no new trust unless the row says so. The largest left are union
+domains computed from the classes table, threading every boolean join, flag-guarded field reads,
+templates' empty results and a sparser certificate for the largest functions.
 
 ## Agreement with the compiler's verifier
 
