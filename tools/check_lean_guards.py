@@ -1923,36 +1923,70 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
     else:
         raise boundary.Unsupported("guard pairing exceeded iteration bound")
     uses = Counter(a["value"] for block in fn["blocks"] for op in block["operations"] for a in op["operands"])
-    # A boolean join (a block of a phi and a branch on it) is threaded whatever else uses its phi:
-    # a boolean has no location here, so another use only tests it as an opaque condition, but on
-    # a threaded path through a following join (edge's path), where it is the value it took.
-    joins, joined = {}, {}
+    # A boolean join is threaded: a block of phis, then operations that cannot raise or write and
+    # that compute booleans of them (and, or, xor with true, a null test), then a branch on one of
+    # those, or a jump to another such join (a phi block that only passes its value on). A threaded
+    # edge into it goes to its successors directly, its phis the values they took on that edge
+    # (edge's path), so no copy defines them: a phi of a pointer and each operation's boolean may
+    # be used only there, a bool phi anywhere, as a boolean has no location here and another use
+    # only tests it as an opaque condition (but on a threaded path through a following join, where
+    # it is the value it took). Neither may be a union payload's bits (words), which have one. Its
+    # operations cannot raise, so a handler that covers it changes nothing.
+    joins, joined = {}, {}  # label -> (phi -> {incoming label: value}, successors, branched value)
+    within = {}  # label -> the uses of each value in that block
+    for block in fn["blocks"]:
+        for op in block["operations"]:
+            for a in op["operands"]:
+                counts = within.setdefault(block["label"], Counter())
+                counts[a["value"]] += 1
+    passing = {}  # label of a phi block that only jumps on -> its successor
     for block in fn["blocks"]:
         ops = block["operations"]
-        if block["handler"] or len(ops) not in {2, 3} or ops[0]["op"] != "phi" or ops[-1]["op"] != "cbr":
+        if not ops or ops[0]["op"] != "phi" or ops[-1]["op"] not in {"cbr", "br"}:
             continue
-        phi, branch = ops[0], ops[-1]
-        value = f"%t{phi['results'][0]}"
-        if uses[value] != 1 and not (len(ops) == 2 and phi["type"] == "bool" and value not in words):
+        count = next(i for i, op in enumerate(ops + [{"op": ""}]) if op["op"] != "phi")
+        phis, middle, branch = ops[:count], ops[count:-1], ops[-1]
+        local = within.get(block["label"], Counter())
+        defined = {f"%t{op['results'][0]}" for op in phis + middle if len(op["results"]) == 1}
+        if len(defined) != len(phis) + len(middle) or defined & set(words):
             continue
-        pointer = None
-        if len(ops) == 2 and phi["type"] == "bool" and branch["operands"][0]["value"] == value:
-            pass
-        elif len(ops) == 3 and ops[1]["op"] == "ptr.cmp" and ops[1]["text"] in {"==", "!="}:
-            cmp = ops[1]
-            if uses[f"%t{cmp['results'][0]}"] != 1:
-                continue
-            if (branch["operands"][0]["value"] != f"%t{cmp['results'][0]}"
-                    or sorted(a["value"] for a in cmp["operands"]) != sorted([value, "null"])):
-                continue
-            pointer = cmp["text"]
-        else:
+        pointers = {f"%t{op['results'][0]}" for op in phis if op["type"] != "bool"}
+        def pure(op, pointers=pointers):
+            args = [a["value"] for a in op["operands"]]
+            if op["op"] == "scalar.bin" and op["type"] == "bool" and len(args) == 2:
+                return op["text"] in {"and", "or"} or (op["text"] == "xor" and "true" in args)
+            return (op["op"] == "ptr.cmp" and op["text"] in {"==", "!="} and len(args) == 2
+                    and args.count("null") == 1)
+        if not all(pure(op) for op in middle):
             continue
-        boundary.require(len(phi["targets"]) == len(phi["operands"])
-                         and len(set(phi["targets"])) == len(phi["targets"]), "malformed guard phi")
-        joins[block["label"]] = (dict(zip(phi["targets"], (a["value"] for a in phi["operands"]), strict=True)),
-                                  branch["targets"], pointer)
-        joined[block["label"]] = value
+        # (a pointer phi only null tested there; each other use of a value it defines a test)
+        if any(op["op"] != "ptr.cmp" and a["value"] in pointers for op in middle + [branch] for a in op["operands"]):
+            continue
+        if any(uses[value] != local[value] for value in pointers):
+            continue
+        if branch["op"] == "cbr" and (len(branch["targets"]) != 2 or not branch["operands"]):
+            continue
+        if branch["op"] == "br" and (len(branch["targets"]) != 1 or middle):
+            continue
+        incoming = {}
+        for phi in phis:
+            boundary.require(len(phi["targets"]) == len(phi["operands"])
+                             and len(set(phi["targets"])) == len(phi["targets"]), "malformed guard phi")
+            incoming[f"%t{phi['results'][0]}"] = dict(zip(phi["targets"], (a["value"] for a in phi["operands"]),
+                                                          strict=True))
+        joins[block["label"]] = (incoming, branch["targets"], branch["operands"][0]["value"] if branch["op"] == "cbr" else None)
+        joined[block["label"]] = frozenset(incoming)
+        if branch["op"] == "br":
+            passing[block["label"]] = branch["targets"][0]
+    # (a block that only jumps on is threaded only into a join: until none is left that jumps
+    # elsewhere)
+    changed = True
+    while changed:
+        changed = False
+        for label, successor in list(passing.items()):
+            if successor not in joins:
+                del joins[label], joined[label], passing[label]
+                changed = True
     # A union phi is its incoming operand on each edge: copies on every edge into its block keep
     # what is known of the operands (a join of boxes of one member keeps that member). One edge's
     # copies are parallel; where an operand is a phi of the same block, they havoc instead.
@@ -2180,24 +2214,44 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         """target from source, threading a join: each phi value a threaded path has passed
         (path: a join's phi -> its value there) is the value it took on that path."""
         path = path or {}
-        if target not in joins or joined[target] in path:
+        if target not in joins or joined[target] & set(path):
             return into(source, target)
-        incoming, (yes, no), pointer = joins[target]
-        value = incoming.get(source)
-        if value is None:
-            raise boundary.Unsupported("guard phi has no incoming edge")
-        value = path.get(value, value)
-        if known is not None and value == known[0]:
-            value = "true" if known[1] else "false"  # (the branch that chose this edge decided it)
-        onward = dict(path, **{joined[target]: value})
-        yes, no = (edge(target, successor, path=onward) for successor in (yes, no))
-        if pointer is not None:
-            if value == "null":
-                return yes if pointer == "==" else no
-            return ("node", {"op": "choice", "yes": yes, "no": no})
-        if known is not None and value == known[0]:
-            return yes if known[1] else no
-        return decide(condition(value), yes, no)
+        incoming, successors, branched = joins[target]
+        onward = dict(path)
+        decided = None if known is None else path.get(known[0], known[0])
+        for phi, values in incoming.items():
+            raw = values.get(source)
+            if raw is None:
+                raise boundary.Unsupported("guard phi has no incoming edge")
+            value = path.get(raw, raw)
+            if known is not None and (raw == known[0] or (value == decided and decided not in {"true", "false"})):
+                value = "true" if known[1] else "false"  # (the branch that chose this edge decided it)
+            onward[phi] = value
+        # (each successor's edge decides the branch: a join after it may take that value)
+        followed = [edge(target, successor, None if branched is None else (branched, index == 0), onward)
+                    for index, successor in enumerate(successors)]
+        if branched is None:
+            return followed[0]
+        return decide(threaded(branched, onward, target), *followed)
+    def threaded(value, path, label):
+        """value's condition on a threaded path through join label: its phis the values path
+        gives, its operations' booleans of them."""
+        if value in path:
+            return condition(path[value])
+        op = producers.get(value)
+        if op is None or blocks_of.get(value) != label or op["op"] == "phi":
+            return condition(value)
+        args = [a["value"] for a in op["operands"]]
+        if op["op"] == "scalar.bin":
+            if op["text"] in {"and", "or"}:
+                return (op["text"], threaded(args[0], path, label), threaded(args[1], path, label))
+            return ("not", threaded(args[0] if args[1] == "true" else args[1], path, label))
+        tested = args[1] if args[0] == "null" else args[0]
+        if tested not in path:
+            return condition(value)
+        # (a pointer phi's null test: decided where it took null, else either way)
+        answer = ("constant", True) if path[tested] == "null" else ("opaque",)
+        return ("not", answer) if op["text"] == "!=" else answer
     # Parameter declaration domains constrain only the execution environment, not
     # a read's operand annotation. Null proofs assume neither parameter nonnullness
     # nor the safety of any earlier dereference.

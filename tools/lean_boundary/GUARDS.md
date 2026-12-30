@@ -356,11 +356,16 @@ annotations cannot discard null or an incoming union member. An unknown result m
 rejection even when the actual operation is safe; a rejection names the first read the
 inferred facts do not cover.
 
-A boolean join (a block of a phi and a branch on it, as `and` and `or` make) is threaded
-whatever else uses its phi: on each edge in, the branch follows the incoming condition, and a
-following join that the phi flows into is threaded with it, the phi taking its value on that
-path, a constant where the branch that chose the edge decided it. A boolean has no location
-here, so another use of such a phi tests it as an opaque condition.
+A boolean join is threaded: a block of phis, then operations that cannot raise or write and
+compute booleans of them (`and`, `or`, `xor` with true as `not` makes, a null test), then a
+branch on one of those, or a jump to another such join (a phi block that only passes its value
+on, as a chained `and` makes). On each edge in, the branch follows the condition the edge's
+values give, and a following join is threaded with it, each phi taking its value on that path:
+a constant where a branch on the path decided it, the join's own branch included. A pointer
+phi and each operation's boolean may be used only in the join, and none may be a union
+payload's bits; a boolean has no location here, so another use of a bool phi tests it as an
+opaque condition. A handler that covers the join changes nothing, as none of its operations
+can raise (`logging`'s tests under a `with`).
 
 ## Typed union memory
 
@@ -453,16 +458,20 @@ chained conditions; [`test_lean_union_memory.py`](../test_lean_union_memory.py) 
 a field store, pack or argument outside its union (also one after a `None` parameter), a
 list item that is a str's raw word rather than its box, an uninitialized field, a default read
 before its class statement, and swapped branches of a chained join must each be rejected. It
-also compiles seven small programs into its temporary directory: an indirect call through a
+also compiles eight small programs into its temporary directory: an indirect call through a
 Callable constant that passes null, an unboxed int, or calls no Callable value; a function
 that runs only as a Callable, called before the global it reads is stored; the compiled form of
 that call inside a `try`, with its definition check removed; a definition flag set through
 a `mach.addr` of it before the global's store; and a `dict.get` whose null default is read as a
-plain union, without its None test. Lean must reject each. In the other two, a field read
+plain union, without its None test. Lean must reject each. In two others, a field read
 after its flag's test (and a `select` by the flag) must be rejected when the test is removed or
 reversed, the select's arms swapped, the flag set before its field's store, without one or
 through a raw address, or null stored into the field between test and read; a local's read when
-its definition check is removed or reversed, or its flag set before its store.
+its definition check is removed or reversed, or its flag set before its store. In the last,
+each threaded join must be rejected when a chained `and` passes on true where its second test
+failed or its first join's edge is made true, the first branch or a `not`'s is swapped, an
+`or` of a phi and a None test is made an `and`, or the branch of a join a `with` covers is
+swapped.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,
@@ -541,10 +550,10 @@ and hidden interprocedural storage aliases are outside this abstraction; the acc
 model covers removals that need closure cells, fields or globals.
 
 The graph includes branch, switch, check-failure, invoke/unwind and handler edges.
-A handler conservatively receives an edge before every covered operation. Pure
-boolean-phi and pointer-phi/null-test joins can be threaded only when their results
-are used exclusively by the join's own branch/comparison. Other phis retain
-unknown results; a loop cannot keep facts from a previous SSA definition.
+A handler conservatively receives an edge before every covered operation. Boolean
+joins (above) are threaded only where a pointer phi and the join's own booleans are used
+only there. Other phis retain unknown results; a loop cannot keep facts from a previous SSA
+definition.
 
 The checker does **not** prove reconstruction from other tag sources, payload
 bits through memory other than split slots, generator suspension, general memory aliases,
