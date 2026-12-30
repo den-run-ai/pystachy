@@ -239,6 +239,10 @@ class Closure:
         # and those it reads late, each with the key of the fact that had the function it is
         # made in keep the variable in a cell (LATE)
         self.late: dict[str, str] = {}
+        # of those, the ones that a test narrowed where the expression is written, each with
+        # the type the test narrowed it to: stale from the start, as one whose own test a yield
+        # made stale is (specs.py's STALE), since the function may have bound it again
+        self.seed: dict[str, str] = {}
 
 
 class ClassInfo:

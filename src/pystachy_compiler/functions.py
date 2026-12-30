@@ -7,7 +7,7 @@ from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.local_versions import local_versions
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.optimizations import recursion_unsnapshot
-from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM
+from src.pystachy_compiler.specs import BIG, CTYPES, NONEVAR, RTPTR, RTSYM, STALE
 from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
@@ -472,6 +472,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                     self.fn.build.cellyield[cv] = True
                 if cv in c.resumed:
                     self.fn.build.cellcall[cv] = True
+        for cv in sorted(c.seed):
+            # (a stored generator expression's variable that a test narrowed where the expression
+            # is written: its function may have bound it again since, so the test is stale from
+            # the start, and a read tests it again or takes the variable's own type, cell_stale)
+            if cv in self.fn.build.cellyield:
+                self.narrowed = dict(self.narrowed)
+                self.narrowed[STALE + cv] = c.seed[cv]
         if len(self.fn.build.cellyield) > 0 or len(self.fn.build.cellcall) > 0:
             voidable: dict[str, bool] = {}
             for cv in self.fn.build.cellyield:

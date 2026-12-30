@@ -1098,12 +1098,17 @@ def stale_raise(self, ok: str, v: Val, nt: str, name: str, attr: str) -> None:
         self.place(good)
         return
     shown = "int" if nt == DYNINT else typestr(nt)
-    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(name)}' is no {shown} here: the function that owns it bound it again after this closure's test")
+    # (a stored generator expression's variable that a test narrowed where the expression is
+    # written: that test, Closure.seed)
+    c = self.curfn.clo
+    test = "the test where this generator expression was made" if c >= 0 and name in self.closures[c].seed else "this closure's test"
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(name)}' is no {shown} here: the function that owns it bound it again after {test}")
 
 
 def stale_test(self, v: Val, nt: str) -> str:
     # i1: does v, a value of a variable's own type, hold one of the type nt a test narrowed it to
-    # (narrow_val's cases), or "" where no test of its type is made here
+    # (narrow_val's cases), or "" where no test of its type is made here (stale_testable says
+    # which, without the code: keep the two alike)
     t = v.t
     m = unopt(t)
     null = Val("null", "None")
@@ -1148,6 +1153,27 @@ def stale_test(self, v: Val, nt: str) -> str:
         if len([x for x in ms if x not in self.classes or not (self.derives(x, t) or x in self.classes[t].overlaps)]) == 0:
             return class_tag_test(self, v, ms)
     return ""
+
+
+def gen_stale_testable(self, t: str, nt: str) -> bool:
+    # does stale_test make a test of a value of type t, a variable's own, for the type nt that
+    # a test narrowed it to (its cases, without the code: a stored generator expression's
+    # variable that a test narrowed where the expression is written, generators.py's late_read)
+    m = unopt(t)
+    if t == DYN:
+        return False
+    if nt == "None" and is_opt(t):
+        return True
+    if is_opt(t) and not is_union(m):
+        return nt == m or (m in self.classes and nt in self.classes and self.classes[m].tag > 0 and self.derives(nt, m))
+    if is_union(m):
+        nm = unopt(nt)
+        ms = umembers(nm) if is_union(nm) else [nm]
+        return len([x for x in ms if x not in umembers(m)]) == 0
+    if t in self.classes and self.classes[t].tag > 0:
+        ms = umembers(nt) if is_union(nt) else [nt]
+        return len([x for x in ms if x not in self.classes or not (self.derives(x, t) or x in self.classes[t].overlaps)]) == 0
+    return False
 
 
 def class_tag_test(self, v: Val, ms: list[str]) -> str:
