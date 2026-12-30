@@ -1357,7 +1357,7 @@ class PullRequestProfileTests(unittest.TestCase):
         self.corpus = hosted_corpus()
         self.native = {mode: [subprocess.run(["sh", "-c", f". tests/corpus.sh; corpus_shard {index} {count}"],
                                             cwd=merge.ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
-                              for index in range(count)] for mode, count in (("jit", 2), ("aot", 4))}
+                              for index in range(count)] for mode, count in merge.PR_NATIVE_SHARDS.items()}
         self.data = {}
         for group, steps in self.groups.items():
             if group == "all":
@@ -1377,9 +1377,10 @@ class PullRequestProfileTests(unittest.TestCase):
                                 check_cases=data["sources"]["syntax_cases"])
                 if name == "tests-cpython-1":
                     step.update(ir_cases=merge.hosted_ir_cases(data["sources"]["corpus_cases"], 1))
-                if name in merge.BACKOUT_STEPS:   # the PR sample, every case the same in each mode
-                    cases = len(self.selection["cases"])
-                    step.update(selected_cases=list(self.selection["cases"]), shard_count=1, cases=cases, backout={
+                if name in merge.BACKOUT_STEPS:   # a half of the PR sample, every case the same in each mode
+                    half = self.selection["cases"][int(name[-1])::merge.PR_BACKOUT_SHARDS]
+                    cases = len(half)
+                    step.update(selected_cases=list(half), shard_count=merge.PR_BACKOUT_SHARDS, cases=cases, backout={
                         "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
                                                      for mode in merge.BACKOUT_MODES}},
                                 # (a PR's sample may hold no case that restarts)
@@ -1434,9 +1435,9 @@ class PullRequestProfileTests(unittest.TestCase):
     def merge(self):
         return merge.merge_reports(self.directory, self.groups, COMMIT, profile="pr")
 
-    def test_thirteen_groups_reuse_bootstrap_and_cover_every_native_case_in_two_jit_and_four_aot_workers(self):
+    def test_eleven_groups_reuse_bootstrap_and_cover_every_native_case_in_four_jit_and_four_aot_quarters(self):
         result = self.merge()
-        self.assertEqual(len(self.groups) - 2, 13)
+        self.assertEqual(len(self.groups) - 2, 11)
         self.assertEqual(result["profile"], "pr")
         self.assertEqual(result["group"], "pr")
         self.assertEqual(result["selection"], self.selection)
@@ -1451,50 +1452,68 @@ class PullRequestProfileTests(unittest.TestCase):
         for mode in ("jit", "aot"):
             pairs = [(case, mode) for step in native if step["modes"] == [mode] for case in step["selected_cases"]]
             self.assertEqual(Counter(pairs), Counter((case, mode) for case in self.corpus))
-        for group in ("native-jit-0", "native-jit-1", "native-aot-0", "native-aot-1", "native-aot-2", "native-aot-3",
-                      "safety-1", "opt-in", "gc-self"):
+        self.assertEqual({step["name"]: step["ci_group"] for step in native if step["modes"] == ["jit"]},
+                         {"tests-native-jit-0": "hosted", "tests-native-jit-1": "native-aot-0",
+                          "tests-native-jit-2": "native-aot-1", "tests-native-jit-3": "native-aot-0"})
+        for group in ("hosted", "native-aot-0", "native-aot-1", "native-aot-2", "native-aot-3",
+                      "safety-0", "safety-1", "opt-in", "gc-self", "benchmarks"):
             path = self.directory / f"verification-{group}" / "verification.json"
             path.unlink()
             with self.subTest(missing=group), self.assertRaisesRegex(ValueError, "missing report groups"):
                 self.merge()
             self.write(group, self.data[group])
 
-    def test_pr_backout_check_runs_in_the_opt_in_worker_on_the_pr_sample(self):
+    def test_pr_backout_check_runs_in_two_workers_on_the_halves_of_the_pr_sample(self):
         # (no job row of its own: the PR matrix is at its budget)
-        self.assertEqual(self.groups["opt-in"], ["bootstrap", "dynany-optin-0", "python-int-optin-0",
-                                                 "annotation-widening", "backout-0"])
-        self.assertEqual([name for name in self.groups["all"] if name in merge.BACKOUT_STEPS], ["backout-0"])
+        self.assertEqual(self.groups["native-aot-3"], ["bootstrap", "tests-native-aot-3", "backout-0"])
+        self.assertEqual(self.groups["benchmarks"], ["bootstrap", "benchmarks", "example-cli", "backout-1"])
+        self.assertEqual([name for name in self.groups["all"] if name in merge.BACKOUT_STEPS], ["backout-0", "backout-1"])
         result = self.merge()
-        step = next(step for step in result["steps"] if step["name"] == "backout-0")
-        self.assertEqual((step["ci_group"], step["selected_cases"]), ("opt-in", self.selection["cases"]))
-        # A report that leaves it out, or checks a full-profile shard in its place, does not merge.
-        changed = copy.deepcopy(self.data["opt-in"])
-        changed["steps"].pop()
-        changed["summary"].update(steps=len(changed["steps"]), passed=len(changed["steps"]))
-        self.write("opt-in", changed)
-        with self.assertRaisesRegex(ValueError, "step names/order differ"):
-            self.merge()
-        changed = copy.deepcopy(self.data["opt-in"])
-        cases = merge.backout_cases(len(self.corpus), 0)
-        changed["steps"][-1].update(shard_count=merge.BACKOUT_SHARDS, cases=cases, backout={
-            "programs": cases, "modes": {mode: {"programs": cases, "same": cases, "backouts": 3}
-                                         for mode in merge.BACKOUT_MODES}})
-        self.write("opt-in", changed)
-        with self.assertRaisesRegex(ValueError, "backout-0"):
-            self.merge()
-        self.write("opt-in", self.data["opt-in"])
+        steps = {step["name"]: step for step in result["steps"] if step["name"] in merge.BACKOUT_STEPS}
+        self.assertEqual({name: (step["ci_group"], step["selected_cases"]) for name, step in steps.items()},
+                         {"backout-0": ("native-aot-3", self.selection["cases"][0::2]),
+                          "backout-1": ("benchmarks", self.selection["cases"][1::2])})
+        self.assertEqual(sorted(steps["backout-0"]["selected_cases"] + steps["backout-1"]["selected_cases"]),
+                         sorted(self.selection["cases"]))
+        # A report that leaves a half out, checks the whole sample, the other half or a full-profile
+        # shard in its place, does not merge.
+        for group in ("native-aot-3", "benchmarks"):
+            changed = copy.deepcopy(self.data[group])
+            changed["steps"].pop()
+            changed["summary"].update(steps=len(changed["steps"]), passed=len(changed["steps"]))
+            self.write(group, changed)
+            with self.subTest(group=group), self.assertRaisesRegex(ValueError, "step names/order differ"):
+                self.merge()
+            self.write(group, self.data[group])
+        index = {"native-aot-3": 0, "benchmarks": 1}
+        for group, mutate in (
+                ("native-aot-3", lambda step: step.update(
+                    selected_cases=list(self.selection["cases"]), cases=len(self.selection["cases"]), shard_count=1)),
+                ("benchmarks", lambda step: step.update(selected_cases=self.selection["cases"][0::2])),
+                ("native-aot-3", lambda step: step.update(shard_count=merge.BACKOUT_SHARDS)),
+                ("benchmarks", lambda step: step.update(shard_count=merge.BACKOUT_SHARDS, cases=merge.backout_cases(len(self.corpus), 1),
+                                                        selected_cases=None))):
+            changed = copy.deepcopy(self.data[group])
+            mutate(changed["steps"][-1])
+            if changed["steps"][-1]["selected_cases"] is None:
+                del changed["steps"][-1]["selected_cases"]
+            self.write(group, changed)
+            with self.subTest(group=group, mutate=mutate), self.assertRaisesRegex(ValueError, f"backout-{index[group]}"):
+                self.merge()
+            self.write(group, self.data[group])
         self.merge()
 
     def test_scaling_halves_keep_exact_coverage_across_pr_workers(self):
-        self.assertEqual(self.groups["benchmarks"], ["bootstrap", "benchmarks", "example-cli", "scaling-0"])
-        self.assertEqual(self.groups["native-aot-3"], ["bootstrap", "tests-native-aot-3", "scaling-1"])
+        self.assertEqual(self.groups["safety-1"], ["bootstrap", "tests-opt-off-0", "ubsan-0", "scaling-0"])
+        self.assertEqual(self.groups["opt-in"], ["bootstrap", "dynany-optin-0", "python-int-optin-0",
+                                                 "annotation-widening", "scaling-1"])
         result = self.merge()
         self.assertEqual({step["name"]: step["ci_group"] for step in result["steps"]
                           if step["name"] in merge.SCALING_STEPS},
-                         {"scaling-0": "benchmarks", "scaling-1": "native-aot-3"})
-        second = self.data["native-aot-3"]["steps"][-1]
+                         {"scaling-0": "safety-1", "scaling-1": "opt-in"})
+        second = self.data["opt-in"]["steps"][-1]
         # Plausible passing summaries cannot hide a missing or duplicated half.
-        for group, duplicate in (("native-aot-3", False), ("benchmarks", True)):
+        for group, duplicate in (("opt-in", False), ("safety-1", True)):
             changed = copy.deepcopy(self.data[group])
             if duplicate:
                 changed["steps"].append(copy.deepcopy(second))
@@ -1507,9 +1526,9 @@ class PullRequestProfileTests(unittest.TestCase):
                 self.merge()
             self.write(group, self.data[group])
         # Both worker reports must still cover every scaling shape exactly once.
-        changed = copy.deepcopy(self.data["native-aot-3"])
-        changed["steps"][-1]["shapes"][0] = self.data["benchmarks"]["steps"][-1]["shapes"][0]
-        self.write("native-aot-3", changed)
+        changed = copy.deepcopy(self.data["opt-in"])
+        changed["steps"][-1]["shapes"][0] = self.data["safety-1"]["steps"][-1]["shapes"][0]
+        self.write("opt-in", changed)
         with self.assertRaisesRegex(ValueError, "each once"):
             self.merge()
 
@@ -1520,28 +1539,30 @@ class PullRequestProfileTests(unittest.TestCase):
                 ("bootstrap", lambda data: data.update(profile="pr")),
                 ("safety-0", lambda data: data["selection"].update(base_commit="f" * 40)),
                 ("safety-0", lambda data: data["selection"]["cases"].pop()),
-                ("native-jit-1", lambda data: data["steps"][1].update(shard_count=3)),
+                ("native-aot-0", lambda data: data["steps"][1].update(shard_count=2)),
                 ("native-aot-2", lambda data: data["steps"][1].update(shard_count=2)),
-                ("native-jit-0", lambda data: data["steps"][1]["selected_cases"].pop()),
-                ("native-jit-0", lambda data: data["steps"][1].update(modes=["aot"])),
-                ("native-aot-0", lambda data: data["steps"][1].update(modes=["jit", "aot"])),
-                ("native-aot-1", lambda data: data["steps"][1].update(compiler="CPython-hosted")),
+                ("hosted", lambda data: data["steps"][2]["selected_cases"].pop()),
+                ("hosted", lambda data: data["steps"][2].update(modes=["aot"])),
+                ("native-aot-0", lambda data: data["steps"][3].update(modes=["jit", "aot"])),
+                ("native-aot-1", lambda data: data["steps"][2].update(compiler="CPython-hosted")),
                 ("native-aot-1", lambda data: data["steps"][0].update(bootstrap_bundle_id="f" * 64)),
                 ("safety-0", lambda data: data["steps"][1].update(ir_cases=data["steps"][1]["ir_cases"] + 1)),
                 ("safety-0", lambda data: data["steps"][2]["selected_cases"].reverse()),
                 ("safety-0", lambda data: data["steps"][2].update(expected=1, passed=1)),
-                ("safety-0", lambda data: data["steps"][3].update(python_on_path=True)),
-                ("safety-1", lambda data: data["steps"][1].update(cflags="")),
-                ("safety-1", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
+                ("safety-0", lambda data: data["steps"][2].update(python_on_path=True)),
+                ("safety-1", lambda data: data["steps"][1].update(PYSTACHY_OPT=[])),
+                ("safety-1", lambda data: data["steps"][2].update(cflags="")),
+                ("gc-self", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
+                ("gc-self", lambda data: data["steps"][3]["stressed_sample"].update(expected=1, passed=1)),
                 ("opt-in", lambda data: data["steps"][1]["optin"].update(subset=False)),
                 ("opt-in", lambda data: data["steps"][2]["python_int_optin"]["results"].pop()),
                 ("opt-in", lambda data: data["steps"][3]["widening"]["cases"].pop()),
-                ("opt-in", lambda data: data["steps"][4]["selected_cases"].pop()),
-                ("opt-in", lambda data: data["steps"][4]["selected_cases"].reverse()),
-                ("opt-in", lambda data: data["steps"][4].update(shard_count=merge.BACKOUT_SHARDS)),
-                ("opt-in", lambda data: data["steps"][4]["backout"]["modes"]["admit"].update(
-                    same=data["steps"][4]["cases"] - 1)),
-                ("opt-in", lambda data: data["steps"][4]["backout"]["modes"].pop("decl"))):
+                ("native-aot-3", lambda data: data["steps"][2]["selected_cases"].pop()),
+                ("native-aot-3", lambda data: data["steps"][2]["selected_cases"].reverse()),
+                ("benchmarks", lambda data: data["steps"][3].update(shard_count=merge.BACKOUT_SHARDS)),
+                ("native-aot-3", lambda data: data["steps"][2]["backout"]["modes"]["admit"].update(
+                    same=data["steps"][2]["cases"] - 1)),
+                ("benchmarks", lambda data: data["steps"][3]["backout"]["modes"].pop("decl"))):
             changed = copy.deepcopy(self.data[group])
             mutate(changed)
             self.write(group, changed)
@@ -1558,21 +1579,25 @@ class PullRequestProfileTests(unittest.TestCase):
     def test_native_mode_coverage_rejects_duplicate_or_substituted_cases_with_unchanged_counts(self):
         for mode in ("jit", "aot"):
             changed = copy.deepcopy(self.data)
-            left = changed[f"native-{mode}-0"]["steps"][1]
-            right = changed[f"native-{mode}-1"]["steps"][1]
+            steps = {step["name"]: step for report in changed.values() for step in report["steps"]}
+            left = steps[f"tests-native-{mode}-0"]
+            right = steps[f"tests-native-{mode}-1"]
             left["selected_cases"][0] = right["selected_cases"][0]
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "every corpus case and mode exactly once"):
                 merge.validate_pr_native_coverage(changed)
-        changed = copy.deepcopy(self.data)
-        changed.pop("native-aot-3")
-        with self.assertRaisesRegex(ValueError, "two complete JIT halves and four AOT quarters"):
-            merge.validate_pr_native_coverage(changed)
+        for group in ("native-aot-3", "hosted"):
+            changed = copy.deepcopy(self.data)
+            changed.pop(group)
+            with self.subTest(group=group), self.assertRaisesRegex(ValueError, "four complete JIT quarters and four AOT quarters"):
+                merge.validate_pr_native_coverage(changed)
 
     def test_native_aot_gate_rejects_old_halves_and_forged_quarter_membership(self):
         changed = copy.deepcopy(self.data)
+        halves = [subprocess.run(["sh", "-c", f". tests/corpus.sh; corpus_shard {index} 2"], cwd=merge.ROOT, check=True,
+                                 capture_output=True, text=True).stdout.splitlines() for index in range(2)]
         for index in range(2):
-            step = changed[f"native-aot-{index}"]["steps"][1]
-            step.update(selected_cases=self.native["jit"][index], shard_count=2)
+            step = changed[f"native-aot-{index}"]["steps"][-1]
+            step.update(selected_cases=halves[index], shard_count=2)
             step["expected"] = step["passed"] = merge.case_checks(step["selected_cases"], ["aot"])
         changed.pop("native-aot-2")
         changed.pop("native-aot-3")
@@ -1581,7 +1606,7 @@ class PullRequestProfileTests(unittest.TestCase):
         # All quarter names and a plausible total still cannot replace their exact case inventories.
         for index in (2, 3):
             step = copy.deepcopy(self.data[f"native-aot-{index}"]["steps"][1])
-            step["selected_cases"] = self.native["jit"][index % 2]
+            step["selected_cases"] = halves[index % 2]
             step["expected"] = step["passed"] = merge.case_checks(step["selected_cases"], ["aot"])
             with self.subTest(index=index), self.assertRaisesRegex(ValueError, "selected cases differ"):
                 merge.validate_pr_case_step(step, self.selection, f"native-aot-{index}")
@@ -1597,8 +1622,7 @@ class PullRequestMatrixTests(unittest.TestCase):
         self.assertIsNotNone(matrix, "the verification matrix's explicit PR and full group lists")
         for profile, value in zip(("pr", "full"), matrix.groups()):
             groups = merge.load_groups(profile)
-            folded = {"native-jit-0", "native-jit-1"} if profile == "pr" else set()
-            self.assertEqual(sorted(json.loads(value)), sorted(name for name in groups if name not in {"all", "bootstrap", *folded}))
+            self.assertEqual(sorted(json.loads(value)), sorted(name for name in groups if name not in {"all", "bootstrap"}))
         self.assertEqual(len(json.loads(matrix[1])), 11)
         machines = re.search(r"machine: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\) \}\}", job)
         self.assertIsNotNone(machines)
@@ -1609,12 +1633,10 @@ class PullRequestMatrixTests(unittest.TestCase):
         variants = text[text.index("\n  pr-variants:\n"):text.index("\n  qualification:\n")]
         self.assertIn('worker: [0, 1]', variants)
         self.assertIn('VERIFY_PROFILE: pr', variants)
-        self.assertIn('name: x86_64-verification-native-jit-${{ matrix.worker }}', variants)
-        native_run = variants.index('run: tests/verify.sh "native-jit-$VARIANT_WORKER"')
-        native_upload = variants.index('name: Upload native JIT report')
-        variant_run = variants.index('run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"')
-        self.assertLess(native_run, native_upload)
-        self.assertLess(native_upload, variant_run)
+        # (the variants workers run no verification group: the native JIT quarters run in the matrix)
+        self.assertNotIn('run: tests/verify.sh', variants)
+        self.assertNotIn('x86_64-verification-', variants)
+        self.assertIn('run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"', variants)
         self.assertIn('name: pr-variants-${{ matrix.worker }}', variants)
         self.assertIn('needs: [bootstrap, verification, pr-variants, qualification]', text)
         # An ambient PR setting must not silently downgrade a caller asking for full evidence.
