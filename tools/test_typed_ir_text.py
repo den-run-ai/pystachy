@@ -691,6 +691,7 @@ L1:
     CELL_READS = FIXTURES / "cell_reads.tir"
     RETURNED_VALUES = FIXTURES / "returned_values.tir"
     RETURNED_SLOTS = FIXTURES / "returned_slots.tir"
+    RETYPED_INDEX = FIXTURES / "retyped_index.tir"
     DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
     IDENTITY_BUFFER = FIXTURES / "identity_buffer.tir"
     SUSPENSIONS = FIXTURES / "suspensions.tir"
@@ -1159,6 +1160,14 @@ L4:
             missed = [p.split(":")[0] for p in text.verify_errors(source)]
         rejected = [r["symbol"] for r, e in zip(records, expected, strict=True) if e]
         self.assertEqual(sorted(missed), sorted(rejected))
+
+    def test_a_list_index_from_a_union_payload_is_an_int(self):
+        # list.get's index is an int, whatever the list holds: a payload read as it is held to
+        # int, which its box's tag shows, and an untested union's payload is still refused
+        source = self.RETYPED_INDEX.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        self.assertEqual([bool(e) for e in expected], [False, True])
 
     def test_a_generator_returns_only_its_result_type(self):
         # gen.ret's slot is the int of an int result or a slot.pack of the result type R, which a
