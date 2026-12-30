@@ -2695,8 +2695,10 @@ def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
     # x op= w in class ci's body right after statement b, which binds class attribute x to a value
     # v of type t (b: x = v, as class_fields leaves it): b binds x = v op w instead, and st does
     # nothing, where t is a str, bytes, int or float, which has no in-place operation, and w a
-    # value of a builtin type for which v op w has type t (bytes + bytes, int - int, float * int):
-    # CPython computes the same value, in the same order, as nothing runs between the two
+    # value of a builtin type for which v op w has type t (bytes + bytes, int - int, float * int;
+    # in a module whose ints promote, int - int is a promoting int, as guess types it, which the
+    # attribute then holds): CPython computes the same value, in the same order, as nothing runs
+    # between the two
     x = st.kids[0]
     if x.kind != "name" or x.s != b.kids[0].s or x.s not in ci.fdefault or ci.fdefault[x.s] is not b.kids[2] or x.s not in ci.ftypes or x.s in ci.methods:
         return False
@@ -2705,11 +2707,16 @@ def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
     made = w.kind == "call" and w.kids[0].kind == "name" and w.kids[0].s == "bytes" and not self.bound("bytes")
     wt = "bytes" if made else self.guess(w, FnInfo("", "", ci.node, ""))
     op = st.s
-    if not ((t == "str" or t == "bytes") and op == "+" and wt == t) and not (t == "int" and (op == "+" or op == "-" or op == "*") and (wt == "int" or wt == "bool") and not self.int_policy(st.line)) and not (t == "float" and (op == "+" or op == "-" or op == "*") and (wt == "int" or wt == "bool" or wt == "float")):
+    arith = op == "+" or op == "-" or op == "*"
+    big = self.int_policy(st.line)
+    ints = arith and (t == "int" or (big and t == BIG)) and (wt == "int" or wt == "bool" or (big and wt == BIG))
+    if not ((t == "str" or t == "bytes") and op == "+" and wt == t) and not ints and not (t == "float" and arith and (wt == "int" or wt == "bool" or wt == "float")):
         return False
     v = mk("binop", op, st.line, [b.kids[2], w])
     put_kid(b, 2, v)
     ci.fdefault[x.s] = v
+    if ints and big:
+        ci.ftypes[x.s] = BIG  # (as add_field types it: no code is compiled yet)
     put_kind(st, "pass")
     put_kids(st, [])
     return True

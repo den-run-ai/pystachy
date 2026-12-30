@@ -2384,7 +2384,9 @@ right after the statement that binds its name to a `str`, `bytes`, `int` or `flo
 (`rawdata = b"..."`, then `rawdata += bytes(range(256))`) binds the name to the result where the
 other operand's builtin type keeps that type: these types have no in-place operation, so CPython
 computes the same value, in the same order
-([test](../../tests/programs/classes/class_body_augassign.py)). Others, such as a list's, which
+([test](../../tests/programs/classes/class_body_augassign.py); in a module whose ints promote, an
+int's result is a promoting int:
+[test](../../tests/programs/classes/class_body_augassign_python_int.py)). Others, such as a list's, which
 extends it in place, and one after another statement are rejected
 ([rejection](../../tests/errors/classes/class_body_augassign_list.py),
 [rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
