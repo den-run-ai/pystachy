@@ -26,7 +26,9 @@ UNION = "union[int,str]"
 # try before that store (show then has a definition check) and a definition flag (setup runs user
 # code before latest's store); fields that "is assigned" flags guard (size reads Box.v after its
 # flag's test, show selects Ref.shared or the class default by the flag) and locals that a
-# definition flag guards (pick's v, pair's split optional value).
+# definition flag guards (pick's v, pair's split optional value); boolean joins (both's chained
+# isinstance tests through a block that only passes its phi on, optional_member's not, refine's
+# or of a phi with a None test, inside's test under a with's handler).
 PROGRAMS = {
     "indirect": '''from typing import Callable
 
@@ -127,6 +129,53 @@ second.own()
 print(show(first), show(second))
 Ref.shared = 5
 print(show(first), show(second))
+''',
+    "joins": '''class Base:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+
+class Quiet:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, kind, value, trace) -> bool:
+        return False
+
+
+def both(x: Base | int, y: Base | int) -> int:
+    if isinstance(x, Base) and isinstance(y, Base):
+        return x.n + y.n
+    return 0
+
+
+def optional_member(value: int | str | None) -> str:
+    if not isinstance(value, str):
+        if value is None:
+            return "none"
+        return str(value + 1)
+    return value.upper()
+
+
+def refine(x: int | str | bool | float | None) -> str:
+    if isinstance(x, (int, str)) and not isinstance(x, (str, bool)):
+        return str(x + 1)
+    if not isinstance(x, (int, str, type(None))):
+        return str(x + 0.5)
+    return "other"
+
+
+def inside(v: Base | int | None) -> int:
+    with Quiet():
+        if isinstance(v, Base):
+            return v.n
+    return 0
+
+
+print(both(Base(1), Base(2)), both(Base(1), 3), both(4, Base(5)))
+print(optional_member(3), optional_member("ab"), optional_member(None))
+print(refine(1), refine(1.5), refine(True), refine("word"), refine(None))
+print(inside(Base(8)), inside(9), inside(None))
 ''',
     "locals": '''def pick(flag: bool, n: int) -> str:
     if flag:
@@ -467,6 +516,51 @@ class UnionMemoryTests(unittest.TestCase):
         ops.insert(position - 1, ops.pop(position))
         self.assertNotIn(local, guards.local_flags(copy.deepcopy(pick)).get(flag, ()))
         self.assertEqual(self.status(snapshot, "@f.pick"), "rejected")
+
+    def join(self, fn, shape):
+        """fn's block whose operations are shape (their opcodes), the one join of that form."""
+        found = [block for block in fn["blocks"] if [op["op"] for op in block["operations"]] == shape]
+        self.assertEqual(len(found), 1, shape)
+        return found[0]
+
+    def test_a_threaded_join_keeps_what_each_edge_decided(self):
+        symbols = ("@f.both", "@f.optional_member", "@f.refine", "@f.inside")
+        for symbol in symbols:
+            self.assertEqual(self.status(copy.deepcopy(self.joins), symbol), "accepted")
+        def passed(fn):
+            # (both's block that only passes the second test's phi on: its value from the tag test,
+            # made true, where y may be an int; a None y never reaches a payload read)
+            phi = self.join(fn, ["phi", "br"])["operations"][0]
+            next(a for a in phi["operands"] if a["value"].startswith("%t"))["value"] = "true"
+        def chained(fn):
+            # (the last join's value from the first join's edge, where x is not Base, made true)
+            block = next(b for b in fn["blocks"] if [op["op"] for op in b["operations"]] == ["phi", "cbr"]
+                         and all(a["value"].startswith("%t") for a in b["operations"][0]["operands"]))
+            block["operations"][0]["operands"][0]["value"] = "true"
+        def swapped(shape):
+            def swap(fn):
+                branch = self.join(fn, shape)["operations"][-1]
+                branch["targets"].reverse()
+            return swap
+        def anded(fn):
+            # (refine's or of the phi and the None test made an and: the float read then also
+            # runs for an int, a str and None)
+            block = self.join(fn, ["phi", "ptr.cmp", "scalar.bin", "scalar.bin", "cbr"])
+            block["operations"][2]["text"] = "and"
+        first = next(b for b in self.function(self.joins, "@f.both")["blocks"]
+                     if [op["op"] for op in b["operations"]] == ["phi", "cbr"]
+                     and any(a["value"] == "false" for a in b["operations"][0]["operands"]))
+        def first_swapped(fn):
+            next(b for b in fn["blocks"] if b["label"] == first["label"])["operations"][-1]["targets"].reverse()
+        cases = [("@f.both", "passed on", passed), ("@f.both", "chained", chained),
+                 ("@f.both", "first branch swapped", first_swapped),
+                 ("@f.optional_member", "not swapped", swapped(["phi", "scalar.bin", "cbr"])),
+                 ("@f.refine", "or made and", anded), ("@f.inside", "handled swapped", swapped(["phi", "cbr"]))]
+        for symbol, case, mutate in cases:
+            with self.subTest(symbol=symbol, case=case):
+                snapshot = copy.deepcopy(self.joins)
+                mutate(self.function(snapshot, symbol))
+                self.assertEqual(self.status(snapshot, symbol), "rejected")
 
 
 if __name__ == "__main__":
