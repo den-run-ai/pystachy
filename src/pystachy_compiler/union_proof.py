@@ -660,7 +660,14 @@ class UnionProof:
                         self.tagvals[i.a[0].v] = True
                     if i.s == "ubox" and i.a[1].v.startswith("%"):
                         self.bitsneeded[i.a[1].v] = True
+        # (in a generator, the cells whose facts its suspension keeps, as it did before it forgot
+        # anything there: the frontend tests a closure's cell again after a yield where the
+        # function that owns it may bind it again, specs.py's STALE; its other rules forget them)
+        self.yieldcells: dict[str, bool] = {}
         if suspends:
+            for v in self.cells:
+                if v in self.defs and self.env_word(self.defs[v].a[0].v):
+                    self.yieldcells[v] = True
             self.direct = {}
             self.cells = {}
         for v in list(self.cells):
@@ -1468,6 +1475,21 @@ class UnionProof:
             elif effects & FXBIT["wB"] != 0 and len(a) > 0 and a[-1].v in self.ownslots:
                 # (its callee's store of the result's identity box, through the slot passed last)
                 self.killmem(s, a[-1].v)
+        elif op == "gen.yield" or op == "gen.start" or op == "gen.drop":
+            # (where the generator suspends, other code runs before it goes on, and so may a
+            # generator it drops, in its finally code: any global or field may be stored, and memory
+            # a slot's address went to; its own private slots stay as they were, and so do its
+            # closure's cells: yieldcells)
+            kept: list[str] = []
+            domains: list[list[str]] = []
+            for c in self.yieldcells:
+                for k in (pkey("MU:", c), pkey("MB:", c), pkey("MT:", c)):
+                    if k in s.d:
+                        kept.append(k)
+                        domains.append(s.dom(k))
+            self.killmem(s, "", -1)
+            for j in range(len(kept)):
+                s.set(kept[j], domains[j])
 
     def call_effects(self, i: Ins) -> int:
         # call op i's effects (FX bits), or -1 where they are not known: it may write and raise

@@ -755,6 +755,52 @@ def call_error(i: Ins, c: IFn) -> str:
     return ""
 
 
+def union_word(t: str, e: str) -> bool:
+    # is a word packed from a value of type t a word of union e (or an optional union), which a
+    # consumer unpacks as e: t is e, or a union of fewer of e's members, which has the same box,
+    # optional only where e is
+    if t == e:
+        return True
+    u = unopt(t)
+    return is_union(u) and len([m for m in umembers(u) if m not in umembers(unopt(e))]) == 0 and (not is_opt(t) or is_opt(e))
+
+
+def yield_word_error(fn: IFn, i: Ins, defs: dict[str, Ins]) -> str:
+    # Why gen.yield i, in generator fn whose element type is a union (or an optional union), yields
+    # a word that is no word of that union, or "": its consumer unpacks the word that the promise
+    # holds as the union (gen_slots). Such a word is a slot.pack of a value of the union, or of a
+    # union of fewer of its members, null where the union has None, the first word of the promise
+    # of a generator whose element type is such a union (yield from), or a phi or select of such
+    # words. A word of a member's payload, or a literal, is no box of the union
+    e = gelem(fn.f.ret)
+    if len(i.a) == 0:
+        return ""
+    seen: dict[str, bool] = {}
+    work = [i.a[0].v]
+    while len(work) > 0:
+        v = work.pop()
+        if v in seen:
+            continue
+        seen[v] = True
+        d = defs[v] if v in defs else None
+        if v == "null" and is_opt(e):
+            continue
+        if d is not None and d.op == "slot.pack" and len(d.a) == 1 and union_word(d.a[0].t, e):
+            continue
+        if d is not None and d.op == "mach.load" and len(d.a) == 1 and d.a[0].v in defs:
+            p = defs[d.a[0].v]
+            if p.op == "gen.promise" and len(p.a) == 1 and is_gen(p.a[0].t) and union_word(gelem(p.a[0].t), e):
+                continue
+        if d is not None and d.op == "phi":
+            work.extend([a.v for a in d.a])
+            continue
+        if d is not None and d.op == "select" and len(d.a) == 3:
+            work.extend([d.a[1].v, d.a[2].v])
+            continue
+        return f"gen.yield yields {i.a[0].v}, which is no word of the generator's {e}"
+    return ""
+
+
 def own_slots(fn: IFn) -> dict[str, bool]:
     # the registers of fn's slots, each its frame's own memory (not a stack tuple's, k 2: a value)
     own: dict[str, bool] = {}
@@ -1090,6 +1136,15 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     objects: dict[str, bool] = {}  # (the values of object casts, which few ops may read: cast_error)
     casts = False
     own = own_slots(fn)  # (the identity buffer a call passes: identity_buffer_error)
+    # (the definitions of a union generator's values, whose yields yield words of its union:
+    # yield_word_error)
+    yields: dict[str, Ins] = {}
+    union_gen = is_gen(fn.f.ret) and is_union(unopt(gelem(fn.f.ret)))
+    if union_gen:
+        for b in fn.blocks:
+            for i in b.code:
+                for x in i.r:
+                    yields[tmpname(x)] = i
     for b in fn.blocks:
         if len(b.code) > 0 and b.code[0].op == "landing":
             lands[b.label] = True
@@ -1327,6 +1382,10 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 error = call_error(i, self.fns[self.fll[i.s]])
                 if error == "":
                     error = identity_buffer_error(i, self.fns[self.fll[i.s]], own)
+                if error != "":
+                    self.bad_ir(fn, b, error)
+            if i.op == "gen.yield" and union_gen:
+                error = yield_word_error(fn, i, yields)
                 if error != "":
                     self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:

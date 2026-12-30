@@ -561,15 +561,19 @@ class ClassProof:
         # IR does not show to be a field's has too (big.cmp between a test of x.f and its read,
         # #2249), and so a cell, which a nested function or the variable's own function stores;
         # and, at a generator's own op, where it suspends, a cell that the code that resumes it
-        # may have stored meanwhile
+        # may have stored meanwhile, and any field it may have stored, where it suspends or drops a
+        # generator (whose finally code runs)
         if (len(self.owners) > 0 or len(self.cells) > 0) and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
             effects = self.calls[i.op][i.s][i.x] if i.op in self.calls and i.s in self.calls[i.op] and i.x in self.calls[i.op][i.s] else -1
             if effects < 0 or effects & FXBIT["wO"] != 0:
                 if len(self.owners) > 0:
                     self.forget_fields(s, -1, "")
                 self.forget_cells(s)
-        elif len(self.cells) > 0 and i.op.startswith("gen."):
-            self.forget_cells(s)
+        elif i.op.startswith("gen."):
+            if len(self.owners) > 0 and (i.op == "gen.yield" or i.op == "gen.start" or i.op == "gen.drop"):
+                self.forget_fields(s, -1, "")
+            if len(self.cells) > 0:
+                self.forget_cells(s)
 
     def handler_facts(self, s: UnionState, i: Ins) -> UnionState:
         # the facts on the edge from op i, which may raise, to its block's landing block: those

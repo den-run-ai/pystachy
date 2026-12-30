@@ -145,3 +145,37 @@ L9:
 L10:
   ret(int -1)
 }
+
+; (a call that raises after it may have stored its result's box through the slot it was passed:
+; the landing block reads what the slot holds as no box its caller stored there)
+function @a_raising_number() -> int effects="R wB" {
+entry:
+  mem.store(&dyn %idret, dyn null)
+  ret(int 1)
+}
+
+function @a_buffer_read_in_a_landing_block_after_a_raising_call_through_it(d: dyn) -> int {
+  %h.11 = slot : dyn
+  %h.20 = slot : exc
+entry:
+  %t7 = dyn.type(dyn %a0) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  mem.store(&dyn %h.11, dyn %a0)
+  br -> L5
+L5: handler=L18
+  %t12 = call callee=@a_raising_number (&dyn %h.11) : int
+  br -> L10
+L10:
+  ret(int -1)
+L18:
+  ~%t21 ~%t22 = landing(%addr %h.20) -> L19 : exc
+L19:
+  %t13 = mem.load(&dyn %h.11) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t13}}
+  ~%t14 %t15 = dyn.payload type=str (dyn %t13) : *str
+  %t16 = slot.unpack(*str %t15) : str
+  %t17 = rt entry=text.len (str %t16) : int
+  ret(int %t17)
+}
