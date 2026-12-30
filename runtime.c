@@ -2663,7 +2663,7 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
   Buf b = {0}; put(&b, "KeyError: ", 10);
   if (t) put(&b, t->s, t->len); else put(&b, "<exception str() failed>", 24);
   put(&b, "", 1);
-  I a = exc_args_on ? (I)pys_dyn_big(0, m) : 0;
+  I a = exc_args_on && opt_in() ? (I)pys_dyn_big(0, m) : 0;
   fail_args(b.p, a ? pys_vtuple_from(&a, 1) : 0);
 }
 
@@ -2970,6 +2970,7 @@ static int dyn_boxes(const char *d) {
    raise NotImplementedError where they are read */
 static VTuple *key_args(I k, const char *d) {
   if (!exc_args_on) return 0;
+  opt_in();   /* (the boxes below: a program that reads args stores object values, and is no plain one) */
   if (!dyn_boxes(d)) return &args_unknown;
   I a = (I)dyn_of(k, d);
   return pys_vtuple_from(&a, 1);
@@ -4934,7 +4935,7 @@ static Exc *exc_line(const char *m) {  /* pys_fail's "Kind: message"; the args i
     a = done(&b);
   }
   Exc *e = exc_new(k, s, a);
-  if (exc_args_on && text) { I v[2] = {(I)pys_dyn_int(n), (I)dstr(text)}; e->argv = pys_vtuple_from(v, 2); }   /* (errno, strerror) */
+  if (exc_args_on && text && opt_in()) { I v[2] = {(I)pys_dyn_int(n), (I)dstr(text)}; e->argv = pys_vtuple_from(v, 2); }   /* (errno, strerror) */
   return e;
 }
 static const char *short_name(Str *k, int *n) {   /* a class's name without its module (*n: its length) */
@@ -4978,7 +4979,9 @@ Str *pys_exc_qualname(Exc *e) {        /* type(e).__qualname__: a builtin class'
 }
 void pys_exc_setcause(Exc *e, Exc *c) { e->cause = c; }
 /* e.args where the program reads an exception's args (Gen's diagnostics.EXCARGS), a tuple of object
-   values. Compiled code keeps what a constructor takes: pys_exc_setargv of a builtin class's Exc, and
+   values. Such a program is no plain one (diagnostics.object_program): the code here that boxes
+   values, and that of the raises that keep their args (exc_line, key_args, bkeyerr, unicode_exc),
+   calls opt_in() first, so that a plain program's executable keeps none of it. Compiled code keeps what a constructor takes: pys_exc_setargv of a builtin class's Exc, and
    in a user exception object the hidden field argv, the fourth that EXCFIELDS lists (its first,
    ExcClass's pointer, XCLS reads), which its constructor stores (exceptions.gen_exc_keep). Of an exception the run time made from its message, () without
    one and (msg,) with one, but what is made where it is raised: a KeyError's key (fail_args), an
@@ -4993,7 +4996,7 @@ static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a) {   /* pys_fai
   pys_fail(m);
 }
 static Exc *unicode_exc(Exc *e, Str *enc, Str *obj, I start, I end, Str *reason) {   /* pys_rt_raise_args' e, of its args */
-  if (exc_args_on && strcmp(e->kind->s, "UnicodeDecodeError")) {
+  if (exc_args_on && opt_in() && strcmp(e->kind->s, "UnicodeDecodeError")) {
     I v[5] = {(I)dstr(enc), (I)dstr(obj), (I)pys_dyn_int(start), (I)pys_dyn_int(end), (I)dstr(reason)};
     e->argv = pys_vtuple_from(v, 5);
   }
@@ -5007,6 +5010,7 @@ VTuple *pys_exc_oargs(void *obj) {   /* (NULL: not known, exceptions.gen_exc_arg
 }
 VTuple *pys_exc_args(Exc *e) {
   I v[1];
+  opt_in();   /* (only a program that reads args calls it, which stores object values: no plain one) */
   if (e->obj) return pys_exc_oargs(e->obj);
   if (e->argv == &args_unknown) failf("NotImplementedError: e.args of this %s is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)", e->kind->s);
   if (e->argv) return e->argv;

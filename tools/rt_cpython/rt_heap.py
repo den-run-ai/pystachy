@@ -759,16 +759,22 @@ class CSide:
     def pys_rt_bkeyerr(self, m):
         raise KeyError(self.mpz_value(self.heap.of(m)))
 
-    def pys_rt_raise_args(self, kind, msg, args):
+    def pys_rt_raise_args(self, kind, msg, args, enc, obj, start, end, reason):
         # runtime.c's raise of kind(...) whose str() is msg and whose repr() shows args: CPython's
         # exception of those args, which must make msg, holding their text for rtcheck's repr. A
         # codec's error keeps the arguments it was made with when its decoder raises it for a
-        # later error, whose position and reason (in msg) it then holds
+        # later error, whose position and reason (in msg) it then holds. enc, obj, start, end and
+        # reason are those arguments themselves (an encode error's args, where the program reads
+        # them): they must be the ones args shows
         def text(s):
             return (s.text() if isinstance(s, Str) else s).encode("latin-1").decode("utf-8", "surrogatepass")
         import builtins
         import re
-        e = getattr(builtins, text(kind))(*ast.literal_eval("(" + text(args) + ",)"))
+        made = ast.literal_eval("(" + text(args) + ",)")
+        given = (text(enc), start, end, text(reason))
+        if len(made) != 5 or given != (made[0], made[2], made[3], made[4]) or (text(kind) == "UnicodeEncodeError" and text(obj) != made[1]):
+            raise Fault(f"{text(kind)}({text(args)}) is raised with the arguments {given!r}")
+        e = getattr(builtins, text(kind))(*made)
         at = re.search(r" in position (\d+)(?:-(\d+))?: (.*)\Z", text(msg), re.S) if isinstance(e, UnicodeError) else None
         if at:
             e.start, e.end, e.reason = int(at[1]), int(at[2] or at[1]) + 1, at[3]
