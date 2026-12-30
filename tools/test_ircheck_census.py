@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ircheck_census as census
@@ -17,9 +18,16 @@ WARN = ("pystachy: warning: internal check failed in @c.0.1 (block L8: rt operan
 
 
 class CensusTests(unittest.TestCase):
-    def test_a_variant_puts_its_pragma_first(self):
-        self.assertEqual(census.variant_source("x = 1\n", "plain"), "x = 1\n")
-        self.assertEqual(census.variant_source("x = 1\n", "dynamic-any"), "# pystachy: dynamic-any\nx = 1\n")
+    def test_a_variant_puts_its_pragma_among_the_leading_comments(self):
+        self.assertEqual(census.variant_source(b"x = 1\n", "plain"), b"x = 1\n")
+        self.assertEqual(census.variant_source(b"x = 1\n", "dynamic-any"), b"# pystachy: dynamic-any\nx = 1\n")
+        # (after a shebang and a coding declaration, which must stay on the first two lines; the
+        # source's own bytes, which need not be UTF-8)
+        latin = b"#!/usr/bin/env python3\n# -*- coding: latin-1 -*-\ns = '\xe9'\n"
+        self.assertEqual(census.variant_source(latin, "python-int"),
+                         b"#!/usr/bin/env python3\n# -*- coding: latin-1 -*-\n# pystachy: python-int\ns = '\xe9'\n")
+        self.assertEqual(census.variant_source(b"# coding: latin-1\n# a comment\nx = 1\n", "dynamic-any"),
+                         b"# coding: latin-1\n# pystachy: dynamic-any\n# a comment\nx = 1\n")
 
     def test_a_warnings_kind_leaves_out_values_and_slots(self):
         other = WARN.replace("@c.0.1", "@f.g").replace("L8", "L3").replace("%t26", "%k.box.15")
@@ -44,6 +52,14 @@ class CensusTests(unittest.TestCase):
         self.assertEqual(dict(s["plain"]["states"]), {"warn": 1, "ok": 1})
         self.assertEqual(dict(s["plain"]["kinds"]), {"a": 1, "b": 1})
         self.assertEqual(dict(s["dynamic-any"]["kinds"]), {"a": 1})
+
+    def test_a_copy_that_fails_leaves_nothing_beside_the_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / "a.py"
+            program.write_text("x = 1\n")
+            with patch.object(census, "variant_source", side_effect=OSError("no space")), self.assertRaises(OSError):
+                census.compile_variant("/bin/false", program, "dynamic-any", 5)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["a.py"])
 
     def test_a_run_compiles_each_variant_beside_the_program(self):
         # (a stand-in compiler that warns for a program that opts in to dynamic Any and rejects one

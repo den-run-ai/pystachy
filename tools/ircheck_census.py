@@ -34,11 +34,20 @@ ROOT = Path(__file__).resolve().parent.parent
 VARIANTS = ("plain", "dynamic-any", "python-int")
 WARNING = re.compile(r"^pystachy: warning: internal check failed in (@\S+) \(block (\S+): (.*?)\); the compiled program may misbehave")
 NAMES = re.compile(r"%t\d+|%[A-Za-z_][\w.]*\.\d+")
+CODING = re.compile(rb"^[ \t\f]*#.*?coding[:=]")
 
 
-def variant_source(text: str, variant: str) -> str:
-    """The program's text as variant compiles it: plain as it is, another with its pragma first."""
-    return text if variant == "plain" else f"# pystachy: {variant}\n{text}"
+def variant_source(data: bytes, variant: str) -> bytes:
+    """The program's bytes as variant compiles them: plain as they are, another with its pragma
+    among the leading comments, after a first line that is a shebang or a coding declaration and a
+    second that is one (which must stay on the first two lines), as the source's own bytes."""
+    if variant == "plain":
+        return data
+    lines = data.splitlines(keepends=True)
+    at = 0
+    while at < 2 and at < len(lines) and (lines[at].startswith(b"#!") and at == 0 or CODING.match(lines[at])):
+        at += 1
+    return b"".join(lines[:at]) + f"# pystachy: {variant}\n".encode() + b"".join(lines[at:])
 
 
 def warning_kinds(stderr: str) -> list[str]:
@@ -86,14 +95,14 @@ def compile_variant(compiler: str, program: Path, variant: str, timeout: int) ->
             env["PYSTACHY_PATH"] = prepared.stdout.strip()
         source = program
         copy = ""
-        if variant != "plain":
-            fd, copy = tempfile.mkstemp(prefix=".census-", suffix=".py", dir=program.parent)
-            with os.fdopen(fd, "w") as f:
-                f.write(variant_source(program.read_text(), variant))
-            source = Path(copy)
         try:
+            if variant != "plain":
+                fd, copy = tempfile.mkstemp(prefix=".census-", suffix=".py", dir=program.parent)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(variant_source(program.read_bytes(), variant))
+                source = Path(copy)
             done = subprocess.run([compiler, "ir", str(source), "-o", os.devnull], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=timeout, check=False)
+                                  capture_output=True, text=True, errors="replace", timeout=timeout, check=False)
             status, stderr = done.returncode, done.stderr
         except subprocess.TimeoutExpired:
             status, stderr = -1, "timed out"
