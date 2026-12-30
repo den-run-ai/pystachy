@@ -453,7 +453,9 @@ allocation, and only that build showed `open()` keeping alive the writer it coll
 `VARIANTS="opt-1 cflags-O0"` selects variants, `FILES=...` cases, `VARIANTS_SHARD=I/N` a shard of
 the corpus (`tools/shard_cases.sh`) and `MODES=jit` one tier. The script drops the caller's
 settings that verification drops, builds each variant's runtime in a cache of its own and writes
-the logs to `build/variants/`, so run one at a time in a checkout. Each variant takes about as
+the logs to `build/variants/`, so run one at a time in a checkout. It builds the selected variants'
+runtimes (JIT, and AOT where `MODES` has it) first, `PYSTACHY_JOBS` at once, since each is one
+process at a time that the variant's workers would wait for. Each variant takes about as
 long as `make test`. The [Variants workflow](../.github/workflows/variants.yml) runs each one in
 four shards (24 consumer jobs plus one compiler producer) daily, on demand and on relevant `main` pushes. The lighter `opt-1`
 and `cflags-O0` rows share one build per shard; the slower optimizer rows run separately
