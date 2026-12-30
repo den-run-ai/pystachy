@@ -446,7 +446,7 @@ one, whatever block defines it.
 | `exc.match` | none | 2 | 2: temporary, value | 0 | `t` | none | `exc, str -> bool` |
 | `gen.start` | ends its block, `A` | 1 | 0 | 1 | none | none | `str` |
 | `gen.yield` | ends its block, `U` | 1 to 3 | 2: temporary, temporary | 1 | `k:cleanup` | none | `%slot, %ptr, dyn` |
-| `gen.ret` | ends its block | 0 to 2 | 2: temporary, temporary | 0 | none | none | `%slot, %ptr` |
+| `gen.ret` | ends its block | 0 to 3 | 2: temporary, temporary | 0 | none | none | `%slot, %ptr, dyn` |
 | `gen.promise` | none | 0 to 1 | 1 | 0 | `t` | none | `gen -> %ptr` |
 | `gen.resume` | `U` | 1 | 0 | 0, or 2 as an invoke | none | none | `gen` |
 | `gen.drop` | `A`, `I`, `rL`, `wL`, `rD`, `wD`, `rO`, `wO`, `rG`, `wG`, `rF`, `wF` | 1 | 0 | 0 | none | none | `gen` |
@@ -484,7 +484,7 @@ one, whatever block defines it.
 | `class` | a class read as a class derived from it, as one of its bases or as a class derived from a base that has a common derived class with it; a closed union read as one with a common member |
 | `runtime bool` | an rt op's bool result, which the runtime ABI passes as an int, read as an int; an int read as an rt op's bool operand |
 | `method` | a bound method fn[m:C.f] or fn[d:f:C] read as its receiver C, and back; a closure fn[c:...] read as its env |
-| `builtin base` | an object of a class deriving from list or dict read as that container, list[T] or dict[K, V] as Gen.bview reads it, and back |
+| `builtin base` | an object of a class deriving from list, dict, set or frozenset read as that container, list[T], dict[K, V], set[T] or frozenset[T] as Gen.bview reads it, and back |
 
 | Cast kind | Reads |
 |---|---|
@@ -593,8 +593,8 @@ operations. Internal closure and runtime storage use the machine operations belo
 No LLVM instruction text is parsed to construct these operations.
 
 Effects retain the existing address classification: local slots have none, globals
-use `rG`/`wG`, known field addresses use `rO`/`wO`, and other addresses conservatively
-read/write lists, dictionaries and objects. Canonicalization follows reaching loads
+use `rG`/`wG`, known field addresses use `rO`/`wO`, a store through `%idret` uses `wB`, and
+other addresses conservatively read/write lists, dictionaries and objects. Canonicalization follows reaching loads
 and stores across native and machine operations, including the existing alias and
 call barriers, so the representation change preserves dictionary lookup fusion.
 
@@ -726,11 +726,24 @@ object, or a call that writes objects, does. A call writes a global's storage on
 word of the function's environment, read through the address that a `cast` makes of it: a
 nested function's test of the variable proves its later read until a store through another
 address, or a call that may write an object, which a store of a cell is. A call that writes a
-list alone, and a store to a slot of the function (a loop's index, the exception a handler
-reads), which is its frame's memory, leave it;
+list alone or a result's identity box (`wB`), and a store to a slot of the function (a loop's
+index, the buffer of a result's identity box), which is its frame's memory, leave it;
 so does a store of the address itself, which the environment of a function nested deeper takes.
-In a generator each of them still forgets it: no rule forgets a fact where the generator
-suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). A read in an `except`
+So does any call where the function's `ownedcells` attribute names the cell's word of its
+environment: only the function that owns the variable stores the cell (no nested function
+assigns it), and that one does not run during the call (it is no generator that the call may
+resume), so a call of a `Callable` keeps a closure's test of the variable
+([#2277](https://github.com/den-run-ai/pystachy/issues/2277); the class and dynamic guard proofs
+take the attribute alike). In a generator each of them still forgets it. Where a generator suspends (`gen.yield`,
+`gen.start`) or drops another (`gen.drop`, whose `finally` code may run), the proofs forget what
+they knew of globals, fields and memory an escaped slot's address went to, but not of its own
+private slots or its closure's cells: the frontend tests a captured variable again after a yield
+where its function may bind it meanwhile
+([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). A generator of a union yields only
+words of it, which its consumer unpacks as the union: a `slot.pack` of a value of the union or of
+a union of fewer of its members, null where it has `None`, the first promise word of a generator
+it delegates to, or a phi or select of such words (`ircheck.yield_word_error`;
+[`suspensions.tir`](../tools/fixtures/typed_ir/suspensions.tir)). A read in an `except`
 clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs
 the general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
@@ -762,8 +775,8 @@ unless its [effects](#effects) are known and write no object (no `wO`). The cell
 variable that closures take carries facts as well, keyed by the address that a `cast` makes
 of the cell's word, so that a nested function's `isinstance` test of the variable proves its
 read. Code the function does not show may store a cell: a store through any address that is
-no field's and no slot's of the function, a call that may write an object and
-a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
+no field's and no slot's of the function, a call that may write an object (but not of a cell
+that `ownedcells` names) and a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
 [`class_reads.tir`](../tools/fixtures/typed_ir/class_reads.tir) holds the cases each proof admits
@@ -785,7 +798,8 @@ object or a generator op
 ([#2273](https://github.com/den-run-ai/pystachy/issues/2273),
 [`dynamic_cell_reads.tir`](../tools/fixtures/typed_ir/dynamic_cell_reads.tir)). Only a word of the
 function's environment that goes nowhere but into such casts, a store as its value and a call of
-compiled code is a cell's.
+compiled code is a cell's. A call keeps what it knows of a cell that `ownedcells` names, as the
+union proof does.
 This proof and the dynamic guard proof share `dataflow.py`: one definition of a block's
 outgoing edges (terminator, handler and cold check block), of the values still read at each
 block's start, and of the first-in, first-out worklist. Each proof supplies only its
@@ -871,7 +885,7 @@ temporaries, variable tuple traversal, string headers and bytes. Storage retains
 types or one of the finite machine types (`%ptr`, `%byte`, `%i32`); addresses carry
 explicit operands and indices. For a DynType address the index selects the name, class id or
 flags field of the runtime record. A classrec index selects the reflection record flags.
-A `list.header` or `dict.header` index selects a member of a fresh builtin container when initializing a subclass.
+A `list.header`, `dict.header`, `set.header` or `frozenset.header` index selects a member of a fresh builtin container when initializing a subclass.
 Lowering uses the target ABI to place those fields. String alias/range metadata and in-bounds addressing are finite
 choices checked before lowering.
 
@@ -946,7 +960,10 @@ The verifier also checks the local registers that LLVM lowering will define. Eac
 a unique [register](../src/pystachy_compiler/ir.py) even when a local and its flag share
 a number. Each `%aN` names a passed parameter (`IFn.ps` keeps the original positions and
 omits `None`). Only functions using the numeric identity ABI receive `%aidN` for numeric
-parameters and `%idret` for a numeric result.
+parameters and `%idret` for a numeric result. A call of such a function passes one of its own
+slots as `%idret` (`ircheck.identity_buffer_error`), so the callee's store there writes no
+memory but that slot: its effect is `wB`
+([`identity_buffer.tir`](../tools/fixtures/typed_ir/identity_buffer.tir)).
 
 <a id="37-effects"></a>
 <a id="45-effects"></a>
@@ -979,6 +996,7 @@ fixed-point oracle; `tests/programs/language/summary_worklist.py` also executes 
 | `rO`, `wO` | Read/write object fields or assignment flags |
 | `rG`, `wG` | Read/write globals or assignment flags |
 | `rF`, `wF` | Read/write files |
+| `wB` | Write a numeric result's identity box through the caller's slot (`%idret`); optimizations treat it as `wL`, `wD` and `wO` |
 
 `mem.load`/`mem.store` and `mach.load`/`mach.store` classify their addresses directly,
 using known field addresses where needed. Effect analysis never parses LLVM text.
@@ -1391,6 +1409,21 @@ function is verified.
   reference compiler. Behavior changes need their own explicit tests, not a byte-identical promise.
 - Bootstrap validation compares the CPython-hosted and native compilers; differential tests
   run supported programs against CPython through JIT and AOT.
+
+<a id="what-the-check-trusts"></a>
+What the check takes from the frontend without proving it:
+
+- A closure's cell keeps its union facts where the generator that reads it suspends
+  (`UnionProof.yieldcells`), though its owner may store the cell meanwhile: the frontend tests a
+  captured variable again after a yield where its owner may bind it
+  ([`specs.py`'s `STALE`](../src/pystachy_compiler/specs.py), `variables.py`'s `cell_stale`;
+  [#2276](https://github.com/den-run-ai/pystachy/issues/2276)).
+- A closure's `ownedcells` attribute (`IFn.ownedcells`): that only the owner of each named cell's
+  variable stores it, and that the owner does not run during the closure's calls. The frontend
+  names a word where no nested function assigns the variable (`nonlocal`) and the owner is no
+  generator or coroutine that a call may resume (`Closure.nlw`, `Closure.resumed`); the proofs
+  then keep the cell's facts across any call
+  ([#2277](https://github.com/den-run-ai/pystachy/issues/2277)).
 
 See the [testing guide](testing.md) for the full workflow. Historical corpus sizes and
 self-compile timings in the design log are not current test totals or performance claims.

@@ -1,0 +1,17 @@
+True False True
+True
+True
+True True
+note soon 1
+note later 2
+note at 3
+True
+False False
+3
+adder 7
+[11, 15]
+note before stop 4
+True
+Event loop is closed
+no running event loop
+[exit 0]

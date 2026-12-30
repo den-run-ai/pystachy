@@ -1,0 +1,15 @@
+json JSONDecodeError ('Expecting value: line 1 column 7 (char 6)',)
+toml TOMLDecodeError ('Invalid value (at end of document)',)
+re PatternError ('missing ), unterminated subpattern at position 0',)
+struct error ('unpack requires a buffer of 4 bytes',)
+statistics StatisticsError ('no data',)
+getopt GetoptError ('option -x not recognized', 'x')
+graphlib CycleError ('nodes are in a cycle', ['a', 'b', 'a'])
+calendar IllegalMonthError (13,)
+queue Empty ()
+shutil SameFileError 1 True
+csv Error ('unexpected end of data',)
+metadata PackageNotFoundError ('surely-not-installed-package-xyz',)
+decimal DivisionByZero
+decimal-invalid InvalidOperation
+[exit 0]

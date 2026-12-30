@@ -8,7 +8,7 @@ import os
 import sys
 
 from src.pystachy_compiler import diagnostics
-from src.pystachy_compiler.driver import compile_program, compiler_home, prefer_program_ffi, program_dirs
+from src.pystachy_compiler.driver import compile_program, compiler_home, prefer_program_modules, program_dirs
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.ir import IFn, Ins, slot_register
 from src.pystachy_compiler.lexer import host_text
@@ -236,7 +236,7 @@ def main() -> None:
     from_stdin = sys.argv[1] == "-"
     diagnostics.SRC = "<codemode>.py" if from_stdin else sys.argv[1]
     dirs = program_dirs("" if from_stdin else diagnostics.SRC, compiler_home())
-    prefer_program_ffi(dirs)
+    prefer_program_modules(dirs)
     if from_stdin:
         source = host_text(sys.stdin.read())
     else:

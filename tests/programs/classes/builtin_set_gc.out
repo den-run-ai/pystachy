@@ -1,0 +1,10 @@
+True 234
+0 True 4 n0.a True
+7 True 4 n7.a True
+14 True 4 n14.a True
+21 True 4 n21.a True
+28 True 4 n28.a True
+35 True 4 n35.a True
+60 w59.0/w59.1/w59.2/w59.3 w13.0/w13.1/w13.2/w13.3/w13.4/w13.5/w13.6 234
+50 f49.0 ['f23.0', 'f23.1', 'f23.2', 'f23.3'] 150 True
+[exit 0]

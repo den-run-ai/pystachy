@@ -162,10 +162,11 @@ lib/base64.py is CPython 3.13.16's Lib/base64.py with the edits lib/compatibilit
 marked in the source; it is derived from Python and is used under the same license and copyright
 notice.
 
-lib/calendar.py, lib/graphlib.py, lib/queue.py and lib/reprlib.py are CPython 3.13.16's
-Lib/calendar.py, Lib/graphlib.py, Lib/queue.py and Lib/reprlib.py with the edits
-lib/compatibility.md lists, each marked "Pystachy port" in the source; they are derived from Python
-and are used under the same license and copyright notice.
+lib/calendar.py, lib/configparser.py, lib/graphlib.py, lib/queue.py, lib/reprlib.py,
+lib/_strptime.py and lib/secrets.py are CPython 3.13.16's Lib/calendar.py, Lib/configparser.py,
+Lib/graphlib.py, Lib/queue.py, Lib/reprlib.py, Lib/_strptime.py and Lib/secrets.py with the
+edits lib/compatibility.md lists, each marked "Pystachy port" in the source; they are derived
+from Python and are used under the same license and copyright notice.
 
 lib/importlib/util.py's resolve_name() and _resolve_name() are the functions of CPython 3.13.16's
 Lib/importlib/util.py and Lib/importlib/_bootstrap.py, annotated, and lib/importlib/resources.py
@@ -202,6 +203,15 @@ copyright notice. lib/_pystachy_codecs.py ports the codec functions of CPython 3
 Modules/_codecsmodule.c, Objects/unicodeobject.c and Objects/stringlib/codecs.h to Pystachy's
 subset, following their behaviour and messages and keeping the C module's docstrings; it is
 derived from Python and is used under the same license and copyright notice.
+
+lib/_pystachy_array.py ports the integer and floating-point arrays of CPython 3.13.16's
+Modules/arraymodule.c to Pystachy's subset, following its behaviour and messages and keeping its
+docstrings; it is derived from Python and is used under the same license and copyright notice.
+
+lib/_pystachy_tempfile.py writes CPython 3.13.16's Lib/tempfile.py's TemporaryFile(),
+NamedTemporaryFile(), _TemporaryFileWrapper and gettempdir() for Pystachy's subset, following their
+behaviour and keeping their docstrings; it is derived from Python and is used under the same license
+and copyright notice.
 
 lib/_pystachy_atexit.py ports CPython 3.13.16's Modules/atexitmodule.c to Pystachy's subset,
 following its order of callbacks and keeping the C module's docstrings; it is derived from Python
@@ -348,6 +358,13 @@ lib/concurrent/futures/thread.py are CPython 3.13.16's files of the same paths u
 (lib/provenance.md) with the edits lib/compatibility.md lists, each marked in the source. They
 keep the copyright notice of Brian Quinlan, are derived from Python and are used under the same
 license and copyright notice. lib/concurrent/__init__.py is CPython's, unchanged.
+
+lib/asyncio/__init__.py, exceptions.py, futures.py, tasks.py, runners.py, timeouts.py, locks.py,
+queues.py and mixins.py are CPython 3.13.16's files of the same paths under Lib/
+(lib/provenance.md) with the edits lib/compatibility.md lists, each marked # Pystachy port:, which
+take messages of Modules/_asynciomodule.c; lib/asyncio/events.py, base_events.py and coroutines.py are Pystachy's
+subsets of CPython's files of the same names, which keep the code, docstrings and messages they
+copy. They are derived from Python and are used under the same license and copyright notice.
 
 lib/html/__init__.py, lib/html/entities.py and lib/keyword.py adapt CPython 3.13.16's
 files of the same paths under Lib/, at commit cbc944f4bc59639a444dd971c737788ba2283a91.

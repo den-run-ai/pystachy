@@ -1,0 +1,29 @@
+ValueError ('bad value', 42) 2 ('bad value', 42) ValueError('bad value', 42)
+KeyError ('missing',) 1 'missing' KeyError('missing')
+ValueError () 0  ValueError()
+ValueError ('',) 1  ValueError('')
+FileNotFoundError (2, 'No such file') 2 [Errno 2] No such file: 'f.txt' FileNotFoundError(2, 'No such file')
+PermissionError (1, 'denied') 2 [Errno 1] denied PermissionError(1, 'denied')
+TypeError (1.5, None, (1, 'a'), True) 4 (1.5, None, (1, 'a'), True) TypeError(1.5, None, (1, 'a'), True)
+RuntimeError () 0  RuntimeError()
+LookupError ('last',) 1 last LookupError('last')
+('bad value', 42)
+('missing',)
+()
+inner ('inner', 1)
+re-raised ('inner', 1)
+chained ('outer', 2)
+cause (7,)
+assert ('not equal',)
+bare assert ()
+exit () ''
+exit (3,) '3'
+exit ('bye',) 'bye'
+exit (1, 2) '(1, 2)'
+exit (None,) 'None'
+('made', 3) made (3,) True
+made 3
+str made
+int 3
+('listed', [1, 2, 3]) True
+[exit 0]

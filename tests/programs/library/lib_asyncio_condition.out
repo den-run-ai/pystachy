@@ -1,0 +1,14 @@
+a took 0
+b took 1
+[0, 1]
+cannot notify on un-acquired lock
+3 0 False
+x arrives
+y arrives
+z arrives
+z passes
+x passes
+y passes
+[0, 1, 2]
+broken: Barrier aborted True
+[exit 0]

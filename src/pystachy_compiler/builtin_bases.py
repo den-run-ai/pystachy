@@ -1,11 +1,11 @@
 """Classes that derive from a builtin container: component of the self-hosting Pystachy compiler.
 
-An object of class C(list) or C(dict) begins with the container's header as runtime.c lays it
-out (a List's four fields, a Dict's twelve), followed by C's own fields. Its pointer is therefore
-the container's pointer, and an operation that C does not define is the builtin's own, compiled
-for that pointer exactly as for a list or a dict (Gen.bview). Which code an operation runs is
-decided from the static type alone: no list or dict holds a class word or a flag, and no builtin
-path tests for a subclass.
+An object of class C(list), C(dict), C(set) or C(frozenset) begins with the container's header as
+runtime.c lays it out (a List's four fields, a Dict's twelve, a Set's eight), followed by C's own
+fields. Its pointer is therefore the container's pointer, and an operation that C does not define
+is the builtin's own, compiled for that pointer exactly as for a list, a dict or a set (Gen.bview).
+Which code an operation runs is decided from the static type alone: no container holds a class
+word or a flag, and no builtin path tests for a subclass.
 """
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import Rejoin, where
@@ -14,7 +14,7 @@ from src.pystachy_compiler.ir import FnInfo, Ins, Val
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import CONTAINER_HEADERS
 from src.pystachy_compiler.syntax import Node, made_var, mentions, mk
-from src.pystachy_compiler.utils import elem, is_dict, is_gen, is_list, is_opt, is_tuple, is_union, is_vtuple, targs, typestr, umembers, unopt
+from src.pystachy_compiler.utils import elem, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, is_vtuple, selem, targs, typestr, umembers, unopt
 
 # the special methods whose operations a class deriving from a container takes from it where it
 # defines none of them (Gen.bdecays): the others are an ordinary class's
@@ -29,6 +29,8 @@ BIN: list[str] = ["__contains__"]
 BSHOW: list[str] = ["__repr__", "__str__"]
 BREPR: list[str] = ["__repr__"]
 BARITH: list[str] = ["__add__", "__radd__", "__mul__", "__rmul__", "__or__", "__ror__"]
+# (a set's other operators, which a list or a dict has not)
+BSETARITH: list[str] = ["__or__", "__ror__", "__and__", "__rand__", "__sub__", "__rsub__", "__xor__", "__rxor__"]
 # for each comparison, the special method that decides it for its left operand and the one for
 # its right operand, which CPython asks first where the right operand's class derives from the
 # left one's (gen_bcompared): the builtin container's own, inherited one per operator, unless
@@ -54,9 +56,14 @@ def has_def(c: Node, name: str) -> bool:
     return False
 
 
+def bset(kind: str) -> bool:
+    # is builtin container kind a set's (set or frozenset: one Set header, CPython's anyset)
+    return kind == "set" or kind == "frozenset"
+
+
 def bnamed(kind: str) -> str:
     # how a class's base names the types of what builtin container kind holds, for messages
-    return "list[T]" if kind == "list" else "dict[K, V]"
+    return "list[T]" if kind == "list" else kind + "[T]" if bset(kind) else "dict[K, V]"
 
 
 def bopen(kind: str, sized: bool) -> str:
@@ -64,18 +71,35 @@ def bopen(kind: str, sized: bool) -> str:
     # of one whose items no code reads, for its header alone (len() and truth)
     if kind == "list":
         return "list[int]" if sized else "list[?]"
+    if bset(kind):
+        return kind + ("[int]" if sized else "[?]")
     return "dict[int,int]" if sized else "dict[?,?]"
 
 
-def may_fill(n: Node) -> bool:
+def bplain(kind: str, t: str) -> bool:
+    # is t a plain container that builtin container kind's own comparison takes as its peer: a
+    # list a list's, a dict a dict's, any set (a set, a frozenset or an AbstractSet's value) a
+    # set's or a frozenset's, as CPython's set_richcompare takes any set
+    return is_list(t) if kind == "list" else is_set(t) if bset(kind) else is_dict(t)
+
+
+def bpeers(a: str, b: str) -> bool:
+    # do builtin container kinds a and b compare as one container compares with another of its
+    # kind (a set and a frozenset do)
+    return a == b or (bset(a) and bset(b))
+
+
+def may_fill(n: Node, kind: str = "") -> bool:
     # may code n store a container's first item: a call of one of the methods that do, of
-    # the container's __init__, or an assignment to an item or a slice
-    if n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].s in ["append", "extend", "insert", "__init__", "update", "setdefault"]:
+    # the container's __init__, or an assignment to an item or a slice (kind: of a set's,
+    # whose add() does)
+    names = ["add", "update", "__init__"] if bset(kind) else ["append", "extend", "insert", "__init__", "update", "setdefault"]
+    if n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].s in names:
         return True
     if (n.kind == "assign" or n.kind == "augassign") and n.kids[0].kind in ["index", "slice", "name", "attr"]:
         return n.kind == "augassign" or n.kids[0].kind in ["index", "slice"]
     for k in n.kids:
-        if may_fill(k):
+        if may_fill(k, kind):
             return True
     return False
 
@@ -388,7 +412,12 @@ def gen_bcompared(self, op: str, a: Val, b: Val) -> list[Val]:
         return [a, b]
     if self.bkind(a.t) == "" and BCMP[op][1] in self.classes[b.t].methods:
         return [a, b]
-    return [self.bdecay(a, []), self.bdecay(b, [])]
+    r = [self.bdecay(a, []), self.bdecay(b, [])]
+    if (bset(self.bkind(a.t)) or bset(self.bkind(b.t))) and is_set(unopt(r[0].t)) and is_set(unopt(r[1].t)) and unopt(r[0].t)[:4] != unopt(r[1].t)[:4] and (is_opt(r[0].t) or is_opt(r[1].t)):
+        # (a set and a frozenset, one of which may be None: both read as sets of their elements,
+        # which compare as a set and a frozenset do, and None as an optional set's None does)
+        r = [Val(v.v, self.optional(self.ctype("set", [selem(unopt(v.t))])) if is_opt(v.t) else self.ctype("set", [selem(unopt(v.t))])) for v in r]
+    return r
 
 
 def gen_bkeeps(self, op: str, a: Val, b: Val) -> bool:
@@ -412,7 +441,7 @@ def gen_bkeeps(self, op: str, a: Val, b: Val) -> bool:
     kb = self.bkind(b.t)
     if ka == "":
         return self.bcalled(op, a.t, 0)
-    if kb != ka and not (is_list(b.t) if ka == "list" else is_dict(b.t)):
+    if not bpeers(ka, kb) and not bplain(ka, b.t):
         return self.bcalled(op, b.t, 1)
     return False
 
@@ -458,7 +487,7 @@ def gen_bsearched(self, item: Val, a: Val) -> list[Val]:
         if kinds[i] == "" or not self.bdecays(x.t, ["__eq__"]):
             continue
         u = unopt(y.t)
-        if (is_list(u) if kinds[i] == "list" else is_dict(u)) or (kinds[1 - i] == kinds[i] and self.bdecays(y.t, ["__eq__"])):
+        if bplain(kinds[i], u) or (bpeers(kinds[1 - i], kinds[i]) and self.bdecays(y.t, ["__eq__"])):
             r[i] = self.bview(x)
             continue
         if y.t not in self.classes or kinds[1 - i] != "":
@@ -492,7 +521,15 @@ def gen_bfill(self, t: str, m: str, args: list[Node]) -> None:
     # fill has typed yet: the item's type decides it (as a list variable's first fill does)
     if "?" not in self.bbase(t) or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
         return
-    if self.bkind(t) == "dict":
+    kind = self.bkind(t)
+    if bset(kind):
+        # (s.add(x): x's type; s.update(xs), C(xs), s |= xs: the items xs gives)
+        if m == "add" and len(args) == 1:
+            self.bfound(t, self.ctype(kind, [self.dry(args[0])]))
+        elif m == "update" and len(args) == 1:
+            self.bfound(t, self.ctype(kind, [self.bitems(args[0])]))
+        return
+    if kind == "dict":
         # (d.update(m) of a dict m, d.setdefault(k, v): the first item's key and value)
         if m == "update" and len(args) == 1 and is_dict(unopt(self.dry(args[0]))):
             self.bfound(t, unopt(self.dry(args[0])))
@@ -526,7 +563,11 @@ def gen_binit(self, o: Val) -> None:
         self.err(f"internal error: class {short(o.t)}, which derives from {kind}, has a class tag")
     if "?" in b:
         b = bopen(kind, True)
-    made = self.expr(mk(kind, "", self.line, []), b)
+    if bset(kind):
+        # (a set's or a frozenset's: an empty table of its elements' kind, as set() makes it)
+        made = Val(self.rt("pys_set_new", "ptr", [f"i64 {self.key_kind(selem(b))}"], t=self.ctype("set", [selem(b)])), b)
+    else:
+        made = self.expr(mk(kind, "", self.line, []), b)
     for k, t in enumerate(CONTAINER_HEADERS[kind]):
         src = self.maddr(kind + ".header", made.v, str(k))
         self.mem_store(Val(self.fgep(o, k), "&" + t), Val(self.mload(t, src), t))
@@ -536,16 +577,69 @@ def gen_bmake(self, c: str, args: list[Node]) -> Val:
     # C(args) of class C deriving from a builtin container, which defines no __init__: a new
     # object, then list.__init__(o, args), which takes at most an iterable of its items and
     # extends the list as list's own extend() does, also where C defines an extend(); or
-    # dict.__init__(o, args), which updates the dict as dict's own update() does
+    # dict.__init__(o, args), which updates the dict as dict's own update() does; or
+    # set.__init__(o, args) (frozenset.__new__ for a frozenset's), which adds the items of an
+    # iterable as set's own update() does
     kind = self.bkind(c)
     pos = [a for a in args if a.kind != "kw"]
-    if len(pos) > 1 or len([a for a in args if a.kind == "starred" or a.kind == "dstar" or (a.kind == "kw" and kind == "list")]) > 0:
-        self.err(f"{short(c)}() takes at most one argument, an iterable of its items (as list() does)" if kind == "list" else
+    if len(pos) > 1 or len([a for a in args if a.kind == "starred" or a.kind == "dstar" or (a.kind == "kw" and kind != "dict")]) > 0:
+        self.err(f"{short(c)}() takes at most one argument, an iterable of its items (as {kind}() does)" if kind != "dict" else
                  f"{short(c)}() takes at most one positional argument, a mapping or an iterable of pairs, and keyword arguments (as dict() does)")
     o = self.new_obj(c)
     if len(args) > 0:
         self.bfill(c, "extend" if kind == "list" else "update", args)
-        self.method(self.bview(o), "extend" if kind == "list" else "update", args)
+        self.method(bfilled(self, o), "extend" if kind == "list" else "update", args)
+    return o
+
+
+def bread(self, v: Val, own: list[str]) -> Val:
+    # v as the builtin container its class derives from where the class defines none of own
+    # (Gen.bdecay), for code that only reads its items: an object of a class deriving from
+    # frozenset as a set of its elements, whose table it shares, so that frozenset(o) copies
+    # it, as CPython returns only an exact frozenset itself (set_new)
+    r = self.bdecay(v, own)
+    if r is not v and self.bkind(v.t) == "frozenset":
+        b = self.ctype("set", [selem(unopt(r.t))])
+        return Val(r.v, b if r.v in self.nn else self.optional(b))
+    return r
+
+
+def bfilled(self, o: Val) -> Val:
+    # o, an object of a class deriving from a builtin container, as the container that its
+    # construction fills: a frozenset's as a set, whose update() frozenset.__new__ runs, as
+    # CPython's make_new_set does for the new object before anything else can read it
+    v = self.bview(o)
+    if self.bkind(o.t) == "frozenset":
+        b = self.ctype("set", [selem(unopt(v.t))])
+        return Val(v.v, b if v.v in self.nn else self.optional(b))
+    return v
+
+
+def gen_bfrozen(self, c: str, args: list[Node]) -> Val:
+    # C(args) of class C deriving from frozenset, which defines __init__: CPython evaluates the
+    # arguments, then frozenset.__new__ makes the object of the items of the first positional
+    # one, an iterable, and C.__init__ takes the same arguments, the iterable that __new__ has
+    # gone through among them
+    pos = [a for a in args if a.kind != "kw"]
+    if len(pos) > 1 or len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) > 0:
+        self.err(f"{short(c)}() takes at most one positional argument, an iterable of its items, which frozenset.__new__ reads (and keyword arguments for {short(c)}.__init__)")
+    init = self.classes[c].methods["__init__"]
+    given: list[Node] = []
+    items: Node | None = None
+    for a in args:
+        if a.kind == "kw":
+            j = init.params.index(a.s) if a.s in init.params else -1
+            v = self.expr(a.kids[0], init.ptypes[j] if 0 <= j < len(init.ptypes) else "")
+            given.append(mk("kw", a.s, a.line, [self.vnode(v)]))
+        else:
+            v = self.expr(a, init.ptypes[1] if len(init.ptypes) > 1 else "")
+            items = self.vnode(v)
+            given.append(items)
+    o = self.new_obj(c)
+    if items is not None:
+        self.bfill(c, "update", [items])
+        self.method(bfilled(self, o), "update", [items])
+    self.init_result(self.call_fn(init, [o], given, direct=True))
     return o
 
 
@@ -637,6 +731,31 @@ def gen_bsuper(self, me: Val, m: str, args: list[Node]) -> Val:
             self.bfill(me.t, "update", args)
             self.method(self.bview(me), "update", args)
         return Val("null", "None")
+    if m == "__init__" and kind == "frozenset":
+        # (object.__init__, which takes no argument where the class defines __init__: the
+        # items came from frozenset.__new__, before __init__ ran)
+        if len(args) > 0:
+            self.err(f"frozenset.__init__() of a class that derives from frozenset takes no arguments (CPython raises TypeError: object.__init__() takes exactly one argument): {short(me.t)}(items) gives frozenset.__new__ the items")
+        return Val("null", "None")
+    if m == "__init__" and kind == "set":
+        # (set.__init__(o, xs): the argument is evaluated, then o is cleared and takes the items
+        # of xs as update() does, as CPython's set_init does)
+        if len(args) > 1:
+            self.err(f"set.__init__() takes at most one argument, an iterable of its items ({len(args)} given)")
+        if len(args) == 1:
+            self.bfill(me.t, "update", args)
+            source = self.mapgen(args[0]) if self.is_mapcall(args[0]) else args[0]
+            if self.iterator_call(source) or (source.kind == "listcomp" and source.s == "gen"):
+                # (a generator's outer iterable is evaluated, and its iterator made, before the
+                # set is cleared; its items come as update() takes them)
+                given = self.vnode(self.expr(source if source.kind == "listcomp" else mk("listcomp", "gen", source.line, [made_var("__item", source.line), made_var("__item", source.line), source]), ""))
+            else:
+                given = self.vnode(self.consume(source, ""))
+            self.method(self.bview(me), "clear", [])
+            self.method(self.bview(me), "update", [given])
+        else:
+            self.method(self.bview(me, True), "clear", [])
+        return Val("null", "None")
     if m == "__init__":
         if len(args) > 1:
             self.err(f"{kind}.__init__() takes at most one argument, an iterable of its items ({len(args)} given)")
@@ -665,10 +784,12 @@ def gen_bsuper(self, me: Val, m: str, args: list[Node]) -> Val:
         return Val("null", "None")
     if (m == "__repr__" or m == "__str__") and len(args) == 0:
         # (object's __str__ is repr() of the object, its class's __repr__ if it defines one)
-        return self.repr(self.bview(me)) if m == "__repr__" else self.repr(me)
+        return self.repr(me) if m == "__str__" else bshown(self, me) if bset(kind) else self.repr(self.bview(me))
     if m == "__len__" and len(args) == 0:
         return self.builtin("len", [self.vnode(self.bview(me, True))], "")
     line = self.line
+    if bset(kind) and m in ["__getitem__", "__setitem__", "__delitem__"]:
+        self.err(f"{kind}.{m}() is not a method of {kind} (CPython raises AttributeError)")
     if m == "__getitem__" and len(args) == 1:
         # (dict.__getitem__ calls a class's __missing__ where the key is not there, as d[k] does)
         if kind == "dict" and "__missing__" in self.classes[me.t].methods:
@@ -691,7 +812,44 @@ def gen_bsuper(self, me: Val, m: str, args: list[Node]) -> Val:
     if m.startswith("__") and m.endswith("__"):
         self.err(f"{kind}.{m}() of a class that derives from {kind} is not supported: use the operation on {kind}(self) or a method of {kind}")
     self.bfill(me.t, m, args)
-    return self.method(self.bview(me), m, args)
+    return bmethod(self, me, m, args)
+
+
+def bmethod(self, me: Val, m: str, args: list[Node], want: str = "", resultsoft: bool = False) -> Val:
+    # me.m(args), method m of the builtin container that me's class derives from, on me as
+    # that container. A frozenset's copy() is the frozenset itself only where it is an exact
+    # one (CPython's frozenset_copy): an object of a class deriving from frozenset is copied
+    # into a new frozenset, as a set's copy() copies a set
+    v = self.bview(me)
+    if m == "copy" and len(args) == 0 and self.bkind(me.t) == "frozenset":
+        t = unopt(v.t)
+        w = self.unwrap(v, "AttributeError: 'NoneType' object has no attribute 'copy'")
+        return Val(self.method(Val(w.v, self.ctype("set", [selem(t)])), "copy", []).v, t)
+    return self.method(v, m, args, want, resultsoft)
+
+
+def bshown(self, v: Val) -> Val:
+    # repr() of v, an object of a class deriving from set or frozenset whose class defines no
+    # __repr__: "C()" where it is empty, else "C({...})" of its elements, as CPython's set_repr
+    # names the class of an object that is no exact set (by the class's name, not its qualified
+    # name); None's is "None"
+    w = self.bview(v)
+    s = Val(w.v, self.ctype("set", [selem(unopt(w.t))]))
+    ph = Ins("phi", "str", "")
+    end = self.label()
+    if w.v not in self.nn:
+        some = self.label()
+        self.incoming(ph, self.sconst("None"), self.cur)
+        self.cbr(self.ptr_cmp("==", w, Val("null", "None")).v, end, some)
+        self.place(some)
+    name = Val(self.sconst(short(v.t)), "str")
+    empty = self.concat([name, Val(self.sconst("()"), "str")])
+    full = self.concat([name, Val(self.sconst("("), "str"), self.repr(s), Val(self.sconst(")"), "str")])
+    n = self.builtin("len", [self.vnode(s)], "")
+    self.incoming(ph, self.select(self.num_cmp("==", n, Val("0", "int")).v, empty, full), self.cur)
+    self.br(end)
+    self.place(end)
+    return Val(self.phi(ph), "str")
 
 
 def gen_bearly(self, t: str) -> None:
@@ -712,7 +870,7 @@ def gen_bearly(self, t: str) -> None:
             continue
         own = f.cls in self.classes and (f.cls == c or self.classes[f.cls].origin == c)
         named = c in f.ptypes or mentions(f.node.kids[2], [c])  # (a parameter of the class, or code that names it)
-        if not (own or named) or not may_fill(f.node.kids[2]) or self.unready(f.node.kids[2], f.mod, {}):
+        if not (own or named) or not may_fill(f.node.kids[2], self.bkind(t)) or self.unready(f.node.kids[2], f.mod, {}):
             continue
         self.making.append(f"compiling {f.name if f.cls == '' else f.cls + '.' + f.name}() for what '{short(c)}' objects hold at {where(self.line)}")
         fr = self.save()

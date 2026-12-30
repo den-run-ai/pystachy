@@ -1,0 +1,10 @@
+caught direct
+task raised task
+task raised task
+True False ValueError task
+gather raised gathered
+app error app True
+Task does not support set_result operation
+9
+run raised from run
+[exit 0]

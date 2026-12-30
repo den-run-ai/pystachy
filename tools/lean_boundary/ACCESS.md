@@ -112,7 +112,9 @@ The adapter reads the typed-after snapshot and emits a node for each operation:
   recognized closure cell use the same heap model, as do typed loads and stores of the first
   word of a runtime allocation the function makes itself: the cell of a variable its closures
   take. A field write of a class of the program keeps closure-cell and box cells (its object is
-  neither), and a dynamic or union box's payload read (word 1 of the box) is a cell of the box;
+  neither), and a dynamic or union box's payload read (word 1 of the box) is a cell of the box, as
+is a whole word a machine load reads at a constant offset of a protocol value (its interface box's
+table, object and environment words, which no list or dict write changes, by `RUNTIME`'s effects);
   `slot.unpack` of a word other than a bool is a copy. A cell pointer must come from a constant pointer slot of an `env`-typed
   environment. Writes through the cell or any potentially aliasing address, object writes,
   callbacks and generator suspension invalidate its content. Arbitrary pointers and different

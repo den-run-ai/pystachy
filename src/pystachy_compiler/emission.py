@@ -100,6 +100,14 @@ def gen_err_retry(self, msg: str, marks: dict[str, str] | None) -> None:
             # joins are found again where they are not its, see narrows)
             self.newhints = {}
         raise Rejoin()
+    pending = [k[8:] for k in self.nonereads if k.startswith("pending ")]
+    if len(pending) > 0 and not self.last_pass():
+        # (an error after a field was read provisionally, before the store that types it was
+        # compiled (declarations.none_field): it may come of that read, which the next pass
+        # reports where it is, as an error, with the remedy it names)
+        for k in pending:
+            self.newhints["none-field-strict:" + self.stable(k[: k.rfind(".")]) + k[k.rfind("."):]] = "1"
+        raise Rejoin()
     if len(self.newhints) > 0 and not self.last_pass():
         raise Rejoin()  # (an error after a join may come of the narrower type it widens: see Rejoin)
     if self.declined_here > 0:

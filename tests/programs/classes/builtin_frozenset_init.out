@@ -1,0 +1,9 @@
+2 3 ['a', 'b'] Named
+Plain({1, 2}) Plain() Plain({0, 1, 2}) Plain({5, 6}) Plain({4})
+items a
+number
+init 2 3 3
+Seen({1, 2}) 3
+init 1 1 0
+Seen({7}) 0
+[exit 0]

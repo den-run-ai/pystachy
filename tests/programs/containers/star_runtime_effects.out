@@ -1,0 +1,11 @@
+gen start
+ValueError: midway
+a
+steps start
+steps end
+b
+called (0, 1, 9)
+called (1, 2, None)
+called (None, 1, 2, 9, 7)
+called (0, 1, 2, 0)
+[exit 0]
