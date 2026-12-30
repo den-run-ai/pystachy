@@ -91,7 +91,8 @@
 #                  a pointer to a box's payload keeps it, one past its end does not, with GC stress too
 #   file-buffers   tools/fileprobe.c: writable files' malloc'd buffers count as heap bytes, so files
 #                  dropped without close() run collections; every close takes back exactly what was
-#                  counted, a standard stream's are never counted (deterministic counts, no RSS)
+#                  counted, a standard stream's are never counted (deterministic counts, no RSS);
+#                  tempfile's files (pys_mkstemp) never take an existing name and have mode 0600
 #   select-io      tools/selectprobe.c: real pipe readiness, duplicate descriptors, EOF and EINTR
 #                  timeout-deadline/blocking retries, normally and with GC stress
 #   dict-probes    tools/dictprobe.c: dict lookups visit few table slots for keys that defeat a weak

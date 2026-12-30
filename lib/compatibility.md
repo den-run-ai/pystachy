@@ -261,6 +261,12 @@ and the exact type as it runs, so typed containers need no `Any` storage:
   writes `<C instance at 0x...>`.
 - A tuple of more than nine items of different types, which has no `repr()` either, is rejected
   at compile time.
+- An exception, a function or a bound method is rejected at compile time
+  ([error test](../tests/errors/library/lib_reprlib_exception.py)): `repr_instance()` takes the
+  `id()` of an exception for CPython's text of a failing `repr()`, which Pystachy does not give
+  an exception, and a function has no `repr()` here (`print()` of one is rejected too). Bytes,
+  classes, exception classes and objects of the program's classes are written as CPython writes
+  them ([test](../tests/programs/library/lib_reprlib_builtins.py)).
 - `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
   methods take only `@staticmethod`, `@classmethod`, `@property` and its setter and deleter. The
   wrapper's `__module__`, `__qualname__`, `__doc__` and `__wrapped__` cannot be read.
@@ -2033,7 +2039,9 @@ none, `"w+b"`), and of `tempfile.gettempdir()`, through a name that the module's
 `import tempfile` (with `as` or without) or `from tempfile import ...` binds and nothing else in it
 does, is a call of `lib/_pystachy_tempfile.py`'s function for it: the runtime
 makes the file as CPython's `_mkstemp_inner()` does (exclusively, with mode `0o600`, named in
-`gettempdir()` or `dir` by the prefix, `"tmp"`, 8 of `[a-z0-9_]` and the suffix), and the module
+`gettempdir()` or `dir` by the prefix, `"tmp"`, 8 of `[a-z0-9_]` and the suffix:
+[mode test](../tests/programs/library/lib_tempfile_mode.py); `tools/fileprobe.c` checks that it
+never takes the name of a file that exists), and the module
 opens it with the class CPython's `open()` makes for the mode. A named file's object reads, writes,
 seeks and iterates through its file's methods, has its `name` and `file`, and deletes the file as
 it is closed, at the end of a `with` statement (also after an exception), never with
