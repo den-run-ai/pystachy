@@ -23,7 +23,8 @@ print(isinstance(a, Box), isinstance(b, Box))
 
 
 class A:
-    # (the unannotated __init__ that tests/errors/language/no_annotation.py rejected before class templates)
+    # (an unannotated __init__, which made a class an error before class templates; an exception
+    # class is no template: tests/programs/exceptions/exc_init_unannotated.py)
     def __init__(self, x) -> None:
         self.x = x
 

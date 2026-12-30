@@ -3662,7 +3662,8 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
         for f in ci.methods.values():
             if f.cls != ci.name or (ci.name in self.tmpl and f.deco == ""):
                 continue  # (an exception class's base's; a class template's, but its static and class methods: its specializations')
-            if (ci.mod != "" or ci.init_only or ci.name in self.ifaces or unspec(ci.name) in MULTIRUN) and f.ll not in self.lazy:
+            pending = len([j for j in f.joins if f.ptypes[j] == ""]) > 0  # (an exception class's __init__ that its constructions type: exc_join_call)
+            if (ci.mod != "" or ci.init_only or ci.name in self.ifaces or unspec(ci.name) in MULTIRUN or pending) and f.ll not in self.lazy:
                 # (an interface's methods too: a call through one compiles it, and uses its slot;
                 # and a class inside a function that may run more than once, whose function alone
                 # makes its objects: none where the function is never compiled, as a template
@@ -3754,6 +3755,7 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
         ft = self.classes[owner_cls].ftypes.get(fname, "") if owner_cls in self.classes else ""
         if ft != "" and ft != NONEVAR and f"field:{self.stable(owner_cls)}.{fname}" not in self.newhints:
             self.newhints[f"field:{self.stable(owner_cls)}.{fname}"] = ft
+    self.exc_unjoined()  # (a parameter of an exception class's __init__ that no construction typed)
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
 

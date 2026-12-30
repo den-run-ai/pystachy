@@ -200,6 +200,8 @@ class FnInfo:
         self.pats: dict[int, Node] = {}
         self.anys: list[str] = []  # the parameters annotated typing.Any, "" its return: left unannotated (see declare_fn)
         self.clo = -1  # a closure's function (a def or lambda inside a function): its Gen.closures position
+        self.joins: dict[int, str] = {}  # an exception class's __init__: its parameters without annotations, each with the hint that its constructions' types join in (Gen.exc_join_call)
+        self.joinwhy: dict[int, str] = {}  # and of those no hint gives a type yet, the error a pass without one gives, as "line|message" (Gen.exc_unjoined)
         # a generator function (a def whose own body yields): a call makes a generator object, an
         # LLVM coroutine handle of type gen[Y] (ret; "" while a template's first yield decides Y),
         # and runs none of the body (docs/internals.md#generators)

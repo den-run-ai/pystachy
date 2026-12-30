@@ -1,0 +1,4 @@
+caught 42 line 41: syntax error SYNTAX ERROR ok
+12
+error: line 3: not a number 3 not a number
+[exit 0]

@@ -11,7 +11,7 @@ from src.pystachy_compiler.analysis import (
     other_bindings,
     reads,
 )
-from src.pystachy_compiler.diagnostics import EXCARGS, LISTSTUBS, STUBS, NeedArgs, dynamic_program, shown, stub_key
+from src.pystachy_compiler.diagnostics import EXCARGS, LISTSTUBS, STUBS, NeedArgs, dynamic_program, shown, stub_key, where
 from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.ir import Data, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -36,6 +36,8 @@ from src.pystachy_compiler.syntax import NOKIDS, Node, has_kind, mk, put_kid, pu
 from src.pystachy_compiler.unions import field_value
 from src.pystachy_compiler.utils import (
     is_callable,
+    is_dict,
+    is_list,
     lib_file,
     is_const,
     is_opt,
@@ -2143,8 +2145,11 @@ def gen_exc_ctors(self) -> int:
                 continue
             ci = self.classes[c]
             init = ci.methods["__init__"] if "__init__" in ci.methods else None
-            if ci.bad != "" or (sig != "" and init is not None and len(init.ptypes) > 1 and init.vararg != 1 and not self.exc_ctor_takes(sig, init.ptypes[1])):
-                self.xctors[key] = False  # (a class Pystachy cannot make, or whose __init__'s first argument has another type)
+            if ci.bad != "" or (sig != "" and init is not None and len(init.ptypes) > 1 and init.vararg != 1 and 1 not in init.joins and not self.exc_ctor_takes(sig, init.ptypes[1])):
+                # (a class Pystachy cannot make, or whose __init__'s first argument has another type;
+                # not one that its constructions type, whose join takes this one or reports it:
+                # exc_join_call)
+                self.xctors[key] = False
                 continue
             line = ci.node.line
             noann = mk("noann", "", line, [])
@@ -2214,3 +2219,172 @@ def gen_exc_tables(self) -> None:
         d.refs.append("null")
         d.refs.append("null")
         self.consts.append(d)
+
+
+# An exception class of the program whose __init__ has parameters without annotations was an
+# error ("needs a type annotation"): exception classes are no class templates, as their objects
+# are raised, caught and printed by one class. Instead, one class takes each such parameter's
+# type from what the program's constructions pass it (a raise E(...), an E(...) call, a
+# subclass's super().__init__(...)), joined across the program's passes as a join's hint types
+# a location (unions.join_hint): the first pass declares the parameter untyped and leaves
+# __init__ uncompiled (lazy), each construction records the type of its argument (exc_join_call)
+# and is left out of that pass, which the hints end (Rejoin); the next pass declares the class
+# with the joined types, as if annotated. A construction that passes a type no join holds is an
+# error naming both sites; a parameter that no compiled construction reaches keeps the error it
+# had (exc_unjoined). Dry runs record no join, and a library's class is no such class.
+def gen_exc_join_key(self, cls: str, d: Node, param: str) -> str:
+    # (declare_fn) the hint that gives parameter param of def d, a method of class cls, its type,
+    # where d is the __init__ of one of the main program's exception classes, or ""
+    ci = self.classes.get(cls, None)
+    if ci is None or ci.exc == "" or ci.mod != "" or d.s != "__init__" or self.rtmode or self.lib:
+        return ""
+    return f"excinit:{self.stable(cls)}.{param}"
+
+
+def gen_join_param(self, a: str, b: str) -> str:
+    # the type of a parameter that holds values of types a and b, as a join of its
+    # constructions gives it (exc_join_call), or "" where none does. It joins one type with
+    # itself, a 64-bit int with a promoting one (BIG, which holds it: bigints.py), None with a
+    # class (whose type holds None) or with a str, an int, a float, a bool, a list, a dict or a
+    # tuple (that type | None), and such an optional with what its type joins. It refuses the
+    # rest, an int with a float, a bool or an enum member too, and two classes: an annotation
+    # decides those
+    if a == b:
+        return a
+    if (a == "int" and b == BIG) or (a == BIG and b == "int"):
+        return BIG
+    if a == "None" or b == "None":
+        x = b if a == "None" else a
+        if x in self.classes or is_opt(x):
+            return x
+        if x in ["str", "int", BIG, "float", "bool"] or is_list(x) or is_dict(x) or is_tuple(x):
+            return f"opt[{x}]"
+        return ""
+    if is_opt(a) or is_opt(b):
+        u = self.join_param(unopt(a) if is_opt(a) else a, unopt(b) if is_opt(b) else b)
+        return "" if u == "" or u == "None" or is_opt(u) else u if u in self.classes else f"opt[{u}]"
+    return ""
+
+
+def gen_exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
+    # (call_fn) a call of f, an exception class's __init__ with parameters its constructions
+    # type (declare_fn: FnInfo.joins), with arguments vals as they are: each such argument is
+    # converted to its parameter's type where that holds it, and else joins it (join_param,
+    # Gen.newhints, with the construction that first gave the type); True where this pass must
+    # leave the call out, as the next one compiles it. A dry run records no join; an argument of
+    # no type yet (an empty display's) gives none. Errors: a type that no join holds with the
+    # parameter's, naming both constructions and the annotation; and on the last pass, which
+    # has none after it, a parameter that has no type yet (as it was, where it had no
+    # annotation) or one that needs another join
+    stop = False
+    for j in f.joins:
+        key = f.joins[j]
+        t = vals[j].t
+        cur = f.ptypes[j]
+        if cur != "" and (t == cur or "?" in t or self.join_param(cur, t) == cur):
+            vals[j] = self.pcoerce(vals[j], cur, f, j)
+            continue
+        if self.drying > 0 or t == "" or "?" in t:
+            stop = True
+            continue
+        if cur == "" and self.last_pass():
+            self.err(f"parameter '{f.params[j]}' of '{f.name}' needs a type annotation")
+        prev = self.newhints.get(key, cur)
+        joined = t if prev == "" else self.join_param(prev, t)
+        if joined == "" or self.last_pass():
+            site = self.newhints.get("excsite:" + key, self.hint("excsite:" + key, "?"))
+            both = f"{typestr(prev)} | {typestr(t)}" if prev != "None" and t != "None" else f"{typestr(prev if t == 'None' else t)} | None"
+            self.err(f"parameter '{f.params[j]}' of {short(f.cls)}.__init__() needs a type annotation: it is passed {typestr(t)} here and {typestr(prev)} at {site}, which no one type of an unannotated parameter holds; annotate it, as in {f.params[j]}: {both}")
+        self.newhints[key] = joined
+        if "excsite:" + key not in self.newhints and not self.hint_has("excsite:" + key):
+            self.newhints["excsite:" + key] = where(self.line)
+        stop = True
+    return stop
+
+
+def gen_exc_pending(self) -> str:
+    # the error, as "line|message", of the first parameter of an exception class's __init__ that
+    # its constructions type (exc_join_call) and that has no type yet: the one its declaration
+    # reported where it had no annotation (FnInfo.joinwhy), or ""
+    for ci in self.classes.values():
+        f = ci.methods.get("__init__", None)
+        if f is not None and f.cls == ci.name:
+            for j in f.joinwhy:
+                if f.ptypes[j] == "":
+                    return f.joinwhy[j]
+    return ""
+
+
+def gen_exc_unjoined(self) -> None:
+    # (the end of a pass) the error of a parameter of an exception class's __init__ that has no
+    # type yet (exc_pending), where no join of this pass gives one (nor can a later pass): no
+    # compiled construction passes it, and it needs its annotation, as it did before
+    if len(self.newhints) > 0 and not self.last_pass():
+        return
+    why = self.exc_pending()
+    if why != "":
+        self.line = int(why[: why.find("|")])
+        self.making = []
+        self.err(why[why.find("|") + 1 :])
+
+
+def makes_exc(n: Node, names: dict[str, bool], inits: bool) -> bool:
+    # whether code n calls a class that names gives, as C(...) (or, where inits, a method's
+    # super().__init__(...) or B.__init__(...)), but in the functions and classes it defines
+    if n.kind == "call" and len(n.kids) > 0:
+        c = n.kids[0]
+        if c.kind == "name" and c.s in names:
+            return True
+        if inits and c.kind == "attr" and c.s == "__init__":
+            return True
+    if n.kind == "def" or n.kind == "lambda" or n.kind == "class" or n.kind == "subclass":
+        return False
+    for k in n.kids:
+        if makes_exc(k, names, inits):
+            return True
+    return False
+
+
+def gen_exc_join_early(self, m: FnInfo) -> None:
+    # (field_early) m, the __init__ of an exception class whose parameters its constructions type
+    # (exc_join_call) and that have no type yet, would be compiled for the type of a field that
+    # code reads before any construction was compiled: the functions and methods that make
+    # objects of the class (or of a class deriving from it) are compiled first, as field_early
+    # compiles those that store a field, so that their joins type the parameters on the next pass
+    # (which the error of the read then starts: gen_err_retry). Not templates, nor what is
+    # compiled or being compiled
+    key = "join " + m.cls
+    if key in self.fieldbusy:
+        return
+    self.fieldbusy[key] = True
+    try:
+        exc_join_compile(self, m)
+    finally:
+        del self.fieldbusy[key]
+
+
+def exc_join_compile(self, m: FnInfo) -> None:
+    # (exc_join_early) the functions and methods compiled for the types of m's parameters
+    names: dict[str, bool] = {}
+    for c in self.classes.values():
+        if c.exc != "" and self.derives(c.name, m.cls):
+            names[c.name] = True
+    fs: list[FnInfo] = [f for f in self.funcs.values()]
+    for c in self.classes.values():
+        if c.name not in self.tmpl and c.origin == "":
+            fs.extend([x for x in c.methods.values() if x.cls == c.name])
+    for f in fs:
+        if f.generic or f.bad != "" or f.ll in self.compiled or f.node.kind != "def" or len(f.node.kids) < 3 or f is m:
+            continue
+        if len([j for j in f.joins if f.ptypes[j] == ""]) > 0:
+            continue  # (one waiting for its own constructions' types: a later pass compiles it)
+        if not makes_exc(f.node.kids[2], names, f.cls in names and f.name == "__init__") or self.unready(f.node.kids[2], f.mod, {}):
+            continue
+        self.making.append(f"compiling {short(f.name) if f.cls == '' else short(f.cls) + '.' + f.name}() for the types of {short(m.cls)}.__init__()'s parameters at {where(self.line)}")
+        fr = self.save()
+        self.nonecmp = False
+        self.modlevel = False
+        self.lenient = False
+        self.function(f, f.node.kids[2].kids)
+        self.restore(fr)
+        self.making.pop()

@@ -775,8 +775,11 @@ Other rejections:
   branches, loops or a `for` target. `len`, `int`, `float` and `ord` raise at runtime.
   Statically resolved branches can reinitialize the parameter; see [templates](typing.md#function-and-method-templates).
 - **Class templates:** fields specialized from `None`; unspecialized class annotations where
-  context cannot select a specialization; unannotated exception constructors; mixing two
-  specializations in one variable or container.
+  context cannot select a specialization; mixing two specializations in one variable or
+  container.
+- **Exception classes:** an unannotated `__init__` parameter given types that no one type holds
+  (an `int` and a `str` or a `float`, two classes), given none by a compiled construction, or in
+  an imported module's class ([exception classes without annotations](typing.md#exception-classes-without-annotations)).
 
 ### Objects and operators
 

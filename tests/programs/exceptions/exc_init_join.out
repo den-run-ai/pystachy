@@ -1,0 +1,6 @@
+OK
+401 empty name empty name AppError('empty name') ('empty name',) int
+423 bad name 'x1' bad name 'x1' AppError("bad name 'x1'") ("bad name 'x1'",) int
+1.0 s (1.5, 2.5) (1.5, 2.5)
+0.0 9.75 ms (0.0, 9.75)
+[exit 0]

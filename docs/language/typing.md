@@ -1968,6 +1968,52 @@ The [stored interface tutorial](../../examples/typed_iterator/README.md) compare
 with [protocols](#protocols-and-stored-interfaces): explicit `Callable` adapters specialize
 for each source, while a typed field or list retains a shared wrapper with its own identity.
 
+### Exception classes without annotations
+
+An exception class is not a template: a handler catches one class, whatever made the object.
+An unannotated parameter of its `__init__` instead takes the type of what the program's
+constructions pass, as if annotated with it: `raise E(...)`, `E(...)`, a call of the class
+object, a subclass's `super().__init__(...)` and a default that a call leaves out. The
+parameter's field, `e.args`, `str(e)` and `repr(e)` are then CPython's:
+
+```python
+class AppError(Exception):
+    def __init__(self, code, msg, hint=None):
+        super().__init__(msg)
+        self.code = code
+        self.hint = hint
+
+
+def fail(code: int) -> None:
+    if code == 404:
+        raise AppError(code, "missing", "check the path")
+    raise AppError(code, "failed")
+
+
+for code in [404, 500]:
+    try:
+        fail(code)
+    except AppError as e:
+        print(e.code + 1, e, e.hint, e.args)
+# 405 missing check the path ('missing',)
+# 501 failed None ('failed',)
+```
+
+`None` joins a class or a `str`, `int`, `float`, `bool`, list, dict or tuple type (`hint` above
+is a `str | None`). Other pairs are errors that name both constructions and the annotation
+to write: an `int` and a `str`, an `int` and a `float` (CPython keeps the `int`), a `bool` or
+an `IntEnum` member and an `int`, and two classes. A parameter that no compiled construction
+passes keeps its "needs a type annotation" error, as does an exception class of an imported
+module. Each pass types one more base of a chain of such classes whose `__init__` passes its
+base's, so a chain deeper than the passes joins take (eight) needs annotations. Tests:
+[programs](../../tests/programs/exceptions/exc_init_join.py),
+[handlers compiled first](../../tests/programs/exceptions/exc_init_join_handler_first.py),
+[optional types](../../tests/programs/exceptions/exc_init_join_optional.py),
+[subclasses](../../tests/programs/exceptions/exc_init_join_subclass.py),
+[class objects](../../tests/programs/exceptions/exc_init_join_class_value.py),
+[a chain of subclasses](../../tests/programs/exceptions/exc_init_join_depth.py),
+[errors](../../tests/errors/exceptions/exc_init_join_types.py).
+
 ### Subclasses of class templates
 
 A class may derive from a class template that has no base of its own

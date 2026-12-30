@@ -1022,6 +1022,12 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_type_of as exceptions_exc_type_of,
     gen_exc_isinst as exceptions_exc_isinst,
     gen_exc_overlap as exceptions_exc_overlap,
+    gen_exc_join_call as exceptions_exc_join_call,
+    gen_exc_join_key as exceptions_exc_join_key,
+    gen_exc_unjoined as exceptions_exc_unjoined,
+    gen_exc_pending as exceptions_exc_pending,
+    gen_exc_join_early as exceptions_exc_join_early,
+    gen_join_param as exceptions_join_param,
     gen_exc_init_keeps as exceptions_exc_init_keeps,
     gen_exc_keep as exceptions_exc_keep,
     gen_exc_argv as exceptions_exc_argv,
@@ -5443,6 +5449,24 @@ class Gen:
 
     def exc_overlap(self, a: str, b: str) -> bool:
         return exceptions_exc_overlap(self, a, b)
+
+    def exc_join_key(self, cls: str, d: Node, param: str) -> str:
+        return exceptions_exc_join_key(self, cls, d, param)
+
+    def join_param(self, a: str, b: str) -> str:
+        return exceptions_join_param(self, a, b)
+
+    def exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
+        return exceptions_exc_join_call(self, f, vals)
+
+    def exc_unjoined(self) -> None:
+        exceptions_exc_unjoined(self)
+
+    def exc_pending(self) -> str:
+        return exceptions_exc_pending(self)
+
+    def exc_join_early(self, m: FnInfo) -> None:
+        exceptions_exc_join_early(self, m)
 
     def catch_set(self, t: Node) -> str:
         return exceptions_catch_set(self, t)

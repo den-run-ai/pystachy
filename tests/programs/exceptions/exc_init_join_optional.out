@@ -1,0 +1,7 @@
+small None True ('small',) E('small')
+big 5 False ('big',) E('big')
+bad None True
+bad try again False
+a bad node
+- bad node
+[exit 0]
