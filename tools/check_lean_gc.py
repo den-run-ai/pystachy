@@ -740,11 +740,12 @@ def normalize(snapshot, fn, memory=None, declared=None):
                                                  len(nodes) + 1)})
 
     def yielded(op):
-        """A suspension's use of what it yields, as its generator's declared yield type (gen[T, ...]):
-        the value slot.pack packed (its caller's slot.unpack assumes that type). A yielded word of
-        a type with arrays that may hold pointers is otherwise unsupported."""
+        """A suspension's use of what it yields, as its generator's declared yield type (gen[T, ...],
+        or a coroutine's coro[Y, S, R], whose Y is None): the value slot.pack packed (its caller's
+        slot.unpack assumes that type). A yielded word of a type with arrays that may hold pointers
+        is otherwise unsupported."""
         made = fn.get("return_representation") or ""
-        parts = targs(made) if made.startswith("gen[") else []
+        parts = targs(made) if made.startswith("gen[") or made.startswith("coro[") else []
         word = op["operands"][0]["value"] if op["operands"] else ""
         packer = producers.get(word)
         if packer is not None and packer["op"] == "slot.pack" and packer["operands"] and parts:
@@ -977,7 +978,7 @@ def relevant(fn, declared, stored=frozenset()):
     # (its returns are checked where their type leaves list items or dict values open: open_results;
     # a generator's suspensions, by what it yields)
     made = fn.get("return_representation") or ""
-    if made.startswith("gen[") and targs(made) and restricts(targs(made)[0]):
+    if (made.startswith("gen[") or made.startswith("coro[")) and targs(made) and restricts(targs(made)[0]):
         return True
     return restricts(made) or bool(open_results(made))
 

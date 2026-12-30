@@ -557,6 +557,8 @@ def tname(t: str) -> str:
         return "type"
     if is_gen(t):
         return "generator"
+    if is_coro(t):
+        return "coroutine"
     if is_kw(t):
         return "dict"
     if is_fn(t):
@@ -788,6 +790,24 @@ def is_gen(t: str) -> bool:
     return t.startswith("gen[")
 
 
+def is_coro(t: str) -> bool:
+    # coro[Y,S,R]: a coroutine object (a call of an async def made it), the handle of an LLVM
+    # coroutine as a generator's is (coroutines.py). Y is what it yields to the code that runs it
+    # and S what that sends, both None; R is what await gives once it returns. Unlike a
+    # generator it is no iterator: no loop takes it
+    return t.startswith("coro[")
+
+
+def is_handle(t: str) -> bool:
+    # a generator or a coroutine: an LLVM coroutine's handle, whose promise gen.promise addresses
+    return t.startswith("gen[") or t.startswith("coro[")
+
+
+def cret(t: str) -> str:
+    # R, of a coroutine coro[Y,S,R]: what await gives
+    return targs(t)[2]
+
+
 def is_vtuple(t: str) -> bool:
     # Homogeneous tuples whose arity is determined during native execution.
     return t.startswith("vtuple[")
@@ -1015,7 +1035,7 @@ def typestr(t: str) -> str:
     w = ""
     for c in t + ",":
         if c == "[" or c == "]" or c == ",":
-            out.append("BaseException" if w == "exc" else "type[BaseException]" if w == "exctype" else "Any" if w == "dyn" else "Generator" if w == "gen" and c == "[" else "AbstractSet" if w == "aset" and c == "[" else "frozenset" if w == EMPTYFS else SPECSHOW[w] if w in SPECSHOW else short(w))
+            out.append("BaseException" if w == "exc" else "type[BaseException]" if w == "exctype" else "Any" if w == "dyn" else "Generator" if w == "gen" and c == "[" else "Coroutine" if w == "coro" and c == "[" else "AbstractSet" if w == "aset" and c == "[" else "frozenset" if w == EMPTYFS else SPECSHOW[w] if w in SPECSHOW else short(w))
             out.append(c)
             w = ""
         else:

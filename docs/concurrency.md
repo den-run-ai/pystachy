@@ -6,8 +6,9 @@ use CPython to start separate processes, each importing an
 The [process-pool example](#process-pools-today) below shows this arrangement.
 
 This page describes current behavior and the probes that check it. Native
-parallel loops, shared-heap threads and `async def` remain unsupported; their
-proposals are linked under [design history](#design-history).
+parallel loops and shared-heap threads remain unsupported; their proposals are
+linked under [design history](#design-history). [Coroutines](language/semantics.md#coroutines)
+interleave on the owner thread, suspending only where they await.
 
 ## Capabilities
 
@@ -42,7 +43,8 @@ to check that the probes exist and that their test suites execute them.
 | A submitted call that waits for the thread that submitted it | refused: the wait's `RuntimeError`, which the future keeps | `tests/deviations/lib_concurrent_futures_inline.py` |
 | `result()`, `exception()`, `wait()` or `as_completed()` that would wait forever for a pending future | refused: `RuntimeError` | `tests/deviations/lib_concurrent_futures_deadlock.py` |
 | `ProcessPoolExecutor` in a compiled program | refused at compile time | `tests/errors/library/lib_concurrent_futures_process.py` |
-| `async def`, `await`, `async for`, `async with` | refused at compile time | `tests/errors/generators/gen_async.py` |
+| `async def` and `await`: coroutine objects that `send(None)`, `throw()` and `close()` run through each await, and objects whose `__await__` is a generator method, whose suspended frames the collector scans | native | `tests/programs/generators/coro_basic.py`, `tests/programs/generators/coro_protocol.py`, `tests/programs/generators/coro_gc.py`, run under GC stress |
+| `async for`, `async with`, async generators and asynchronous comprehensions | refused at compile time | `tests/errors/generators/gen_async.py` |
 
 
 A compiled program cannot import `queue`, `asyncio`,
