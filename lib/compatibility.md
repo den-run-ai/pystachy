@@ -2032,7 +2032,9 @@ include `abspath`, `relpath`, `expanduser` and `commonprefix`.
 
 ### `tempfile`
 
-`tempfile` is a compiler builtin, whose `mkdtemp()` the runtime makes. A call of
+`tempfile` is a compiler builtin, whose `mkdtemp()` the runtime makes; a program's own
+`tempfile.py` or `tempfile/__init__.py` in its directory or on `PYSTACHY_PATH` replaces it, as
+under CPython, which imports that file (`tools/test_loader_preprocessing.py`). A call of
 `tempfile.TemporaryFile()` or `tempfile.NamedTemporaryFile()` whose mode is a literal (or which gives
 none, `"w+b"`), and of `tempfile.gettempdir()`, through a name that the module's top-level
 `import tempfile` (with `as` or without) or `from tempfile import ...` binds and nothing else in it
