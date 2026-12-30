@@ -1,6 +1,6 @@
 ['web'] {'port': '8080', 'host': 'local', 'debug': None} http://x:8080/ None ['url', 'skip-innodb', 'key: value', 'port', 'host', 'debug']
 True True False
-['Key', 'other'] 1 2.5 ['Sect', 'Two']
+['Opt', 'other'] 1 2.5 ['Sect', 'Two']
 MissingSectionHeaderError | File contains no section headers.
 file: 'src.ini', line: 1
 'a = 1\n' | True

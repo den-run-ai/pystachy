@@ -1,0 +1,12 @@
+1 2 9
+[1, 2, 3]
+4 4 15
+6 21 8
+yield 0
+yield 1
+eval after
+0 1 after
+a z
+1 2 a b
+1 2 6
+[exit 0]

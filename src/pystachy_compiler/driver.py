@@ -164,6 +164,12 @@ class Facts:
         # (the compilation of a program that an unsupported bare container's error ended: each
         # attempt of it takes one as the container of Any items, diagnostics.BAREANN)
         self.bareann = False
+        # (the compilation of a program that formats a format string computed at run time, which
+        # loads lib's formatter, and of one that reads an exception's args, whose exceptions keep
+        # them: each attempt after the one that found it, NeedFormats and NeedArgs, sets
+        # diagnostics.FORMATTED and EXCARGS from these)
+        self.formats = False
+        self.excargs = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -1839,6 +1845,18 @@ def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
     return out
 
 
+def kept_facts(facts: Facts) -> Facts:
+    # the facts that a compilation from the start keeps of those of the attempt before (after a
+    # Fallback, NeedFormats, NeedArgs or Bare): the Iterable fields' reading, the bare containers',
+    # lib's formatter and exceptions' args
+    kept = Facts()
+    kept.iterfields = facts.iterfields
+    kept.bareann = facts.bareann
+    kept.formats = facts.formats
+    kept.excargs = facts.excargs
+    return kept
+
+
 @overload
 def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None, target: str = "",
                     check: CheckRun | None = None) -> str: ...
@@ -1959,6 +1977,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.FINDING = check is not None
             ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
             BAREANN[0] = 3 if facts.bareann else 0
+            FORMATTED[0] = facts.formats
+            EXCARGS[0] = facts.excargs
             if reload:
                 loaded = timing_start()
                 kept = len(facts.keeps)
@@ -2030,7 +2050,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 ended = True
             FORCEDYN.clear()
             FORCEJSON.clear()
+            formats = facts.formats
+            excargs = facts.excargs
             facts = Facts()
+            facts.formats = formats
+            facts.excargs = excargs
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2047,11 +2071,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             else:
                 FORCEDYN[fell.file] = True
                 print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
-            second = facts.iterfields
-            third = facts.bareann
-            facts = Facts()
-            facts.iterfields = second
-            facts.bareann = third
+            facts = kept_facts(facts)
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2062,15 +2082,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             # as nothing the program says changes)
             around = None
             WRITES.clear()
+            facts = kept_facts(facts)
             if isinstance(need, NeedArgs):
-                EXCARGS[0] = True
+                facts.excargs = True
             else:
-                FORMATTED[0] = True
-            second = facts.iterfields
-            third = facts.bareann
-            facts = Facts()
-            facts.iterfields = second
-            facts.bareann = third
+                facts.formats = True
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2084,8 +2100,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 print("pystachy: warning: retrying from the start, without those modules compiled with dynamic Any, with the Iterable fields that classes declare as stored interfaces", file=sys.stderr)
             FORCEDYN.clear()
             FORCEJSON.clear()
+            formats = facts.formats
+            excargs = facts.excargs
             facts = Facts()
             facts.iterfields = True
+            facts.formats = formats
+            facts.excargs = excargs
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2097,9 +2117,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             # that such an annotation is unsupported)
             around = None
             WRITES.clear()
-            second = facts.iterfields
-            facts = Facts()
-            facts.iterfields = second
+            facts = kept_facts(facts)
             facts.bareann = True
             reload = True
             handlers_trial = False

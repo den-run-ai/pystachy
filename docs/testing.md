@@ -453,7 +453,9 @@ allocation, and only that build showed `open()` keeping alive the writer it coll
 `VARIANTS="opt-1 cflags-O0"` selects variants, `FILES=...` cases, `VARIANTS_SHARD=I/N` a shard of
 the corpus (`tools/shard_cases.sh`) and `MODES=jit` one tier. The script drops the caller's
 settings that verification drops, builds each variant's runtime in a cache of its own and writes
-the logs to `build/variants/`, so run one at a time in a checkout. Each variant takes about as
+the logs to `build/variants/`, so run one at a time in a checkout. It builds the selected variants'
+runtimes (JIT, and AOT where `MODES` has it) first, `PYSTACHY_JOBS` at once, since each is one
+process at a time that the variant's workers would wait for. Each variant takes about as
 long as `make test`. The [Variants workflow](../.github/workflows/variants.yml) runs each one in
 four shards (24 consumer jobs plus one compiler producer) daily, on demand and on relevant `main` pushes. The lighter `opt-1`
 and `cflags-O0` rows share one build per shard; the slower optimizer rows run separately
@@ -923,7 +925,11 @@ unsharded suite: the JIT and AOT shards as many as `tests/verify.sh` counts in t
 (each report's `sources.suite_checks`; opt-off's once per `PYSTACHY_OPT` setting), and the UBSan
 fifths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
 all three of their thirds, `python-free` rebuilds the compiler once and runs its four quarters,
-and `ubsan` builds the sanitized compiler once and runs its five fifths.
+and `ubsan` builds the sanitized compiler once and runs its five fifths. Each such build is one
+process at a time; in a group without `gc-self`, it starts as a background job right after the
+bootstrap, beside the group's earlier steps, and its first shard waits for it (in that step without
+`ps`). The shard's `seconds` then count the wait and its tests, and `rebuild_seconds` the build's
+own time.
 
 Every such suite is sharded by `tests/corpus.sh`'s `corpus_shard` (`tools/shard_cases.sh` for the
 coverage and variant workflows): the cases are taken heaviest first by their weight in
@@ -944,9 +950,13 @@ python3 tools/case_weights.py x86_64-verification-native-0/verify/tests-native-0
 
 Use the `aarch64-` artifact prefix for ARM64 timings. Keep architectures in separate
 timing series. The table was refreshed from the x86-64 native thirds of
+[CI run 52829965937](https://github.com/den-run-ai/pystachy/actions/runs/52829965937)
+(they timed all 7,403 cases), when about 230 new library-heavy cases without a weight left the
+PR's AOT quarters at 829 to 1,404 s of case time (PR run 52829965355); the refreshed table puts
+those quarters' times at 1,104 to 1,140 s. The table before it, from the native thirds of
 [CI run 52763697135](https://github.com/den-run-ai/pystachy/actions/runs/52763697135)
-(`--keep`; they timed 7,138 cases), when the corpus outgrew the weighed half that
-`tools/test_verify_case_weights.py` requires. The table before it came from the native halves
+(`--keep`; they timed 7,138 cases), came when the corpus outgrew the weighed half that
+`tools/test_verify_case_weights.py` requires. The table before that came from the native halves
 of CI run 40753601291 (`--keep`; they timed every case), before architecture-prefixed artifact names.
 It replaced a first table made from the 2-second file times of the promoting-int sweeps of runs
 40719438561 and 40731629369 and a one-core local run of the deviations and rejections. Judged by
