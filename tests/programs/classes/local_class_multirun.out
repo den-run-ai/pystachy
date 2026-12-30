@@ -1,0 +1,16 @@
+3 5 1
+[10, 20] [30]
+Key('a') Key('a') Key('ccc') [Key('a'), Key('bb'), Key('ccc')]
+Key('y') Key('y') Key('zz') [Key('y'), Key('zz')]
+['a', 'bb', 'ccc'] ['y', 'zz']
+{'a': [1, 3], 'b': [2]} {'x': [0]}
+['Sq', 'Circle', 'Shape'] True False True
+['Sq', 'Circle', 'Shape'] True False True
+7.0 7.0
+Inner names.<locals>.Inner Inner names.<locals>.Inner __main__ True 1
+Inner names.<locals>.Inner Inner names.<locals>.Inner __main__ True 2
+2:3 Report.summary.<locals>.Acc 1:5 Report.summary.<locals>.Acc
+1 [0]
+2 [10]
+3 [20]
+[exit 0]

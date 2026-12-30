@@ -9,7 +9,7 @@ from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
+from src.pystachy_compiler.names import ENUMCLASSES, MULTIRUN, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
 from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR
 from src.pystachy_compiler.structs import STRUCT_FNS
@@ -694,6 +694,8 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
     # parameters. A function of a module or a builtin has no env: one constant object serves for
     # each Callable type
     t = bstorage_callable(self, t)
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, t)  # (a bound method of an object of such a class: Gen.multirun_of)
     code = self.adapter(v.t, t)
     if v.t.startswith("fn[f:") or v.t.startswith("fn[b:") or v.t.startswith("fn[u:"):
         g = f"@cvo.{code[4:]}"

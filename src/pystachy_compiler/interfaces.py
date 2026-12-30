@@ -11,7 +11,7 @@ calls through the interface use (iface_finish): an implementation needs only wha
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import Unmade, where
 from src.pystachy_compiler.ir import Data, Ins, Val
-from src.pystachy_compiler.names import own_name, short
+from src.pystachy_compiler.names import MULTIRUN, own_name, short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, EMPTYFS, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
@@ -629,6 +629,8 @@ def gen_to_iface(self, v: Val, t: str) -> Val:
     why = self.iface_impl(v.t)
     if why != "":
         self.err(f"expected {typestr(t)}, got {typestr(v.t)}: {why}")
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, t)
     if self.is_iface(v.t):
         # (its table would call the other interface's, and its box hold the other's box, whose
         # object identity must see through: not supported yet)

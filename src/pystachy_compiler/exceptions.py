@@ -15,7 +15,7 @@ from src.pystachy_compiler.diagnostics import LISTSTUBS, STUBS, dynamic_program,
 from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.ir import Data, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
-from src.pystachy_compiler.names import own_name, owner, short
+from src.pystachy_compiler.names import LOCALRAISE, MULTIRUN, own_name, owner, short
 from src.pystachy_compiler.specs import (
     BIG,
     BIGOPT,
@@ -792,7 +792,7 @@ def gen_raise_stmt(self, n: Node) -> None:
                 v = Val(v.v, "exctype")
             v = self.exc_call(v, [], 8)
         if v.t in self.classes and self.classes[v.t].exc != "":
-            v = self.exc_of(v)
+            v = self.exc_of(v, n.line in LOCALRAISE and len(n.kids) == 1)
         if v.t == "opt[exc]":
             # (an exception or None, as __exit__ takes it: raise None is CPython's TypeError)
             self.guard(self.ptr_cmp('==', v, Val('null', 'None')).v, "TypeError: exceptions must derive from BaseException")
@@ -1352,8 +1352,13 @@ def gen_exc_keep(self, o: Val, vals: list[Val], coded: bool = True) -> None:
             self.setfield(o, self.field(o, " hc"), " hc", m[0])
             self.place(l2)
 
-def gen_exc_of(self, v: Val) -> Val:
-    # the exception that raises exception object v
+def gen_exc_of(self, v: Val, caught: bool = False) -> Val:
+    # the exception that raises exception object v; caught: by a raise statement that a try of its
+    # function catches (Loader's multi_raises)
+    if len(MULTIRUN) > 0 and not caught:
+        # (an object of a class of a function that may run more than once, as an exception that may
+        # leave its run, which no type would tell holds it: only such a raise raises one)
+        self.multirun_keep(v.t, "exc")
     self.notnone(v, "TypeError: exceptions must derive from BaseException")
     return Val(self.rt("pys_exc_user", "ptr", [f"ptr {v.v}"]), "exc")
 

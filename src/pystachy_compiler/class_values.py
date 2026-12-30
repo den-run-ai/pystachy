@@ -29,7 +29,7 @@ themselves (ClassBoxes, class_value_static).
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, dynamic_program, where
 from src.pystachy_compiler.ir import Data, Ins, Val
-from src.pystachy_compiler.names import ENUMCLASSES, short
+from src.pystachy_compiler.names import ENUMCLASSES, MULTIRUN, short
 from src.pystachy_compiler.reflection import RF_BUILTIN
 from src.pystachy_compiler.specs import COMPLEXC, ITERS, OBJECTC, RANGEC
 from src.pystachy_compiler.syntax import Node, mk
@@ -159,6 +159,8 @@ def gen_class_value_box(self, v: Val) -> Val:
     # class object v (or None) as an Any value: a class box of its record, the constant that a
     # module that opts in to dynamic Any has always made of a class it names where the record
     # is known (refl_class_value)
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, "dyn")
     if v.v == "null":
         return Val(self.rtdata("pys_dyn_none_box"), "dyn")
     if v.v.startswith("@pys.refl."):

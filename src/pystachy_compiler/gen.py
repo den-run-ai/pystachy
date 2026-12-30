@@ -1392,6 +1392,10 @@ from src.pystachy_compiler.program import (
     gen_body_effect as program_body_effect,
     gen_body_names as program_body_names,
     gen_nested_class as program_nested_class,
+    gen_multirun_of as program_multirun_of,
+    gen_multirun_keep as program_multirun_keep,
+    gen_multirun_frame as program_multirun_frame,
+    gen_multirun_escapes as program_multirun_escapes,
     gen_class_effect as program_class_effect,
     gen_abc_class as program_abc_class,
     gen_abstract_defs as program_abstract_defs,
@@ -5094,6 +5098,18 @@ class Gen:
     def nested_class(self, c: str, m: str) -> str:
         return program_nested_class(self, c, m)
 
+    def multirun_of(self, t: str) -> str:
+        return program_multirun_of(self, t)
+
+    def multirun_keep(self, a: str, b: str) -> None:
+        return program_multirun_keep(self, a, b)
+
+    def multirun_frame(self, f: FnInfo) -> None:
+        return program_multirun_frame(self, f)
+
+    def multirun_escapes(self) -> None:
+        return program_multirun_escapes(self)
+
     def hook(self, st: Node) -> None:
         return program_hook(self, st)
 
@@ -5388,8 +5404,8 @@ class Gen:
     def exc_init_keeps(self, c: str, init: FnInfo) -> bool:
         return exceptions_exc_init_keeps(self, c, init)
 
-    def exc_of(self, v: Val) -> Val:
-        return exceptions_exc_of(self, v)
+    def exc_of(self, v: Val, caught: bool = False) -> Val:
+        return exceptions_exc_of(self, v, caught)
 
     def exc_brepr(self, o: Val) -> Val:
         return exceptions_exc_brepr(self, o)

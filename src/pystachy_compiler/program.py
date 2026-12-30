@@ -10,7 +10,7 @@ from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_pr
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, ORDERED, RENAMED, local_class, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, MULTIRUN, ORDERED, RENAMED, local_class, owner, short, unspec
 from src.pystachy_compiler.interfaces import iface_copies
 from src.pystachy_compiler.pipeline import NormalizedProgram, PreparedProgram
 from src.pystachy_compiler.specs import (
@@ -2129,6 +2129,98 @@ def gen_nested_class(self, c: str, m: str) -> str:
     return ""
 
 
+# A class inside a function F that may run more than once is one class of the module where every
+# run's class would be alike (Loader's local_classes, MULTIRUN), so one class object is
+# unobservable as long as objects of one run never meet those of another: then nothing could
+# compare their classes (type(), isinstance(), except, __class__) or tell their class attributes
+# apart. The types say where an object may be. Its class's name may be in the type only of F's
+# locals and temporaries, and of the parameters, locals, results and fields of the methods of F's
+# classes (multirun_frame, multirun_escapes): never of F's parameters or result, of a global, of
+# another class's field, or of another function (a closure, a lambda, a function F passes it to),
+# whose code could keep it. No value of such a type becomes one of another type, which could hold
+# it unseen: a base class, object, Any, a protocol, a Callable (multirun_keep), or an exception
+# that leaves F (exc_of raises one only where a try of F catches it: Loader's multi_raises). The
+# raise inside an except clause that caught one sets the new exception's __context__ to it, which
+# is unobservable only while __context__, __cause__, __traceback__ and sys.exc_info() are errors
+# (tests/errors/classes/local_class_multirun_context.py); whoever supports them must take that
+# into account. Loader's check that F calls itself through no code it names (multi_recursive) is
+# not what this relies on: a call through a stored bound method or callback escapes it, but two
+# runs' objects still cannot meet.
+def gen_multirun_of(self, t: str) -> str:
+    # the class of MULTIRUN whose objects a value of type t may be or hold (as a list's item, a
+    # tuple's, a bound method's object, a specialization of it, its class object), or ""
+    if len(MULTIRUN) == 0 or LOCALS not in t:
+        return ""
+    for name in MULTIRUN:
+        i = t.find(name)
+        while i >= 0:
+            j = i + len(name)
+            if (i == 0 or not (t[i - 1].isalnum() or t[i - 1] == "_" or t[i - 1] == "." or t[i - 1] == "$")) and (j == len(t) or not (t[j].isalnum() or t[j] == "_")):
+                return name
+            i = t.find(name, i + 1)
+    return ""
+
+
+def multirun_why(self, c: str, how: str) -> str:
+    # (multirun_keep, multirun_frame, multirun_escapes) the error where how would take an object of
+    # class c (MULTIRUN) out of the run of its function that made it
+    return f"{how} is not supported: {short(c)} is a class inside {MULTIRUN[c]}(), which may run more than once, making a new class each time, and an object of it could meet one of another run, which a single class cannot tell apart; use its objects only in that function and in its classes' methods, or move the class to module level"
+
+
+def gen_multirun_keep(self, a: str, b: str) -> None:
+    # the error where a value of type a becomes one of type b that may hold an object of a class of
+    # MULTIRUN unseen: b names no class of that function (Gen.coerce, dyn_box, to_iface,
+    # to_callable, class_value_box)
+    c = self.multirun_of(a)
+    if c != "" and b != "" and MULTIRUN.get(self.multirun_of(b), "") != MULTIRUN[c]:
+        self.err(multirun_why(self, c, f"{typestr(a)} as a value of {typestr(b)}"))
+
+
+def gen_multirun_frame(self, f: FnInfo) -> None:
+    # (Gen.function) the error where the parameters, locals or result of function f, just
+    # compiled, may hold an object of a class of MULTIRUN, but f is no method of one of its
+    # function's classes and not that function, whose locals alone may (a closure or lambda
+    # inside it may not: its code could run after the call returns). The program's own code alone:
+    # the functions the compiler writes (comparison and repr helpers, dispatchers) keep nothing
+    if len(MULTIRUN) == 0 or not (f.ll.startswith("@f.") or f.ll.startswith("@m.") or f.ll.startswith("@c.")):
+        return
+    own = MULTIRUN.get(self.multirun_of(f.cls), "") if f.cls != "" else ""
+    key = (unspec(f.cls) + "." if f.cls != "" else "") + f.name
+    ts = [t for t in f.ptypes] + [f.ret, self.ret]
+    hows = [f"a parameter of {f.name}()" for t in f.ptypes] + [f"the result of {f.name}()", f"the result of {f.name}()"]
+    first = len(ts)  # (the locals from here: the function's own may hold them)
+    for nm in self.ltype:
+        ts.append(self.ltype[nm])
+        hows.append(f"{nm}, a local of {f.name}()")
+    for i in range(len(ts)):
+        c = self.multirun_of(ts[i])
+        if c == "" or MULTIRUN[c] == own or (MULTIRUN[c] == key and f.clo < 0 and i >= first):
+            continue
+        self.line = f.node.line
+        self.err(multirun_why(self, c, hows[i]))
+
+
+def gen_multirun_escapes(self) -> None:
+    # (analyze_program) the error where a global or the field of a class that is not one of the
+    # same function's classes may hold an object of a class of MULTIRUN: but for the class
+    # attributes (@d.s.C.x, an enum's members) and field defaults (@d.c.C.x) of those classes
+    if len(MULTIRUN) == 0:
+        return
+    for g in self.globs:
+        c = self.multirun_of(g.t)
+        home = g.v[5 : g.v.rfind(".")] if g.v.startswith("@d.s.") or g.v.startswith("@d.c.") else ""
+        if c != "" and MULTIRUN.get(unspec(home), "") != MULTIRUN[c]:
+            what = f"the class attribute {short(home)}.{g.v[g.v.rfind('.') + 1 :]}" if home != "" else f"the global {short(g.v[3:])}" if g.v.startswith("@g.") else f"the global {g.v}"
+            self.err(multirun_why(self, c, what))
+    for ci in self.classes.values():
+        own = MULTIRUN.get(self.multirun_of(unspec(ci.name)), "")
+        for fl in ci.ftypes:
+            c = self.multirun_of(ci.ftypes[fl])
+            if c != "" and MULTIRUN[c] != own:
+                self.line = ci.node.line
+                self.err(multirun_why(self, c, f"field {fl} of {short(ci.name)}"))
+
+
 def gen_body_names(self, c: Node) -> dict[str, bool]:
     # the names class statement c's body binds, by assignment or def
     out: dict[str, bool] = {}
@@ -3492,8 +3584,11 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
         for f in ci.methods.values():
             if f.cls != ci.name or (ci.name in self.tmpl and f.deco == ""):
                 continue  # (an exception class's base's; a class template's, but its static and class methods: its specializations')
-            if (ci.mod != "" or ci.init_only or ci.name in self.ifaces) and f.ll not in self.lazy:
-                # (an interface's methods too: a call through one compiles it, and uses its slot)
+            if (ci.mod != "" or ci.init_only or ci.name in self.ifaces or unspec(ci.name) in MULTIRUN) and f.ll not in self.lazy:
+                # (an interface's methods too: a call through one compiles it, and uses its slot;
+                # and a class inside a function that may run more than once, whose function alone
+                # makes its objects: none where the function is never compiled, as a template
+                # that nothing calls is not, which kept its class statement from being compiled)
                 self.lazy[f.ll] = f
             elif f.ll not in self.lazy and f.ll not in self.compiled and not f.generic:
                 self.function(f, f.node.kids[2].kids)

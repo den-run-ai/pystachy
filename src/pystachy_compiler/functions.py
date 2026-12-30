@@ -204,6 +204,7 @@ def gen_function(self, f: FnInfo, body: list[Node]) -> None:
         asked = self.dyn_asked(f)
         self.function_body(f, body)
     self.join_span(f, start)
+    self.multirun_frame(f)  # (its parameters, locals and result: Gen.multirun_of)
     del self.building[f.ll]
     self.selfcls = sel
     self.xtry = tried

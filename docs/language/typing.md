@@ -2584,11 +2584,43 @@ it may be a dataclass, an enum class, an exception class or a `NamedTuple`
 must not tell when it runs: its decorators are `dataclass`, `total_ordering`, `final` or
 `unique`, its bases and class-body values are names, attributes and literals (no calls but
 `dataclasses.field()`), and its methods read none of the function's own names but the classes it
-defines before. A class inside a function that may run more than once, which CPython makes anew
-each time ([test](../../tests/errors/classes/local_class_called_twice.py)), one whose methods
-read the function's variables ([test](../../tests/errors/classes/local_class_capture.py)), and
-one inside a loop, an `if` or a nested function stay errors, which name the reason. A program
-that names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
+defines before.
+
+A function that may run more than once makes a new class at each run in CPython. Pystachy makes
+one class for all runs, before the function's module statement, where no object of one run's class
+can meet one of another's, so that nothing tells the classes apart
+([test](../../tests/programs/classes/local_class_multirun.py),
+[loop](../../tests/programs/classes/local_class_called_in_loop.py)). The function is no generator,
+decorated function or special method but `__init__`, and calls itself through no function or method
+its code names ([rejection](../../tests/errors/classes/local_class_multirun_recursion.py)). It is
+one that Pystachy compiles anyway: the module's code calls it outside an `if` statement (but
+`if __name__ == "__main__"`), as does a function so compiled, or each of its parameters and its
+result are annotated with builtin types (and a method's class takes part in no inheritance). A
+template function that nothing calls is never compiled, so its classes stay unchecked, as CPython
+never runs them ([test](../../tests/programs/classes/local_class_template_uncalled.py)). Every
+run's class must be alike: its bases are the function's other classes, `object` or builtin
+exceptions (not a class of the module or of lib, enum classes included, whose methods could keep
+its objects: [rejection](../../tests/errors/classes/local_class_multirun_module_base.py)), its
+class attributes and its methods' defaults are literal constants
+([rejection](../../tests/errors/classes/local_class_multirun_class_global.py)), no code stores an
+attribute of the class ([rejection](../../tests/errors/classes/local_class_multirun_counter.py)),
+and it defines no `__init_subclass__`. The types decide where its objects may be: in the
+function's locals and in the parameters, locals, results and fields of its classes' methods
+([operations](../../tests/programs/classes/local_class_multirun_ops.py)), but in no result or
+parameter of the function ([rejection](../../tests/errors/classes/local_class_multirun_returned.py)),
+global, field of another class, other function, lambda or closure
+([rejection](../../tests/errors/classes/local_class_multirun_kept_template.py)), and as no value of
+another type that could hold them unseen (a base class, `object`, `Any`, a protocol or a
+`Callable`: [rejection](../../tests/errors/classes/local_class_multirun_object_field.py)). A local
+exception class is raised only inside a `try` of the function that catches it, by its name, a local
+base's name, or a builtin base's or bare `except` that binds no name, and does not raise it again
+([test](../../tests/programs/classes/local_class_multirun_exc.py),
+[rejection](../../tests/errors/classes/local_class_multirun_except_saved.py)); a raise inside an
+except clause that caught one is safe while `__context__` is an error
+([rejection](../../tests/errors/classes/local_class_multirun_context.py)). Methods that read the
+function's variables ([test](../../tests/errors/classes/local_class_capture.py)) and a class
+inside a loop, an `if` or a nested function stay errors, which name the reason. A program that
+names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
 keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
 `getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
 ([test](../../tests/programs/classes/local_class_literal_getattr.py)).
