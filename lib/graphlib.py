@@ -1,4 +1,10 @@
+# pystachy: dynamic-any
+# Pystachy port of CPython 3.13.16's Lib/graphlib.py (lib/provenance.md). The module opts in to
+# dynamic Any (comment above): a graph's nodes are Any values, of whatever hashable types its caller
+# gives, so that a sorter made without a graph takes its nodes' types from add(). Each change is
+# marked "Pystachy port".
 from types import GenericAlias
+from typing import Any, Callable  # Pystachy port: (the nodes are Any values)
 
 __all__ = ["TopologicalSorter", "CycleError"]
 
@@ -9,7 +15,7 @@ _NODE_DONE = -2
 class _NodeInfo:
     __slots__ = "node", "npredecessors", "successors"
 
-    def __init__(self, node):
+    def __init__(self, node: Any):  # Pystachy port: (annotated)
         # The node this class is augmenting.
         self.node = node
 
@@ -20,7 +26,7 @@ class _NodeInfo:
 
         # List of successor nodes. The list can contain duplicated elements as
         # long as they're all reflected in the successor's npredecessors attribute.
-        self.successors = []
+        self.successors: list[Any] = []  # Pystachy port: (annotated)
 
 
 class CycleError(ValueError):
@@ -42,21 +48,23 @@ class TopologicalSorter:
     """Provides functionality to topologically sort a graph of hashable nodes"""
 
     def __init__(self, graph=None):
-        self._node2info = {}
-        self._ready_nodes = None
+        self._node2info: dict[Any, _NodeInfo] = {}  # Pystachy port: (annotated)
+        self._ready_nodes: list[Any] | None = None  # Pystachy port: (annotated)
         self._npassedout = 0
         self._nfinished = 0
 
         if graph is not None:
             for node, predecessors in graph.items():
-                self.add(node, *predecessors)
+                # Pystachy port: add()'s body is _add(), which takes the predecessors as one tuple:
+                # a set or a list is not unpacked into a call's arguments
+                self._add(node, tuple(predecessors))
 
     def _get_nodeinfo(self, node):
         if (result := self._node2info.get(node)) is None:
             self._node2info[node] = result = _NodeInfo(node)
         return result
 
-    def add(self, node, *predecessors):
+    def add(self, node: Any, *predecessors: Any):  # Pystachy port: (annotated)
         """Add a new node and its predecessors to the graph.
 
         Both the *node* and all elements in *predecessors* must be hashable.
@@ -71,6 +79,9 @@ class TopologicalSorter:
 
         Raises ValueError if called after "prepare".
         """
+        self._add(node, predecessors)  # Pystachy port: (the body is _add()'s)
+
+    def _add(self, node, predecessors):  # Pystachy port: add()'s body, for __init__ too
         if self._ready_nodes is not None:
             raise ValueError("Nodes cannot be added after a call to prepare()")
 
@@ -148,7 +159,7 @@ class TopologicalSorter:
     def __bool__(self):
         return self.is_active()
 
-    def done(self, *nodes):
+    def done(self, *nodes: Any):  # Pystachy port: (annotated)
         """Marks a set of nodes returned by "get_ready" as processed.
 
         This method unblocks any successor of each node in *nodes* for being returned
@@ -159,7 +170,9 @@ class TopologicalSorter:
         graph by using "add" or if called without calling "prepare" previously or if
         node has not yet been returned by "get_ready".
         """
+        self._done(nodes)  # Pystachy port: (the body is _done()'s)
 
+    def _done(self, nodes: tuple[Any, ...]):  # Pystachy port: done()'s body
         if self._ready_nodes is None:
             raise ValueError("prepare() must be called first")
 
@@ -197,10 +210,11 @@ class TopologicalSorter:
 
     def _find_cycle(self):
         n2i = self._node2info
-        stack = []
-        itstack = []
-        seen = set()
-        node2stacki = {}
+        # Pystachy port: the four containers are annotated
+        stack: list[Any] = []
+        itstack: list[Callable[[], Any]] = []
+        seen: set[Any] = set()
+        node2stacki: dict[Any, int] = {}
 
         for node in n2i:
             if node in seen:
@@ -245,6 +259,8 @@ class TopologicalSorter:
         while self.is_active():
             node_group = self.get_ready()
             yield from node_group
-            self.done(*node_group)
+            # Pystachy port: a tuple of a length that only the run time knows is not unpacked
+            # into a call's arguments
+            self._done(node_group)
 
     __class_getitem__ = classmethod(GenericAlias)

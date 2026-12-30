@@ -4,12 +4,16 @@ Note when comparing these calendars to the ones printed by cal(1): By
 default, these calendars have Monday as the first day of the week, and
 Sunday as the last (the European convention). Use setfirstweekday() to
 set the first day of the week (0=Monday, 6=Sunday)."""
+# Pystachy port of CPython 3.13.16's Lib/calendar.py (lib/provenance.md). Each change is marked
+# "Pystachy port"; lib/compatibility.md lists the module's limits.
 
 import sys
 import datetime
 from enum import IntEnum, global_enum
-import locale as _locale
+# Pystachy port: locale, which Pystachy does not ship, is imported where different_locale and
+# _get_default_locale() use it, for LocaleTextCalendar and LocaleHTMLCalendar
 from itertools import repeat
+from typing import Callable  # Pystachy port: (annotations)
 
 __all__ = ["IllegalMonthError", "IllegalWeekdayError", "setfirstweekday",
            "firstweekday", "isleap", "leapdays", "weekday", "monthrange",
@@ -30,14 +34,14 @@ error = ValueError
 # This is trick for backward compatibility. Since 3.13, we will raise IllegalMonthError instead of
 # IndexError for bad month number(out of 1-12). But we can't remove IndexError for backward compatibility.
 class IllegalMonthError(ValueError, IndexError):
-    def __init__(self, month):
+    def __init__(self, month: int):  # Pystachy port: (annotated, as an exception's parameters are)
         self.month = month
     def __str__(self):
         return "bad month number %r; must be 1-12" % self.month
 
 
 class IllegalWeekdayError(ValueError):
-    def __init__(self, weekday):
+    def __init__(self, weekday: int):  # Pystachy port: (annotated, as an exception's parameters are)
         self.weekday = weekday
     def __str__(self):
         return "bad weekday number %r; must be 0 (Monday) to 6 (Sunday)" % self.weekday
@@ -93,10 +97,23 @@ mdays = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 # that, but supply localized names.  Note that the values are computed
 # fresh on each call, in case the user changes locale between calls.
 
+def _month_formatters() -> list[Callable[[str], str]]:
+    # Pystachy port: _localized_month's _months, which its class body makes in CPython
+    months: list[Callable[[str], str]] = [datetime.date(2001, i+1, 1).strftime for i in range(12)]
+    months.insert(0, lambda x: "")
+    return months
+
+
+def _day_formatters() -> list[Callable[[str], str]]:
+    # Pystachy port: _localized_day's _days, which its class body makes in CPython
+    # January 1, 2001, was a Monday.
+    return [datetime.date(2001, 1, i+1).strftime for i in range(7)]
+
+
 class _localized_month:
 
-    _months = [datetime.date(2001, i+1, 1).strftime for i in range(12)]
-    _months.insert(0, lambda x: "")
+    # Pystachy port: made by a function, as a class body holds only fields, methods and a docstring
+    _months = _month_formatters()
 
     def __init__(self, format):
         self.format = format
@@ -111,11 +128,17 @@ class _localized_month:
     def __len__(self):
         return 13
 
+    def __iter__(self):
+        # Pystachy port: CPython iterates over the object by its __getitem__(), from 0 until it
+        # raises IndexError, which Pystachy does not
+        for i in range(13):
+            yield self[i]
+
 
 class _localized_day:
 
-    # January 1, 2001, was a Monday.
-    _days = [datetime.date(2001, 1, i+1).strftime for i in range(7)]
+    # Pystachy port: made by a function, as a class body holds only fields, methods and a docstring
+    _days = _day_formatters()
 
     def __init__(self, format):
         self.format = format
@@ -129,6 +152,12 @@ class _localized_day:
 
     def __len__(self):
         return 7
+
+    def __iter__(self):
+        # Pystachy port: CPython iterates over the object by its __getitem__(), from 0 until it
+        # raises IndexError, which Pystachy does not
+        for i in range(7):
+            yield self[i]
 
 
 # Full and abbreviated names of weekdays
@@ -153,16 +182,23 @@ def leapdays(y1, y2):
     return (y2//4 - y1//4) - (y2//100 - y1//100) + (y2//400 - y1//400)
 
 
+def _plain(n):
+    # Pystachy port: an int n, or the int of a member of an IntEnum (Month, Day), for
+    # datetime.date() and the int parameter of an exception's constructor, which hold no member
+    # as an int
+    return n + 0
+
+
 def weekday(year, month, day):
     """Return weekday (0-6 ~ Mon-Sun) for year, month (1-12), day (1-31)."""
     if not datetime.MINYEAR <= year <= datetime.MAXYEAR:
         year = 2000 + year % 400
-    return Day(datetime.date(year, month, day).weekday())
+    return Day(datetime.date(year, _plain(month), day).weekday())  # Pystachy port: (_plain())
 
 
 def _validate_month(month):
     if not 1 <= month <= 12:
-        raise IllegalMonthError(month)
+        raise IllegalMonthError(_plain(month))  # Pystachy port: (_plain())
 
 def monthrange(year, month):
     """Return weekday of first day of month (0-6 ~ Mon-Sun)
@@ -197,6 +233,8 @@ class Calendar(object):
     provides data to subclasses.
     """
 
+    _firstweekday: int  # Pystachy port: (annotated: it may hold a member of Day, as an int)
+
     def __init__(self, firstweekday=0):
         self.firstweekday = firstweekday # 0 = Monday, 6 = Sunday
 
@@ -206,7 +244,16 @@ class Calendar(object):
     def setfirstweekday(self, firstweekday):
         self._firstweekday = firstweekday
 
-    firstweekday = property(getfirstweekday, setfirstweekday)
+    # Pystachy port: the property is made with decorators, as property() is not called; its getter
+    # and setter run the bodies of the two methods, which property() takes in CPython (whatever a
+    # subclass overrides)
+    @property
+    def firstweekday(self):
+        return self._firstweekday % 7
+
+    @firstweekday.setter
+    def firstweekday(self, firstweekday):
+        self._firstweekday = firstweekday
 
     def iterweekdays(self):
         """
@@ -223,7 +270,7 @@ class Calendar(object):
         dates outside the specified month.
         """
         for y, m, d in self.itermonthdays3(year, month):
-            yield datetime.date(y, m, d)
+            yield datetime.date(y, _plain(m), d)  # Pystachy port: (_plain())
 
     def itermonthdays(self, year, month):
         """
@@ -304,7 +351,8 @@ class Calendar(object):
         Each month contains between 4 and 6 weeks and each week contains 1-7
         days. Days are datetime.date objects.
         """
-        months = [self.monthdatescalendar(year, m) for m in Month]
+        # Pystachy port: m.value, an int: a member of Month is not held as one by int parameters
+        months = [self.monthdatescalendar(year, m.value) for m in Month]
         return [months[i:i+width] for i in range(0, len(months), width) ]
 
     def yeardays2calendar(self, year, width=3):
@@ -314,7 +362,8 @@ class Calendar(object):
         (day number, weekday number) tuples. Day numbers outside this month are
         zero.
         """
-        months = [self.monthdays2calendar(year, m) for m in Month]
+        # Pystachy port: m.value, an int: a member of Month is not held as one by int parameters
+        months = [self.monthdays2calendar(year, m.value) for m in Month]
         return [months[i:i+width] for i in range(0, len(months), width) ]
 
     def yeardayscalendar(self, year, width=3):
@@ -323,7 +372,8 @@ class Calendar(object):
         yeardatescalendar()). Entries in the week lists are day numbers.
         Day numbers outside this month are zero.
         """
-        months = [self.monthdayscalendar(year, m) for m in Month]
+        # Pystachy port: m.value, an int: a member of Month is not held as one by int parameters
+        months = [self.monthdayscalendar(year, m.value) for m in Month]
         return [months[i:i+width] for i in range(0, len(months), width) ]
 
 
@@ -412,7 +462,7 @@ class TextCalendar(Calendar):
         l = max(1, l)
         c = max(2, c)
         colwidth = (w + 1) * 7 - 1
-        v = []
+        v: list[str] = []  # Pystachy port: (annotated: a.append() fills it)
         a = v.append
         a(repr(theyear).center(colwidth*m+c*(m-1)).rstrip())
         a('\n'*l)
@@ -446,16 +496,21 @@ class TextCalendar(Calendar):
         print(self.formatyear(theyear, w, l, c, m), end='')
 
 
+# Pystachy port: HTMLCalendar's cssclasses and cssclasses_weekday_head, one list
+_cssclasses = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
 class HTMLCalendar(Calendar):
     """
     This calendar returns complete HTML pages.
     """
 
     # CSS classes for the day <td>s
-    cssclasses = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    cssclasses = _cssclasses  # Pystachy port: (the list is a global's, which the next one shares)
 
     # CSS classes for the day <th>s
-    cssclasses_weekday_head = cssclasses
+    # Pystachy port: (the global, as a class attribute's value names no other class attribute)
+    cssclasses_weekday_head = _cssclasses
 
     # CSS class for the days before and after current month
     cssclass_noday = "noday"
@@ -519,7 +574,7 @@ class HTMLCalendar(Calendar):
         """
         Return a formatted month as a table.
         """
-        v = []
+        v: list[str] = []  # Pystachy port: (annotated: a.append() fills it)
         a = v.append
         a('<table border="0" cellpadding="0" cellspacing="0" class="%s">' % (
             self.cssclass_month))
@@ -539,7 +594,7 @@ class HTMLCalendar(Calendar):
         """
         Return a formatted year as a table of tables.
         """
-        v = []
+        v: list[str] = []  # Pystachy port: (annotated: a.append() fills it)
         a = v.append
         width = max(width, 1)
         a('<table border="0" cellpadding="0" cellspacing="0" class="%s">' %
@@ -564,8 +619,8 @@ class HTMLCalendar(Calendar):
         Return a formatted year as a complete HTML page.
         """
         if encoding is None:
-            encoding = sys.getdefaultencoding()
-        v = []
+            encoding = 'utf-8'  # Pystachy port: sys.getdefaultencoding(), which is always 'utf-8'
+        v: list[str] = []  # Pystachy port: (annotated: a.append() fills it)
         a = v.append
         a('<?xml version="1.0" encoding="%s"?>\n' % encoding)
         a('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">\n')
@@ -589,14 +644,17 @@ class different_locale:
         self.oldlocale = None
 
     def __enter__(self):
+        import locale as _locale  # Pystachy port: (not shipped: imported where it is used)
         self.oldlocale = _locale.setlocale(_locale.LC_TIME, None)
         _locale.setlocale(_locale.LC_TIME, self.locale)
 
     def __exit__(self, *args):
+        import locale as _locale  # Pystachy port: (not shipped: imported where it is used)
         _locale.setlocale(_locale.LC_TIME, self.oldlocale)
 
 
 def _get_default_locale():
+    import locale as _locale  # Pystachy port: (not shipped: imported where it is used)
     locale = _locale.setlocale(_locale.LC_TIME, None)
     if locale == "C":
         with different_locale(""):
@@ -653,7 +711,7 @@ firstweekday = c.getfirstweekday
 
 def setfirstweekday(firstweekday):
     if not MONDAY <= firstweekday <= SUNDAY:
-        raise IllegalWeekdayError(firstweekday)
+        raise IllegalWeekdayError(_plain(firstweekday))  # Pystachy port: (_plain())
     c.firstweekday = firstweekday
 
 monthcalendar = c.monthdayscalendar
@@ -678,8 +736,9 @@ def format(cols, colwidth=_colwidth, spacing=_spacing):
 
 def formatstring(cols, colwidth=_colwidth, spacing=_spacing):
     """Returns a string formatted from n strings, centered within n columns."""
-    spacing *= ' '
-    return spacing.join(c.center(colwidth) for c in cols)
+    # Pystachy port: the str has a name of its own, as an augmented assignment keeps a name's type
+    sep = spacing * ' '
+    return sep.join(c.center(colwidth) for c in cols)
 
 
 EPOCH = 1970

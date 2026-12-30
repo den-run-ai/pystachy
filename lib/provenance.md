@@ -48,6 +48,9 @@ observable contract.
 | `tomllib._parser` | `Lib/tomllib/_parser.py` | `82591be9349687b88926a7b1a28b0f892a132e4043cb249bd1bd1594bdd721e3` |
 | `tomllib._re` | `Lib/tomllib/_re.py` | `0bd8a54280babaa755456e0e4ceabd5f072558f19373698e29d2491e0fb7e4b4` |
 | `tomllib._types` | `Lib/tomllib/_types.py` | `f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74` |
+| `calendar` | `Lib/calendar.py` | `519c59b7a52e45f9c8056ed8cc8cede5be4bfa16d2179c1db1b01688ac1935b3` |
+| `graphlib` | `Lib/graphlib.py` | `2a29e0adee584dc76251afef1236d7bedf250aca27911f91a4d442133ce81117` |
+| `reprlib` | `Lib/reprlib.py` | `76003eea30d186a99d125decc9def6ae32c7b389d3db00f91aaf02229bf2714f` |
 
 `heapq` adapts its top-k routines, and its heap functions to those of `Modules/_heapqmodule.c`
 (SHA-256 `5072eb373c4963e8a19040010a86f341243708d0696907b0984b4a73db3d6bf1`), which CPython
@@ -72,6 +75,8 @@ test data of `tests/programs/upstream/upstream_tomllib_data.py` were taken from 
 `threading` and `logging` were committed unchanged from the `Python-3.13.16` release first, so the
 diff of the next commit to each is its port's edits; both opt in to dynamic `Any` and carry the
 edits lib/compatibility.md lists.
+`calendar`, `graphlib` and `reprlib` were committed unchanged from that release first as well, so
+the later commits to each are its port's edits; `graphlib` and `reprlib` opt in to dynamic `Any`.
 `concurrent.futures`' three modules were committed unchanged from that release first too, with
 the package file `Lib/concurrent/__init__.py`, which stays unchanged (lib/README.md); the
 later commits to them are the port's edits. The edits take out the worker threads, their queue,
