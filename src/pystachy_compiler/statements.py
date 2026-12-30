@@ -914,6 +914,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 vs.append(self.expr(val.kids[i], self.target_type(t0.kids[i])))
             for i in range(len(vs)):
                 self.assign(t0.kids[i], vs[i])
+        elif len(n.kids) == 2 and (t0.kind == "tuple" or t0.kind == "list") and not starred_target(t0) and val.kind == "call" and val.kids[0].kind == "name" and val.kids[0].s == "zip" and not self.bound("zip") and len(val.kids) == 2 and val.kids[1].kind == "starred":
+            self.zip_unzip(t0, val)  # (a, b = zip(*rows): each name a column, calls.py)
         elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and not slice_takes_iterator(self, t0.kids[0], val):
             # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's store, or an Any
             # value's that may be one, takes the iterator itself, below: slice_takes_iterator)
@@ -2165,7 +2167,7 @@ def enum_zip(self, args: list[Node]) -> bool:
     # whether args are those of enumerate(zip(a, ...)) or enumerate(zip(a, ...), start), which a
     # for loop compiles as zip's loop with a count (gen_for_). Any other nesting is rejected
     # there, and zip() of no argument, which that loop does not compile
-    if len(args) == 0 or len(args) > 2 or not self.iterator_call(args[0]) or args[0].kids[0].s != "zip" or len(args[0].kids) < 2:
+    if len(args) == 0 or len(args) > 2 or not self.iterator_call(args[0]) or args[0].kids[0].s != "zip" or len(args[0].kids) < 2 or len([a for a in args[0].kids[1:] if a.kind == "starred"]) > 0:
         return False
     return len(args) == 1 or args[1].kind not in ["kw", "starred", "dstar"] or (args[1].kind == "kw" and args[1].s == "start")
 
@@ -2175,6 +2177,9 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
     body = n.kids[2].kids
     if arg is None and len(hide) == 0 and self.refl_unroll_for(n):
         return  # (a loop over constant attribute names: reflection.py)
+    packed = self.zip_pack(it)
+    if packed is not None:
+        it = packed  # (zip(*rows): lib's generator, or zip() of the items of a display or fixed tuple)
     names: list[str] = []
     names_in(tgt, names)
     for nm in names:

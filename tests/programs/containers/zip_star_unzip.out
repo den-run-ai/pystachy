@@ -1,0 +1,10 @@
+(1, 2, 3) ('a', 'b', 'c') 6 abc
+('x', 'y') (1, 2) (2.5, 3.5)
+(1, 3, 5) (2, 4, 6)
+ValueError: not enough values to unpack (expected 2, got 0)
+(1,) ('a',)
+ValueError: too many values to unpack (expected 2)
+ValueError: too many values to unpack (expected 2)
+ValueError: not enough values to unpack (expected 2, got 1)
+ValueError: too many values to unpack (expected 2)
+[exit 0]

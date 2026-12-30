@@ -44,6 +44,7 @@ from src.pystachy_compiler.analysis import (
     own_specials,
     complex_values,
     object_values,
+    zip_packs,
     percent_values,
     range_values,
     read_names,
@@ -93,6 +94,7 @@ from src.pystachy_compiler.specs import (
     OBJECTS,
     BYTEARRAYS,
     RANGES,
+    ZIPS,
     STANDINS,
     TYPESMOD,
     IOMOD,
@@ -2884,6 +2886,14 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[RANGES] = True
+        users = [x for x in self.order if zip_packs(x.body) and module_reads(x.body, "zip")] if not self.rtmode and len(self.dirs) > 0 and ZIPS not in self.mods else []
+        if len(users) > 0:
+            # zip(*rows) of a run-time number of iterables is lib's generator, whose module nothing
+            # imports (as range's)
+            self.load(ZIPS, self.dirs[-1] + "/" + ZIPS + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[ZIPS] = True
         users = [x for x in self.order if object_values(x.body) and module_reads(x.body, "object")] if not self.rtmode and len(self.dirs) > 0 and OBJECTS not in self.mods else []
         if len(users) > 0:
             # object() makes an object of lib's class, whose module nothing imports (as range's)
@@ -3101,8 +3111,8 @@ class Loader:
             return self.dirs[-1] + "/" + STANDINS[name] + ".py"  # (lib's stand-in for a C module)
         if name in CBUILTIN:
             return ""  # a module built into CPython: no file on the path replaces it (find())
-        if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY:
-            return ""  # (iter()'s classes, range's, object's, complex's and json's of Any values, which no program imports: see program)
+        if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY or name == ZIPS:
+            return ""  # (iter()'s classes, range's, object's, complex's, json's of Any values and zip(*rows)'s, which no program imports: see program)
         return self.filepath(name)
 
     def filepath(self, name: str) -> str:

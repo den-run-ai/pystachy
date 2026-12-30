@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -45,6 +45,8 @@ from src.pystachy_compiler.utils import (
     is_set,
     is_tuple,
     is_union,
+    is_vtuple,
+    elem,
     kw_names,
     kw_types,
     literal_format,
@@ -157,7 +159,7 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         r = self.struct_call(f.s, args, want)
         if r is not None:
             return r
-    if len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) > 0:
+    if len([a for a in args if (a.kind == "starred" and a.s != "packed") or a.kind == "dstar"]) > 0:
         if f.kind == "attr" and f.s == "__init__" and f.kids[0].kind == "call" and f.kids[0].kids[0].kind == "name" and f.kids[0].kids[0].s == "super" and not self.bound("super"):
             return self.super_call(f.kids[0], f.s, args)
         return self.star_call(n, want, resultsoft, typeargs)
@@ -424,6 +426,12 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                     late = typed_star_call(self, f, receiver, pos + [mk("starred", "", a.line, [self.vnode(v)])] + later + ka)
                     if late.t != "":
                         return late
+                if not dynamic and runtime_pack(self, v.t):
+                    # (a pack whose length only the run time knows: a sole one is taken as it is
+                    # once the keywords are evaluated, any other as a new list of its items where
+                    # it stands, as CPython's LIST_EXTEND takes it; packed_call binds them all)
+                    pos.append(mk("starred", "runtime", a.line, [self.vnode(v if sole else pack_list(self, v, True))]))
+                    continue
                 self.err(f"unpacking a {typestr(v.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
         else:
             pos.append(a if pure_arg(a) else self.vnode(self.expr(a, aw)))
@@ -468,6 +476,8 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
     out = pos + kws
     if printing and len([a for a in out if a.kind == "starred"]) > 0:
         return self.print_star(n, out)
+    if len([a for a in pos if a.kind == "starred" and a.s == "runtime"]) > 0:
+        return packed_call(self, n, f, receiver, pos, kws, sole, want, resultsoft, typeargs)
     if dynh.v != "":
         return self.dyn_method_found(receiver, f.s, out, dynh)
     return self.call(mk("call", n.s, n.line, [f] + out), want, resultsoft, typeargs)
@@ -585,6 +595,357 @@ def typed_star_call(self, f: Node, receiver: Val, out: list[Node]) -> Val:
     if not is_fn(v.t):
         return Val("", "")
     return self.dyn_star_call(self.dyn_box(v), out)
+
+
+def runtime_pack(self, t: str) -> bool:
+    # can * of a value of type t give a call arguments whose number only the run time knows
+    # (packed_call): a list, a tuple of any length, a str, a range, a dict (its keys), a set or a
+    # generator, whose items it takes as CPython's call does
+    return is_list(t) or is_vtuple(t) or t == "str" or t == RANGEC or (is_dict(t) and not is_kw(t)) or is_set(t) or is_gen(t)
+
+
+def pack_list(self, v: Val, fresh: bool) -> Val:
+    # the items of pack v (runtime_pack) as a list: a list itself, or (fresh) a new list of its
+    # items, as CPython takes them into a call's argument tuple; any other pack's items as a new
+    # list (a tuple's, a str's characters, a range's numbers, a dict's keys, a set's elements, a
+    # generator's yields)
+    if is_list(v.t):
+        return Val(self.rt("pys_list_copy", "ptr", [f"ptr {v.v}"], t=v.t), v.t) if fresh else v
+    if is_vtuple(v.t):
+        lt = self.ctype("list", [targs(v.t)[0]])
+        return Val(self.rt("pys_vtuple_list", "ptr", [f"ptr {v.v}"], t=lt), lt)
+    if v.t == "str":
+        return Val(self.rt("pys_str_list", "ptr", [f"ptr {v.v}"]), "list[str]")
+    if is_gen(v.t):
+        return self.gen_list(v, "")
+    return self.as_list(v, "unpack")
+
+
+def packed_target(self, f: Node, receiver: Val, npre: list[int]) -> FnInfo | None:
+    # the function that call f(..., *xs, ...) binds its arguments to where xs's length only the
+    # run time knows (packed_call), with in npre[0] the number of values passed before the
+    # arguments (a method's object, a closure's env, the object an __init__ initializes): a def of
+    # the program or of lib, a closure or lambda, a bound method, an ordinary object's method, or
+    # an ordinary class's __init__. None for any other callee (a builtin, a decorated def, a
+    # property, an exception, NamedTuple, enum, protocol or builtin container class), whose call
+    # stays rejected
+    fi: FnInfo | None = None
+    npre[0] = 0
+    if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs and f.s not in self.classes and f.s not in self.aliases:
+        fi = self.funcs[f.s]
+    elif f.kind == "name" and f.s not in self.ltype and f.s in self.classes:
+        c = self.classes[f.s]
+        if c.exc != "" or c.bad != "" or c.hook != "" or f.s in self.ifaces or f.s in self.nts or c.node.line in ENUMCLASSES or c.mod in GLUE or self.bkind(f.s) != "" or "__init__" not in c.methods or len(self.abstract_of(f.s)) > 0:
+            return None
+        fi = c.methods["__init__"]
+        npre[0] = 1
+    elif f.kind == "val":
+        t = self.vnodes[int(f.s)].t
+        if t.startswith("fn[f:") and t[5:-1] in self.funcs:
+            fi = self.funcs[t[5:-1]]
+        elif t.startswith("fn[c:"):
+            fi = self.closures[int(t[5 : t.find(":", 5)])].f
+            npre[0] = 1
+        elif t.startswith("fn[m:"):
+            cn = t[5 : t.rfind(".")]
+            m = t[t.rfind(".") + 1 : -1]
+            if cn in self.classes and cn not in self.nts and m in self.classes[cn].methods:
+                fi = self.classes[cn].methods[m]
+                npre[0] = 1
+    elif f.kind == "attr" and f.kids[0].kind == "val" and receiver.v != "" and receiver.t in self.classes and receiver.t not in self.nts and receiver.t not in self.ifaces and self.classes[receiver.t].exc == "":
+        rc = self.classes[receiver.t]
+        if f.s in rc.methods and f.s not in rc.ftypes:
+            fi = rc.methods[f.s]
+            npre[0] = 1
+    if fi is None or fi.prop or fi.deco != "" or fi.vartup != "" or fi.pyexport or fi.extern or fi.bad != "":
+        return None
+    if len([k for k in fi.node.kids if k.kind == "deco"]) > 0:
+        return None
+    return fi
+
+
+def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: list[Node], sole: bool, want: str, resultsoft: bool, typeargs: str) -> Val:
+    # f(a, *xs, b, k=v) where a star's pack (runtime_pack) has a length only the run time knows,
+    # every argument evaluated already (gen_star_call): pos holds the positional ones in order,
+    # each such pack as a starred node of its value (a new list of its items, or a sole one's
+    # value itself, whose items CPython takes once the keywords are evaluated), kws the keyword
+    # ones. The arguments before the first pack keep their places; the items from it on are one
+    # list, whose length picks the call: one compiled for each count the positional parameters
+    # take (each as a call with those items would be), one that raises CPython's TypeError for
+    # each count they do not (arity_error: a missing argument, too many, a keyword given twice),
+    # and where f has *args, one that passes it the items past its positional parameters as a
+    # runtime-length tuple. max() and min() take the items as CPython's do (packed_minmax)
+    line = n.line
+    self.line = line
+    at = 0
+    while pos[at].kind != "starred":
+        at += 1
+    first = self.vnodes[int(pos[at].kids[0].s)]
+    who = self.star_who(f)
+    if f.kind == "name" and (f.s == "max" or f.s == "min") and not self.bound(f.s) and len(pos) == 1:
+        return packed_minmax(self, f.s, first, kws, want, resultsoft)
+    if f.kind == "name" and f.s == "zip" and not self.bound("zip"):
+        self.err(f"zip(*{typestr(first.t)}) is only supported in a for loop, after 'in', or as the argument of list(), sorted(), sum(), min(), max(), any(), all(), math.fsum(), math.prod() or str.join()")
+    npre: list[int] = [0]
+    found = packed_target(self, f, receiver, npre)
+    if found is None:
+        self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
+        return Val("", "")
+    fi = found
+    np = len(fi.params)
+    last = fi.vararg if fi.vararg >= 0 else fi.npos if fi.npos >= 0 else np  # (the positional parameters end there: arity_error)
+    last = min(last, fi.kwarg) if fi.kwarg >= 0 else last
+    lead = pos[:at]
+    tail = pos[at:]
+    if fi.vararg >= 0 and npre[0] + len(lead) > last:
+        # (the arguments past the positional parameters go to *args, after the pack too)
+        cut = max(0, last - npre[0])
+        tail = lead[cut:] + tail
+        lead = lead[:cut]
+    if len(tail) == 1:
+        seq = pack_list(self, first, False) if sole else first  # (a sole pack's items, taken now: the keywords are evaluated)
+    else:
+        # one list of the items from the first pack on, in order (each pack's a new list already)
+        parts: list[Node] = []
+        for x in tail:
+            parts.append(mk("starred", "", line, [x.kids[0]]) if x.kind == "starred" else x)
+        seq = self.expr(mk("list", "", line, parts), "")
+        if not is_list(seq.t):
+            self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported here (a tuple's items are)")
+    k0 = npre[0] + len(lead)
+    off = 1 if fi.deco == "classmethod" else -1 if fi.clo >= 0 else 0  # (as arity_error counts)
+    count = Val(self.list_len(seq), "int")
+    bound = max(0, last - k0) if fi.vararg >= 0 else max(0, last - k0 + 2)
+    # (each count below bound has a call of its own; the others, the call with *args or
+    # CPython's TypeError of too many arguments, counted at run time)
+    labels = [self.label() for m in range(bound)]
+    other = self.label()
+    join = self.label()
+    if bound > 0:
+        self.switch(count, [str(m) for m in range(bound)], labels, other)
+    else:
+        self.br(other)
+    results: list[Val] = []
+    edges: list[str] = []
+    self.branch += 1  # (as in a conditional expression's arms: each call may not run)
+    for m in range(bound + 1):
+        self.place(labels[m] if m < bound else other)
+        self.line = line
+        shape = lead + [mk("int", "0", line, []) for i in range(m)] + kws
+        problem = self.arity_error(fi, npre[0], shape)
+        if m == bound and fi.vararg < 0:
+            # too many positional arguments: the count in CPython's message is the run time's
+            if problem == "":
+                self.err(f"internal error: unpacking into {who}: no arity error for {k0 + m} arguments")
+            given = str(k0 + m + off)
+            cut = problem.find(f" but {given}")
+            again = self.arity_error(fi, npre[0], shape + [mk("int", "0", line, [])])
+            if cut < 0 or again != problem[: cut + 5] + str(k0 + m + 1 + off) + problem[cut + 5 + len(given) :]:
+                if again != problem:
+                    self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
+                self.raise_("TypeError", self.sconst(problem))
+            else:
+                total = Val(self.scalar("add", [count, Val(str(k0 + off), "int")]), "int")
+                msg = self.concat([Val(self.sconst(problem[: cut + 5]), "str"), self.to_str(total), Val(self.sconst(problem[cut + 5 + len(given) :]), "str")])
+                self.raise_("TypeError", msg.v)
+            continue
+        if problem != "":
+            self.raise_("TypeError", self.sconst(problem))
+            continue
+        items = [self.vnode(self.list_item(seq, Val(str(i), "int"))) for i in range(m)]
+        if m == bound:
+            # *args: the items past the positional parameters, as a runtime-length tuple
+            rest = self.expr(mk("slice", "", line, [self.vnode(seq), mk("int", str(m), line, []), mk("omit", "", line, [])]), "")
+            et = elem(rest.t)
+            if unopt(et) == BIG or not self.vtuple_holds(et):
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {typestr(et)} items, which a tuple of run-time length cannot hold ({VTUPLE_ITEMS}); pass the list itself as one argument")
+            if fi.varelem != "" and fi.varelem != et:
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} takes {typestr(fi.varelem)} items, not {typestr(et)}")
+            rest = self.list_identity(rest)
+            vt = Val(self.rt("pys_vtuple_new", "ptr", [f"ptr {rest.v}"]), self.ctype("vtuple", [et]))
+            items.append(mk("starred", "packed", line, [self.vnode(vt)]))
+        r = self.call(mk("call", n.s, line, [f] + lead + items + kws), want, resultsoft, typeargs)
+        if not self.term:
+            results.append(r)
+            edges.append(self.cur)
+        self.br(join)
+    self.branch -= 1
+    self.place(join)
+    self.line = line
+    if len(results) == 0:
+        # (every count raises: no value comes here)
+        self.blk.dead = True
+        return unreached(want if want != "" else fi.ret)
+    t = results[0].t
+    for r in results:
+        if r.t != t:
+            self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported here: the call returns {typestr(t)} for one number of arguments and {typestr(r.t)} for another; pass the arguments one by one")
+    if t == "None":
+        return Val("null", "None")
+    ph = Ins("phi", t, "")
+    for i in range(len(results)):
+        self.incoming(ph, results[i].v, edges[i])
+    result = Val(self.phi(ph), t)
+    if not self.idhere() or not numeric_identity(t):
+        return result
+    return self.numeric_phi(result, results, edges)
+
+
+def packed_minmax(self, fn: str, first: Val, kws: list[Node], want: str, resultsoft: bool) -> Val:
+    # max(*xs) or min(*xs), with key= alone: CPython's TypeError for no item, the largest (or
+    # smallest) of one item's own items, and of two or more the largest item, of a new list of
+    # the items (a key that runs user code does not see the pack change); here where each
+    # count's result has one type (items of a str, whose one item gives its largest character,
+    # or a number, of which one raises TypeError, or an object whose class does not iterate)
+    line = self.line
+    who = f"{fn}()"
+    for k in kws:
+        if k.kind != "kw" or k.s != "key":
+            self.err(f"unpacking a {typestr(first.t)} into the arguments of {who} is not supported with {k.s}= (a tuple's items are)")
+    seq = pack_list(self, first, True)
+    et = elem(seq.t)
+    scalar = et in ["int", "float", "bool", BIG]
+    plain = et in self.classes and "__iter__" not in self.classes[et].methods and "__getitem__" not in self.classes[et].methods
+    if not scalar and not plain and et != "str":
+        self.err(f"unpacking a {typestr(first.t)} into the arguments of {who} is not supported (a tuple's items are): of one item, {fn}() takes its items; use {fn}(xs) for the largest of the list's own items")
+    count = Val(self.list_len(seq), "int")
+    zero = self.label()
+    one = self.label()
+    more = self.label()
+    join = self.label()
+    self.switch(count, ["0", "1"], [zero, one], more)
+    self.place(zero)
+    self.raise_("TypeError", self.sconst(f"{fn} expected at least 1 argument, got 0"))
+    results: list[Val] = []
+    edges: list[str] = []
+    self.branch += 1
+    self.place(one)
+    self.line = line
+    if scalar or plain:
+        self.raise_("TypeError", self.sconst(f"'{tname(et) if et != BIG else 'int'}' object is not iterable"))
+    else:
+        r1 = self.expr(mk("call", "", line, [mk("name", fn, line, []), self.vnode(self.list_item(seq, Val("0", "int")))] + kws), want, resultsoft=resultsoft)
+        if not self.term:
+            results.append(r1)
+            edges.append(self.cur)
+    self.br(join)
+    self.place(more)
+    self.line = line
+    r2 = self.expr(mk("call", "", line, [mk("name", fn, line, []), self.vnode(seq)] + kws), want, resultsoft=resultsoft)
+    if not self.term:
+        results.append(r2)
+        edges.append(self.cur)
+    self.br(join)
+    self.branch -= 1
+    self.place(join)
+    self.line = line
+    if len(results) == 0:
+        self.blk.dead = True
+        return unreached(want)
+    t = results[0].t
+    for r in results:
+        if r.t != t:
+            self.err(f"unpacking a {typestr(first.t)} into the arguments of {who} is not supported (a tuple's items are): it gives {typestr(t)} for one item and {typestr(r.t)} for more")
+    ph = Ins("phi", t, "")
+    for i in range(len(results)):
+        self.incoming(ph, results[i].v, edges[i])
+    result = Val(self.phi(ph), t)
+    if not self.idhere() or not numeric_identity(t):
+        return result
+    return self.numeric_phi(result, results, edges)
+
+
+def gen_zip_pack(self, n: Node) -> Node | None:
+    # zip(*rows) as a for loop's or comprehension's iterable (a consumer's too, which takes the
+    # items through such a loop: consume), where rows' length only the run time knows: the
+    # generator of lib's _pystachy_zip.zip_star over a new list of rows' items, as CPython's call
+    # takes them into its argument tuple, evaluated now, before the loop's first item. zip(*[a, b])
+    # is zip(a, b), and zip(*t) of a fixed tuple t that of t's items. None where n is no such call
+    # (zip() of a star with other arguments keeps its old rejection)
+    if n.kind != "call" or n.kids[0].kind != "name" or n.kids[0].s != "zip" or self.bound("zip") or len(n.kids) != 2 or n.kids[1].kind != "starred":
+        return None
+    x = n.kids[1].kids[0]
+    line = n.line
+    if (x.kind == "list" or x.kind == "tuple") and len(x.kids) > 0 and len([k for k in x.kids if k.kind == "starred"]) == 0:
+        return mk("call", "", line, [n.kids[0]] + x.kids)
+    if ZIPS + "$zip_star" not in self.funcs:
+        return None
+    self.line = line
+    v = self.unwrap(self.expr(x, ""), "TypeError: zip() argument after * must be an iterable, not NoneType")
+    if is_tuple(v.t) and len(targs(v.t)) > 0:
+        return mk("call", "", line, [n.kids[0]] + [self.vnode(self.tget(v, i)) for i in range(len(targs(v.t)))])
+    if not runtime_pack(self, v.t):
+        self.err(f"zip(*{typestr(v.t)}) is not supported: zip(*rows) of a list or tuple of lists, strings or tuples is")
+    self.line = line
+    return self.vnode(zip_rows(self, pack_list(self, v, True)))
+
+
+def zip_rows(self, rows: Val) -> Val:
+    # the generator of lib's _pystachy_zip.zip_star over rows, a new list of zip()'s iterables
+    # (zip_pack): lists, strs or tuples of one item type, whose items tuples of any length hold
+    r = elem(rows.t)
+    item = ""
+    if is_list(r):
+        item = elem(r)
+    elif is_vtuple(r):
+        item = targs(r)[0]
+    elif r == "str":
+        item = "str"
+    elif is_tuple(r) and len(targs(r)) > 0 and len([t for t in targs(r) if t != targs(r)[0]]) == 0:
+        item = targs(r)[0]
+    if item == "":
+        self.err(f"zip(*rows) of a {typestr(rows.t)} is not supported: of rows that are lists, strings or tuples of one item type it is (take each column of rows of other types with a comprehension, [r[0] for r in rows])")
+    if unopt(item) == BIG or not self.vtuple_holds(item):
+        self.err(f"zip(*rows) of a {typestr(rows.t)} is not supported: its items would be tuples of {typestr(item)}, and {VTUPLE_ITEMS}")
+    return self.call_fn(self.funcs[ZIPS + "$zip_star"], [], [self.vnode(rows)])
+
+
+def gen_zip_unzip(self, t0: Node, val: Node) -> None:
+    # a, b = zip(*rows) (statements.py), rows a list, a display or a tuple of rows of one type:
+    # each target takes a column. Of rows that are tuples (their types fixed), column i is the tuple of each row's
+    # item i, made once rows is known not to be empty, else CPython's ValueError (which also
+    # names a count of columns that is not the targets'); of rows that are lists or strs, the
+    # targets unpack lib's generator (zip_pack), as CPython's unpacking takes zip's items
+    line = val.line
+    k = len(t0.kids)
+    x = val.kids[1].kids[0]
+    self.line = line
+    v = self.unwrap(self.expr(x, ""), "TypeError: zip() argument after * must be an iterable, not NoneType")
+    if is_tuple(v.t) and len(targs(v.t)) > 0 and len([t for t in targs(v.t) if t != targs(v.t)[0]]) == 0:
+        # (a fixed tuple's rows, of one type: as a list of them, which zip()'s arguments are)
+        v = self.expr(mk("list", "", line, [self.vnode(self.tget(v, i)) for i in range(len(targs(v.t)))]), "")
+    if not runtime_pack(self, v.t) or ZIPS + "$zip_star" not in self.funcs:
+        self.err(f"zip(*{typestr(v.t)}) is only supported in a for loop, after 'in', as the argument of list(), sorted(), sum(), min(), max(), any(), all(), math.fsum(), math.prod() or str.join(), or unpacked into names (a, b = zip(*rows)) where rows is a list")
+    self.line = line
+    rows = pack_list(self, v, True)
+    r = elem(rows.t)
+    if not is_tuple(r) or len(targs(r)) == 0:
+        self.assign(t0, zip_rows(self, rows))
+        return
+    cols = targs(r)
+    for c in cols:
+        if unopt(c) == BIG or not self.vtuple_holds(c):
+            self.err(f"zip(*rows) of a {typestr(rows.t)} is not supported: its columns would be tuples of {typestr(c)}, and {VTUPLE_ITEMS}")
+    empty = self.num_cmp("==", Val(self.list_len(rows), "int"), Val("0", "int"))
+    if len(cols) != k:
+        # (it raises either way: of no row, zip gives no item; else as many as a row has)
+        other = f"too many values to unpack (expected {k})" if len(cols) > k else f"not enough values to unpack (expected {k}, got {len(cols)})"
+        self.guard(empty.v, f"ValueError: not enough values to unpack (expected {k}, got 0)")
+        self.raise_("ValueError", self.sconst(other))
+        self.place(self.label())
+        self.blk.dead = True
+        for i in range(k):
+            self.assign(t0.kids[i], Val("null", self.ctype("vtuple", [cols[min(i, len(cols) - 1)]])))
+        return
+    self.guard(empty.v, f"ValueError: not enough values to unpack (expected {k}, got 0)")
+    made: list[Val] = []
+    for i in range(k):
+        row = made_var("__pys_row", line)
+        column = self.expr(mk("listcomp", "", line, [mk("index", "", line, [mk("name", "__pys_row", line, []), mk("int", str(i), line, [])]), row, self.vnode(rows)]), "")
+        column = self.list_identity(column)
+        made.append(Val(self.rt("pys_vtuple_new", "ptr", [f"ptr {column.v}"]), self.ctype("vtuple", [elem(column.t)])))
+    for i in range(k):
+        self.assign(t0.kids[i], made[i])
 
 
 def gen_star_who(self, f: Node) -> str:
@@ -2247,9 +2608,16 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     kwn: list[str] = []
     kwv: list[Val] = []
     offs: dict[int, Val] = {}  # (the index of each list that an @extern call takes as ffi.at(xs, k))
+    packed: Val | None = None  # (*args as the runtime-length tuple packed_call made: packed_call)
     for a in args:
         j = pos
         e = a
+        if a.kind == "starred" and a.s == "packed" and f.vararg >= 0 and j == f.vararg and len(extra) == 0 and packed is None:
+            # (the items of a pack whose length only the run time knows, past the positional
+            # parameters, which packed_call made a runtime-length tuple of: *args is it)
+            packed = self.vnodes[int(a.kids[0].s)]
+            pos += 1
+            continue
         if a.kind == "starred" or a.kind == "dstar":
             self.err("star arguments are not supported")
         if a.kind != "kw" and f.vararg >= 0 and j >= f.vararg:
@@ -2331,7 +2699,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         # (in this function's frame only outside a coroutine: a generator's slots may be in its heap
         # frame, where pys_on_stack finds none, so f would keep the slot itself and the next call
         # would overwrite what it kept)
-        vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) and not self.fn.coro else self.tuple_(extra)
+        if packed is not None:
+            vals[f.vararg] = packed
+        else:
+            vals[f.vararg] = self.stack_tuple(extra) if len(extra) > 0 and self.stack_ok(f) and not self.fn.coro else self.tuple_(extra)
     if f.kwarg >= 0:
         vals[f.kwarg] = self.kw_record(kwn, kwv)
     if none != "":
