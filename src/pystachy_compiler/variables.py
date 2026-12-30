@@ -23,6 +23,8 @@ from src.pystachy_compiler.analysis import (
     none_display,
     none_sites,
     only_none,
+    own_container,
+    own_field,
     rebound_after,
     scope_binds,
     shows_items,
@@ -2549,17 +2551,36 @@ def gen_items_remedy(self, target: Node, container: str, vt: str) -> None:
     if target.kind == "name" and target.s in self.curfn.params:
         return  # (a parameter's type is its argument's or its annotation's: coerce's error, as before)
     ot = self.qtype(target.kids[0].s) if target.kind == "attr" and target.kids[0].kind == "name" else ""
-    if target.kind == "name" and self.qtype(target.s) == container:
+    if target.kind == "name" and self.qtype(target.s) == container and self.own_binding(target.s):
         label = short(target.s)
         at = label
-    elif ot in self.classes and self.classes[ot].ftypes.get(target.s, "") == container:
+    elif ot in self.classes and self.classes[ot].ftypes.get(target.s, "") == container and self.own_field_stores(target.s):
         label = target.kids[0].s + "." + target.s
         at = "self." + target.s  # (the field, annotated where a method assigns it)
     else:
-        return  # (an object of a class deriving from list or dict, a narrowed variable, an item: coerce's error, as before)
+        return  # (an object of a class deriving from list or dict, a narrowed variable, an item, a container another holds too: coerce's error, as before)
     u = " | ".join([s for s in scalars if s == it or s == vt])
     ann = f"list[{u}]" if is_list(container) else f"dict[{typestr(targs(container)[0])}, {u}]"
     self.err(f"expected {typestr(it)}, got {typestr(vt)}: '{label}' holds {typestr(it)} {'items' if is_list(container) else 'values'}; annotate {'it' if at == label else 'the field'} with their union ({at}: {ann} = ...)")
+
+def gen_own_binding(self, name: str) -> bool:
+    # does variable name, a local of the function compiled here or a global that module code
+    # reads, hold a container of its own (own_container): what items_remedy's annotation types
+    if name in self.ltype and self.curfn.node.kind == "def":
+        return own_container(self.curfn.node.kids[2].kids, name)
+    if name not in self.ltype and self.curfn.name == "<module>" and self.curfn.node.kind == "block":
+        return own_container(self.curfn.node.kids, name)
+    return False  # (a global that a function reads: its bindings are elsewhere)
+
+def gen_own_field_stores(self, field: str) -> bool:
+    # does every module of the program but lib's own store only new containers to an attribute
+    # named field, and give none away (own_field): what items_remedy's annotation of the field types
+    lib = self.libdir + "/"
+    lib = lib[2:] if lib.startswith("./") else lib
+    for m in self.inits:
+        if (self.libdir == "" or not self.mfile.get(m, "").startswith(lib)) and not own_field(self.inits[m].node, field):
+            return False
+    return True
 
 def gen_typed_now(self, e: Node, own: str = "") -> bool:
     # can e be compiled here: every variable it reads has its type already (but own, the
