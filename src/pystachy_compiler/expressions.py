@@ -1,6 +1,6 @@
 """Expressions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BTRUTH, bborrow, bfamily, bparameter
+from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BSETARITH, BTRUTH, bborrow, bfamily, bopen, bparameter, bset
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
@@ -849,7 +849,10 @@ def gen_cabc_exact(self, c: str, k: str) -> int:
     # (CABCS); -1 where c binds such a name to a class attribute, whose value decides
     o = self.classes[c].origin if self.classes[c].origin != "" else c
     base = self.bkind(c)
-    if base != "" and self.cabc_isinst("list[?]" if base == "list" else "dict[?,?]", k) == 1:
+    if base == "frozenset" and k == "Hashable":
+        # (frozenset's __hash__, but where the class defines __eq__ alone, or __hash__ = None)
+        return 0 if self.unhashable(c) or self.classes[c].ftypes.get("__hash__", "") == "None" else 1
+    if base != "" and self.cabc_isinst(bopen(base, False), k) == 1:
         return 1  # (the builtin's registered ABCs also recognize its subclass)
     if o == RANGEC:
         return 1 if k in ["Hashable", "Iterable", "Reversible", "Sized", "Container", "Collection", "Sequence"] else 0
@@ -6138,12 +6141,13 @@ def gen_arith(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         if error != "" and a.infer_from == "" and b.infer_from == "":
             self.raise_("TypeError", self.sconst(error))
             return Val("undef", "int")
-    if len(self.bsubn) > 0 and op in ["+", "*", "|"]:
+    if len(self.bsubn) > 0 and (op in ["+", "*", "|"] or (op in ["&", "-", "^"] and (bset(self.bkind(a.t)) or bset(self.bkind(b.t))))):
         # Only this operator's forward or reflected method can replace builtin dispatch.
-        # When calling a user method, keep its existing argument representations.
+        # When calling a user method, keep its existing argument representations. (A set's
+        # &, - and ^ as its |: builtin_bases.py)
         m = DUNDER[op]
         custom = (a.t in self.classes and m in self.classes[a.t].methods) or (a.t != b.t and b.t in self.classes and "__r" + m[2:] in self.classes[b.t].methods)
-        own = BARITH if custom else []
+        own = (BARITH if op in ["+", "*", "|"] else BSETARITH) if custom else []
         a = self.bdecay(a, own)
         b = self.bdecay(b, own)
     if a.t == "int" and b.t == "int" and a.lit and b.lit and dynamic_program():

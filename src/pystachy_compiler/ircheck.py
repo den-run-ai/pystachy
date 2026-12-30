@@ -524,10 +524,10 @@ def type_view(self, a: str, b: str, generic: bool, parent: str) -> str:
 
 def builtin_view(self, c: str, t: str, generic: bool, parent: str) -> bool:
     # is c a class deriving from a builtin container (builtin_bases.py) and t that container's type,
-    # list[T] or dict[K, V], as Gen.bview reads its objects: by its items' types too, once the
+    # list[T], dict[K, V], set[T] or frozenset[T] (either for a set's table), as Gen.bview reads its objects: by its items' types too, once the
     # frontend has decided them (Gen.bbase)
     k = self.bkind(c)
-    if not ((k == "list" and is_list(t)) or (k == "dict" and is_dict(t))):
+    if not ((k == "list" and is_list(t)) or (k == "dict" and is_dict(t)) or ((k == "set" or k == "frozenset") and is_set(t))):
         return False
     o = self.classes[c].origin if self.classes[c].origin != "" else c
     b = self.bsub[o] if o in self.bsub else ""

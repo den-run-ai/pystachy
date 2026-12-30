@@ -1559,6 +1559,7 @@ from src.pystachy_compiler.builtin_bases import (
     gen_bdecays as builtin_bases_bdecays,
     gen_bfill as builtin_bases_bfill,
     gen_bfound as builtin_bases_bfound,
+    gen_bfrozen as builtin_bases_bfrozen,
     gen_binit as builtin_bases_binit,
     gen_bitems as builtin_bases_bitems,
     gen_bkind as builtin_bases_bkind,
@@ -6766,6 +6767,9 @@ class Gen:
 
     def bmake(self, c: str, args: list[Node]) -> Val:
         return builtin_bases_bmake(self, c, args)
+
+    def bfrozen(self, c: str, args: list[Node]) -> Val:
+        return builtin_bases_bfrozen(self, c, args)
 
     def bmissing(self, me: Val, key: Node) -> Val:
         return builtin_bases_bmissing(self, me, key)

@@ -1078,7 +1078,7 @@ TYPE_VIEWS: dict[str, str] = {
     "class": "a class read as a class derived from it, as one of its bases or as a class derived from a base that has a common derived class with it; a closed union read as one with a common member",
     "runtime bool": "an rt op's bool result, which the runtime ABI passes as an int, read as an int; an int read as an rt op's bool operand",
     "method": "a bound method fn[m:C.f] or fn[d:f:C] read as its receiver C, and back; a closure fn[c:...] read as its env",
-    "builtin base": "an object of a class deriving from list or dict read as that container, list[T] or dict[K, V] as Gen.bview reads it, and back",
+    "builtin base": "an object of a class deriving from list, dict, set or frozenset read as that container, list[T], dict[K, V], set[T] or frozenset[T] as Gen.bview reads it, and back",
 }
 
 
@@ -1680,6 +1680,10 @@ RUNTIME: dict[str, str] = {
 CONTAINER_HEADERS: dict[str, list[str]] = {
     "list": ["int", "int", "str", "str"],
     "dict": ["int", "int", "int", "int", "str", "str", "str", "str", "int", "int", "str", "str"],
+    # (runtime.c's Set, a set's or a frozenset's: len, kind, fill, mask, finger, then the
+    # scanned pointers to its key, hash and big-int arrays)
+    "set": ["int", "int", "int", "int", "int", "str", "str", "str"],
+    "frozenset": ["int", "int", "int", "int", "int", "str", "str", "str"],
 }
 CLASSREC_LL = rt_record_ll("ReflRec")
 DYNTYPE_LL = rt_record_ll("DynType")

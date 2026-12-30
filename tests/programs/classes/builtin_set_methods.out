@@ -1,0 +1,8 @@
+Registry[me](alpha, beta) Registry[me](alpha, beta) 3 2 2 True False False
+Registry[me](alpha) ['alpha'] False True registry registry
+['alpha', 'z'] set True Registry Registry
+['Mixed', 'alpha'] True Registry[me](Mixed, alpha) Mixed-alpha
+[(0, 'Mixed'), (1, 'alpha')] True True Mixed alpha
+True False True False False 2 True
+set [1, 2, 3, 4] [1] [1, 2] [1, 9]
+[exit 0]

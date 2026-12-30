@@ -1,6 +1,6 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
+from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bset, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
@@ -1896,6 +1896,18 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         self.bfill(cur.t, "update", [rhs])
         gen_inplace(self, op, self.bview(cur), rhs)
         return cur
+    kind = self.bkind(cur.t)
+    if bset(kind) and op in ["|", "&", "-", "^"] and "__i" + DUNDER[op][2:] not in self.classes[cur.t].methods:
+        if kind == "set":
+            # o |= t, o &= t, o -= t, o ^= t of a class deriving from set: set's own, in place,
+            # and o stays the object it is
+            if op == "|":
+                self.bfill(cur.t, "update", [rhs])
+            gen_inplace(self, op, self.bview(cur), rhs)
+            return cur
+        if DUNDER[op] not in self.classes[cur.t].methods:
+            # (frozenset has no in-place operators: CPython rebinds o to o op t, a new frozenset)
+            self.err(f"{op}= on an object of {short(cur.t)}, which derives from frozenset, is not supported: CPython rebinds the variable to a new frozenset, which is no {short(cur.t)}; write y = x {op} t")
     family = bfamily(self, cur.t)
     if (is_list(family) and (op == "+" or op == "*")) or (is_dict(family) and op == "|"):
         # o += xs, o *= n, o |= m of a builtin family's union (a plain list or dict, or an object
@@ -1946,6 +1958,8 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         # s |= t, s &= t, s -= t, s ^= t of a set t: s changes in place (a frozenset s is
         # rebound to s op t, as CPython's has no in-place operators)
         b = self.expr(rhs, unopt(cur.t))
+        if bset(self.bkind(b.t)):
+            b = self.bview(b)  # (an object of a class deriving from set or frozenset: its table, which CPython's set_ior reads)
         if b.t == "dyn" and cur.t == "set[dyn]":
             # (an Any value: the in-place operator of the set's box, which changes this set where b
             # holds a set or a frozenset, and raises CPython's TypeError for any other value)
