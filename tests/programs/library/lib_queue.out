@@ -1,0 +1,42 @@
+0 0 True False 0 False
+6 False False 6 deque([1, 'two', 3.5, None, (4, 'four'), Job('five')])
+1 two 3.5 None (4, 'four') Job('five')
+Empty Empty() True
+Empty after True
+ValueError 'timeout' must be a non-negative number
+put 0
+ValueError 'timeout' must be a non-negative number
+put 0
+ValueError task_done() called too many times
+True 2 2
+Full nowait Full()
+Full noblock Full()
+Full timeout Full()
+ValueError 'timeout' must be a non-negative number
+a False
+['b', 'c'] True
+False 0
+[1] 3 2 1 [1]
+4 [(1, 'a'), (1, 'aa'), (2, 'b'), (3, 'c')] True
+Full apple
+apple fig pear
+[1, 1, 2, 4, 5, 5, 6, 9]
+True 2
+ShutDown put ShutDown()
+x y
+ShutDown block
+ShutDown nowait
+ShutDown timeout
+0 1
+ShutDown get after immediate
+True 0
+5 False a 2 None 4.0 5
+Empty
+Empty after timeout
+ValueError 'timeout' must be a non-negative number
+['Empty', 'Full', 'ShutDown', 'Queue', 'PriorityQueue', 'LifoQueue', 'SimpleQueue'] True SimpleQueue
+Queue Queue 2 1 True
+LifoQueue LifoQueue 1 1 True
+PriorityQueue PriorityQueue 1 1 True
+a True
+[exit 0]
