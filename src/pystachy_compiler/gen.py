@@ -1266,6 +1266,8 @@ from src.pystachy_compiler.flow import (
     gen_user_call as flow_user_call,
 )
 from src.pystachy_compiler.coroutines import (
+    gen_async_for as coroutines_async_for,
+    gen_async_with as coroutines_async_with,
     gen_await_dead as coroutines_await_dead,
     gen_await_handle as coroutines_await_handle,
     gen_await_object as coroutines_await_object,
@@ -4601,14 +4603,20 @@ class Gen:
     def gen_begin(self, f: FnInfo) -> None:
         return generators_gen_begin(self, f)
 
+    def async_for(self, n: Node, hide: list[str] | None = None) -> None:
+        return coroutines_async_for(self, n, hide)
+
+    def async_with(self, n: Node) -> None:
+        return coroutines_async_with(self, n)
+
     def await_dead(self, want: str) -> Val:
         return coroutines_await_dead(self, want)
 
     def await_handle(self, h: Val, r: str, callee: FnInfo | None) -> Val:
         return coroutines_await_handle(self, h, r, callee)
 
-    def await_object(self, v: Val, want: str) -> Val:
-        return coroutines_await_object(self, v, want)
+    def await_object(self, v: Val, want: str, kind: str = "") -> Val:
+        return coroutines_await_object(self, v, want, kind)
 
     def await_value(self, n: Node, want: str) -> Val:
         return coroutines_await_value(self, n, want)

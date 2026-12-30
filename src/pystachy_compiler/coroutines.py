@@ -11,14 +11,15 @@ coroutine yields to the code that runs it, and what that sends, are None: the aw
 None (a bare yield in __await__), and send() sends None. See docs/internals.md#coroutines.
 """
 from __future__ import annotations
-from src.pystachy_compiler.diagnostics import int_program
+from src.pystachy_compiler.diagnostics import int_program, shown
+from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.generators import binds
-from src.pystachy_compiler.ir import Val
+from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE
 from src.pystachy_compiler.syntax import Node, has_kind, mk
-from src.pystachy_compiler.utils import cret, fbits, is_const, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, tname, typestr, unopt
+from src.pystachy_compiler.utils import cret, fbits, is_const, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, tname, typestr, unopt
 
 # CPython 3.13's messages
 REUSED = "cannot reuse already awaited coroutine"
@@ -49,11 +50,21 @@ def awaits_in(body: list[Node], kind: str) -> bool:
     for st in body:
         if st.kind == "def" or st.kind == "class" or st.kind == "subclass" or st.kind == "lambda":
             continue
-        if st.kind == kind and has_kind(st.kids[-1], "await"):
+        if st.kind == kind and suspends(st.kids[-1]):
             return True
         for k in st.kids:
             if (k.kind == "block" and awaits_in(k.kids, kind)) or (k.kind == "except" and awaits_in(k.kids[1].kids, kind)):
                 return True
+    return False
+
+
+def has_async_stmt(n: Node) -> bool:
+    # does code n hold an async with or async for statement (in the functions it defines too)
+    if async_stmt(n):
+        return True
+    for k in n.kids:
+        if has_async_stmt(k):
+            return True
     return False
 
 
@@ -75,8 +86,9 @@ def gen_coro_declare(self, f: FnInfo, d: Node) -> str:
     f.gwith = awaits_in(body, "with")
     f.gtry = False
     for st in body:
-        f.gtry = f.gtry or has_kind(st, "try")
-    f.gclose = has_kind(d.kids[2], "await") or f.gwith or f.gtry
+        # (async with and async for suspend in regions of their own, as a try statement's)
+        f.gtry = f.gtry or has_kind(st, "try") or has_async_stmt(st)
+    f.gclose = suspends(d.kids[2]) or f.gwith or f.gtry
     f.gsend = "None"
     if d.kids[1].kind == "noann":
         f.generic = True
@@ -124,12 +136,12 @@ def gen_await_value(self, n: Node, want: str) -> Val:
     if is_coro(t):
         return self.await_handle(v, cret(t), callee)
     if t in self.classes:
-        return self.await_object(v, want)
+        return self.await_object(v, want, n.s)
     if t == "dyn":
         self.err("await of an Any value is not supported: annotate what it holds (a coroutine, or an object whose __await__ is a generator method)")
     if not plain_awaited(t):
         self.err(f"await of a value of {typestr(t)} is not supported: await a coroutine, or an object whose __await__ is a generator method")
-    self.raise_("TypeError", self.sconst(f"object {tname(t)} can't be used in 'await' expression"))
+    self.raise_("TypeError", self.sconst(not_awaitable(n.s, t)))
     return self.await_dead(want)
 
 
@@ -140,7 +152,7 @@ def plain_awaited(t: str) -> bool:
     return t in ["int", "float", "bool", "str", "bytes", "None", BIG] or "?" not in t and (is_list(t) or is_dict(t) or is_set(t) or is_tuple(t) or is_vtuple(t) or is_gen(t))
 
 
-def gen_await_object(self, v: Val, want: str) -> Val:
+def gen_await_object(self, v: Val, want: str, kind: str = "") -> Val:
     # await of v, an object of a class of the program: its __await__(), a generator method, is
     # run as await runs a coroutine; its value is what that generator returns
     t = v.t
@@ -148,7 +160,7 @@ def gen_await_object(self, v: Val, want: str) -> Val:
         if k != t and self.derives(k, t) and "__await__" in self.classes[k].methods and self.classes[k].methods["__await__"].cls == k:
             self.err(f"await of a {short(t)} object is not supported where a class derived from it, {short(k)}, defines its own __await__: await an object whose class is known")
     if "__await__" not in self.classes[t].methods:
-        self.raise_("TypeError", self.sconst(f"object {tname(t)} can't be used in 'await' expression"))
+        self.raise_("TypeError", self.sconst(not_awaitable(kind, t)))
         return self.await_dead(want)
     line = self.line
     self.gencall = ""
@@ -355,9 +367,9 @@ def reads_value(n: Node, e: str) -> bool:
 
 
 def gen_stop_pattern(self, n: Node, hs: list[Node], vals: list[bool]) -> str:
-    # the coroutine variable N where try statement n reads StopIteration.value: its one except
-    # clause names the builtin StopIteration and binds e, which the clause's own code reads as
-    # e.value and does not bind again; its body is N.send(None)s (or N.throw(X)s of a builtin
+    # the coroutine variable N where try statement n reads StopIteration.value: one of its except
+    # clauses names the builtin StopIteration, alone, and binds e, which the clause's own code
+    # reads as e.value and does not bind again; its body is N.send(None)s (or N.throw(X)s of a builtin
     # exception X, is_send), as statements or assigned to
     # names other than N and e, x += k of an int or float x and an int literal k, print() of
     # literals and of numbers, bools and strs, pass and while True: loops of those. Nothing else in the body
@@ -365,9 +377,11 @@ def gen_stop_pattern(self, n: Node, hs: list[Node], vals: list[bool]) -> str:
     # 479), so where N holds a coroutine, the exception the clause catches is the one its
     # send(None) raises as it finishes, whose value that send keeps (stop_keep). "" otherwise:
     # e.value is rejected, as for any exception
-    if len(hs) != 1 or vals[0] or hs[0].s == "" or hs[0].kids[0].kind != "name" or hs[0].kids[0].s != "StopIteration" or "StopIteration" in self.classes:
+    stops = [j for j in range(len(hs)) if not vals[j] and hs[j].kids[0].kind == "name" and hs[j].kids[0].s == "StopIteration"]
+    if len(stops) != 1 or hs[stops[0]].s == "" or "StopIteration" in self.classes:
         return ""
-    e = hs[0].s
+    h = hs[stops[0]]
+    e = h.s
     found: list[str] = []
     targets: list[str] = []
     counters: list[str] = []
@@ -394,7 +408,7 @@ def gen_stop_pattern(self, n: Node, hs: list[Node], vals: list[bool]) -> str:
                 return ""
         elif stop_scalar(self, x) not in ["int", "float", "bool", "str", BIG] or x in targets or x == names[0] or x == e:
             return ""
-    if names[0] in targets or e in targets or names[0] == e or not reads_value(hs[0].kids[1], e) or binds(hs[0].kids[1], e, False) > 0:
+    if names[0] in targets or e in targets or names[0] == e or not reads_value(h.kids[1], e) or binds(h.kids[1], e, False) > 0:
         return ""
     return names[0]
 
@@ -435,3 +449,150 @@ def gen_stop_read(self, n: Node) -> Val:
     if b.stoptype == "None":
         return Val("null", "None")
     return Val(self.mload(b.stoptype, b.stopslot), b.stoptype)
+
+
+def not_awaitable(kind: str, t: str) -> str:
+    # CPython 3.13's TypeError where await of kind finds a t: an await node's s, "" for await
+    # itself, or an implicit await of async with or async for
+    if kind == "aenter" or kind == "aexit":
+        return f"'async with' received an object from __{kind}__ that does not implement __await__: {tname(t)}"
+    if kind == "anext":
+        return f"'async for' received an invalid object from __anext__: {tname(t)}"
+    return f"object {tname(t)} can't be used in 'await' expression"
+
+
+def async_stmt(n: Node) -> bool:
+    # is n an async with or async for statement: Parser.module leaves each as its with or for
+    # node, marked async (s)
+    return (n.kind == "with" or n.kind == "for") and n.s == "async"
+
+
+def suspends(n: Node) -> bool:
+    # may code n suspend the coroutine it is in: an await, or an async with or async for (whose
+    # awaits are implicit), outside the functions, classes and lambdas it defines
+    if n.kind == "await" or async_stmt(n):
+        return True
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return False
+    for k in n.kids:
+        if suspends(k):
+            return True
+    return False
+
+
+def gen_async_with(self, n: Node) -> None:
+    # async with A as a, B as b: body (with node n, PEP 492): async with A as a: async with B as b:
+    # body, each manager an object of a class of the program (async_cm)
+    line = n.line
+    it = n.kids[0]
+    rest = n.kids[1:-1]
+    body = [mk("with", "async", line, rest + [n.kids[-1]])] if len(rest) > 0 else n.kids[-1].kids
+    m = self.expr(it.kids[0], "")
+    c = unopt(m.t)
+    if c not in self.classes:
+        self.err(f"'{tname(m.t)}' object does not support the asynchronous context manager protocol ('async with' takes objects of classes that define __aenter__ and __aexit__)")
+    ms = self.classes[c].methods
+    if "__aenter__" not in ms:
+        self.err(f"'{tname(c)}' object does not support the asynchronous context manager protocol")
+    if "__aexit__" not in ms:
+        self.err(f"'{tname(c)}' object does not support the asynchronous context manager protocol (missed __aexit__ method)")
+    m = self.unwrap(m, "TypeError: 'NoneType' object does not support the asynchronous context manager protocol") if is_opt(m.t) else m
+    self.notnone(m, "TypeError: 'NoneType' object does not support the asynchronous context manager protocol")
+    # as with_cm compiles a with statement: __aenter__()'s value is awaited, then body runs as the
+    # body of a try statement whose except clause awaits __aexit__(type(e), e, tb), which
+    # suppresses e if what it returns is true (else e goes on); its else block, and a break,
+    # continue or return out of body, await __aexit__(None, None, None). The manager is a value
+    # node, no variable: no name of the program's can hold it
+    mv = self.vnode(m)
+    v = self.expr(mk("await", "aenter", line, [mk("call", "", line, [mk("attr", "__aenter__", line, [mv])])]), "")
+    f = ms["__aexit__"]
+    tb = mk("None", "", line, [])
+    tt = f.ptypes[3] if len(f.ptypes) > 3 else ""
+    if tt in self.classes and shown(tt) == "_pystachy_types.TracebackType":
+        tb = self.vnode(self.new_obj(tt))
+    exc = mk("await", "aexit", line, [mk("call", "", line, [mk("attr", "__aexit__", line, [mv]), mk("excinfo", "type", line, []), mk("excinfo", "value", line, []), tb])])
+    ok = mk("expr", "", line, [mk("await", "aexit", line, [mk("call", "", line, [mk("attr", "__aexit__", line, [mv]), mk("None", "", line, []), mk("None", "", line, []), mk("None", "", line, [])])])])
+    fx = Exit("finally", "", self.handler)
+    fx.body = [ok]
+    fx.nloops = len(self.loops)
+    fx.nexcs = len(self.excs)
+    pre: list[Node] = []
+    if len(it.kids) == 2:
+        pre.append(mk("assign", "", line, [it.kids[1], self.vnode(v)]))
+    raise_ = mk("if", "", line, [mk("unary", "not", line, [exc]), mk("block", "", line, [mk("raise", "", line, [])]), mk("block", "", line, [])])
+    tn = mk("try", "", line, [mk("block", "", line, pre + body), mk("except", "", line, [mk("omit", "", line, []), mk("block", "", line, [raise_])]), mk("block", "else", line, [ok])])
+    n0 = len(self.exits)
+    self.exits.append(fx)
+    self.try_(tn)
+    self.exits = self.exits[:n0]
+
+
+def gen_async_for(self, n: Node, hide: list[str] | None = None) -> None:
+    # async for T in E: body [else: rest] (for node n, PEP 492): it = E.__aiter__(), then for each
+    # item T = await it.__anext__() and body, until the await raises StopAsyncIteration, which
+    # ends the loop as exhaustion does (rest runs); break leaves past rest, continue takes the
+    # next item. Only the await is in the region whose landing block takes StopAsyncIteration:
+    # what T's assignment and body raise goes on. E is an object of a class of the program
+    line = n.line
+    o = self.expr(n.kids[1], "")
+    c = unopt(o.t)
+    if c not in self.classes or "__aiter__" not in self.classes[c].methods:
+        self.err(f"'async for' requires an object with __aiter__ method, got {tname(o.t)}" + ("" if c in self.classes else " ('async for' takes objects of classes that define __aiter__, whose object defines __anext__)"))
+    nomsg = "TypeError: 'async for' requires an object with __aiter__ method, got NoneType"
+    o = self.unwrap(o, nomsg) if is_opt(o.t) else o
+    self.notnone(o, nomsg)
+    it = self.expr(mk("call", "", line, [mk("attr", "__aiter__", line, [self.vnode(o)])]), "")
+    u = unopt(it.t)
+    if u not in self.classes or "__anext__" not in self.classes[u].methods:
+        self.err(f"'async for' received an object from __aiter__ that does not implement __anext__: {tname(it.t)}")
+    nxmsg = "TypeError: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType"
+    it = self.unwrap(it, nxmsg) if is_opt(it.t) else it
+    self.notnone(it, nxmsg)
+    if hide is not None:
+        self.hide(hide)  # (an asynchronous comprehension's variables, once its iterable is evaluated, as for_'s)
+    body = n.kids[2].kids
+    l1 = self.label()  # (the next item)
+    l2 = self.label()  # (the body)
+    l3 = self.label()  # (exhausted: the else block, or past the loop)
+    lp = Loop("while", l1, l2, l1, l3)
+    self.fn.loops.append(lp)
+    after = self.forget(body, n.kids[0])
+    # the try's mark and the exception being handled, which StopAsyncIteration's landing block
+    # restores (relative to where the coroutine resumed last, as a try statement's: landing)
+    mark = Val(self.rt("pys_try_mark", "i64", []), "int")
+    if self.fn.gbase != "":
+        mark = Val(self.scalar("sub", [mark, Val(self.mload("int", self.fn.gbase), "int")]), "int")
+    old = self.exc_mark()
+    slot = self.alloca("exc", "")
+    landing = self.label()
+    tr = Try(self.label())
+    tr.landing = landing
+    tr.exit = l3
+    self.fn.tries.append(tr)
+    self.br(l1)
+    self.place(l1)
+    outer = self.handler
+    self.handler = landing
+    self.place(tr.body)
+    v = self.expr(mk("await", "anext", line, [mk("call", "", line, [mk("attr", "__anext__", line, [self.vnode(it)])])]), "")
+    self.handler = outer
+    self.br(l2)
+    self.place(l2)
+    self.assign(n.kids[0], v)
+    brks = self.loop(body, lp)
+    self.br(lp.step)
+    self.narrowed = dict(after)
+    e = self.landing(landing, slot, mark)
+    yes = self.label()
+    no = self.label()
+    self.cbr(self.exc_match(e, self.builtin_catch("StopAsyncIteration")), yes, no)
+    self.place(no)
+    self.throw(e)
+    self.place(yes)
+    self.exc_back(old)
+    self.br(l3)
+    ends = [after]
+    if body is not self.elsekids:
+        ends.extend(brks)
+    self.narrowed = meet(ends)
+    self.place(l3)

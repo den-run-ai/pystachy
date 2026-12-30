@@ -1,0 +1,28 @@
+enter a
+enter b
+body A B
+exit b False None
+exit a False None
+enter s
+exit s True ValueError('suppressed')
+after suppressed
+returned AB after 6 steps
+enter loop0
+exit loop0 False None
+enter loop1
+exit loop1 False None
+enter kept
+exit kept True KeyError('goes on')
+caught KeyError('goes on')
+enter r
+exit r False None
+returned R after 8 steps
+enter outer
+enter inner
+exit inner False None
+exit outer False None
+returned 5 after 5 steps
+TypeError 'async with' received an object from __aenter__ that does not implement __await__: int
+body 5
+TypeError 'async with' received an object from __aexit__ that does not implement __await__: int
+[exit 0]

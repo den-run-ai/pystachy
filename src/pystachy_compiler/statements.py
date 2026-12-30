@@ -1083,7 +1083,9 @@ def gen_stmt_main(self, n: Node) -> None:
         self.elsebrk = self.label()
         self.elsebrks = []  # (a loop over () has no body to compile)
         lb = self.elsebrk
-        if k == "for":
+        if k == "for" and n.s == "async":
+            self.async_for(n)  # (coroutines.py)
+        elif k == "for":
             self.for_(n, [])
         else:
             self.lazy_while(n)
@@ -1101,6 +1103,8 @@ def gen_stmt_main(self, n: Node) -> None:
         self.place(lb)
     elif k == "while":
         self.lazy_while(n)
+    elif k == "for" and n.s == "async":
+        self.async_for(n)  # (async for: coroutines.py)
     elif k == "for":
         self.for_(n, [])
     elif k == "return" and self.curfn.gen and not self.modlevel:
@@ -1338,6 +1342,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 self.err("changing **kwargs is not supported: copy it to a dict first (d = dict(kwargs))")
             else:
                 self.err("only 'del list[i]' and 'del dict[key]' are supported")
+    elif k == "with" and n.s == "async":
+        self.async_with(n)  # (async with: coroutines.py)
     elif k == "with":
         # with open(p) as f: the file closes when the block is left, at its end or through
         # break, continue or return. An exception that leaves the block closes it too: it is
@@ -1419,9 +1425,12 @@ def gen_stmt_main(self, n: Node) -> None:
         for tn in own:
             if tn not in names:
                 self.compshare[tn] = self.ltype[tn]
-        self.for_(n, names)
+        if n.s == "async":
+            self.async_for(n, names)  # (an async for clause: coroutines.py)
+        else:
+            self.for_(n, names)
         self.compshare = share
-        if n.s != "" and not self.term:
+        if (n.s == "any" or n.s == "all") and not self.term:
             go = self.label()
             done = self.mload('bool', self.lcs[-1])
             if n.s == "any":

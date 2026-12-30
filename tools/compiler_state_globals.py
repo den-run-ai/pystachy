@@ -165,7 +165,7 @@ WRITERS = {
     "diagnostics.STUBS": {"driver.compile_program", "exceptions.gen_raise_", "emission.gen_guard"},
     "diagnostics.STRICT": {"driver.main"},
     "diagnostics.NONEUSES": {"driver.compile_program", "emission.gen_unwrap", "expressions.gen_cmp3", "expressions.gen_optcmp", "statements.gen_none_operands"},
-    "diagnostics.NORETURNS": {"driver.compile_program", "functions.gen_function_body"},
+    "diagnostics.NORETURNS": {"driver.compile_program", "functions.gen_function_body", "generators.gen_gen_end"},
     "diagnostics.PRAGMAWARNED": {"driver.compile_program", "diagnostics.pragma_warnings"},
     "diagnostics.WARNED": {"driver.compile_program", "diagnostics.pragma_warnings", "diagnostics.check_warnings"},
     "diagnostics.OPTIN": {"diagnostics.opt_in_setting"},

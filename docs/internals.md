@@ -718,6 +718,17 @@ generator it owns. One made elsewhere is checked first, as CPython checks it: fi
 finishes they raise `StopIteration`, built from the returned value where that is a number, a bool
 or a str.
 
+`async with` and `async for` keep their `with` and `for` nodes, marked `async` once the symbol
+table has checked them (`Parser.module`), so that the analyses see the names they bind as any
+`with`'s and `for`'s. `async with` compiles as `with_cm` compiles a `with` statement, its manager
+a value node: `__aenter__()`'s value is awaited, the block is the body of a `try` statement whose
+except clause awaits `__aexit__(type, value, tb)`, and its else block and every way out await
+`__aexit__(None, None, None)`. `async for` is a loop whose step awaits `__anext__()` in a region of
+its own, whose landing block ends the loop on `StopAsyncIteration` and raises anything else; the
+target's assignment and the body are outside it. Asynchronous comprehensions take their `async
+for` clauses' items so. No variable holds a manager, an iterator or a flag, so no name of the
+program's can collide with one (#1279's review found such a collision).
+
 `StopIteration.value` needs a static type, which a builtin exception's attribute has not. A `try`
 statement whose body drives one coroutine variable and can raise `StopIteration` nowhere else
 (`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()` or

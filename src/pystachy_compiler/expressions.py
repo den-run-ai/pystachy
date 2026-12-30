@@ -1389,9 +1389,11 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
     if k == "set":
         return self.set_display(n, want, False, returnctx, resultsoft)
     if k == "setcomp" or k == "dictcomp":
-        if n.kids[0].kind != "listcomp":
+        if n.kids[0].kind != "listcomp" and not (n.kids[0].kind == "asynccomp" and n.kids[0].s != "gen"):
             self.err(UNSUPPORTED[n.kids[0].kind])
         return self.listcomp(n.kids[0], want, "", "", None, k[:-4], resultsoft)
+    if k == "asynccomp" and n.s != "gen":
+        return self.listcomp(n, want, "", "", None, "list", resultsoft)  # (an asynchronous list comprehension: its async for clauses' loops are async_for's)
     if k == "dictstar":
         return self.dict_merge(n, want)
     if k == "await":
@@ -4304,7 +4306,9 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
         if c.kind == "compfor":
             shared: list[str] = []
             comp_shared(n, j, shared)
-            body = [mk("compfor", mode if mode == "any" or mode == "all" else "", n.line, [c.kids[0], c.kids[1], inner, mk("names", " ".join(shared), n.line, [])])]
+            # (an async for clause's loop is async, s: no any() or all() takes an asynchronous
+            # comprehension, which is a generator expression there)
+            body = [mk("compfor", "async" if c.s == "async" else mode if mode == "any" or mode == "all" else "", n.line, [c.kids[0], c.kids[1], inner, mk("names", " ".join(shared), n.line, [])])]
         else:
             body = [mk("if", "", n.line, [c.kids[0] if c.kind == "compif" else c, inner, mk("block", "", n.line, [])])]
     self.lcs.append(res)
@@ -4320,7 +4324,10 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     # (a comprehension the program writes, not one the compiler makes of a call (made_var),
     # iterates iter() of its iterable's iterator, as CPython 3.13's does: see for_)
     written = not n.kids[1].made
-    self.for_(mk("for", "comp" if written else "", n.line, [n.kids[1], n.kids[2], mk("block", "", n.line, body)]), own, arg)
+    if n.kind == "asynccomp" and n.s == "async":
+        self.async_for(mk("for", "async", n.line, [n.kids[1], n.kids[2], mk("block", "", n.line, body)]), own)  # (its first clause is async for: coroutines.py)
+    else:
+        self.for_(mk("for", "comp" if written else "", n.line, [n.kids[1], n.kids[2], mk("block", "", n.line, body)]), own, arg)
     self.narrowed = self.forget_walrus(pre, [n])
     self.compshare = share
     et = self.lct.pop()

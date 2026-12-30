@@ -241,8 +241,8 @@ applies. Bytes case methods remain ASCII-only.
   doesn't apply to a 'C' object) at the read itself, so code between the read and a call does not
   run. Pystachy raises the same `TypeError` only when the method read is called, after its
   arguments ([test](../../tests/deviations/classvar_descriptor_read.py)).
-- **Missing return:** a value-returning function reaching its end raises
-  `RuntimeError`. Supported optional returns and templates returning objects or
+- **Missing return:** a value-returning function or coroutine reaching its end raises
+  `RuntimeError` ([coroutine](../../tests/deviations/coro_missing_return.py)). Supported optional returns and templates returning objects or
   optional values return `None`; see [typing](typing.md#function-and-method-templates).
 - **Operators on `None`:** an optional left operand whose class defines an
   arithmetic/bitwise operator raises `TypeError` when it is `None`, even if
@@ -587,9 +587,12 @@ See [generator semantics](semantics.md#generators).
 
 See [coroutine semantics](semantics.md#coroutines).
 
-- **Not yet:** `async with`, `async for`, asynchronous comprehensions and async generators;
-  `@types.coroutine`; `asyncio`; the attributes of a coroutine object (`cr_await`, `cr_frame`,
-  `__name__`); `await` in a parameter's default.
+- **Not yet:** async generators and asynchronous generator expressions; `@types.coroutine`;
+  `asyncio`; the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await`
+  in a parameter's default.
+- **Protocols:** an `async with` manager or `async for` iterable that is no object of the
+  program's classes, or whose class lacks `__aenter__` and `__aexit__`, or `__aiter__` (whose
+  result's class lacks `__anext__`): CPython raises `TypeError` as the program runs.
 - **Yielded and sent values:** an `__await__` that yields a value (a coroutine yields `None` to
   the code that runs it), or that returns an iterator object instead of yielding; `send()` of a
   value other than `None`; `Coroutine[Y, S, R]` with a `Y` or `S` other than `None` or `Any`.

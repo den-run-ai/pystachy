@@ -2212,7 +2212,7 @@ def stack_kept(n: Node, names: list[str]) -> bool:
     # the statement), a global or nonlocal, or a while loop's test, which runs again after the
     # statements of its body
     k = n.kind
-    if k == "yield" or k == "await" or k == "async":
+    if k == "yield" or k == "await" or k == "async" or ((k == "for" or k == "with") and n.s == "async"):
         return True
     if k == "def" or k == "lambda" or k == "class" or k == "subclass" or k == "lclass" or k == "global" or k == "nonlocal" or (k == "listcomp" and n.s == "gen"):
         return mentions(n, names)

@@ -19,8 +19,8 @@ for _k in "def lambda class subclass try with global nonlocal walrus yield await
 
 def versionable(n: Node, blocked: dict[str, bool]) -> bool:
     # Retain the existing compiler path for the constructs of UNVERSIONED.
-    if n.kind in UNVERSIONED:
-        return False
+    if n.kind in UNVERSIONED or (n.kind == "for" and n.s == "async"):
+        return False  # (an async for suspends where it awaits, as await does)
     if n.kind == "annassign" and n.kids[0].kind == "name":
         blocked[n.kids[0].s] = True
     if n.kind == "del":

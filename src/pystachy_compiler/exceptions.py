@@ -201,8 +201,8 @@ def gen_try_(self, n: Node) -> None:
                 self.place(self.label())
             self.exits.append(x)
             self.excs.append(e)
-            if pattern:
-                sb.stopvar = h.s
+            if pattern and not vals[j] and h.kids[0].kind == "name" and h.kids[0].s == "StopIteration":
+                sb.stopvar = h.s  # (the clause that names StopIteration: coroutines.stop_pattern)
             self.stmts(h.kids[1].kids)
             sb.stopvar = stopped[3]
             self.excs.pop()

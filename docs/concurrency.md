@@ -44,7 +44,8 @@ to check that the probes exist and that their test suites execute them.
 | `result()`, `exception()`, `wait()` or `as_completed()` that would wait forever for a pending future | refused: `RuntimeError` | `tests/deviations/lib_concurrent_futures_deadlock.py` |
 | `ProcessPoolExecutor` in a compiled program | refused at compile time | `tests/errors/library/lib_concurrent_futures_process.py` |
 | `async def` and `await`: coroutine objects that `send(None)`, `throw()` and `close()` run through each await, and objects whose `__await__` is a generator method, whose suspended frames the collector scans | native | `tests/programs/generators/coro_basic.py`, `tests/programs/generators/coro_protocol.py`, `tests/programs/generators/coro_gc.py`, run under GC stress |
-| `async for`, `async with`, async generators and asynchronous comprehensions | refused at compile time | `tests/errors/generators/gen_async.py` |
+| `async with`, `async for` and asynchronous comprehensions | native | `tests/programs/generators/coro_async_with.py`, `tests/programs/generators/coro_async_for.py`, `tests/programs/generators/coro_async_comp.py` |
+| Async generators and asynchronous generator expressions | refused at compile time | `tests/errors/generators/gen_async.py`, `tests/errors/generators/coro_async_genexp.py` |
 
 
 A compiled program cannot import `queue`, `asyncio`,
