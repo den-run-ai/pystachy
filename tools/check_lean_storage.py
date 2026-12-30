@@ -43,7 +43,7 @@ CONTAINER_READS = {"list.load": "item", "list.get": "item", "dict.val": "value",
 # Argument offsets at which runtime helpers accept one canonical (lo, digits) pair.
 PAIRS = {
     "big.op": (0, 2), "big.cmp": (0, 2), "big.truediv": (0, 2), "big.mod_keeps": (0, 2),
-    "big.cmp_float": (0,), "big.str": (0,), "big.hash": (0,), "big.float": (0,),
+    "big.cmp_float": (0,), "big.str": (0,), "big.hash": (0,), "big.float": (0,), "big.log": (0,),
     "big.bit_length": (0,), "big.bit_count": (0,), "big.format": (0,), "big.round_int": (0,),
     "big.powmod": (0, 2, 4), "big.sum": (1,), "big.box": (0,), "big.to_bytes": (0,),
     "dyn.big": (0,), "dyn.big_box": (0,), "list.big_find": (1,),
@@ -91,7 +91,8 @@ class Normalize:
                     {"parameter", "allocation", "definition", "constant", "held_value", "held_read", "held_pair", "big_popitem", "search_hold"},
                     "invalid representation source")
             bridge.name(source.get("value"), "representation value")
-            bridge.name(source.get("representation"), "representation type")
+            # (a type name: as long as an operand's, stat's _filemode_table is 406 characters)
+            bridge.name(source.get("representation"), "representation type", bridge.MAX_INSTRUCTION_TEXT)
             require(source["value"] not in seen_sources, "duplicate representation source")
             seen_sources.add(source["value"])
         self.defs = {}
@@ -821,13 +822,16 @@ class Normalize:
                     nxt = self.needed(a[0], nxt)
                 elif k in {"ret", "ret.none", "raise", "throw", "unreachable", "gen.ret", "gen.done"}:
                     nxt = self.edge(op["targets"][0], label) if op["targets"] else 0
-                    paired = k == "gen.ret" and len(a) == 2 and self.pair(*a)
+                    # A return transports a canonical low/digits pair as a yield does, and in
+                    # a dynamic-Any program its identity box (an independent operand) after it.
+                    shape = [operand["type"] for operand in op["operands"]]
+                    paired = (k == "gen.ret" and shape in (["%slot", "%ptr"], ["%slot", "%ptr", "dyn"])
+                              and self.pair(a[0], a[1]))
                     for operand in reversed(op["operands"]):
                         if is_tuple(unopt(operand["type"])):
                             nxt = self.boundary(operand["value"], operand["type"], nxt)
-                    if not paired:
-                        for v in reversed(a):
-                            nxt = self.needed(v, nxt)
+                    for v in reversed(a[2:] if paired else a):
+                        nxt = self.needed(v, nxt)
                 elif k == "phi":
                     pass  # parallel assignments are put on incoming edges below
                 else:

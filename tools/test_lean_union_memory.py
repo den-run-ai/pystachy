@@ -24,7 +24,12 @@ UNION = "union[int,str]"
 # called through its constant (apply calls measure through @cv.0, which only @cvo.0 names), a
 # function that runs only as a Callable (show, read after latest's store), the same run inside a
 # try before that store (show then has a definition check) and a definition flag (setup runs user
-# code before latest's store).
+# code before latest's store); fields that "is assigned" flags guard (size reads Box.v after its
+# flag's test, show selects Ref.shared or the class default by the flag) and locals that a
+# definition flag guards (pick's v, pair's split optional value); boolean joins (both's chained
+# isinstance tests through a block that only passes its phi on, optional_member's not, refine's
+# or of a phi with a None test, inside's test under a with's handler); a global reloaded after its
+# None test (show) and a tuple's None item read at a variable index (item).
 PROGRAMS = {
     "indirect": '''from typing import Callable
 
@@ -89,6 +94,148 @@ print(run(show))
 
 
 print(describe({"a": 1, "b": "xyz"}, "a"), describe({"a": 1, "b": "xyz"}, "b"), describe({}, "c"))
+''',
+    "fields": '''class Box:
+    def setup(self, v: int | str) -> None:
+        self.v = v
+
+    def size(self) -> int:
+        v = self.v
+        if isinstance(v, int):
+            return v
+        return len(v)
+
+
+class Ref:
+    shared: int | str = 1
+
+    def own(self) -> None:
+        self.shared = "own"
+
+
+def show(r: Ref) -> str:
+    v = r.shared
+    if isinstance(v, int):
+        return str(v + 1)
+    return v
+
+
+b = Box()
+b.setup(3)
+print(b.size())
+b.setup("abc")
+print(b.size())
+first, second = Ref(), Ref()
+second.own()
+print(show(first), show(second))
+Ref.shared = 5
+print(show(first), show(second))
+''',
+    "joins": '''class Base:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+
+class Quiet:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, kind, value, trace) -> bool:
+        return False
+
+
+def both(x: Base | int, y: Base | int) -> int:
+    if isinstance(x, Base) and isinstance(y, Base):
+        return x.n + y.n
+    return 0
+
+
+def optional_member(value: int | str | None) -> str:
+    if not isinstance(value, str):
+        if value is None:
+            return "none"
+        return str(value + 1)
+    return value.upper()
+
+
+def refine(x: int | str | bool | float | None) -> str:
+    if isinstance(x, (int, str)) and not isinstance(x, (str, bool)):
+        return str(x + 1)
+    if not isinstance(x, (int, str, type(None))):
+        return str(x + 0.5)
+    return "other"
+
+
+def inside(v: Base | int | None) -> int:
+    with Quiet():
+        if isinstance(v, Base):
+            return v.n
+    return 0
+
+
+print(both(Base(1), Base(2)), both(Base(1), 3), both(4, Base(5)))
+print(optional_member(3), optional_member("ab"), optional_member(None))
+print(refine(1), refine(1.5), refine(True), refine("word"), refine(None))
+print(inside(Base(8)), inside(9), inside(None))
+''',
+    "globals": '''class A:
+    def __init__(self) -> None:
+        self.a = 1
+
+
+class B:
+    def __init__(self) -> None:
+        self.b = "x"
+
+
+found: A | B | None = None
+
+
+def remember(v: A | B | None) -> None:
+    global found
+    found = v
+
+
+def show() -> str:
+    if found is None:
+        return "none"
+    return str(vars(found))
+
+
+def item(i: int) -> str:
+    t = (1, "a", None, [2])
+    v = t[i]
+    if v is None:
+        return "none"
+    return str(v)
+
+
+print(show())
+remember(A())
+print(show())
+remember(B())
+print(show())
+print(item(0), item(1), item(2), item(3))
+''',
+    "locals": '''def pick(flag: bool, n: int) -> str:
+    if flag:
+        v: int | str = n
+    if flag:
+        if isinstance(v, int):
+            return str(v + 1)
+        return v
+    return ""
+
+
+def pair(initialize: bool, take: bool, x: int) -> int:
+    if initialize:
+        value = None
+        if take:
+            value = x
+    return 17 if value is None else value
+
+
+print(pick(True, 4), pick(False, 4), pair(True, True, 2), pair(True, False, 2))
 ''',
     "flagged": '''def show() -> int:
     v = latest
@@ -311,6 +458,188 @@ class UnionMemoryTests(unittest.TestCase):
         entry[1:1] = [address, store, call]
         self.assertNotIn("@g.latest.def", guards.def_flags(copy.deepcopy(snapshot)))
         self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
+    def flagged_read(self, snapshot):
+        """Box.size's flag load, its test and its field's load (after the test, in another block)."""
+        size = self.function(snapshot, "@m.Box.size")
+        producers = {f"%t{n}": op for _, _, op in self.operations(size) for n in op["results"]}
+        check = next(op for _, _, op in self.operations(size) if op["op"] == "check" and op["text"].startswith("AttributeError"))
+        flag = producers[check["operands"][0]["value"]]["operands"][0]["value"]
+        read = next((block, offset) for block, offset, op in self.operations(size) if op["op"] == "mem.load"
+                    and op["type"] == UNION and producers[op["operands"][0]["value"]]["op"] == "field.addr")
+        return size, producers, check, flag, read
+
+    def test_a_field_read_after_its_flag_test_is_assigned(self):
+        for symbol in ("@m.Box.size", "@f.show"):
+            self.assertEqual(self.status(copy.deepcopy(self.fields), symbol), "accepted")
+        # (each store of true in Box's and Ref's flags follows a store of their field: field_flags)
+        self.assertEqual(set(guards.field_flags(copy.deepcopy(self.fields)).values()), {("Box", 0), ("Ref", 0)})
+        for case in ("removed", "swapped"):
+            with self.subTest(case=case):
+                snapshot = copy.deepcopy(self.fields)
+                _, _, check, flag, _ = self.flagged_read(snapshot)
+                # (the read then also runs where the flag is false, or only there)
+                check["operands"][0] = {"value": "false" if case == "removed" else flag, "type": "bool"}
+                self.assertEqual(self.status(snapshot, "@m.Box.size"), "rejected")
+        snapshot = copy.deepcopy(self.fields)
+        select = next(op for _, _, op in self.operations(self.function(snapshot, "@f.show")) if op["op"] == "select")
+        select["operands"][1:] = select["operands"][:0:-1]  # (the field where its flag is false)
+        self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
+    def test_a_flag_set_without_its_field_first_tells_nothing(self):
+        # (Box.setup's flag set before its field's store, or with no store of it, or a new Box's
+        # flag set through a raw address of it, which a flag's store need not show)
+        self.assertEqual(self.status(copy.deepcopy(self.fields), "@m.Box.size"), "accepted")
+        for case in ("flag first", "no field", "raw address"):
+            with self.subTest(case=case):
+                snapshot = copy.deepcopy(self.fields)
+                entry = self.function(snapshot, "@m.Box.setup")["blocks"][0]["operations"]
+                field = next(i for i, op in enumerate(entry) if op["op"] == "mem.store" and op["operands"][0]["type"] == "&" + UNION
+                             and op["operands"][0]["value"].startswith("%t"))
+                if case == "flag first":
+                    stored = entry.pop(field)
+                    flag = next(i for i, op in enumerate(entry) if op["op"] == "mem.store" and op["operands"][1]["value"] == "true")
+                    entry.insert(flag + 1, stored)
+                elif case == "no field":
+                    entry.pop(field)
+                else:
+                    main = self.function(snapshot, "@main.init")
+                    block, offset, made = next((block, offset, op) for block, offset, op in self.operations(main)
+                                               if op["op"] == "alloc.fixed" and op["type"] == "Box")
+                    number = max(n for fn in snapshot["functions"] for _, _, op in self.operations(fn) for n in op["results"]) + 1
+                    address = dict(copy.deepcopy(made), op="mach.addr", type="%ptr", text="int", results=[number],
+                                   operands=[{"value": f"%t{made['results'][0]}", "type": "%ptr"}, {"value": "1", "type": "int"}])
+                    store = dict(copy.deepcopy(made), op="mach.store", type="", results=[],
+                                 operands=[{"value": f"%t{number}", "type": "%ptr"}, {"value": "true", "type": "bool"}])
+                    block["operations"][offset + 1:offset + 1] = [address, store]
+                self.assertNotIn(("Box", 0), set(guards.field_flags(copy.deepcopy(snapshot)).values()))
+                self.assertEqual(self.status(snapshot, "@m.Box.size"), "rejected")
+
+    def test_a_field_written_between_its_flag_test_and_its_read_is_not_assumed(self):
+        # (null stored into Box.v after its flag's test, before its read)
+        self.assertEqual(self.status(copy.deepcopy(self.fields), "@m.Box.size"), "accepted")
+        snapshot = copy.deepcopy(self.fields)
+        size, producers, _, _, (block, offset) = self.flagged_read(snapshot)
+        address = block["operations"][offset]["operands"][0]
+        block["operations"].insert(offset, {"op": "mem.store", "type": "", "text": "", "immediate": 0, "descriptor": "",
+                                            "results": [], "operands": [dict(address), {"value": "null", "type": UNION}],
+                                            "targets": [], "location": block["operations"][offset]["location"]})
+        self.assertEqual(self.status(snapshot, "@m.Box.size"), "rejected")
+
+    def test_a_local_read_needs_its_definition_check(self):
+        # (pick's v and pair's split value are bound only where their definition flags are set)
+        for symbol in ("@f.pick", "@f.pair"):
+            self.assertEqual(self.status(copy.deepcopy(self.locals), symbol), "accepted")
+            for case in ("removed", "swapped"):
+                with self.subTest(symbol=symbol, case=case):
+                    snapshot = copy.deepcopy(self.locals)
+                    fn = self.function(snapshot, symbol)
+                    producers = {f"%t{n}": op for _, _, op in self.operations(fn) for n in op["results"]}
+                    for _, _, op in self.operations(fn):
+                        if op["op"] == "check" and op["text"].startswith("UnboundLocalError"):
+                            flag = producers[op["operands"][0]["value"]]["operands"][0]["value"]
+                            op["operands"][0] = {"value": "false" if case == "removed" else flag, "type": "bool"}
+                    self.assertEqual(self.status(snapshot, symbol), "rejected")
+
+    def test_a_definition_flag_set_before_its_local_tells_nothing(self):
+        # (v's flag set true before v's store: v may be unbound where the flag is set)
+        self.assertEqual(self.status(copy.deepcopy(self.locals), "@f.pick"), "accepted")
+        snapshot = copy.deepcopy(self.locals)
+        pick = self.function(snapshot, "@f.pick")
+        number = next(op["results"][0] for op in pick["slots"] if op["immediate"] == 1)
+        flag, local = f"%v.def.{number}", f"%v.{number}"
+        self.assertIn(local, guards.local_flags(copy.deepcopy(pick))[flag])
+        ops = next(block for block, _, op in self.operations(pick) if op["op"] == "mem.store"
+                   and op["operands"][0]["value"] == flag)["operations"]
+        position = next(i for i, op in enumerate(ops) if op["op"] == "mem.store" and op["operands"][0]["value"] == flag)
+        self.assertEqual(ops[position - 1]["operands"][0]["value"], local)
+        ops.insert(position - 1, ops.pop(position))
+        self.assertNotIn(local, guards.local_flags(copy.deepcopy(pick)).get(flag, ()))
+        self.assertEqual(self.status(snapshot, "@f.pick"), "rejected")
+
+    def join(self, fn, shape):
+        """fn's block whose operations are shape (their opcodes), the one join of that form."""
+        found = [block for block in fn["blocks"] if [op["op"] for op in block["operations"]] == shape]
+        self.assertEqual(len(found), 1, shape)
+        return found[0]
+
+    def test_a_threaded_join_keeps_what_each_edge_decided(self):
+        symbols = ("@f.both", "@f.optional_member", "@f.refine", "@f.inside")
+        for symbol in symbols:
+            self.assertEqual(self.status(copy.deepcopy(self.joins), symbol), "accepted")
+        def passed(fn):
+            # (both's block that only passes the second test's phi on: its value from the tag test,
+            # made true, where y may be an int; a None y never reaches a payload read)
+            phi = self.join(fn, ["phi", "br"])["operations"][0]
+            next(a for a in phi["operands"] if a["value"].startswith("%t"))["value"] = "true"
+        def chained(fn):
+            # (the last join's value from the first join's edge, where x is not Base, made true)
+            block = next(b for b in fn["blocks"] if [op["op"] for op in b["operations"]] == ["phi", "cbr"]
+                         and all(a["value"].startswith("%t") for a in b["operations"][0]["operands"]))
+            block["operations"][0]["operands"][0]["value"] = "true"
+        def swapped(shape):
+            def swap(fn):
+                branch = self.join(fn, shape)["operations"][-1]
+                branch["targets"].reverse()
+            return swap
+        def anded(fn):
+            # (refine's or of the phi and the None test made an and: the float read then also
+            # runs for an int, a str and None)
+            block = self.join(fn, ["phi", "ptr.cmp", "scalar.bin", "scalar.bin", "cbr"])
+            block["operations"][2]["text"] = "and"
+        first = next(b for b in self.function(self.joins, "@f.both")["blocks"]
+                     if [op["op"] for op in b["operations"]] == ["phi", "cbr"]
+                     and any(a["value"] == "false" for a in b["operations"][0]["operands"]))
+        def first_swapped(fn):
+            next(b for b in fn["blocks"] if b["label"] == first["label"])["operations"][-1]["targets"].reverse()
+        cases = [("@f.both", "passed on", passed), ("@f.both", "chained", chained),
+                 ("@f.both", "first branch swapped", first_swapped),
+                 ("@f.optional_member", "not swapped", swapped(["phi", "scalar.bin", "cbr"])),
+                 ("@f.refine", "or made and", anded), ("@f.inside", "handled swapped", swapped(["phi", "cbr"]))]
+        for symbol, case, mutate in cases:
+            with self.subTest(symbol=symbol, case=case):
+                snapshot = copy.deepcopy(self.joins)
+                mutate(self.function(snapshot, symbol))
+                self.assertEqual(self.status(snapshot, symbol), "rejected")
+
+    def test_a_global_reloaded_after_its_test_keeps_what_it_tested(self):
+        # (show reloads found after its None test; item's None arm is a word read as None)
+        for symbol in ("@f.show", "@f.item"):
+            self.assertEqual(self.status(copy.deepcopy(self.globals), symbol), "accepted")
+        def loaded(fn):
+            # (show's first load of found, whose None test then tells nothing of found: a write
+            # between them must end what the test says of the global)
+            return next((block, offset, op) for block, offset, op in self.operations(fn)
+                        if op["op"] == "mem.load" and op["operands"][0]["value"] == "@g.found")
+        def stored(fn):
+            block, offset, load = loaded(fn)
+            block["operations"].insert(offset + 1, dict(copy.deepcopy(load), op="mem.store", type="", results=[],
+                                                        operands=[dict(load["operands"][0]),
+                                                                  {"value": "null", "type": load["type"]}]))
+        def called(fn):
+            # (a call of remember, which writes found, here with None)
+            block, offset, _ = loaded(fn)
+            call = copy.deepcopy(next(op for _, _, op in self.operations(self.function(self.globals, "@main.init"))
+                                      if op["op"] == "call" and op["text"] == "@f.remember"))
+            call["operands"][0]["value"] = "null"
+            block["operations"].insert(offset + 1, call)
+        def untested(fn):
+            next(op for _, _, op in self.operations(fn) if op["op"] == "cbr")["targets"].reverse()
+        def unboxed(fn):
+            # (item's branch on the None test of its phi swapped: the None arm reaches str())
+            phi = next(op for _, _, op in self.operations(fn) if op["op"] == "phi")
+            producers = {f"%t{n}": op for _, _, op in self.operations(fn) for n in op["results"]}
+            branch = next(op for _, _, op in self.operations(fn) if op["op"] == "cbr"
+                          and producers[op["operands"][0]["value"]]["op"] == "ptr.cmp"
+                          and phi["type"] == producers[op["operands"][0]["value"]]["operands"][0]["type"])
+            branch["targets"].reverse()
+        cases = [("@f.show", "null stored", stored), ("@f.show", "global written by a call", called),
+                 ("@f.show", "test swapped", untested), ("@f.item", "None test swapped", unboxed)]
+        for symbol, case, mutate in cases:
+            with self.subTest(symbol=symbol, case=case):
+                snapshot = copy.deepcopy(self.globals)
+                mutate(self.function(snapshot, symbol))
+                self.assertEqual(self.status(snapshot, symbol), "rejected")
 
 
 if __name__ == "__main__":

@@ -48,7 +48,8 @@ CPython bytecode execution; see [library scope](../stdlib.md#library-scope).
 Packages, namespace packages, submodules, relative imports, `import a.b as x`,
 `from ... import`, `from m import *` and circular imports are supported. A Python module's
 top-level code runs once, when its first import executes; after a failed import, a later
-import runs that code again.
+import runs that code again. Its class statements still make the classes of the first run, which
+CPython makes anew ([deviation](../../tests/deviations/rerun_module_class.py)).
 
 `__name__` and `m.__name__` are the module's name, and `__debug__` is `True`.
 `__doc__`, `m.__doc__` and `from m import __doc__` give the module's docstring, cleaned as
@@ -104,6 +105,22 @@ resolve to a [builtin function](compatibility.md#modules-and-libraries). Other m
 names raise `NameError`. A [missing module attribute](../../tests/programs/imports/import_unbound_builtin.py)
 raises `AttributeError`, even if the name is a builtin.
 
+A from-import that a circular import runs before the module it names has run the `def`,
+`class` or assignment that binds the name raises `ImportError`, as CPython's does
+([test](../../tests/programs/imports/import_cycle_from_class.py)); run the other way round, the
+cycle binds the name first ([test](../../tests/programs/imports/import_cycle_from_order.py)). An
+optional import whose modules' code may run such a from-import keeps its `except` clauses at run
+time, around its imports too, so that its handler catches that `ImportError`
+([test](../../tests/programs/imports/import_cycle_from_global.py)). A function's from-import of a
+function or class, which runs where the function is called, is not checked
+([test](../../tests/deviations/import_cycle_from_function_late.py)). A star import that a circular
+import runs, of a plain module without `__all__`, takes the names that module's code has bound so
+far, as CPython does: a variable it binds only later stays unbound in the importer, or keeps what
+the importer bound it to ([test](../../tests/programs/imports/import_cycle_star.py)). Where the
+importer names a function, class or module that the other module binds only later, the import
+takes the names as they are when that module's code ends, and its variables bound only later
+raise `ImportError` ([deviation](../../tests/deviations/import_cycle_star_named_late.py)).
+
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
 constants (`from m import K`, as mypy's `types.py` re-exports `type_visitor`'s `ANY_STRATEGY`).
@@ -126,7 +143,10 @@ class as its type argument, as mypy's `class TypeTranslator(TypeVisitor[Type])` 
 then. In a program that uses such a class, the imported modules' class statements read their
 bases when they run: a function's import that runs a module earlier, before a base's statement,
 raises `AttributeError`
-([test](../../tests/programs/imports/import_cycle_base_early.py)). A class declared below that
+([test](../../tests/programs/imports/import_cycle_base_early.py)). So does a class statement
+whose base another module's code declares below statements that may import the class's module,
+as a call of a function whose import runs it does
+([test](../../tests/programs/imports/import_cycle_base_call.py)). A class declared below that
 import is no base there ([test](../../tests/errors/imports/import_cycle_base_below.py)).
 
 When a template is compiled before module code has assigned a global it reads, Pystachy
@@ -229,9 +249,12 @@ rather than a fallback.
 
 When every import succeeds and the program defines a subclass of `ImportError`, the
 statements after the imports keep the `except` clauses wherever they may raise an exception.
-The handler then catches such a subclass as CPython's does. The clauses are still dropped, so
-that the exception ends the program, where the `try` statement is in a class body; where those
-statements, the handler or the `else` block define a function or class or import a module; or
+The handler then catches such a subclass as CPython's does. Function and class definitions
+that come before any statement that may raise, and run nothing that may raise themselves (no
+decorators, bases or defaults that call or read attributes), run first, outside the kept clauses,
+as nothing before them can reach the handler. The clauses are still dropped, so
+that the exception ends the program, where the `try` statement is in a class body; where the
+other statements, the handler or the `else` block define a function or class or import a module; or
 where they, or an `except` clause's `as` name, bind a builtin's name, a dunder name other than
 `__version__`, a name the imports bind (as `json = None` does) or one that module code binds
 to a module, function, class or type alias. They are also dropped for the whole program where
@@ -375,7 +398,7 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
   does: `None` defines `__repr__()`, `__str__()`, `__hash__()` and `__bool__()`, and
   `x.__len__()` raises `AttributeError`. Special methods called with arguments or read as
   values are rejected.
-- `str.format()` and `str.format_map()` of a string literal (see
+- `str.format()` of any str, and `str.format_map()` of a string literal (see
   [formatting](semantics.md#literals-and-formatting)).
 
 `a | b` of two dicts of one type is a new dict, and `a |= b` updates `a` as `a.update(b)` does.
@@ -386,6 +409,12 @@ only up to it) and none makes an empty dict, of the expected dict type or else `
 Where a dict type is expected, such tuples are a type error at compile time when `map()`,
 `filter()` or `reversed()` makes them, or a display, comprehension or generator expression whose
 items are not tuple displays.
+`dict(k=v, ...)` is the dict of those names and values, as the display `{"k": v, ...}` is, and
+`dict(source, k=v, ...)` a new dict of the source's items, then the keywords, a name already there
+keeping its place and taking the keyword's value. CPython's order holds: the source, then the
+keyword values, are evaluated before the source's items are taken; a lazy source (a generator
+expression, `zip()`, `map()`, ...) takes only constant keyword values, and the source's values
+and the keywords' must share one type. `collections.Counter(name=count, ...)` counts those names.
 
 `dict.fromkeys()` can omit `v`, or use `None`, when an annotation provides an optional value
 type. Its keys cannot be a generator expression, `zip()`, `enumerate()` or `reversed()`;
@@ -393,8 +422,8 @@ an empty `()` or `{}` takes the expected dict's key type.
 
 A dict display with `**` merges dicts of one type into a new dict, or `**kwargs` records
 (with string keys) into a record that prints as a dict and can be forwarded.
-Unsupported operations include `a | b` of dicts of different types and `dict()` with keyword
-arguments. Supported iteration contexts and other restrictions are in the
+Unsupported operations include `a | b` of dicts of different types and `dict()` of a `**`
+mapping other than a display or a `**kwargs` record. Supported iteration contexts and other restrictions are in the
 [language guide](../language.md#expressions).
 
 ## Builtin modules and files

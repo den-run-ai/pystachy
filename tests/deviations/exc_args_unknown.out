@@ -1,0 +1,10 @@
+1
+KeyError Point(2)
+NotImplementedError: e.args of this KeyError is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)
+KeyError 'nope'
+NotImplementedError: e.args of this KeyError is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)
+DivisionByZero [<class 'decimal.DivisionByZero'>]
+NotImplementedError: e.args of this decimal.DivisionByZero is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)
+CalledProcessError Command '['sh', '-c', 'exit 3']' returned non-zero exit status 3.
+NotImplementedError: e.args of this subprocess.CalledProcessError is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)
+[exit 0]

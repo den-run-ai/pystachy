@@ -1,0 +1,9 @@
+9 2
+banana fig
+r a
+4 e
+TypeError: max expected at least 1 argument, got 0
+TypeError: min expected at least 1 argument, got 0
+TypeError: 'int' object is not iterable
+TypeError: min expected at least 1 argument, got 0
+[exit 0]

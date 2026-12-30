@@ -58,7 +58,10 @@ literal-sized runtime allocation's words within the n + 1 bytes it holds) or thr
 `%idret` where every direct call passes a slot of its caller there: none changes state
 that existed when the function was called. Inside the function, such a store may
 change only that new memory's cells; a box payload read and a closure cell, the
-function's own or one its environment names, are cells as well. A write of one class's field keeps the fields of
+function's own or one its environment names, are cells as well, as is a whole word that a
+machine load reads at a constant offset of a protocol value (the table, object and environment
+words of an interface class's box, which only raw stores and code that may write objects
+change, never a list or dict write, by `RUNTIME`'s effects). A write of one class's field keeps the fields of
 classes that the snapshot's `classes` table relates to it in no way, by base, secondary
 base or overlap through a common subclass (`Gen.disjoint`'s rule; `writeField`'s
 `unrelated` list). Lean refuses a write that lists its own class,
@@ -74,7 +77,10 @@ through a related or unknown class view, object-writing and unknown calls, raw a
 unknown stores, global writes, cell writes (directly or through an environment) and
 callbacks, a reversed test, an exception edge around it and an escaped parameter slot. Lean must reject every one,
 while writes of another field, global or unrelated class and a store to an escaped
-slot of the function keep the proof.
+slot of the function keep the proof. A small program compiled in its temporary directory
+matches a protocol value against a class pattern with two fields, which reloads the box's object
+word: the removal is proved, a raw store or an unknown call between the loads refutes it, and a
+list write keeps it.
 
 ### Two alpha.1 removals through globals
 
@@ -156,8 +162,9 @@ and what `slot.pack` and phis make of them; their member is the box's (whose tag
 changes), the pair load's or, for a phi, each edge's. Every other use reads them as a
 member and is an obligation: `slot.unpack` and a typed select as their type, an operand as
 its annotated type (an encoded `*element` as its element), a scalar box as the type all its
-uses give it; on a phi's edge a word literal is the bits of the phi's own type. A use with no member
-type is unsupported. A `ubox` with a literal tag requires bits of that member: a word
+uses give it, a `gen.yield` as its generator's element type (what its consumer unpacks); on a
+phi's edge a word literal is the bits of the phi's own type. A use with no member type is
+unsupported. A `ubox` with a literal tag requires bits of that member: a word
 literal holds an int's or a bool's, a value of its type (a `slot.pack` operand's, a fixed
 tuple's item or a proved dynamic payload, as their text names it, a list's encoded item or
 a generic one of the receiver's item type), a phi its operands'; `ubox_opt` with `deref`
@@ -349,11 +356,16 @@ annotations cannot discard null or an incoming union member. An unknown result m
 rejection even when the actual operation is safe; a rejection names the first read the
 inferred facts do not cover.
 
-A boolean join (a block of a phi and a branch on it, as `and` and `or` make) is threaded
-whatever else uses its phi: on each edge in, the branch follows the incoming condition, and a
-following join that the phi flows into is threaded with it, the phi taking its value on that
-path, a constant where the branch that chose the edge decided it. A boolean has no location
-here, so another use of such a phi tests it as an opaque condition.
+A boolean join is threaded: a block of phis, then operations that cannot raise or write and
+compute booleans of them (`and`, `or`, `xor` with true as `not` makes, a null test), then a
+branch on one of those, or a jump to another such join (a phi block that only passes its value
+on, as a chained `and` makes). On each edge in, the branch follows the condition the edge's
+values give, and a following join is threaded with it, each phi taking its value on that path:
+a constant where a branch on the path decided it, the join's own branch included. A pointer
+phi and each operation's boolean may be used only in the join, and none may be a union
+payload's bits; a boolean has no location here, so another use of a bool phi tests it as an
+opaque condition. A handler that covers the join changes nothing, as none of its operations
+can raise (`logging`'s tests under a `with`).
 
 ## Typed union memory
 
@@ -407,11 +419,44 @@ runtime function or indirect call runs: any function whose address is taken, any
 any generator body).
 Within a function, a global loaded and stored only directly is a location, which an
 operation that may write globals (`check_lean_effects`) may change to a value of its domain.
+A load of it is paired with it, as a private slot's load is, until it is stored or such an
+operation runs: a test of the loaded value narrows the global, so a reload after a None test
+is not None (`vars()` of a module global in a loop).
+
+A word read as `None` (`slot.unpack` of a tuple's `None` item, at a variable index) is null:
+the IR's operand and container item types are trusted, as for every other packed word.
+
+A field's "is assigned" flag (`class_layouts`' flags, which the compiler tests to raise
+`AttributeError`) stands for its field where every compiled store of true in it follows a store
+of that field of the same object (`field_flags`: `def_flags`'s dominance, the object one SSA
+value), and no operation uses the flag's address but to load or store it whole, nor a raw
+address of an object of its class family (a `mach.addr` of one, or a field address used but to
+load or store its word). A load of such a flag is a location of `defined` or `undefined` that its
+branches test, and a location beside it holds what the field held then: null or a value of its
+domain. Where the flag is `defined`, that value is in the domain. A load of the field of the same
+object that the flag's load leads to (one block after another, each the only predecessor of the
+next, no exception edge, no operation between that may write an object or store but to a
+private slot) copies it, as `Square.area` reads `self.s` after its test; one in the flag's block,
+before a branch there on the flag, is narrowed by that branch, as a `select` of the field and
+the class default reads it (`Counter.add`).
+
+A local that may be unbound has a definition flag, a private slot (`%NAME.def.N`) the compiler
+tests to raise `UnboundLocalError`. `local_flags` gives, by the same dominance, the private
+slots each store of true in it follows. The flag is a location that lowering makes `undefined` and
+each store of a literal sets; each union slot (or split pair's virtual box) it follows holds
+`unbound` until stored, and where the flag is `defined` none holds it. No value carries `unbound`:
+a load that may find it (by the certificate, which Lean checks; normalize redoes the graph with
+those loads made unknown) is unknown there, and a test of a loaded value keeps `unbound` on both
+edges of its slot.
 
 This rests, by induction over the writes of a run, on immutable boxes (`box_writes`), on the
 runtime passing compiled callbacks values of their parameters' types and copying container
 words whole, on `list.load` reading below its list's length (`check_lean_access.py`), on the
-field checker's own trust and on the adapter's dominance and call-graph analyses.
+field checker's own trust and on the adapter's dominance and call-graph analyses. A field's
+flag adds no trust: the adapter checks that a flag is set only after its field (`setfield`'s
+order, which the field checker takes on trust for complete objects); it relies, as field words
+do, on typed memory: an object's flag word is written only through its field address, and a new
+object's flags are false. A local's flag relies on lowering creating it false (`lowering.py`).
 [`examples/union_memory.py`](examples/union_memory.py) and
 [`examples/union_defaults.py`](examples/union_defaults.py) (a dynamic program, which stores
 union defaults once) read fields, globals, list and tuple items, parameters, defaults and
@@ -419,12 +464,23 @@ chained conditions; [`test_lean_union_memory.py`](../test_lean_union_memory.py) 
 a field store, pack or argument outside its union (also one after a `None` parameter), a
 list item that is a str's raw word rather than its box, an uninitialized field, a default read
 before its class statement, and swapped branches of a chained join must each be rejected. It
-also compiles five small programs into its temporary directory: an indirect call through a
+also compiles nine small programs into its temporary directory: an indirect call through a
 Callable constant that passes null, an unboxed int, or calls no Callable value; a function
 that runs only as a Callable, called before the global it reads is stored; the compiled form of
 that call inside a `try`, with its definition check removed; a definition flag set through
 a `mach.addr` of it before the global's store; and a `dict.get` whose null default is read as a
-plain union, without its None test. Lean must reject each.
+plain union, without its None test. Lean must reject each. In two others, a field read
+after its flag's test (and a `select` by the flag) must be rejected when the test is removed or
+reversed, the select's arms swapped, the flag set before its field's store, without one or
+through a raw address, or null stored into the field between test and read; a local's read when
+its definition check is removed or reversed, or its flag set before its store. In another,
+each threaded join must be rejected when a chained `and` passes on true where its second test
+failed or its first join's edge is made true, the first branch or a `not`'s is swapped, an
+`or` of a phi and a None test is made an `and`, or the branch of a join a `with` covers is
+swapped. In another, a global's reload after its None test must be rejected when null is
+stored into it, or a call that writes it runs, between its load and the test, or the test's
+branches are swapped; and a tuple item read as `None` must not pass the null test of the union
+it joins.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,
@@ -463,7 +519,8 @@ stored into, or a load as a class of a slot or word declared another type (but a
 reads the box, and a field address of it lies in the box. An object that holds union words is
 no pun: a store at its field writes the object. Where it finds none, no execution changes a
 box's tag: pys_ubox and pys_ubox_opt alone make boxes (a fresh allocation with a fixed
-tag, running no user code: a trusted ABI contract), the compiler treats them as immutable
+tag, running no user code: a trusted ABI contract; `vtuple.make`, like them, returns fresh
+memory, a vtuple of its operands and no box), the compiler treats them as immutable
 values, and the runtime functions it passes them to read them or store them whole. Writes and calls then leave the finite-tag state alone but for escaped slots,
 which the graph does not track. This rests on typed memory (a field, list or tuple
 address lies in its object, and indexing stays in bounds), the runtime ABI, complete
@@ -502,10 +559,10 @@ and hidden interprocedural storage aliases are outside this abstraction; the acc
 model covers removals that need closure cells, fields or globals.
 
 The graph includes branch, switch, check-failure, invoke/unwind and handler edges.
-A handler conservatively receives an edge before every covered operation. Pure
-boolean-phi and pointer-phi/null-test joins can be threaded only when their results
-are used exclusively by the join's own branch/comparison. Other phis retain
-unknown results; a loop cannot keep facts from a previous SSA definition.
+A handler conservatively receives an edge before every covered operation. Boolean
+joins (above) are threaded only where a pointer phi and the join's own booleans are used
+only there. Other phis retain unknown results; a loop cannot keep facts from a previous SSA
+definition.
 
 The checker does **not** prove reconstruction from other tag sources, payload
 bits through memory other than split slots, generator suspension, general memory aliases,

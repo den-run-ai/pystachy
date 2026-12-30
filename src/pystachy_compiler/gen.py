@@ -633,6 +633,9 @@ from src.pystachy_compiler.calls import (
     gen_nt_new as calls_nt_new,
     gen_star_call as calls_star_call,
     gen_star_who as calls_star_who,
+    gen_zip_pack as calls_zip_pack,
+    gen_zip_unzip as calls_zip_unzip,
+    gen_runtime_str_format as calls_runtime_str_format,
     gen_static_callee as calls_static_callee,
     gen_tests as calls_tests,
     gen_to_callable as calls_to_callable,
@@ -775,6 +778,7 @@ from src.pystachy_compiler.conversions import (
 )
 from src.pystachy_compiler.declarations import (
     gen_add_field as declarations_add_field,
+    gen_galias_class as declarations_galias_class,
     gen_alias_ann as declarations_alias_ann,
     gen_alias_args as declarations_alias_args,
     gen_alias_arity as declarations_alias_arity,
@@ -1020,6 +1024,11 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_overlap as exceptions_exc_overlap,
     gen_exc_init_keeps as exceptions_exc_init_keeps,
     gen_exc_keep as exceptions_exc_keep,
+    gen_exc_argv as exceptions_exc_argv,
+    gen_exc_args_read as exceptions_exc_args_read,
+    gen_exc_args_of as exceptions_exc_args_of,
+    gen_key_error as exceptions_key_error,
+    gen_excargs_key as exceptions_excargs_key,
     gen_exc_kw as exceptions_exc_kw,
     gen_exc_match as exceptions_exc_match,
     gen_exc_object as exceptions_exc_object,
@@ -1277,6 +1286,7 @@ from src.pystachy_compiler.coroutines import (
     gen_await_value as coroutines_await_value,
     gen_coro_declare as coroutines_coro_declare,
     gen_coro_method as coroutines_coro_method,
+    gen_coro_prim as coroutines_coro_prim,
     gen_coro_returned as coroutines_coro_returned,
     gen_coro_settle as coroutines_coro_settle,
     gen_coro_stop as coroutines_coro_stop,
@@ -1410,6 +1420,7 @@ from src.pystachy_compiler.program import (
     gen_tv_problem as program_tv_problem,
     gen_body_effect as program_body_effect,
     gen_body_names as program_body_names,
+    gen_nested_class as program_nested_class,
     gen_class_effect as program_class_effect,
     gen_abc_class as program_abc_class,
     gen_abstract_defs as program_abstract_defs,
@@ -1579,6 +1590,7 @@ from src.pystachy_compiler.builtin_bases import (
     gen_bdecays as builtin_bases_bdecays,
     gen_bfill as builtin_bases_bfill,
     gen_bfound as builtin_bases_bfound,
+    gen_bfrozen as builtin_bases_bfrozen,
     gen_binit as builtin_bases_binit,
     gen_bitems as builtin_bases_bitems,
     gen_bkind as builtin_bases_bkind,
@@ -1605,6 +1617,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_hint as templates_recursion_hint,
     gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
     gen_mapping_ann as templates_mapping_ann,
@@ -1666,6 +1679,7 @@ from src.pystachy_compiler.variables import (
     gen_dry as variables_dry,
     gen_cell_recheck as variables_cell_recheck,
     gen_cell_stale as variables_cell_stale,
+    gen_stale_testable as variables_stale_testable,
     gen_early as variables_early,
     gen_empty as variables_empty,
     gen_empty_default_typed as variables_empty_default_typed,
@@ -1673,6 +1687,7 @@ from src.pystachy_compiler.variables import (
     gen_empty_of as variables_empty_of,
     gen_fill as variables_fill,
     gen_fill_calls as variables_fill_calls,
+    gen_fill_receiver as variables_fill_receiver,
     gen_fills as variables_fills,
     gen_first_binding as variables_first_binding,
     gen_fn_value as variables_fn_value,
@@ -1683,6 +1698,7 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_items_remedy as variables_items_remedy,
     gen_item_fill_calls as variables_item_fill_calls,
     gen_item_fills as variables_item_fills,
     gen_live_blocks as variables_live_blocks,
@@ -1692,6 +1708,7 @@ from src.pystachy_compiler.variables import (
     gen_modchk as variables_modchk,
     gen_modframe as variables_modframe,
     gen_modtype as variables_modtype,
+    gen_never_filled as variables_never_filled,
     gen_new_closure as variables_new_closure,
     gen_new_global as variables_new_global,
     gen_no_type as variables_no_type,
@@ -1702,6 +1719,8 @@ from src.pystachy_compiler.variables import (
     gen_none_type as variables_none_type,
     gen_none_values as variables_none_values,
     gen_only_empties as variables_only_empties,
+    gen_own_binding as variables_own_binding,
+    gen_own_field_stores as variables_own_field_stores,
     gen_qchain as variables_qchain,
     gen_qtype as variables_qtype,
     gen_qualname as variables_qualname,
@@ -2185,6 +2204,9 @@ class Gen:
         # the program reads an exception's __cause__ (generators.reads_cause): raise ... from c
         # and PEP 479's RuntimeError record it (pys_exc_setcause)
         self.causeread = False
+        # in a program that reads an exception's args, a dict or set of bytes keys (or tuples that
+        # hold bytes): the run time's KeyErrors of str-like keys have unknown args (excargs_key)
+        self.bytekeys = False
         self.stmtexpr: Node | None = None  # the expression of the expression statement being compiled
         self.mcall: Node | None = None  # the call o.m(...) whose method Gen.method is compiling (close())
         # tupleret (Gen.tuple_rets): the functions lowered to return their tuple's slots by value,
@@ -4516,6 +4538,12 @@ class Gen:
     def unfilled(self, name: str) -> bool:
         return variables_unfilled(self, name)
 
+    def never_filled(self, name: str, unfilled: bool) -> bool:
+        return variables_never_filled(self, name, unfilled)
+
+    def fill_receiver(self, r: Node, name: str) -> bool:
+        return variables_fill_receiver(self, r, name)
+
     def retval(self, e: Node, want: str) -> Val:
         return variables_retval(self, e, want)
 
@@ -4555,6 +4583,15 @@ class Gen:
     def none_field_empty(self, x: Node, kind: str) -> str:
         return variables_none_field_empty(self, x, kind)
 
+    def items_remedy(self, target: Node, container: str, vt: str) -> None:
+        return variables_items_remedy(self, target, container, vt)
+
+    def own_binding(self, name: str) -> bool:
+        return variables_own_binding(self, name)
+
+    def own_field_stores(self, field: str) -> bool:
+        return variables_own_field_stores(self, field)
+
     def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
         return declarations_field_default_typed(self, c, x, args)
 
@@ -4569,6 +4606,9 @@ class Gen:
 
     def cell_stale(self, n: Node, name: str) -> Val:
         return variables_cell_stale(self, n, name)
+
+    def stale_testable(self, t: str, nt: str) -> bool:
+        return variables_stale_testable(self, t, nt)
 
     def fill(self, n: Node, m: str, args: list[Node], want: str='') -> Val:
         return variables_fill(self, n, m, args, want)
@@ -4670,8 +4710,11 @@ class Gen:
     def coro_method(self, o: Val, m: str, args: list[Node]) -> Val:
         return coroutines_coro_method(self, o, m, args)
 
-    def coro_returned(self, h: Val, r: str) -> Val:
-        return coroutines_coro_returned(self, h, r)
+    def coro_prim(self, name: str, args: list[Node]) -> Val:
+        return coroutines_coro_prim(self, name, args)
+
+    def coro_returned(self, h: Val, r: str, keep: bool = False) -> Val:
+        return coroutines_coro_returned(self, h, r, keep)
 
     def coro_settle(self, f: FnInfo) -> None:
         return coroutines_coro_settle(self, f)
@@ -4803,11 +4846,11 @@ class Gen:
     def gen_value_type(self, t: str) -> str:
         return generators_gen_value_type(self, t)
 
-    def gen_returned(self, h: Val, r: str) -> Val:
-        return generators_gen_returned(self, h, r)
+    def gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
+        return generators_gen_returned(self, h, r, keep)
 
-    def gen_forget(self, p: str) -> None:
-        return generators_gen_forget(self, p)
+    def gen_forget(self, p: str, identity: bool = False) -> None:
+        return generators_gen_forget(self, p, identity)
 
     def gen_stop(self) -> None:
         return generators_gen_stop(self)
@@ -5187,8 +5230,14 @@ class Gen:
     def plain(self, e: Node, local: dict[str, str]) -> str:
         return program_plain(self, e, local)
 
+    def galias_class(self, c: str) -> bool:
+        return declarations_galias_class(self, c)
+
     def body_names(self, c: Node) -> dict[str, bool]:
         return program_body_names(self, c)
+
+    def nested_class(self, c: str, m: str) -> str:
+        return program_nested_class(self, c, m)
 
     def hook(self, st: Node) -> None:
         return program_hook(self, st)
@@ -5480,6 +5529,21 @@ class Gen:
 
     def exc_keep(self, o: Val, vals: list[Val], coded: bool=True) -> None:
         return exceptions_exc_keep(self, o, vals, coded)
+
+    def exc_argv(self, c: str, vals: list[Val]) -> Val:
+        return exceptions_exc_argv(self, c, vals)
+
+    def exc_args_read(self, o: Val) -> bool:
+        return exceptions_exc_args_read(self, o)
+
+    def exc_args_of(self, o: Val, n: Node) -> Val:
+        return exceptions_exc_args_of(self, o, n)
+
+    def key_error(self, k: Val) -> None:
+        return exceptions_key_error(self, k)
+
+    def excargs_key(self, kt: str) -> None:
+        return exceptions_excargs_key(self, kt)
 
     def exc_init_keeps(self, c: str, init: FnInfo) -> bool:
         return exceptions_exc_init_keeps(self, c, init)
@@ -6320,6 +6384,15 @@ class Gen:
     def star_who(self, f: Node) -> str:
         return calls_star_who(self, f)
 
+    def zip_pack(self, n: Node) -> Node | None:
+        return calls_zip_pack(self, n)
+
+    def zip_unzip(self, t0: Node, val: Node) -> None:
+        return calls_zip_unzip(self, t0, val)
+
+    def runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
+        return calls_runtime_str_format(self, fmt, args, want)
+
     def print_star(self, n: Node, args: list[Node]) -> Val:
         return calls_print_star(self, n, args)
 
@@ -6704,6 +6777,9 @@ class Gen:
     def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_seed(self, f, g)
 
+    def recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_hint(self, f, g)
+
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)
 
@@ -6877,6 +6953,9 @@ class Gen:
 
     def bmake(self, c: str, args: list[Node]) -> Val:
         return builtin_bases_bmake(self, c, args)
+
+    def bfrozen(self, c: str, args: list[Node]) -> Val:
+        return builtin_bases_bfrozen(self, c, args)
 
     def bmissing(self, me: Val, key: Node) -> Val:
         return builtin_bases_bmissing(self, me, key)

@@ -159,6 +159,8 @@ jobs:
           # Import sweep and PyPI probe tests
           python3 -m unittest discover -s tools -p test_import_sweep.py
           python3 -m unittest discover -s tools -p 'test_pypi_*.py'
+          # IR-check census parsing and counts
+          python3 -m unittest discover -s tools -p test_ircheck_census.py
           # CPython test-method extraction tests
           python3 -m unittest discover -s tools -p test_cpython_test_methods.py
           # Dynamic Any fuzzer generator and comparison tests

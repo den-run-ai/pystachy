@@ -1,0 +1,8 @@
+shield NotImplementedError: asyncio.shield() is not supported yet: await the task, and catch the CancelledError
+to_thread NotImplementedError: asyncio.to_thread() is not supported: a Pystachy program runs one thread; call func in a coroutine
+run_in_executor NotImplementedError: loop.run_in_executor() is not supported: a Pystachy program runs one thread; call func in a coroutine
+return_exceptions NotImplementedError: asyncio.gather(return_exceptions=True) is not supported yet: catch the exceptions in the coroutines, and return them in their results
+empty NotImplementedError: asyncio.gather() of no awaitables is not supported yet
+set_result NotImplementedError: a result other than None is not supported for a Future that a program makes: return the value from a coroutine, and await its task
+1
+[exit 0]

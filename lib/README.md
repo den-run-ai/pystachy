@@ -139,9 +139,9 @@ which a file's `fileno()` gives; other `select` APIs remain unsupported.
 
 ### Processes and threads
 
-`subprocess` starts and waits for child processes. `multiprocessing` and `asyncio` are not
-shipped; a program runs on one thread, which `threading` and `_thread` describe and on which
-`concurrent.futures` runs its calls and `queue` passes its items.
+`subprocess` starts and waits for child processes. `multiprocessing` is not shipped; a program
+runs on one thread, which `threading` and `_thread` describe, on which `concurrent.futures` runs
+its calls, `queue` passes its items and `asyncio` runs its event loop.
 
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
@@ -150,6 +150,7 @@ shipped; a program runs on one thread, which `threading` and `_thread` describe 
 | 🟡 `threading` | Adapted CPython on the one-thread `_thread`, compiled with [dynamic `Any`](../docs/dynamic-any.md) | Locks, reentrant locks, `Condition`, semaphores, `Event`, `Barrier`, `Timer`, `local`, `current_thread()`, `main_thread()`, `enumerate()` and `Thread` objects and subclasses, as in CPython where no other thread runs | `Thread.start()` raises `NotImplementedError`; see [limits](compatibility.md#threading) |
 | 🟡 `queue` | Adapted CPython on the one-thread `threading`, compiled with [dynamic `Any`](../docs/dynamic-any.md) | `Queue`, `LifoQueue`, `PriorityQueue` and `SimpleQueue` (blocking, non-blocking and timed `put()` and `get()`, `task_done()`, `join()`, `shutdown()`), `Empty`, `Full`, `ShutDown` | A wait that only another thread could end raises `RuntimeError`; items are `Any` values, so a dict or set of typed items is rejected; see [limits](compatibility.md#queue) |
 | 🟡 `concurrent.futures` | Adapted CPython (`concurrent/futures/_base.py` and `thread.py`), for the one thread | `ThreadPoolExecutor` (`submit`, `map`, `shutdown`, also in `with`), `Future` and its methods, `wait`, `as_completed`, `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED`, `CancelledError`, `TimeoutError`, `InvalidStateError`, `BrokenExecutor` | `submit()` runs the call before it returns; `Future` is generic in its result's type; no `ProcessPoolExecutor` or `initializer`; see [limits](compatibility.md#concurrentfutures) |
+| 🟡 `asyncio` | Adapted CPython (`futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `locks.py`, `queues.py`, `exceptions.py`) with subset implementations of `events.py`, `base_events.py` and `coroutines.py` | `run()`, `Runner`, `sleep()`, `create_task()`, `Task` (`cancel()`, `cancelling()`, `uncancel()`, `result()`, `exception()`), `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `ensure_future()`, `current_task()`, `all_tasks()`, `Future`, the event loop (`new_event_loop()`, `run_until_complete()`, `run_forever()`, `call_soon()`, `call_later()`, `call_at()`), `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier`, `Queue`, `CancelledError`, `TimeoutError`, `InvalidStateError` | No I/O, `shield()`, `PriorityQueue` or `LifoQueue`; `gather()` takes awaitables of one type, as arguments or one starred list; `Queue` names its items' type; see [limits](compatibility.md#asyncio) |
 | 🟡 `atexit` | Subset port of CPython's C module (`_pystachy_atexit`) | `register` (also as a decorator, with arguments), callbacks run at the end of the program, also after `sys.exit()` or an uncaught exception; `_run_exitfuncs`, `_clear`, `_ncallbacks` | No `unregister`; a failing callback's report shows the exception's last line |
 
 ### Runtime services
@@ -171,7 +172,7 @@ see [`collections.abc`](compatibility.md#collectionsabc).
 | 🟡 `ast_serialize` | Subset implementation of ast-serialize 0.13.1 (mypy's native parser front end, a Rust extension; [provenance](provenance.md#subset-implementations)) | `parse()` and `parse_type_string()`: the tokenizer and parser of the Ruff crates it vendors, for current Python syntax, with their syntax errors and error recovery, and its serializer to mypy's binary AST format, with reachability, type comments, `# mypy:` options, function-body skipping and imports metadata, byte for byte as the extension | No IPython mode for `.ipynb` files; argument type errors differ; the last element's values have the union of their types, and an operation on one acts on the member it holds ([test](../tests/programs/library/lib_ast_serialize_data_union.py)); a call raises a lower recursion limit to 20,000 for its duration; about 2.4× slower than the extension compiled (AOT), 100× under CPython (mypy's sources) |
 | 🟡 `mypy_extensions` | Subset implementation of the package's API | `trait` and `mypyc_attr(...)` as identity class decorators ([typing](../docs/language/typing.md#single-inheritance)); `i64`, `i32`, `i16`, `i8`, `u64`, `u32`, `u16`, `u8` as `int`; `FlexibleAlias[T, X]` as a type alias's value, which stands for `X` ([typing](../docs/language/typing.md#type-aliases)) | No `TypedDict`, `Arg`-style callable constructors or `NoReturn`; the integer names are `int` itself, not classes, and `FlexibleAlias` is a generic class ([deviation](../docs/language/compatibility.md#modules-and-libraries)) |
 | 🟡 `traceback` | Subset implementation | `format_exception()`, `print_exception()`, `format_exc()`, `print_exc()`, `format_exception_only()` (also of the legacy `(type, value, tb)`), with causes; empty stacks | No tracebacks or frames: an exception formats as one whose `__traceback__` is `None`; see [limits](compatibility.md#traceback) |
-| 🟡 `types` | Subset implementation (`_pystachy_types`, `_pystachy_mappingproxy` and the compiler's `_pystachy_typenames`) | `TracebackType`, for `__exit__`'s annotation; `MappingProxyType`, a read-only live view of a dict (indexing, `in`, `len()`, iteration, `get`, `keys`, `values`, `items`, `copy`, `==`, `\|`, `repr()`); `GenericAlias`, for CPython's idiom for a generic class: `__class_getitem__ = classmethod(GenericAlias)` in a class body, whose subscripts in annotations name the class | Its other names import, but any use of one is a compile-time error; a generic-alias class's subscripts at run time are too; `MappingProxyType` takes a dict |
+| 🟡 `types` | Subset implementation (`_pystachy_types`, `_pystachy_mappingproxy` and the compiler's `_pystachy_typenames`) | `TracebackType`, for `__exit__`'s annotation; `MappingProxyType`, a read-only live view of a dict (indexing, `in`, `len()`, iteration, `get`, `keys`, `values`, `items`, `copy`, `==`, `\|`, `repr()`); `GenericAlias`, for CPython's idiom for a generic class: `__class_getitem__ = classmethod(GenericAlias)` in a class body, also inherited from a base, whose subscripts in annotations name the class | Its other names import, but any use of one is a compile-time error; a generic-alias class's subscripts at run time are too; `MappingProxyType` takes a dict |
 | 🟡 `warnings` | Adapted CPython | `warn`, `warn_explicit`, the filters (`simplefilter`, `filterwarnings`, `resetwarnings`, `sys.warnoptions`) and their actions, `catch_warnings` (also `record=True`), `formatwarning`, `showwarning`, with the registries of CPython's C module | `warn()` shows a warning at `<sys>:0`, with no source line; `showwarning` cannot be replaced; no `deprecated`; see [limits](compatibility.md#warnings) |
 | 🧪 `_weakref` | Experimental collector-backed subset (`_pystachy_weakref`) | `ref`/`ReferenceType` of ordinary class instances: call, `==`, `!=`, `hash()`, `repr()` and callbacks as CPython's, though referents die at collection rather than at the last reference, and callbacks run after it | No `__callback__`, proxies, reference counts or weak containers; see [contract](../docs/weakref.md) |
 | 🧪 `weakref` | Adapted CPython, on `_weakref` | `ref` and `ReferenceType`, also by from-imports and `import *` | `WeakSet`, `WeakValueDictionary`, `WeakKeyDictionary` and `WeakMethod` are compile-time errors where used; no `finalize`, proxies, `getweakrefcount()` or `getweakrefs()`; see [limits](compatibility.md#_weakref-prototype) |
@@ -237,6 +238,12 @@ to the compiled paths listed here and in the compatibility reference.
 `curses/__init__.py` is a Pystachy stand-in for the package that normally imports
 `_curses`; it does not provide terminal control.
 
+`_pystachy_coro.py` is Pystachy's own: the step of a coroutine (`step()`, `throw()`, `result()`,
+`peek()`), which tells whether the coroutine finished and keeps what it returned, where CPython's
+callers catch `StopIteration` for its value, and tests of a coroutine that its static type decides
+(`iscoroutine()`, `ensure()`), with which `asyncio`'s tasks run their coroutines
+([internals](../docs/internals.md#coroutines)).
+
 `_pystachy_binascii.py` is `binascii`, `_pystachy_codecs.py` is `_codecs`, `_pystachy_atexit.py` is
 `atexit`, `_pystachy_struct.py` is `_struct`, `_pystachy_thread.py` is `_thread`,
 `_pystachy_unicodedata.py` is `unicodedata`, `_pystachy_itertools.py` is `itertools`,
@@ -273,6 +280,15 @@ container's ints as that module does (`specs.READ_HELPERS`).
 it for a program that may use one, a read of the builtin `range` other than a `range(...)` that a
 loop or a consumer steps through (its methods are compiled where a program calls them); programs
 do not import it. See [range objects](../docs/language/semantics.md#range-objects).
+
+`_pystachy_zip.py` holds the generator of `zip(*rows)` where only the run time knows how many
+rows there are. The compiler loads it for a program that calls `zip()` with a starred argument;
+programs do not import it. See [variadic arguments](../docs/language/typing.md#variadic-arguments).
+
+`_pystachy_format.py` formats `str.format()` of a format string computed at run time, a port of
+CPython 3.13's parser of format strings over `object` values. The driver loads it once an attempt
+to compile a program reaches such a call; programs do not import it. See
+[formatting](../docs/language/semantics.md#literals-and-formatting).
 
 `_pystachy_object.py` holds the class of the objects that `object()` makes, sentinels. The compiler
 loads it for a program that may call `object()`; programs do not import it. See

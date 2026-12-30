@@ -16,6 +16,9 @@ small program's IR: an atomic list, every view local to it a list of ints, packe
 as the item of a list of lists of strs or of a tuple, or passed through a Callable of lists of strs;
 IndirectWordTests, one passed through a protocol method of lists of strs or returned by a generator
 that yield from reads as a list of strs. Lean must reject each, while the original stays proved.
+ContainerSubclassTests corrupt the header copies of a list and a dict subclass (a source of
+numbers, a word of another container or none, a use before the copy, rejected or unsupported) and
+the key kind of a dict of a class named K, which is a class and not a placeholder.
 """
 import copy
 import os
@@ -48,6 +51,20 @@ class VariablePositionTests(unittest.TestCase):
         self.assertEqual([gc.operand_view(eq, j) for j in range(2)], ["*?T", "*?U"])
         self.assertIsNone(gc.holds_pointer(gc.operand_view(eq, 1)))
         self.assertEqual(gc.operand_view({"op": "phi", "text": "", "operands": operands}, 1), "*R")
+
+    def test_a_class_of_a_placeholders_name_is_a_class_but_not_in_a_signature(self):
+        # (class T: a class wherever the IR types a value by it, but list.get's result, *T in its
+        # signature, stays open, as does a signature's operand)
+        self.addCleanup(gc.use_classes, {})
+        gc.use_classes({})
+        self.assertIsNone(gc.holds_pointer("T"))
+        gc.use_classes({"classes": {"T": {}}})
+        self.assertTrue(gc.holds_pointer("T"))
+        self.assertEqual(gc.arrays("dict[int,T]"), [("", ["none", "scanned"]), ("#keys", None)])
+        self.assertEqual(gc.own_type({"op": "rt", "text": "list.get", "type": "*T"}), "*?T")
+        self.assertEqual(gc.own_type({"op": "mem.load", "text": "", "type": "T"}), "T")
+        operands = [{"value": "%t1", "type": "*T"}, {"value": "%t2", "type": "*T"}, {"value": "@d", "type": "#"}]
+        self.assertIsNone(gc.holds_pointer(gc.operand_view({"op": "rt", "text": "eq", "operands": operands}, 0)))
 
 
 class ArrayKindTests(unittest.TestCase):
@@ -621,6 +638,141 @@ class SetOfAnyWriteTests(unittest.TestCase):
         self.assertTrue(made["operands"][1]["value"].startswith("ptrtoint (ptr @s."))
         made["operands"][1]["value"] = "0"
         self.assertEqual(self.record(snapshot, "@f.frozen")["status"], "rejected")
+
+
+SUBCLASSES = '''class Words(list[str]):
+    def add(self, word: str) -> "Words":
+        self.append(word)
+        return self
+
+
+class Counts(dict[str, int]):
+    def bump(self, key: str) -> None:
+        self[key] = self.get(key, 0) + 1
+
+
+class K:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+
+def keyed(table: dict[K, int], k: K) -> int:
+    table[k] = len(table)
+    return table[k]
+
+
+w = Words().add("a").add("b")
+c = Counts()
+c.bump("x")
+print(w, c, keyed({}, K(1)))
+'''
+
+
+class ContainerSubclassTests(unittest.TestCase):
+    """A list or dict subclass object is a container of its builtin view (Words is a list[str]):
+    lowering makes it with alloc.fixed and copies into its hidden header words the header of a
+    container of that view, whose arrays it has once every word is copied (header_copies); and a
+    program class named as a type placeholder (K) is a class, so that keyed's table holds pointer
+    keys. Corruptions: a header copied from an atomic list, a dict's header of int keys, a header
+    word from another container, a header word not copied, a use before the copy, and an int key
+    kind for the dict of K keys."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for container subclass controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        source = Path(cls.temp.name) / "subclasses.py"
+        source.write_text(SUBCLASSES)
+        cls.snapshot = inspect(source, Path(cls.temp.name) / "subclasses")
+
+    def record(self, snapshot, symbol):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        return next(r for r in report["records"] if r["function"] == symbol)
+
+    @staticmethod
+    def made(snapshot, cls):
+        """main.init's block making a cls object, its alloc.fixed's offset and the header's source."""
+        main = ArrayKindTests.function(snapshot, "@main.init")
+        block, offset, alloc = ItemTypeTests.located(main, lambda op: op["op"] == "alloc.fixed" and op["type"] == cls)
+        source = block["operations"][offset + 1]
+        assert source["op"] == "rt" and source["text"] in ("list.new", "dict.new_atomic"), source
+        return block, offset, source
+
+    def test_original_proves_every_use(self):
+        report, code = gc.check_all(copy.deepcopy(self.snapshot), CHECKER)
+        self.assertEqual(code, 0, [r for r in report["records"] if r["status"] != "accepted"])
+        self.assertEqual(report["proved_obligations"], report["obligations"])
+        records = {r["function"]: r for r in report["records"]}
+        for symbol in ("@main.init", "@m.Words.add", "@m.Counts.bump", "@f.keyed"):
+            self.assertGreater(records[symbol]["obligations"], 0, symbol)
+
+    def test_header_copied_from_an_atomic_list_is_rejected(self):
+        # (Words.add appends a str to the object, a list of ints' copy)
+        snapshot = copy.deepcopy(self.snapshot)
+        _, _, source = self.made(snapshot, "Words")
+        source["text"], source["type"] = "list.new_atomic", "list[int]"
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "rejected")
+        self.assertTrue(record["error"].startswith("call at"), record["error"])
+
+    def test_dict_header_of_int_keys_is_rejected(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        _, _, source = self.made(snapshot, "Counts")
+        self.assertEqual(source["operands"][0]["value"], "1")
+        source["operands"][0]["value"] = "0"
+        self.assertEqual(self.record(snapshot, "@main.init")["status"], "rejected")
+
+    def test_header_word_of_another_container_is_unsupported(self):
+        # (word 2, the items, from a second list: the object's header is no one container's)
+        snapshot = copy.deepcopy(self.snapshot)
+        block, offset, source = self.made(snapshot, "Words")
+        block["operations"].insert(offset + 1, instruction("rt", "list[str]", "list.new", results=[9501],
+                                                           operands=[("0", "int")]))
+        address = next(op for op in block["operations"] if op["op"] == "mach.addr" and op["text"] == "list.header"
+                       and op["operands"][1]["value"] == "2")
+        address["operands"][0]["value"] = "%t9501"
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "unsupported")
+        self.assertIn("not copied from one container", record["error"])
+
+    def test_header_word_not_copied_is_unsupported(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        block, offset, source = self.made(snapshot, "Words")
+        word = next(op for op in block["operations"] if op["op"] == "mach.addr" and op["text"] == "list.header"
+                    and op["operands"][1]["value"] == "3")
+        load = next(op for op in block["operations"] if op["op"] == "mach.load"
+                    and op["operands"][0]["value"] == f"%t{word['results'][0]}")
+        block["operations"] = [op for op in block["operations"] if not (
+            op["op"] == "mem.store" and op["operands"][1]["value"] == f"%t{load['results'][0]}")]
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "unsupported")
+        self.assertIn("not copied from one container", record["error"])
+
+    def test_use_before_the_header_copy_is_rejected(self):
+        # (Words.add given the new object before its header is copied: it has no arrays yet)
+        snapshot = copy.deepcopy(self.snapshot)
+        block, offset, _ = self.made(snapshot, "Words")
+        add = next(op for op in block["operations"] if op["op"] == "call" and op["text"] == "@m.Words.add")
+        block["operations"].insert(offset + 1, dict(copy.deepcopy(add), results=[9502]))
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "rejected")
+        self.assertTrue(record["error"].startswith(f"call at {block['label']}:{offset + 1}"), record["error"])
+
+    def test_int_key_kind_for_a_dict_of_class_k_keys_is_rejected(self):
+        # (K is the program's class, not a placeholder: keyed's table holds pointer keys)
+        snapshot = copy.deepcopy(self.snapshot)
+        main = ArrayKindTests.function(snapshot, "@main.init")
+        _, _, made = ItemTypeTests.located(main, lambda op: op["op"] == "rt" and op["type"] == "dict[K,int]")
+        self.assertTrue(made["operands"][0]["value"].startswith("ptrtoint (ptr @s."))
+        made["operands"][0]["value"] = "0"
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "rejected")
+        self.assertTrue(record["error"].startswith("call at"), record["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

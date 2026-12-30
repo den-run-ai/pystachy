@@ -1,0 +1,29 @@
+eval fmt
+eval a
+eval k
+1 2
+formatting 'x'
+ValueError: Single '{' encountered in format string
+ValueError: Single '{' encountered in format string
+ValueError: Single '}' encountered in format string
+ValueError: Single '}' encountered in format string
+ValueError: expected '}' before end of string
+ValueError: unmatched '{' in format spec
+ValueError: end of string while looking for conversion specifier
+ValueError: unmatched '{' in format spec
+ValueError: expected ':' after conversion specifier
+ValueError: unexpected '{' in field name
+ValueError: Unknown conversion specifier x
+ValueError: expected '}' before end of string
+ValueError: Empty attribute in format string
+KeyError: '0]'
+ValueError: cannot switch from manual field specification to automatic field numbering
+ValueError: cannot switch from automatic field numbering to manual field specification
+IndexError: Replacement index 2 out of range for positional args tuple
+KeyError: 'missing'
+ValueError: Unknown format code 'd' for object of type 'str'
+ValueError: Max string recursion exceeded
+ValueError: Too many decimal digits in format string
+TypeError: str.format() got multiple values for keyword argument 'x'
+1 2 3 k
+[exit 0]

@@ -1,0 +1,12 @@
+True 1 False False
+await raised CancelledError True True
+stubborn caught CancelledError
+refused False
+cleanup ran
+message go away
+False False
+cancelled before it ran True
+2 1 0 0
+u cancelled anyway True
+result() of a cancelled task raises CancelledError
+[exit 0]

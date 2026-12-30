@@ -273,12 +273,10 @@ and the exact type as it runs, so typed containers need no `Any` storage:
 - `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
   methods take only `@staticmethod`, `@classmethod`, `@property` and its setter and deleter. The
   wrapper's `__module__`, `__qualname__`, `__doc__` and `__wrapped__` cannot be read.
-- An int whose decimal text has more than 4,300 digits, which only a module that opts in to
-  [promoting ints](../docs/python-int.md) holds, raises `OverflowError`: CPython writes
-  `<int instance with roughly N digits ...>` with `math.log10()`, which takes no such int
-  in Pystachy ([integer-taking `math` calls](../docs/python-int.md#calls-reads-and-conversions);
-  [deviation](../tests/deviations/lib_reprlib_big_int.py)). The limit is CPython's default; there
-  is no `sys.set_int_max_str_digits()`.
+- The limit on an int's decimal text is CPython's default, 4,300 digits; there is no
+  `sys.set_int_max_str_digits()`. A longer int, which only a module that opts in to
+  [promoting ints](../docs/python-int.md) holds, is written as CPython writes it,
+  `<int instance with roughly N digits ...>` ([test](../tests/programs/library/lib_reprlib_big_int.py)).
 
 ## Regular expressions
 
@@ -873,7 +871,8 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   `__hash__` runs more often than with CPython's: twice for a lookup, as where a
   defaultdict is indexed, and four times for each key of a copy
   ([deviation](../tests/deviations/lib_collections_mapping_hashes.py)).
-- `Counter` counts with ints. It supports missing counts of zero, `update` and
+- `Counter` counts with ints. `Counter(a=3, b=1)` counts keyword arguments alone (with an
+  iterable too they are rejected at compile time). It supports missing counts of zero, `update` and
   `subtract` from iterables and mappings, `most_common(n)`, `elements()`,
   `total()`, `+ - | &`, unary `+` and `-`, their in-place forms, and the 3.10
   comparisons, which raise CPython's `TypeError` for a `None` operand. `|` of a
@@ -2478,6 +2477,92 @@ caller gives, which typed code reads back; `queue.Queue[int]` names the class in
   display or `deque[int]()`) and declares in its class body the fields that `_init()` assigns, as
   `__init__()` does not assign them.
 
+### `asyncio`
+
+CPython's `asyncio/futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `exceptions.py` and
+`__init__.py` with marked edits, the messages of its C accelerator (`_asyncio`), and subset
+implementations of `events.py`, `base_events.py` and `coroutines.py` (lib/provenance.md). The
+event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runner`, `sleep()`,
+`create_task()`, `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
+`CancelledError` and its message, `cancelling()` and `uncancel()`, `current_task()`,
+`all_tasks()`, `ensure_future()`, `new_event_loop()`, `get_event_loop()`, `run_until_complete()`,
+`run_forever()`, `stop()`, `call_soon()`, `call_later()` and `call_at()` with their handles, and
+`Future` work as CPython's do ([run](../tests/programs/library/lib_asyncio_run.py),
+[cancel](../tests/programs/library/lib_asyncio_cancel.py),
+[timeouts](../tests/programs/library/lib_asyncio_timeouts.py),
+[errors](../tests/programs/library/lib_asyncio_errors.py),
+[loop](../tests/programs/library/lib_asyncio_loop.py),
+[futures](../tests/programs/library/lib_asyncio_futures.py),
+[results kept across collections](../tests/programs/library/lib_asyncio_gc.py)). A task takes
+its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#coroutines). `locks.py`,
+`queues.py` and `mixins.py` are CPython's too: `Lock`, `Event`, `Semaphore` and
+`BoundedSemaphore` ([test](../tests/programs/library/lib_asyncio_locks.py)), `Condition` and
+`Barrier` ([test](../tests/programs/library/lib_asyncio_condition.py)), and `Queue` with
+`QueueEmpty`, `QueueFull` and `QueueShutDown`
+([test](../tests/programs/library/lib_asyncio_queue.py)).
+
+- **`Queue` is generic in its items' type**, as `concurrent.futures`' `Future` is: a program names
+  it, `q: asyncio.Queue[int] = asyncio.Queue()` or `asyncio.Queue[int]()`, and a bare
+  `asyncio.Queue()` is rejected ([error test](../tests/errors/library/lib_asyncio_queue_bare.py)).
+  No class derives from a generic class in Pystachy, so `PriorityQueue` and `LifoQueue` are left
+  out ([error test](../tests/errors/library/lib_asyncio_priority_queue.py)). A lock's, a
+  condition's or a semaphore's repr shows its hash for its address.
+
+- **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
+  different result types are rejected
+  ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)). A list unpacked as all of
+  its arguments, `gather(*aws)`, gives its results in the list's order, `[]` for an empty list
+  ([test](../tests/programs/library/lib_asyncio_gather_list.py),
+  [exceptions and cancellation](../tests/programs/library/lib_asyncio_gather_list_raise.py)); a
+  list after other arguments is rejected, as Pystachy unpacks no other list into a function's
+  arguments ([error test](../tests/errors/library/lib_asyncio_gather_star_mixed.py)).
+  `return_exceptions=True` and `gather()` of nothing raise `NotImplementedError`; `gather()` finds
+  an awaitable given twice by comparing each with those before it.
+- **A task's `int` result is a 64-bit int** where a module opts in to
+  [promoting ints](../docs/python-int.md#calls-reads-and-conversions): the coroutine's number
+  keeps its size through a direct `await big()`, but await of a task, its `result()` and
+  `gather()` read it through `Task`, a class template of `lib/`, which keeps 64-bit ints, and
+  raise `OverflowError` past 64 bits ([deviation](../tests/deviations/lib_asyncio_python_int_task.py)):
+  `t = asyncio.create_task(big())` then `await t`, where `big()` returns `10**30`.
+- **A `Future` that a program makes holds `None`**: `set_result()` of another value raises
+  `NotImplementedError`; await a task for a value. A task is a `Future`, whose `__await__()` gives
+  the task's result, and so is the future that `loop.create_future()` makes, of a class of its
+  own: await of an object whose class is `Future` itself, as `asyncio.Future()` makes it, does not
+  compile ([error test](../tests/errors/library/lib_asyncio_future_await.py)); make the future
+  with `loop.create_future()`. A done callback takes the future as a `Future`, whose `result()`
+  it cannot call where the future may be a task. Callbacks and tasks run in no `contextvars`
+  context, and take no `context` argument; a task's name is a `str`.
+- **`wait()` takes futures of one type** in a list, tuple or set, and gives CPython's two sets
+  ([test](../tests/programs/library/lib_asyncio_wait.py)); a single future, for which CPython
+  raises `TypeError`, is an error at compile time
+  ([error test](../tests/errors/library/lib_asyncio_wait_future.py)), as are coroutines, which
+  have no `hash()` here. `as_completed()` takes awaitables of one type, gives coroutines of their
+  results or, with `async for`, the futures
+  ([test](../tests/programs/library/lib_asyncio_as_completed.py),
+  [timeout](../tests/programs/library/lib_asyncio_as_completed_timeout.py)), and also rejects a
+  single future ([error test](../tests/errors/library/lib_asyncio_as_completed_future.py)).
+- **Not supported:** `shield()`, `to_thread()`,
+  `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
+  `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
+  `set_exception_handler()` too. Code that uses what `shield()` returns is rejected at
+  compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
+  signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
+  time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
+  awaitable object of another class given to `ensure_future()` or `gather()`.
+- **What CPython reports as objects are freed** is not reported: a task's exception that no code
+  retrieved ([deviation](../tests/deviations/lib_asyncio_never_retrieved.py)), a task destroyed
+  while pending and a coroutine never awaited. `get_event_loop()` without a loop makes one with no
+  `DeprecationWarning` ([deviation](../tests/deviations/lib_asyncio_get_event_loop.py)).
+- **Reprs and the loop.** A future's repr has no callbacks and a task's no coroutine; the loop's
+  class is `BaseEventLoop`, where CPython's is `_UnixSelectorEventLoop`
+  ([deviation](../tests/deviations/lib_asyncio_reprs.py)). An exception that a callback raises is
+  reported on stderr by the default handler's message and the exception's last line, without the
+  callback's source or a traceback. Where no callback is ready and no timer is scheduled, the loop
+  raises `RuntimeError`, where CPython's waits for ever
+  ([deviation](../tests/deviations/lib_asyncio_wait_forever.py)); there is no debug mode.
+  `CancelledError` derives from `BaseException`, as in CPython
+  ([test](../tests/programs/library/lib_asyncio_cancel_base.py)).
+
 ### `concurrent.futures`
 
 CPython's `concurrent/futures/__init__.py`, `_base.py` and `thread.py` with marked edits, for the
@@ -2704,9 +2789,14 @@ not, name the class, as CPython does not check their arguments: types, or number
 reference, as elsewhere in an annotation, and any other argument must still be an annotation
 ([test](../tests/programs/reflection/types_generic_alias_subscripts.py),
 [constants](../tests/programs/reflection/types_generic_alias_constants.py)); `re.Pattern` and `re.Match` follow
-the idiom, as CPython's `_sre` types are generic. At run time, where CPython makes them
-`types.GenericAlias` objects, they are a compile-time error
-([error test](../tests/errors/reflection/types_generic_alias_subscript.py)).
+the idiom, as CPython's `_sre` types are generic. A class whose base follows the idiom, and
+whose own body binds no `__class_getitem__`, inherits it, as CPython finds the base's classmethod:
+its subscripts name it too, through several levels and through a module's attribute
+([test](../tests/programs/reflection/types_generic_alias_inherited.py)); a subclass with a
+`__class_getitem__` of its own, or with a secondary base, does not. At run time, where CPython
+makes them `types.GenericAlias` objects, they are a compile-time error
+([error test](../tests/errors/reflection/types_generic_alias_subscript.py),
+[inherited](../tests/errors/reflection/types_generic_alias_inherited_subscript.py)).
 
 `MappingProxyType(d)` is a read-only view of dict `d`, CPython's `mappingproxy`
 (`lib/_pystachy_mappingproxy.py`): indexing, `in`, `len()`, iteration (which fails as the dict's
@@ -2786,7 +2876,7 @@ Differences from CPython:
   metadata without `Version`. CPython 3.13 returns `None` with a `DeprecationWarning` that
   announces the `KeyError`
   ([deviation](../tests/deviations/lib_importlib_metadata_missing_key.py)).
-- `PackageNotFoundError` takes the name alone, and has no `args`.
+- `PackageNotFoundError` takes the name alone.
 - A message is not an `email.message.Message`: it has the methods above and no `json`. A
   `Content-Type` header does not change how the body is read.
 - Zip files and `.egg` directories on the path are not searched.

@@ -1,0 +1,17 @@
+aexit True True
+returned 1
+aexit False False
+returned 5
+exit True True
+sync returned 2
+exit False False
+sync returned 6
+aexit True True
+returned 1
+aexit False False
+raised x
+exit True True
+sync returned 2
+exit False False
+sync raised y
+[exit 0]

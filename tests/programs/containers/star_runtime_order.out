@@ -1,0 +1,11 @@
+callee
+eval a
+eval xs
+eval b
+eval k
+((0, 1, 2, 9), 'v')
+((1, 2, 3), 'k')
+((0, 1, 2), 'k')
+((1, 2), None)
+TypeError: __main__.f() argument after * must be an iterable, not NoneType
+[exit 0]

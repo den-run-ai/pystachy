@@ -661,10 +661,20 @@ def gen_class_value_issub(self, k: Val, t: Node) -> Val:
         subs = [self.class_value_builtin_record(name)] + ([self.class_value_builtin_record("bool")] if name == "int" else [])
         subs += [self.refl_record(c) for c in kinds if name == "tuple" and c in self.nts]
         subs += [self.refl_record(c) for c in kinds + self.class_value_templates(base) if name == "type" and enum_meta(self, c)]
+        subs += [self.refl_record(c) for c in kinds if self.bkind(c) == name]  # (C(list[int]) for list: builtin_bases.py)
         out = Val("false", "bool")
         for rec in subs:
             isk = self.ptr_cmp("==", k, Val(rec, k.t))
             out = isk if out.v == "false" else Val(self.scalar('or', [out, isk]), "bool")
+        return out
+    if o.t.startswith("fn[b:") and any(self.bkind(c) == o.t[5:-1] for c in kinds):
+        # (a builtin container that a class k may be derives from, as C(list[int]) derives from
+        # list: builtin_bases.py)
+        out = Val("false", "bool")
+        for c in kinds:
+            if self.bkind(c) == o.t[5:-1]:
+                isk = self.class_value_is(k, c)
+                out = isk if out.v == "false" else Val(self.scalar('or', [out, isk]), "bool")
         return out
     if o.t == "exctype" or o.t.startswith("fn[b:") or self.enum_view_class(o.t) != "":
         # (an exception class, a builtin type such as int, or an enum class with members, its

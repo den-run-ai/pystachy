@@ -1,6 +1,6 @@
 """Statements component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bstorage_join
+from src.pystachy_compiler.builtin_bases import BDEL, BITEM, BITER, BREV, BSTORE, bborrow, bfamily, boverrides, bparameter_type, bset, bstorage_join
 from src.pystachy_compiler.bigints import narrows
 from src.pystachy_compiler.utils import identity_abi, identity_default, is_union, safepoint, umembers
 from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
@@ -933,6 +933,8 @@ def gen_stmt_main(self, n: Node) -> None:
                 vs[i] = self.empty(self.empty_of(val.kids[i]), t0.kids[i].s)
             for i in range(len(vs)):
                 self.assign(t0.kids[i], vs[i])
+        elif len(n.kids) == 2 and (t0.kind == "tuple" or t0.kind == "list") and not starred_target(t0) and val.kind == "call" and val.kids[0].kind == "name" and val.kids[0].s == "zip" and not self.bound("zip") and len(val.kids) == 2 and val.kids[1].kind == "starred":
+            self.zip_unzip(t0, val)  # (a, b = zip(*rows): each name a column, calls.py)
         elif len(n.kids) == 2 and t0.kind == "slice" and (self.iterator_call(val) or self.is_mapcall(val) or (val.kind == "listcomp" and val.s == "gen")) and not slice_takes_iterator(self, t0.kids[0], val):
             # (xs[a:b] = range(n), = (f(x) for x in ys), ...: a bytearray's store, or an Any
             # value's that may be one, takes the iterator itself, below: slice_takes_iterator)
@@ -1895,9 +1897,9 @@ def gen_str_append(self, t: Node, rhs: Node, shown: str) -> None:
 
 def gen_may_change(self, b0: Blk, x0: int, n0: int) -> bool:
     # may an op built since position x0 of block b0, or in a block placed after the first n0
-    # of the function, change a dict (wD) or run code of the program (U; every call, whose
-    # callee's effects are not known yet)
-    bad = FXBIT["wD"] | FXBIT["U"]
+    # of the function, change a dict (wD, or wB as specs.OPTW takes it) or run code of the program
+    # (U; every call, whose callee's effects are not known yet)
+    bad = FXBIT["wD"] | FXBIT["wB"] | FXBIT["U"]
     for i in b0.code[x0:]:
         if self.opfx(i, self.fn.fa) & bad != 0:
             return True
@@ -1924,6 +1926,18 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         self.bfill(cur.t, "update", [rhs])
         gen_inplace(self, op, self.bview(cur), rhs)
         return cur
+    kind = self.bkind(cur.t)
+    if bset(kind) and op in ["|", "&", "-", "^"] and "__i" + DUNDER[op][2:] not in self.classes[cur.t].methods:
+        if kind == "set":
+            # o |= t, o &= t, o -= t, o ^= t of a class deriving from set: set's own, in place,
+            # and o stays the object it is
+            if op == "|":
+                self.bfill(cur.t, "update", [rhs])
+            gen_inplace(self, op, self.bview(cur), rhs)
+            return cur
+        if DUNDER[op] not in self.classes[cur.t].methods:
+            # (frozenset has no in-place operators: CPython rebinds o to o op t, a new frozenset)
+            self.err(f"{op}= on an object of {short(cur.t)}, which derives from frozenset, is not supported: CPython rebinds the variable to a new frozenset, which is no {short(cur.t)}; write y = x {op} t")
     family = bfamily(self, cur.t)
     if (is_list(family) and (op == "+" or op == "*")) or (is_dict(family) and op == "|"):
         # o += xs, o *= n, o |= m of a builtin family's union (a plain list or dict, or an object
@@ -1974,6 +1988,8 @@ def gen_inplace(self, op: str, cur: Val, rhs: Node) -> Val:
         # s |= t, s &= t, s -= t, s ^= t of a set t: s changes in place (a frozenset s is
         # rebound to s op t, as CPython's has no in-place operators)
         b = self.expr(rhs, unopt(cur.t))
+        if bset(self.bkind(b.t)):
+            b = self.bview(b)  # (an object of a class deriving from set or frozenset: its table, which CPython's set_ior reads)
         if b.t == "dyn" and cur.t == "set[dyn]":
             # (an Any value: the in-place operator of the set's box, which changes this set where b
             # holds a set or a frozenset, and raises CPython's TypeError for any other value)
@@ -2193,7 +2209,7 @@ def enum_zip(self, args: list[Node]) -> bool:
     # whether args are those of enumerate(zip(a, ...)) or enumerate(zip(a, ...), start), which a
     # for loop compiles as zip's loop with a count (gen_for_). Any other nesting is rejected
     # there, and zip() of no argument, which that loop does not compile
-    if len(args) == 0 or len(args) > 2 or not self.iterator_call(args[0]) or args[0].kids[0].s != "zip" or len(args[0].kids) < 2:
+    if len(args) == 0 or len(args) > 2 or not self.iterator_call(args[0]) or args[0].kids[0].s != "zip" or len(args[0].kids) < 2 or len([a for a in args[0].kids[1:] if a.kind == "starred"]) > 0:
         return False
     return len(args) == 1 or args[1].kind not in ["kw", "starred", "dstar"] or (args[1].kind == "kw" and args[1].s == "start")
 
@@ -2203,6 +2219,9 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
     body = n.kids[2].kids
     if arg is None and len(hide) == 0 and self.refl_unroll_for(n):
         return  # (a loop over constant attribute names: reflection.py)
+    packed = self.zip_pack(it)
+    if packed is not None:
+        it = packed  # (zip(*rows): lib's generator, or zip() of the items of a display or fixed tuple)
     names: list[str] = []
     names_in(tgt, names)
     for nm in names:

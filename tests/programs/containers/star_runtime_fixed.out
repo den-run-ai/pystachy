@@ -1,0 +1,26 @@
+24
+power0 TypeError: power() missing 1 required positional argument: 'base'
+power1 1
+power2 1
+power3 TypeError: power() takes from 1 to 2 positional arguments but 3 were given
+power4 TypeError: power() takes from 1 to 2 positional arguments but 4 were given
+power5 TypeError: power() takes from 1 to 2 positional arguments but 5 were given
+dup TypeError: power() got multiple values for argument 'exp'
+unknown TypeError: power() got an unexpected keyword argument 'e'
+kwonly TypeError: kw_only() missing 1 required keyword-only argument: 'key'
+kwonly-given (1, 7)
+kwonly-many TypeError: kw_only() takes 1 positional argument but 2 positional arguments (and 1 keyword-only argument) were given
+posonly (2, 3, 4)
+posonly-few TypeError: pos_only() missing 1 required positional argument: 'c'
+resize0 TypeError: Rect.resize() missing 2 required positional arguments: 'w' and 'h'
+resize1 TypeError: Rect.resize() missing 1 required positional argument: 'h'
+resize2 6
+resize3 TypeError: Rect.resize() takes 3 positional arguments but 4 were given
+point0 TypeError: Point.__init__() missing 2 required positional arguments: 'x' and 'y'
+point1 TypeError: Point.__init__() missing 1 required positional argument: 'y'
+point2 2
+point3 TypeError: Point.__init__() takes 3 positional arguments but 4 were given
+ann 30 30
+bob TypeError: Point.__init__() missing 1 required positional argument: 'y'
+cy 1 2 TypeError: Point.__init__() takes 3 positional arguments but 4 were given
+[exit 0]
