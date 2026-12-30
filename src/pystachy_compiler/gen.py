@@ -1678,6 +1678,7 @@ from src.pystachy_compiler.variables import (
     gen_dry as variables_dry,
     gen_cell_recheck as variables_cell_recheck,
     gen_cell_stale as variables_cell_stale,
+    gen_stale_testable as variables_stale_testable,
     gen_early as variables_early,
     gen_empty as variables_empty,
     gen_empty_default_typed as variables_empty_default_typed,
@@ -4593,6 +4594,9 @@ class Gen:
 
     def cell_stale(self, n: Node, name: str) -> Val:
         return variables_cell_stale(self, n, name)
+
+    def stale_testable(self, t: str, nt: str) -> bool:
+        return variables_stale_testable(self, t, nt)
 
     def fill(self, n: Node, m: str, args: list[Node], want: str='') -> Val:
         return variables_fill(self, n, m, args, want)

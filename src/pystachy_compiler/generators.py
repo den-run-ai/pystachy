@@ -1749,7 +1749,9 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
-    if x in dels or t == "" or t == NONEVAR or "?" in t or self.static_type(mk("name", x, g.line, [])) != t:
+    if x in dels or t == "" or t == NONEVAR or "?" in t:
+        return ""
+    if narrowed_at(self, x, g) != t and not seedable(self, f, x, g):
         return ""
     if stale_test(self, f, x, g) and not starts_after(fbody, x, g):
         return ""
@@ -1762,6 +1764,23 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
         self.newhints[key] = LATECELL
         return "ask"
     return ""
+
+
+def narrowed_at(self, x: str, g: Node) -> str:
+    # the type that variable x has where generator expression g is written: the one a test
+    # there narrowed it to, or its own
+    return self.static_type(mk("name", x, g.line, []))
+
+
+def seedable(self, f: FnInfo, x: str, g: Node) -> bool:
+    # may generator expression g, which reads f's variable x late, take what a test narrowed x to
+    # where g is written as a stale test (Closure.seed): each read in g's own code tests x again,
+    # or takes x's own type where that gives CPython's result (variables.py's cell_stale), so a
+    # read finds what the function bound x to since. Where such a test is made of x's type
+    # (stale_testable), g makes no test of x that a read may outlast (stale_test, which reads x
+    # once) and no lambda in it names x (a lambda takes the cell, at x's own type)
+    t = self.ltype[x]
+    return self.stale_testable(t, narrowed_at(self, x, g)) and not stale_test(self, f, x, g) and not lambda_names(g, x)
 
 
 def gen_genexp_value(self, n: Node) -> Val:
@@ -1807,6 +1826,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     caps: list[str] = []
     late: list[str] = []
     once: dict[str, bool] = {}
+    seed: dict[str, str] = {}
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1840,7 +1860,10 @@ def gen_genexp_value(self, n: Node) -> Val:
             how = LATECELL if self.drying > 0 else late_read(self, f, fbody, x, n)
         if how == LATECELL and self.drying == 0:
             late.append(x)  # (not passed: its closure takes the cell, see below)
-            if stale_test(self, f, x, n) and not lambda_names(d, x):
+            nt = narrowed_at(self, x, n)
+            if nt != self.ltype[x]:
+                seed[x] = nt  # (a test narrowed it here: seedable)
+            elif stale_test(self, f, x, n) and not lambda_names(d, x):
                 once[x] = True
         else:
             # (speculative typing passes x's value, of x's type, as a pass that asks for the cell
@@ -1904,6 +1927,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         c = self.closures[int(made.t[5 : made.t.find(":", 5)])]
         c.f.gfirst = own
         c.once = once
+        c.seed = seed
         for x in late:
             c.late[x] = self.fnkey(f) + LATE + x
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])
