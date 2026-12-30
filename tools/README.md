@@ -10,7 +10,7 @@ which checks each kind of change needs.
 
 | Task | Entry point | What it establishes |
 |---|---|---|
-| Check source hygiene and compiler unit tests | `make check-fast` | Python lint/type checks, repository hygiene and selected fast compiler tests. |
+| Check source hygiene and compiler unit tests | `make check-fast` | Python lint/type checks, repository hygiene, relative Markdown links and anchors ([check_doc_links.py](check_doc_links.py)) and selected fast compiler tests. |
 | Run adapted pytest tests natively | [pytest_native.py](pytest_native.py) | Static collection, generated typed fixtures/tests and independent original-pytest phase comparison; see the [bounded source contract](../docs/pytest-native.md). |
 | Check shared example and benchmark assertions | [pytest_native_suites.py](pytest_native_suites.py) | Explicit independent suites with isolated imports, original pytest comparison and complete case execution; `make test-pytest-workloads` runs JIT/AOT. |
 | Qualify original upstream test methods | [pytest_native_upstream.py](pytest_native_upstream.py), [pytest_native_json_repair.py](pytest_native_json_repair.py) | Original unittest/pytest cases, exact source and case inventories, adapted pytest, generated CPython and native JIT/AOT must agree. See [upstream selections](../tests/upstream/pytest/README.md). |

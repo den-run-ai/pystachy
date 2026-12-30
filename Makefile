@@ -647,6 +647,8 @@ lean-ratchet:
 check-repository:
 	$(PY) tools/check_repository_hygiene.py
 	$(PY) -m unittest discover -s tools -p test_repository_hygiene.py
+	$(PY) tools/check_doc_links.py
+	$(PY) -m unittest discover -s tools -p test_doc_links.py
 
 # ruff (findings only, ruff.toml), shellcheck of the scripts as POSIX sh, and clang's warnings on the C
 # sources; pip install -r tools/requirements-dev.txt gives the versions CI uses
