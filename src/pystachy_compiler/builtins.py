@@ -437,6 +437,18 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if name == "__pys_tempfile_open":
             return Val(self.rt("pys_open_excl", "i64", tvs), "int")
         return Val(self.rt("pys_mkstemp", rtt("str"), tvs), "str")
+    if name == "__pys_stat_fields":
+        # os.stat()'s fields for lib/_pystachy_osstat.py alone (runtime.c's pys_stat_fields): the
+        # path's struct stat, followed through a symbolic link where follow is true
+        if self.curfn.mod != "_pystachy_osstat" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_osstat.py"):
+            self.err(f"name '{name}' is not defined")
+        if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+            self.err(f"name '{name}' is not defined")
+        statpath = self.expr(args[0], "str")
+        statfollow = self.expr(args[1], "int")
+        if statpath.t != "str" or statfollow.t != "int":
+            self.err(f"invalid argument to private stat primitive {name}: expected str and int, got {typestr(statpath.t)} and {typestr(statfollow.t)}")
+        return Val(self.rt("pys_stat_fields", "ptr", [f"ptr {statpath.v}", f"i64 {statfollow.v}"]), "list[int]")
     if name == "__pys_urandom":
         # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
         # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled

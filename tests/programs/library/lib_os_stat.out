@@ -1,0 +1,16 @@
+5 True False False 1
+<class 'os.stat_result'> stat_result float int int
+True True True
+True True True
+True True
+10 5 True True True True True True
+10 5 10
+['st_mode', 'st_ino', 'st_dev', 'st_nlink', 'st_uid', 'st_gid', 'st_size', 'st_atime', 'st_mtime', 'st_ctime'] True
+True True True True True
+5 5 5 5 5
+5 True
+True False True
+FileNotFoundError [Errno 2] No such file or directory: 'DIR/missing.txt'
+FileNotFoundError [Errno 2] No such file or directory: 'DIR/missing.txt'
+ValueError: stat: embedded null character in path
+[exit 0]

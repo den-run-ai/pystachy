@@ -283,6 +283,7 @@
   "tests/programs/library/lib_logging_int_min.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"], ["@m.logging$Manager.getLogger", "rejected"]], "union": [["@m.logging$Manager._clear_cache", "rejected"], ["@m.logging$Manager.getLogger", "rejected"], ["@m.string$Formatter._vformat", "rejected"], ["@m.string$Formatter.vformat", "rejected"]]},
   "tests/programs/library/lib_logging_make_record.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]], "union": [["@m.string$Formatter._vformat", "rejected"], ["@m.string$Formatter.vformat", "rejected"]]},
   "tests/programs/library/lib_logging_stderr.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"], ["@m.logging$Manager.getLogger", "rejected"]], "union": [["@m.logging$Manager._clear_cache", "rejected"], ["@m.logging$Manager.getLogger", "rejected"], ["@m.string$Formatter._vformat", "rejected"], ["@m.string$Formatter.vformat", "rejected"]]},
+  "tests/programs/library/lib_os_stat.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_pathlib.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_pathlib_glob_case.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_pathlib_subclass.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},

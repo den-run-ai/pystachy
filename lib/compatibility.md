@@ -2135,6 +2135,29 @@ gives as bytes, are a compile-time error
   keeps the directory that `mkdtemp()` found ([deviation](../tests/deviations/lib_tempfile_tempdir.py)).
   Assigning `tempfile.tempdir` is unsupported.
 
+### `os.stat()`
+
+`os.stat()` and `os.lstat()` are `lib/_pystachy_osstat.py`'s, which the compiler calls for a call of
+them in a module of the program's through a name that only top-level imports bind (`import os`,
+`import os.path`, `from os import stat`), with a path and, of `stat()`, `follow_symlinks=`. Lib's
+own modules keep the builtin `os`'s, so `genericpath`'s and `posixpath`'s functions that call
+them stay uncompiled. Their
+`os.stat_result` holds the file's `struct stat` as CPython's does on Linux: the ten items (`st_mode`
+to `st_ctime`, the times in whole seconds) by index, `stat.ST_*` and iteration, and as
+attributes, with the times as floats (seconds plus nanoseconds times `1e-9`, CPython's
+computation, so `st_mtime` equals `os.path.getmtime()`) and nanoseconds, `st_blksize`,
+`st_blocks` and `st_rdev`; its `repr()`, `==` and `hash()` are CPython's, and `stat.S_IS*()` take
+its `st_mode` ([test](../tests/programs/library/lib_os_stat.py),
+[symbolic links](../tests/programs/library/lib_os_lstat_link.py)). The errors are CPython's.
+
+- A path is a `str` or an object with `__fspath__()`, such as `pathlib`'s; bytes, a descriptor and
+  `dir_fd=` are compile-time errors, as are the functions as values
+  ([error test](../tests/errors/library/lib_os_stat_value.py)). Slices of a `stat_result` are
+  unsupported.
+- A `stat_result` is no tuple: `isinstance(r, tuple)` is false
+  ([deviation](../tests/deviations/lib_os_stat_tuple.py)), and its attributes can be assigned,
+  where CPython's are read-only.
+
 ### `pathlib`
 
 `pathlib` is Pystachy's own subset (`lib/pathlib.py`) of CPython 3.13.16's package, for POSIX: its

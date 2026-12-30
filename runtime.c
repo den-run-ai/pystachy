@@ -4772,6 +4772,26 @@ static double stat_secs(struct timespec t) {   /* CPython's float of a time, sec
   double f = t.tv_nsec * 1e-9;                 /* statements, which clang does not fuse into an FMA */
   return t.tv_sec + f;
 }
+/* os.stat(p), os.lstat(p) unless follow, for lib/_pystachy_osstat.py's stat_result: struct stat's
+   fields as CPython's holds them on Linux, st_mode, st_ino, st_dev, st_nlink, st_uid, st_gid and
+   st_size, each time's seconds and nanoseconds (access, modification, change), st_blksize,
+   st_blocks and st_rdev; CPython's errors, named by the path */
+List *pys_stat_fields(Str *p, I follow) {
+  struct stat st;
+  if (nul(p)) pys_fail(follow ? "ValueError: stat: embedded null character in path" : "ValueError: lstat: embedded null character in path");
+  if (follow ? stat(p->s, &st) : lstat(p->s, &st)) oserr(p->s);
+#ifdef __APPLE__
+  struct timespec a = st.st_atimespec, m = st.st_mtimespec, c = st.st_ctimespec;
+#else
+  struct timespec a = st.st_atim, m = st.st_mtim, c = st.st_ctim;
+#endif
+  I v[16] = {(I)st.st_mode, (I)st.st_ino, (I)st.st_dev, (I)st.st_nlink, (I)st.st_uid, (I)st.st_gid, (I)st.st_size,
+             (I)a.tv_sec, (I)a.tv_nsec, (I)m.tv_sec, (I)m.tv_nsec, (I)c.tv_sec, (I)c.tv_nsec,
+             (I)st.st_blksize, (I)st.st_blocks, (I)st.st_rdev};
+  List *l = pys_list_new_atomic(16);
+  for (int i = 0; i < 16; i++) pys_list_append(l, v[i]);
+  return l;
+}
 I pys_getsize(Str *p) { return stat1(p).st_size; }
 #ifdef __APPLE__
 double pys_getmtime(Str *p) { return stat_secs(stat1(p).st_mtimespec); }

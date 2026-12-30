@@ -151,6 +151,59 @@ class ImportFileKindTests(unittest.TestCase):
                 self.assertNotIn(b"mine-time", result.stdout)
 
 
+    def test_os_stat_calls(self):
+        # Calls of os.stat() and os.lstat() through a name that only top-level imports bind become
+        # calls of lib/_pystachy_osstat.py's (loader.os_stat_calls); a rebound or local name, a
+        # function as a value and dir_fd= keep os's, as before
+        def callees(source):
+            body = parsed(source)
+            loader.os_stat_calls(body)
+            found = []
+
+            def walk(n):
+                if n.kind == "call" and n.kids and n.kids[0].kind == "name":
+                    found.append(n.kids[0].s)
+                for k in n.kids:
+                    walk(k)
+            walk(body)
+            imports = [(st.s, [a.s for a in st.kids]) for st in body.kids if st.kind == "import"]
+            return found, imports
+
+        for source, want in [('import os\nos.stat("a")\nos.lstat("b")\n', ["_pys_os_stat", "_pys_os_lstat"]),
+                             ('import os\nimport os.path\nprint(os.stat("a", follow_symlinks=False))\n', ["print", "_pys_os_stat"]),
+                             ('import os as o\no.stat(path="a")\n', ["_pys_os_stat"]),
+                             ('from os import stat as s\ns("a")\n', ["_pys_os_stat"])]:
+            with self.subTest(source=source):
+                found, imports = callees(source)
+                self.assertEqual([f for f in found if f != "print" or "print" in want], want)
+                self.assertIn(("from", ["_pys_os_stat", "_pys_os_lstat"] if "_pys_os_lstat" in want else ["_pys_os_stat"]), imports)
+        for source in ['import os\nos = 3\nos.stat("a")\n', 'import os\ndef f():\n    os = 1\nos.stat("a")\n',
+                       'import os\nf = os.stat\n', 'import os\nos.stat("a", dir_fd=3)\n',
+                       'from os import stat\ng = stat\nstat("a")\n', 'import os\nos.stat(*["a"])\n']:
+            with self.subTest(source=source):
+                found, imports = callees(source)
+                self.assertNotIn("_pys_os_stat", found)
+                self.assertNotIn("_pystachy_osstat", str(imports))
+
+
+    def test_os_stat_calls_leave_lib_modules(self):
+        # lib's CPython genericpath and posixpath call os.stat() and os.lstat() in functions that a
+        # program using them does not compile: the hook leaves lib's modules alone, so such a
+        # program loads no lib/_pystachy_osstat.py, where a call of the program's own does
+        root = Path(__file__).resolve().parent.parent
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
+        environment["PYSTACHY_HOME"] = str(root)
+        for main, wanted in (('import posixpath\nprint(posixpath.join("a", "b"))\n', False),
+                             ('import os\nimport posixpath\nprint(posixpath.join("a", "b"), os.stat(".").st_size >= 0)\n', True)):
+            with self.subTest(main=main), tempfile.TemporaryDirectory() as temporary:
+                source = Path(temporary) / "main.py"
+                source.write_text(main)
+                result = subprocess.run([sys.executable, str(root / "pystachy.py"), "ir", str(source)],
+                                        env=environment, capture_output=True, timeout=300, cwd=root)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(b"_pystachy_osstat" in result.stdout, wanted)
+
+
 class BindingTargetTests(unittest.TestCase):
     @staticmethod
     def reference(st, out, walrus):

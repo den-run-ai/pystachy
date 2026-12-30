@@ -74,6 +74,7 @@ from src.pystachy_compiler.specs import (
     ANNKINDS,
     BOPENS,
     TEMPCALLS,
+    OSSTATS,
     CBUILTIN,
     CTYPES,
     GENERICS,
@@ -2768,6 +2769,92 @@ def strptime_import(n: Node) -> None:
     n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
 
 
+def os_stat_name(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
+    # (os_stat_calls) the OSSTATS name for call n of the builtin os's stat() or lstat() through a name
+    # of mods (os.stat(...)) or funcs (bound by from os import stat), without a star argument or a
+    # keyword other than path and follow_symlinks (dir_fd stays os's, which the compiler rejects); else ""
+    if n.kind != "call" or len(n.kids) == 0:
+        return ""
+    f = n.kids[0]
+    what = ""
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in mods:
+        what = f.s
+    elif f.kind == "name" and f.s in funcs:
+        what = funcs[f.s]
+    if what != "stat" and what != "lstat":
+        return ""
+    for a in n.kids[1:]:
+        if a.kind == "starred" or a.kind == "dstar" or (a.kind == "kw" and a.s != "path" and a.s != "follow_symlinks"):
+            return ""
+    return "_pys_os_" + what
+
+
+def os_stat_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], sites: list[Node]) -> None:
+    # (os_stat_calls) the calls in tree n that os_stat_name() names
+    for k in n.kids:
+        os_stat_sites(k, mods, funcs, sites)
+    if os_stat_name(n, mods, funcs) != "":
+        sites.append(n)
+
+
+def os_stat_calls(n: Node) -> None:
+    # the calls of the builtin os's stat() and lstat() in module body n, a module of the program's
+    # (lib's, whose genericpath and posixpath call them in functions that programs using those
+    # modules do not compile, keep os's), through a name that only top-level imports bind (import
+    # os, import os.path, import os as o, from os import stat as s):
+    # each is made a call of the OSSTATS name for its function, lib/_pystachy_osstat.py's, imported
+    # after the module's docstring and __future__ imports; a from import whose name is only called so
+    # drops it. Another use stays os's, which the compiler rejects as before
+    mods: dict[str, bool] = {}
+    funcs: dict[str, str] = {}
+    imports: dict[str, int] = {}  # (how many import statements bind each name so)
+    for st in n.kids:
+        for a in st.kids if st.kind == "import" else NOKIDS:
+            if a.kind != "alias" or len(a.kids) != 2:
+                continue
+            mod = st.s == "" and (a.kids[1].s == "os" or (a.s == "os" and a.kids[1].s.startswith("os.")))
+            fn = st.s == "from" and a.kids[1].s == "os" and (a.kids[0].s == "os.stat" or a.kids[0].s == "os.lstat")
+            if not mod and not fn:
+                continue
+            imports[a.s] = (imports[a.s] if a.s in imports else 0) + 1
+            if mod:
+                mods[a.s] = True
+            else:
+                funcs[a.s] = a.kids[0].s[len("os."):]
+    for nm in list(imports):
+        if bind_count(n.kids, nm) != 2 * imports[nm] or local_binds(n, nm) or (nm in mods and nm in funcs):
+            if nm in mods:
+                del mods[nm]
+            if nm in funcs:
+                del funcs[nm]
+    if len(mods) == 0 and len(funcs) == 0:
+        return
+    sites: list[Node] = []
+    os_stat_sites(n, mods, funcs, sites)
+    for nm in list(funcs):
+        if name_reads(n, nm) != len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]):
+            del funcs[nm]  # (named other than by a call that can be made: os's name, rejected as before)
+    sites = [c for c in sites if c.kids[0].kind == "attr" or c.kids[0].s in funcs]
+    if len(sites) == 0:
+        return
+    used: dict[str, int] = {}
+    for c in sites:
+        name = os_stat_name(c, mods, funcs)
+        c.kids[0] = mk("name", name, c.kids[0].line, [])
+        if name not in used or c.line < used[name]:
+            used[name] = c.line
+    for st in n.kids:
+        if st.kind == "import" and st.s == "from":
+            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or len(a.kids) != 2 or a.kids[1].s != "os"]
+    n.kids = [st for st in n.kids if st.kind != "import" or st.s != "from" or len(st.kids) > 0]
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    first = min([used[k] for k in used])
+    src = "from _pystachy_osstat import " + ", ".join([OSSTATS[k] + " as " + k for k in OSSTATS if k in used]) + "\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
+
+
 def import_family(n: Node, fam: dict[str, bool]) -> bool:
     # the names in code n that may name a subclass of ImportError (#1504), added to fam (which holds
     # ImportError, ModuleNotFoundError and the names found so far): a class one of whose bases is
@@ -3007,6 +3094,7 @@ class Loader:
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
         tempfile_calls(m.body)
+        os_stat_calls(m.body)
         binary_opens(m.body)
         self.libstrptime = not self.rtmode and len(self.dirs) > 0 and self.lib_module("datetime") and self.lib_module("_strptime")
         if not self.rtmode and len(self.dirs) > 0:
@@ -3441,6 +3529,8 @@ class Loader:
         tb_import(self.parsed[key])
         safepoint()
         tempfile_calls(self.parsed[key])
+        if not self.in_lib(path):
+            os_stat_calls(self.parsed[key])  # (lib's own, CPython's genericpath and posixpath, keep os's)
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
