@@ -79,6 +79,7 @@ class ShardVerificationTests(unittest.TestCase):
         compiler.write_text(f"#!{sys.executable}\n" + STAGE + '''import json
 import os
 from pathlib import Path
+import signal
 import sys
 args = sys.argv[1:]
 if args and args[0] == "tools/ci_sample.py":
@@ -143,6 +144,11 @@ if args[0] in ("ir", "rt", "check") and args[1].startswith("tests/"):  # (a case
     sys.exit(0)
 if args[0] == "pystachy.py":
     args = args[1:]
+# (a rebuild whose background job dies before it writes its status: its step must fail)
+if (args[:2] == ["build", "pystachy.py"] and args[args.index("-o") + 1].endswith(("/pystachy-nopy", "/pystachy-ubsan"))
+        and Path("mock-mode").read_text() == "rebuild-killed"):
+    os.kill(os.getppid(), signal.SIGKILL)
+    sys.exit(9)
 # (stage 3's attempts: tools/self_compile_once.sh requires one)
 restarts = Path("mock-mode").exists() and Path("mock-mode").read_text() == "restarts"
 stage(args, attempts=3 if restarts else 1)
@@ -303,6 +309,20 @@ esac
                 self.assertEqual(failed_report["result"], "fail")
                 results = {step["name"]: step["result"] for step in failed_report["steps"]}
                 self.assertEqual(results["backout-0"], "pass" if failure == "suite-failure" else "fail")
+
+    def test_a_rebuild_that_dies_in_the_background_fails_its_step(self):
+        # (python-free and ubsan start their rebuilds as background jobs when gc-self is not in the group)
+        for group in ("python-free-0", "ubsan-0"):
+            with self.subTest(group=group):
+                result, report, logs = self.run_group(group)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertGreater(report["steps"][1]["rebuild_seconds"], 0)
+                result, report, logs = self.run_group(group, "rebuild-killed")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual([(step["name"], step["result"]) for step in report["steps"]],
+                                 [("bootstrap", "pass"), (group, "fail")])
+                self.assertFalse((self.root / "build/verify" / ("python-free.status" if group.startswith("python")
+                                                                else "ubsan.status")).exists())
 
     def test_each_shard_runs_its_share_of_the_corpus(self):
         observed = {}
