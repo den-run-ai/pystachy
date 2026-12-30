@@ -25,6 +25,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from src.pystachy_compiler.specs import IROPS  # noqa: E402
 from src.pystachy_compiler.utils import numeric_identity  # noqa: E402
 
 DEFAULT_CHECKER = ROOT / "tools/lean_boundary/.lake/build/bin/pystachy-boundary"
@@ -396,6 +397,18 @@ def infer_certificate(nodes, entry=0):
     return certificate
 
 
+_EFFECTS = [None, None]  # (the snapshot whose effect summaries the second holds)
+
+
+def snapshot_effects(snapshot):
+    """The call summaries of check_lean_effects for a snapshot: the compiler's effects joined with
+    an independent scan of every function body, as the access model uses them; one at a time."""
+    if _EFFECTS[0] is not snapshot:
+        from check_lean_effects import summaries  # (it imports this module)
+        _EFFECTS[:] = [snapshot, summaries(snapshot)]
+    return _EFFECTS[1]
+
+
 def descriptor_table(snapshot):
     """The tags of the program's boxes: runtime.c's builtin DynTypes and the program's own."""
     raw = snapshot.get("dynamic_types")
@@ -746,6 +759,58 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
     for parameter in range(len(parameters)):
         if definitions[f"%a{parameter}"][0] == "dyn":
             dynamic.add(f"%a{parameter}")
+    # Closure cells. A cell pointer is a value a function loads from its environment's constant
+    # word k (mach.load %ptr of mach.addr(env, k)); the word the pointer points to is a location of
+    # its own, named by that SSA value, which mem.loads of a dyn read (a copy) and a mem.store of a
+    # dyn value through the pointer writes. Any other store, but to a private slot, and any
+    # operation whose effects (the compiler's summary joined with check_lean_effects' scan of each
+    # body, or RUNTIME's) may write anything, may write it: each cell then gets an unknown tag
+    # (cell_write). Nothing depends on what the pointer points to.
+    # (the other adapters validate a function with certify off: they read no node of it)
+    environments = {value for value, (typ, _, _) in definitions.items() if typ == "env"} if certify else set()
+    environment_words, cells = {}, {}
+    for block in live:
+        for op in block["operations"]:
+            if (op["op"] == "mach.addr" and len(op["operands"]) == 2 and len(op["results"]) == 1
+                    and op["operands"][0]["value"] in environments and op["operands"][1]["value"].isdigit()):
+                environment_words[f"%t{op['results'][0]}"] = op["operands"][0]["value"]
+    for block in live:
+        for op in block["operations"]:
+            if (op["op"] == "mach.load" and op["text"] == "" and op["type"] == "%ptr" and len(op["operands"]) == 1
+                    and len(op["results"]) == 1 and op["operands"][0]["value"] in environment_words):
+                cells[f"%t{op['results'][0]}"] = f"<cell>%t{op['results'][0]}"
+    effects = snapshot_effects(snapshot) if cells else None
+    # (a cell pointer existed before this call of the function, so it points into none of the
+    # function's own stack slots, unless a slot's address is stored into memory; callees store
+    # into a slot they are given, never its address, as the access model and the effect scan trust)
+    slot_stored = any(op["op"] in {"mem.store", "mach.store"} and len(op["operands"]) == 2
+                      and op["operands"][1]["value"] in slots for block in live for op in block["operations"])
+
+    def cell_write(op):
+        """None where op writes no closure cell; the cell pointer where it is a mem.store of a dyn
+        value through one (which other cells' pointers may alias); "all" where it may write any."""
+        kind, operands = op["op"], op["operands"]
+        if not cells or kind in {"mem.load", "mach.load", "phi"}:
+            return None
+        if kind in {"mem.store", "mach.store"}:
+            address = operands[0]["value"] if operands else ""
+            if address in slots and (address not in escaped or not slot_stored):
+                return None
+            if (kind == "mem.store" and address in cells and len(operands) == 2 and operands[1]["type"] == "dyn"
+                    and operands[1]["value"] in definitions):
+                return address
+            return "all"
+        from check_lean_effects import WRITES, runtime_writes, writes
+        if kind in {"call", "init"}:
+            tokens = effects.get(op["text"] if kind == "call" else "@init." + op["text"])
+            if tokens is None or (kind == "call" and not effects.identity_argument(op, symbol, set(slots))):
+                return "all"
+            return "all" if "U" in tokens or "U?" in tokens or WRITES & set(tokens) else None
+        if kind == "rt":
+            return "all" if runtime_writes(op) else None
+        tokens = set(IROPS.get(kind, "*").split())
+        return "all" if "*" in tokens or writes(tokens) else None
+
     # (to a fixed point: blocks need not be listed in dominance order)
     boxes = set(dynamic)
     changed = True
@@ -796,6 +861,14 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
         address = operands[0]["value"] if operands else ""
         results = {f"%t{n}" for n in op["results"]}
         state = {pair for pair in state if pair[0] not in results}
+        written = cell_write(op)
+        if written is not None:
+            # (a write that may reach a cell ends every cell's pairs; its own store pairs it again)
+            state = {pair for pair in state if not pair[1].startswith("<cell>")}
+            if written in cells:
+                state.add((operands[1]["value"], cells[written]))
+        elif kind == "mem.load" and address in cells and op["type"] == "dyn" and len(results) == 1:
+            state.add((f"%t{op['results'][0]}", cells[address]))
         if address in slots and address not in escaped and kind in {"mem.store", "mach.store", "landing"}:
             state = {pair for pair in state if pair[1] != address}
             if (kind == "mem.store" and len(operands) == 2 and operands[1]["type"] == "dyn"
@@ -864,6 +937,7 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
     payloads = 0
     paired_guards = 0
     threaded = 0
+    cell_havocs = 0
     stop = ("node", {"op": "stop"})
 
     def emit(node):
@@ -1002,6 +1076,13 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
                 emit({"op": "choice", "yes": len(nodes) + 1, "no": handler})
             address = operands[0]["value"] if operands else ""
             private = address in slots and address not in escaped
+            written = cell_write(op)
+            if written is not None:
+                # (before the op and its unwind edge: code it runs may write a cell, then raise)
+                for location in sorted(cells.values()):
+                    if written not in cells or location != cells[written]:
+                        following({"op": "havoc", "dst": location})
+                        cell_havocs += 1
             if kind in {"gen.promise", "gen.resume", "gen.drop"} and len(operands) != 1:
                 # (without a handle, gen.promise is a generator's own suspension state)
                 raise Unsupported("a generator's own suspension is outside the prototype")
@@ -1012,6 +1093,11 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
             if kind == "mem.load" and private:
                 shape(op, 1, 1)
                 following({"op": "copy", "dst": results[0], "src": address})
+            elif kind == "mem.load" and address in cells and op["type"] == "dyn":
+                shape(op, 1, 1)
+                following({"op": "copy", "dst": results[0], "src": cells[address]})
+            elif written in cells:
+                following({"op": "copy", "dst": cells[written], "src": operands[1]["value"]})
             elif kind in {"mem.store", "mach.store"} and private:
                 source = operands[1]["value"]
                 if kind == "mem.store" and source in definitions:
@@ -1153,6 +1239,7 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
     return candidate, {"function": symbol, "stage": "typed-after", "nodes": len(nodes),
                        "payloads": payloads, "layouts": sum(len(node["tags"]) for node in nodes if node["op"] == "class_payload"),
                        "paired_guards": paired_guards,
+                       "cells": len(cells), "cell_havocs": cell_havocs,
                        "threaded_edges": threaded, "omitted_blocks": len(blocks) - len(live),
                        "escaped_slots": len(escaped),
                        "scope": "dyn.payload guards in one normalized function", "limitations": LIMITATIONS}
