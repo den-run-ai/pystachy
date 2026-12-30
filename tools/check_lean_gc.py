@@ -60,20 +60,54 @@ LIMITATIONS = (
     "array may be atomic (unscanned) reaches a use whose type lets that array hold pointers, and that "
     "words that may be pointers are written only into scanned arrays. The runtime's array kinds "
     "(allocators, copies, columns and writes keep their arrays' kinds; empty.kind sets the kind of a "
-    "dict's or set's next tables), the exported type holes and key descriptors, IR operand and "
-    "declared types, item types and the Python adapter are trusted; a program's proof needs every "
+    "dict's or set's next tables), the exported type holes and key descriptors, lowering's builtin view "
+    "of each list or dict subclass and that the words its construction copies into one's header form a "
+    "valid header (as field initialization trusts it), IR operand and declared types, item types and "
+    "the Python adapter are trusted; a program's proof needs every "
     "function accepted. Does not prove pointers in other atomic memory (strings, buffers), GC roots "
     "or lifetime.")
 
 
+# The program's classes that the IR's type names can mean (use_classes): the classes whose names
+# are a type placeholder's (class K, class T), each list or dict subclass's builtin view (Rows's
+# list[str]), and the struct indexes of its hidden header words with each one's word of the
+# builtin container's header (" list.2" is word 2).
+_CLASSES = {"named": frozenset(), "views": {}, "headers": {}}
+HEADER_FAMILIES = {"list": " list.", "dict": " dict."}  # (check_lean_fields' HEADER)
+
+
+def use_classes(snapshot):
+    """Reads the snapshot's classes for container, open_part and the header copies: a class's view
+    is lowering's builtin type of it, else of the template it specializes (origin)."""
+    table = snapshot.get("classes") if isinstance(snapshot.get("classes"), dict) else {}
+    lowered = (snapshot.get("lowering") or {}).get("classes") or {}
+    layouts = snapshot.get("class_layouts") if isinstance(snapshot.get("class_layouts"), dict) else {}
+    views, headers = {}, {}
+    for name, entry in lowered.items():
+        origin = lowered.get(entry.get("origin") or "") if isinstance(entry, dict) else None
+        view = (entry.get("builtin") if isinstance(entry, dict) else "") or \
+            (origin.get("builtin") if isinstance(origin, dict) else "") or ""
+        made = view[:view.find("[")] if isinstance(view, str) and view.endswith("]") and "[" in view else ""
+        prefix = HEADER_FAMILIES.get(made)
+        if prefix is None:
+            continue  # (only a list or dict subclass, whose header the field check names)
+        views[name] = view
+        fields = (layouts.get(name) or {}).get("fields") or []
+        headers[name] = {k: int(field[len(prefix):]) for k, field in enumerate(fields)
+                         if isinstance(field, str) and field.startswith(prefix) and field[len(prefix):].isdigit()}
+    _CLASSES.update(named=frozenset(name for name in table if name in PLACEHOLDERS),
+                    views=views, headers=headers)
+
+
 def container(typ):
     """The list, dict or set type a value of type typ is, if any: an optional one's (null has no
-    array), or the receiver of a builtin method bound to it (fn[d:append:list[str]] is the list)."""
+    array), the receiver of a builtin method bound to it (fn[d:append:list[str]] is the list), or a
+    list or dict subclass's builtin view (use_classes)."""
     while typ.startswith("opt[") and typ.endswith("]"):
         typ = typ[4:-1]
     if typ.startswith("fn[d:") and typ.endswith("]") and typ.count(":") >= 2:
         typ = typ[typ.index(":", 5) + 1:-1]
-    return typ
+    return _CLASSES["views"].get(typ, typ)
 
 
 def family(typ):
@@ -85,7 +119,9 @@ def family(typ):
 
 
 def open_part(part):
-    return part in PLACEHOLDERS or "?" in part
+    """Whether a part of a type is one the IR leaves open: a placeholder, unless it names a program
+    class (class T, use_classes), or a part spec_view opened (a runtime signature's variable)."""
+    return (part in PLACEHOLDERS and part not in _CLASSES["named"]) or "?" in part
 
 
 def spec_types(name):
@@ -100,6 +136,17 @@ def spec_view(typ):
     """A runtime signature's type with each type variable as an open part ("?S", "list[?T]"), so
     that a program's class of a variable's name (class R) is not taken for one."""
     return re.sub(r"[A-Za-z_][A-Za-z0-9_]*", lambda m: "?" + m.group(0) if m.group(0) in SPEC_VARIABLES else m.group(0), typ)
+
+
+def own_type(op):
+    """An op's own result type, with each program class's name that its runtime signature's result
+    names as a variable kept open there ("*T" of list.get stays "*?T" in a program of class T)."""
+    named = _CLASSES["named"]
+    spec = spec_types(op["text"]) if op["op"] == "rt" and named else []
+    variables = named & set(re.split(r"[\[\],*&]", spec[0])) if spec else set()
+    if not variables:
+        return op["type"]
+    return re.sub(r"[A-Za-z_][A-Za-z0-9_]*", lambda m: "?" + m.group(0) if m.group(0) in variables else m.group(0), op["type"])
 
 
 def operand_view(op, position):
@@ -216,6 +263,7 @@ def memory_types(snapshot):
     views are of different families, is untyped: its loads assume nothing, and each store is
     checked by its own views. Every store of a typed word is checked against what its loads then
     assume."""
+    use_classes(snapshot)
     context = {"classes": snapshot.get("classes") or {}, "layouts": snapshot.get("class_layouts") or {}}
     views, escaped = {}, set()
     for fn in snapshot["functions"]:
@@ -400,6 +448,79 @@ def generator_returns(snapshot):
     return returns
 
 
+HEADER_COPY = frozenset({"field.addr", "mach.addr", "mach.load", "mem.store"})  # (lowering's header copy)
+
+
+def header_copies(fn, producers, types, kinds, slots):
+    """The header copies of fn's new list and dict subclass objects (use_classes): {(block, offset
+    of its last store): (object, source)}. Lowering makes such an object with alloc.fixed, then
+    stores into each of its header words (fields " list.k" or " dict.k") the word k of one
+    container of its builtin family's header (mach.load of mach.addr(source, k), text list.header
+    or dict.header), with nothing but those addresses, loads and stores between the first load and
+    the last store. The field check proves each header word stored before any read, and trusts the
+    stored words to form a valid header: the object's arrays are then the source's. Any other
+    store into a subclass's header, and a raw store into a subclass object, is unsupported."""
+    views, headers = _CLASSES["views"], _CLASSES["headers"]
+    if not views:
+        return {}
+    stores, places = {}, {}
+    for block in fn["blocks"]:
+        for offset, op in enumerate(block["operations"]):
+            places[id(op)] = (block["label"], offset)
+            if op["op"] not in ("mem.store", "mach.store") or not op["operands"]:
+                continue
+            address = op["operands"][0]["value"]
+            made = producers.get(address)
+            if made is not None and made["op"] == "field.addr" and made["operands"]:
+                holder = made["operands"][0]
+                if holder["type"] in views and made["immediate"] in headers.get(holder["type"], {}):
+                    if op["op"] != "mem.store" or len(op["operands"]) != 2:
+                        raise boundary.Unsupported("a raw store into a list or dict subclass's header")
+                    stores.setdefault(holder["value"], []).append((op, holder["type"], made["immediate"]))
+                continue
+            # (a raw address: the object itself, or an element of it)
+            base = made["operands"][0]["value"] if made is not None and made["op"] == "mach.addr" and made["operands"] else address
+            maker, typ = producers.get(base), types.get(base) or ""
+            while typ.startswith("opt[") and typ.endswith("]"):
+                typ = typ[4:-1]
+            if typ in views or (maker is not None and maker["op"] == "alloc.fixed" and maker["type"] in views):
+                raise boundary.Unsupported("a raw store into a list or dict subclass object")
+    copies = {}
+    for holder, group in stores.items():
+        cls = group[0][1]
+        maker = producers.get(holder)
+        words = headers[cls]
+        sources, loads = set(), []
+        for op, _, index in group:
+            load = producers.get(op["operands"][1]["value"])
+            address = producers.get(load["operands"][0]["value"]) if load is not None and load["op"] == "mach.load" \
+                and load["text"] == "" and len(load["operands"]) == 1 else None
+            if address is None or address["op"] != "mach.addr" or len(address["operands"]) != 2 \
+                    or address["text"] != family(views[cls]) + ".header" \
+                    or address["operands"][1]["value"] != str(words[index]):
+                sources.add(None)
+                continue
+            sources.add(address["operands"][0]["value"])
+            loads.append(load)
+        source = next(iter(sources)) if len(sources) == 1 else None
+        located = [places[id(op)] for op in loads + [op for op, _, _ in group]]
+        complete = (maker is not None and maker["op"] == "alloc.fixed" and maker["type"] == cls
+                    and sorted(index for _, _, index in group) == sorted(words)
+                    and source in kinds and source not in slots and kinds[source] == family(views[cls])
+                    and len({label for label, _ in located}) == 1)
+        if complete:
+            label, first, last = located[0][0], min(o for _, o in located), max(o for _, o in located)
+            block = next(block for block in fn["blocks"] if block["label"] == label)
+            window = block["operations"][first:last + 1]
+            ours = {id(op) for op, _, _ in group}
+            complete = all(op["op"] in HEADER_COPY and (op["op"] != "mem.store" or id(op) in ours) for op in window) \
+                and max(places[id(op)][1] for op, _, _ in group) == last
+        if not complete:
+            raise boundary.Unsupported("a list or dict subclass's header is not copied from one container at its construction")
+        copies[(label, last)] = (holder, source)
+    return copies
+
+
 def program_tables(snapshot):
     """What normalize reads of the whole program: its interface tables and generators' returns."""
     return {"interfaces": interface_tables(snapshot), "returns": generator_returns(snapshot)}
@@ -446,6 +567,7 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
     and program: program_tables(snapshot), if the caller has them."""
     words, invariants, *rest = memory or ({}, {})
     untyped = rest[0] if rest else set()
+    use_classes(snapshot)
     context = {"classes": snapshot.get("classes") or {}, "layouts": snapshot.get("class_layouts") or {}}
     validation = dict(snapshot, functions=[boundary.word_validation(fn)])
     try:
@@ -463,7 +585,7 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
         for op in block["operations"]:
             for n in op["results"]:
                 producers[f"%t{n}"] = op
-                types[f"%t{n}"] = op["type"]
+                types[f"%t{n}"] = own_type(op)
     def word(address):
         """What a memory word holds, {suffix: tags}, for an address of a typed word or an open global
         (None: unknown), nothing ({}) for an untyped word; or None where the address names no such
@@ -707,6 +829,9 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
             found.add(holds_pointer(part))
         return found != {False}
 
+    # (a new list or dict subclass object has no arrays its uses may assume, alloc.fixed's unknown
+    # tags, until its last header word is stored from its source container: header_copies)
+    copied = header_copies(fn, producers, types, kinds, slots)
     labels = {block["label"] for block in fn["blocks"]}
     nodes, origins, obligations = [], {}, 0
     stop = ("node", {"op": "stop"})
@@ -1038,7 +1163,8 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                 emit({"op": "choice", "yes": len(nodes) + 1, "no": into(label, block["handler"])})
             # (a suspension uses what it yields, not the word it passes)
             used = yielded(op) if kind == "gen.yield" else args
-            if kind not in ("phi", "empty.kind"):  # (empty.kind sets a kind: no use of an array)
+            # (empty.kind sets a kind, and field.addr takes an object's field address: no use of an array)
+            if kind not in ("phi", "empty.kind", "field.addr"):
                 for position, operand in enumerate(used):
                     if not operand["value"].startswith("%") or operand["value"] in slots:
                         continue
@@ -1132,6 +1258,10 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                                  and op["immediate"] < len(holes) else args[0]["type"])
                 tags = None if tag is None else sorted({tag, SCANNED}) if kinds[holder] == "set" else [tag]
                 emit({"op": "choice", "yes": len(nodes) + 1, "no": made(kept, tags, len(nodes) + 1)})
+            if (label, offset) in copied:
+                # (a new list or dict subclass object's last header word: it has its source's arrays)
+                holder, source = copied[(label, offset)]
+                emit({"op": "jump", "next": moved(holder, source, len(nodes) + 1)})
             if kind in ("mem.store", "mach.store") and direct_access(op) and args[0]["value"] in private and args[0]["value"] in kinds:
                 emit({"op": "jump", "next": moved(args[0]["value"], args[1]["value"], len(nodes) + 1)})
             elif kind in ("mach.store", "landing") and args and args[0]["value"] in private and args[0]["value"] in kinds:
@@ -1324,6 +1454,7 @@ def check_all(snapshot, checker=boundary.DEFAULT_CHECKER):
     boundary.check_header(snapshot)
     boundary.require("holes" in snapshot and "key_descriptors" in snapshot,
                      "type holes missing: inspect with --guard-evidence")
+    use_classes(snapshot)
     records, codes = [], [0]
     declared = {fn["symbol"]: [fn["parameters"][i]["representation"] for i in argument_parameters(fn["parameters"])]
                 for fn in snapshot["functions"]}
