@@ -421,7 +421,14 @@ explicit role:
   call, a generator's resumption or an unknown operation. The unknown tags come
   first, so the operation's exception edge, its unwind target or its block's
   handler, has them too. A test of a cell's box then guards a later reload of the
-  cell only where nothing between may write memory. Only `dyn` values have such a
+  cell only where nothing between may write memory, but for a cell that only its
+  owner stores, which cannot run during the closure's calls: the words of the
+  function's own environment (loaded from its `env` slot) that the frontend names
+  in the closure's `ownedcells` (the typed-after snapshot's lowering record), as
+  the compiler's proofs keep them (`ir.owned_cell_casts`). A call, an
+  initializer, an indirect call, a runtime function or a generator's resumption
+  keeps what such a cell holds; a store through another address, a generator's
+  own suspension and an unknown operation still forget it. Only `dyn` values have such a
   location: a cell holding a union or an optional value is the closed-union
   check's, and a function's own cells (which it allocates) have none
   ([`test_lean_boundary_cells.py`](../test_lean_boundary_cells.py), with every pass
