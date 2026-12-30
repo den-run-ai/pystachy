@@ -1,0 +1,6 @@
+await True
+small task True True
+task OverflowError: Python int too large to convert to C long
+result OverflowError: Python int too large to convert to C long
+gather OverflowError: Python int too large to convert to C long
+[exit 0]

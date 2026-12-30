@@ -756,7 +756,14 @@ def _pystachy_gather(coros_or_futures, return_exceptions):
             # Pystachy port: each child has a result, which return_exceptions=False, the only
             # one supported, leaves (the first exception or cancellation set outer's
             # exception); a comprehension, whose list takes the results' type, also None
-            results = [child.result() for child in children]
+            try:
+                results = [child.result() for child in children]
+            except OverflowError as exc:
+                # Pystachy port: a result past 64 bits, which a task of lib/ cannot hold where a
+                # module opts in to promoting ints (lib/compatibility.md#asyncio): the error
+                # that awaiting the task raises, where CPython's results are all there
+                outer.set_exception(exc)
+                return
 
             if outer._cancel_requested:
                 # If gather is being cancelled we must propagate the

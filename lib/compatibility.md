@@ -2308,6 +2308,12 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   arguments ([error test](../tests/errors/library/lib_asyncio_gather_star_mixed.py)).
   `return_exceptions=True` and `gather()` of nothing raise `NotImplementedError`; `gather()` finds
   an awaitable given twice by comparing each with those before it.
+- **A task's `int` result is a 64-bit int** where a module opts in to
+  [promoting ints](../docs/python-int.md#calls-reads-and-conversions): the coroutine's number
+  keeps its size through a direct `await big()`, but await of a task, its `result()` and
+  `gather()` read it through `Task`, a class template of `lib/`, which keeps 64-bit ints, and
+  raise `OverflowError` past 64 bits ([deviation](../tests/deviations/lib_asyncio_python_int_task.py)):
+  `t = asyncio.create_task(big())` then `await t`, where `big()` returns `10**30`.
 - **A `Future` that a program makes holds `None`**: `set_result()` of another value raises
   `NotImplementedError`; await a task for a value. A task is a `Future`, whose `__await__()` gives
   the task's result, and so is the future that `loop.create_future()` makes, of a class of its

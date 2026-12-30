@@ -276,6 +276,7 @@ these closed-union limits do not apply to them.
 | Object operators | An `int` operand of a class's arithmetic operator method, as in `o + n`, `n * o`, `o += n`, `divmod(o, n)` and `o ** n`, is 64-bit, whatever the method's module ([fractions deviation](../tests/deviations/lib_fractions_big_int_operand.py)). Comparisons keep it. |
 | Tuple consumers | `sum()`, `min()`, `max()`, `any()`, `all()`, `sorted()` and `list()` use the corresponding list-item representation and its limits. |
 | Fixed-width `Any` unboxing | Assigning to an explicit fixed-width `int` or `int \| None` in a module without the opt-in. Passing the value through `Any` itself preserves it. |
+| `asyncio` tasks | A coroutine's `int` result keeps its size through a direct `await`, but a task's (await of the task, `result()`, `gather()`) crosses asyncio's `Task`, a class template of `lib/` that keeps its module's 64-bit ints ([deviation](../tests/deviations/lib_asyncio_python_int_task.py)). Await the coroutine itself for such a number. |
 | Some non-integer container searches | Searching `list[float]` can narrow even when a float equals the large int. Fixed-tuple, generator and iterator searches compare items individually and can compare large ints with floats exactly. |
 
 Membership searches compare full integer values in supported integer lists,
