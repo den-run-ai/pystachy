@@ -419,6 +419,12 @@ runtime function or indirect call runs: any function whose address is taken, any
 any generator body).
 Within a function, a global loaded and stored only directly is a location, which an
 operation that may write globals (`check_lean_effects`) may change to a value of its domain.
+A load of it is paired with it, as a private slot's load is, until it is stored or such an
+operation runs: a test of the loaded value narrows the global, so a reload after a None test
+is not None (`vars()` of a module global in a loop).
+
+A word read as `None` (`slot.unpack` of a tuple's `None` item, at a variable index) is null:
+the IR's operand and container item types are trusted, as for every other packed word.
 
 A field's "is assigned" flag (`class_layouts`' flags, which the compiler tests to raise
 `AttributeError`) stands for its field where every compiled store of true in it follows a store
@@ -458,7 +464,7 @@ chained conditions; [`test_lean_union_memory.py`](../test_lean_union_memory.py) 
 a field store, pack or argument outside its union (also one after a `None` parameter), a
 list item that is a str's raw word rather than its box, an uninitialized field, a default read
 before its class statement, and swapped branches of a chained join must each be rejected. It
-also compiles eight small programs into its temporary directory: an indirect call through a
+also compiles nine small programs into its temporary directory: an indirect call through a
 Callable constant that passes null, an unboxed int, or calls no Callable value; a function
 that runs only as a Callable, called before the global it reads is stored; the compiled form of
 that call inside a `try`, with its definition check removed; a definition flag set through
@@ -467,11 +473,14 @@ plain union, without its None test. Lean must reject each. In two others, a fiel
 after its flag's test (and a `select` by the flag) must be rejected when the test is removed or
 reversed, the select's arms swapped, the flag set before its field's store, without one or
 through a raw address, or null stored into the field between test and read; a local's read when
-its definition check is removed or reversed, or its flag set before its store. In the last,
+its definition check is removed or reversed, or its flag set before its store. In another,
 each threaded join must be rejected when a chained `and` passes on true where its second test
 failed or its first join's edge is made true, the first branch or a `not`'s is swapped, an
 `or` of a phi and a None test is made an `and`, or the branch of a join a `with` covers is
-swapped.
+swapped. In another, a global's reload after its None test must be rejected when null is
+stored into it, or a call that writes it runs, between its load and the test, or the test's
+branches are swapped; and a tuple item read as `None` must not pass the null test of the union
+it joins.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,

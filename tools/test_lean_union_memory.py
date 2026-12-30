@@ -28,7 +28,8 @@ UNION = "union[int,str]"
 # flag's test, show selects Ref.shared or the class default by the flag) and locals that a
 # definition flag guards (pick's v, pair's split optional value); boolean joins (both's chained
 # isinstance tests through a block that only passes its phi on, optional_member's not, refine's
-# or of a phi with a None test, inside's test under a with's handler).
+# or of a phi with a None test, inside's test under a with's handler); a global reloaded after its
+# None test (show) and a tuple's None item read at a variable index (item).
 PROGRAMS = {
     "indirect": '''from typing import Callable
 
@@ -176,6 +177,45 @@ print(both(Base(1), Base(2)), both(Base(1), 3), both(4, Base(5)))
 print(optional_member(3), optional_member("ab"), optional_member(None))
 print(refine(1), refine(1.5), refine(True), refine("word"), refine(None))
 print(inside(Base(8)), inside(9), inside(None))
+''',
+    "globals": '''class A:
+    def __init__(self) -> None:
+        self.a = 1
+
+
+class B:
+    def __init__(self) -> None:
+        self.b = "x"
+
+
+found: A | B | None = None
+
+
+def remember(v: A | B | None) -> None:
+    global found
+    found = v
+
+
+def show() -> str:
+    if found is None:
+        return "none"
+    return str(vars(found))
+
+
+def item(i: int) -> str:
+    t = (1, "a", None, [2])
+    v = t[i]
+    if v is None:
+        return "none"
+    return str(v)
+
+
+print(show())
+remember(A())
+print(show())
+remember(B())
+print(show())
+print(item(0), item(1), item(2), item(3))
 ''',
     "locals": '''def pick(flag: bool, n: int) -> str:
     if flag:
@@ -559,6 +599,45 @@ class UnionMemoryTests(unittest.TestCase):
         for symbol, case, mutate in cases:
             with self.subTest(symbol=symbol, case=case):
                 snapshot = copy.deepcopy(self.joins)
+                mutate(self.function(snapshot, symbol))
+                self.assertEqual(self.status(snapshot, symbol), "rejected")
+
+    def test_a_global_reloaded_after_its_test_keeps_what_it_tested(self):
+        # (show reloads found after its None test; item's None arm is a word read as None)
+        for symbol in ("@f.show", "@f.item"):
+            self.assertEqual(self.status(copy.deepcopy(self.globals), symbol), "accepted")
+        def loaded(fn):
+            # (show's first load of found, whose None test then tells nothing of found: a write
+            # between them must end what the test says of the global)
+            return next((block, offset, op) for block, offset, op in self.operations(fn)
+                        if op["op"] == "mem.load" and op["operands"][0]["value"] == "@g.found")
+        def stored(fn):
+            block, offset, load = loaded(fn)
+            block["operations"].insert(offset + 1, dict(copy.deepcopy(load), op="mem.store", type="", results=[],
+                                                        operands=[dict(load["operands"][0]),
+                                                                  {"value": "null", "type": load["type"]}]))
+        def called(fn):
+            # (a call of remember, which writes found, here with None)
+            block, offset, _ = loaded(fn)
+            call = copy.deepcopy(next(op for _, _, op in self.operations(self.function(self.globals, "@main.init"))
+                                      if op["op"] == "call" and op["text"] == "@f.remember"))
+            call["operands"][0]["value"] = "null"
+            block["operations"].insert(offset + 1, call)
+        def untested(fn):
+            next(op for _, _, op in self.operations(fn) if op["op"] == "cbr")["targets"].reverse()
+        def unboxed(fn):
+            # (item's branch on the None test of its phi swapped: the None arm reaches str())
+            phi = next(op for _, _, op in self.operations(fn) if op["op"] == "phi")
+            producers = {f"%t{n}": op for _, _, op in self.operations(fn) for n in op["results"]}
+            branch = next(op for _, _, op in self.operations(fn) if op["op"] == "cbr"
+                          and producers[op["operands"][0]["value"]]["op"] == "ptr.cmp"
+                          and phi["type"] == producers[op["operands"][0]["value"]]["operands"][0]["type"])
+            branch["targets"].reverse()
+        cases = [("@f.show", "null stored", stored), ("@f.show", "global written by a call", called),
+                 ("@f.show", "test swapped", untested), ("@f.item", "None test swapped", unboxed)]
+        for symbol, case, mutate in cases:
+            with self.subTest(symbol=symbol, case=case):
+                snapshot = copy.deepcopy(self.globals)
                 mutate(self.function(snapshot, symbol))
                 self.assertEqual(self.status(snapshot, symbol), "rejected")
 
