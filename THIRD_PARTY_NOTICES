@@ -203,6 +203,10 @@ Modules/_codecsmodule.c, Objects/unicodeobject.c and Objects/stringlib/codecs.h 
 subset, following their behaviour and messages and keeping the C module's docstrings; it is
 derived from Python and is used under the same license and copyright notice.
 
+lib/_pystachy_array.py ports the integer and floating-point arrays of CPython 3.13.16's
+Modules/arraymodule.c to Pystachy's subset, following its behaviour and messages and keeping its
+docstrings; it is derived from Python and is used under the same license and copyright notice.
+
 lib/_pystachy_atexit.py ports CPython 3.13.16's Modules/atexitmodule.c to Pystachy's subset,
 following its order of callbacks and keeping the C module's docstrings; it is derived from Python
 and is used under the same license and copyright notice.

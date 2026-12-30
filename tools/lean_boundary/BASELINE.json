@@ -210,6 +210,7 @@
   "tests/programs/library/lib_argparse_type_error.py": {"fields": [["@f.re$_parse", "unsupported"]]},
   "tests/programs/library/lib_argparse_unknown.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_argparse_version.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
+  "tests/programs/library/lib_array.py": {"fields": [["@main.init", "unsupported"]], "union": [["@f.array$_float_item", "unsupported"], ["@f.array$_int_item", "rejected"], ["@m.array$array-1.__add__", "unsupported"], ["@m.array$array-1.__init__", "unsupported"], ["@m.array$array-1.__iter__", "unsupported"], ["@m.array$array-1._cmp", "unsupported"], ["@m.array$array-1.extend", "unsupported"], ["@main.init", "unsupported"]]},
   "tests/programs/library/lib_ast_serialize_data_union.py": {"access": [["@f.ast_serialize$_sha1$_block", "unsupported"]]},
   "tests/programs/library/lib_ast_serialize_errors.py": {"access": [["@f.ast_serialize$_sha1$_block", "unsupported"]]},
   "tests/programs/library/lib_ast_serialize_parse.py": {"access": [["@f.ast_serialize$_sha1$_block", "unsupported"]]},

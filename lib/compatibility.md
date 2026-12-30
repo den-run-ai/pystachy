@@ -242,7 +242,7 @@ Not supported, as compile-time errors:
 
 CPython's `reprlib`, with marked edits. `reprlib.repr()`, `aRepr` and `Repr` (`repr()` and
 `repr1()`, its size limits, `maxlevel`, `fillvalue` and `indent` as an int or a str, with its
-`ValueError`) write strs, ints, tuples, lists, sets, frozensets, dicts, deques and nested
+`ValueError`) write strs, ints, tuples, lists, sets, frozensets, dicts, deques, arrays and nested
 containers as CPython does, and every other value, numbers and objects of classes among them, by
 its `repr()` within `maxother` ([test](../tests/programs/library/lib_reprlib.py)). A subclass of
 `Repr` may override `repr_tuple()`, `repr_int()` and the other methods for those types.
@@ -256,11 +256,9 @@ and the exact type as it runs, so typed containers need no `Any` storage:
 - A method that a subclass of `Repr` defines for the name of another type (`repr_C` for the
   objects of a class `C`) is not looked for: such a value is written by `repr_instance()`
   ([deviation](../tests/deviations/lib_reprlib_subclass_method.py)). So is an object of a class
-  that derives from `tuple`, `list`, `set`, `frozenset`, `dict` or `deque` (a NamedTuple, a
-  `collections` mapping), whose `__repr__()` exception then propagates where CPython writes
-  `<C instance at 0x...>`.
-- `array.array` values, which CPython writes with `repr_array()`, are written by
-  `repr_instance()`, as Pystachy ships no `array` module.
+  that derives from `tuple`, `list`, `set`, `frozenset`, `dict`, `deque` or `array` (a
+  NamedTuple, a `collections` mapping), whose `__repr__()` exception then propagates where CPython
+  writes `<C instance at 0x...>`.
 - A tuple of more than nine items of different types, which has no `repr()` either, is rejected
   at compile time.
 - `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
@@ -550,8 +548,8 @@ format.
 - An unsigned 8-byte value from 2\*\*63 on (`Q`, and the native `L`, `N` and `P`) raises
   `OverflowError: integer result does not fit in 64 bits` as it is unpacked, since Pystachy's ints
   are 64-bit ([deviation](../tests/deviations/lib_struct_unsigned64.py)).
-- Buffers are `bytes`: these functions take no `bytearray`, and Pystachy has no `memoryview` or `array`, and `pack_into()`,
-  which writes into one, raises `NotImplementedError`.
+- Buffers are `bytes`: these functions take no `bytearray` or [`array`](#array), and Pystachy has no
+  `memoryview`; `pack_into()`, which writes into one, raises `NotImplementedError`.
 - A format of more than nine values gives a tuple of more than nine items, which can be unpacked
   into names and indexed, but not printed, compared or hashed
   ([tuples](../docs/language/typing.md)).
@@ -560,6 +558,43 @@ format.
 - `struct.pack` and the module's other functions as values (`f = struct.pack`) raise
   `NotImplementedError` when called, as the compiler makes the calls by their names. A `Struct`'s
   methods are values, as `Struct("!I").pack` is.
+
+### `array`
+
+Pystachy's own subset of CPython's C module (`lib/_pystachy_array.py`, after `Modules/arraymodule.c`;
+the compiler loads it for `import array`): `array` of the integer type codes `b`, `B`, `h`, `H`,
+`i`, `I`, `l`, `L`, `q` and `Q` and the floating-point codes `f` and `d`, made from a list, a tuple,
+a range, a generator, bytes, a bytearray or another array; `typecode` and `itemsize` (an `l` is 8
+bytes, as on Linux); indexing, item assignment and deletion, `len()`, `in` and iteration;
+`append()`, `extend()`, `insert()`, `pop()`, `remove()`, `index()`, `count()`, `reverse()`,
+`tolist()`, `fromlist()`, `tobytes()`, `frombytes()` and `byteswap()`; `+`, `*` and their in-place
+forms; comparisons, `repr()`, `copy.copy()` and `copy.deepcopy()`; `typecodes` and `ArrayType`.
+Items are converted and range-checked as CPython converts them, with its `OverflowError` and
+`TypeError` messages, and an `f` holds a C float ([test](../tests/programs/library/lib_array.py)).
+
+- An item is an int or a float, as its type code says, so what an array gives typed code is an
+  `int | float` value, which arithmetic, comparisons and `print()` take as it is; `int(x)` or
+  `float(x)` gives it one type. In a module that opts in to [promoting ints](../docs/python-int.md),
+  arithmetic of such an item with an int is rejected at compile time (a promoting int is no member
+  of a closed union with a float): convert the item first.
+- The unicode codes `u` and `w` raise `NotImplementedError`, and the `TypeError` of `hash()` names
+  the class `array`, where CPython names it `array.array`
+  ([deviation](../tests/deviations/lib_array_unicode.py)).
+- Slices (`a[1:3]`, and assigning or deleting one) are rejected at compile time, as Pystachy has no
+  slice objects for `__getitem__()`; `a.tolist()[1:3]` works.
+- There is no buffer protocol: `bytes(a)` and `memoryview(a)` are rejected (use `a.tobytes()`).
+  There is no `buffer_info()`, `tofile()`, `fromfile()` or pickling, and no subclass of `array`.
+- An item is an int (a bool is one) or, for `f` and `d`, an int or a float: an object with
+  `__index__()` or `__float__()` raises `TypeError`, where CPython converts it.
+- The class is a class template, specialized by its initializer's type, whose objects share one
+  layout: arrays made from lists, tuples and generators share a list, and `array.array` is called,
+  stored and tested (`isinstance()`, also with `collections.abc.MutableSequence`, which CPython
+  registers it as, and `type(a) is array.array`
+  ([test](../tests/programs/library/lib_array_abc.py))), but comparing two names of the class
+  (`array.ArrayType is array.array`) and `issubclass(array.array, ...)` are rejected at compile
+  time.
+- In a module that keeps 64-bit ints, an `L` or a `Q` item past `2**63 - 1`, which only
+  `frombytes()` or `byteswap()` can make, raises `OverflowError`.
 
 ### `binascii`
 
@@ -573,7 +608,7 @@ messages): `hexlify` and `b2a_hex` with `sep` and `bytes_per_sep`, `unhexlify` a
 `b2a_qp` and `a2b_qp` (with `quotetabs`, `istext` and `header`), `crc32` and `crc_hqx`.
 `binascii.Incomplete` exists, as in CPython, where no function raises it.
 
-- Binary data is `bytes`: these functions take no `bytearray`, and Pystachy has no `memoryview` or `array`. The `a2b_*()`
+- Binary data is `bytes`: these functions take no `bytearray` or `array`, and Pystachy has no `memoryview`. The `a2b_*()`
   functions also take a `str` of ASCII characters, as CPython's do. Another type of argument
   is a compile-time error, where CPython raises `TypeError`.
 - `hexlify(data, None)` and `b2a_hex(data, None, n)` separate nothing, as without a `sep`, where
@@ -607,7 +642,7 @@ edited module passes the 40 tests of `test_base64`; a
 [checksum over pseudo-random inputs](../tests/programs/library/lib_base64_random.py) covers every
 codec.
 
-- Binary data is `bytes`: these functions take no `bytearray`, and Pystachy has no `memoryview` or `array`. The decoders
+- Binary data is `bytes`: these functions take no `bytearray` or `array`, and Pystachy has no `memoryview`. The decoders
   also take a `str` of ASCII characters, as CPython's do. Another type of argument is a
   compile-time error, where CPython raises `TypeError`
   (error tests: [a str to encode](../tests/errors/library/lib_base64_encode_str.py),
@@ -1797,8 +1832,8 @@ CPython's `ValueError` for every method but `close()` (`iter()` returns it, and 
 raises). Positions and sizes count bytes, as in CPython.
 
 - `getbuffer()` (a `memoryview` of the buffer), `readinto()` and `readinto1()` (into a writable
-  buffer, such as a `bytearray`) are unavailable, as Pystachy has no `memoryview` or `array`
-  and these methods take no `bytearray`; so are `detach()` and `fileno()` (which raise `io.UnsupportedOperation`) and
+  buffer, such as a `bytearray`) are unavailable, as Pystachy has no `memoryview`
+  and these methods take no `bytearray` or `array`; so are `detach()` and `fileno()` (which raise `io.UnsupportedOperation`) and
   pickling. A call of any is a compile-time error.
 - Invalid argument types such as `BytesIO("x")`, `write("x")` (and so `print(..., file=)` to a
   `BytesIO`) are compile-time errors, as are attributes of the program's own on one.

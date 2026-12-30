@@ -864,6 +864,8 @@ def gen_cabc_exact(self, c: str, k: str) -> int:
         return 1 if k in ["Hashable", "Iterable", "Reversible", "Sized", "Container", "Collection", "Sequence"] else 0
     if o == "collections$deque" and lib_source(self.classes[o].node.line, self.libdir, "collections/__init__.py") and (k == "Sequence" or k == "MutableSequence"):
         return 1
+    if o == "array$array" and lib_source(self.classes[o].node.line, self.libdir, "_pystachy_array.py") and k in ["Reversible", "Sequence", "MutableSequence"]:
+        return 1  # (arraymodule.c registers MutableSequence)
     if o == CABCS + "$KeysView" or o == CABCS + "$ItemsView":
         if k == "Set" or k == "MappingView":
             return 1  # (CPython's derive from MappingView and Set)

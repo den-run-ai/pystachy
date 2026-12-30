@@ -68,6 +68,7 @@ described [below](#unchanged-cpython-files).
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
 | 🟡 `struct` | Unchanged CPython on a subset port of the C module `_struct` (`_pystachy_struct`) | `pack`, `unpack`, `unpack_from`, `iter_unpack`, `calcsize` and `Struct` for every code of the native and standard tables, with CPython's bytes, values and errors | The format must be known as the program compiles (`calcsize()` takes any); `bytes` buffers; no `pack_into` |
+| 🟡 `array` | Subset port of CPython's C module (`_pystachy_array`) | `array` of the integer and floating-point type codes: construction, indexing, the list-like methods, `tolist()`, `fromlist()`, `tobytes()`, `frombytes()`, `byteswap()`, `+`, `*`, comparisons, `repr()`, copies; `typecodes`, `ArrayType` | Items are `int \| float` values to typed code; no `u` or `w` codes, slices, buffer protocol or files; see [limits](compatibility.md#array) |
 | 🟢 `binascii` | Subset port of CPython's C module (`_pystachy_binascii`) | Hex with separators, base64 with strict mode, uu, quoted-printable, `crc32`, `crc_hqx`, `Error` and `Incomplete` | Bytes and ASCII-str arguments only; Python functions, not builtins |
 | 🟡 `zlib` | Subset implementation of its checksum functions | `adler32(data[, value])` and `crc32(data[, value])` on bytes, including incremental checksums | Compression, decompression and other buffer types are unsupported |
 | 🟢 `base64` | Adapted CPython, on `binascii` | Base64 with `altchars` and `validate`, its standard and URL-safe functions, Base32 and Base32hex with `casefold` and `map01`, Base16, Ascii85, base85 and Z85, `encode()` and `decode()` of binary files, `encodebytes()` and `decodebytes()` | Bytes arguments, and ASCII-str ones for the decoders; no `main()` |
@@ -236,9 +237,10 @@ to the compiled paths listed here and in the compatibility reference.
 `_pystachy_binascii.py` is `binascii`, `_pystachy_codecs.py` is `_codecs`, `_pystachy_atexit.py` is
 `atexit`, `_pystachy_struct.py` is `_struct`, `_pystachy_thread.py` is `_thread`,
 `_pystachy_unicodedata.py` is `unicodedata`, `_pystachy_itertools.py` is `itertools`,
-`_pystachy__io.py` is `_io`, `_pystachy_gc.py` is `gc`, modules CPython builds into its interpreter: Pystachy loads those
-files for `import binascii`, `import _codecs`, `import atexit`, `import _struct`, `import _thread`,
-`import unicodedata`, `import itertools`, `import _io` and `import gc`, where CPython imports its C modules.
+`_pystachy__io.py` is `_io`, `_pystachy_gc.py` is `gc`, `_pystachy_array.py` is `array`, modules CPython builds into its
+interpreter: Pystachy loads those files for `import binascii`, `import _codecs`, `import atexit`, `import _struct`,
+`import _thread`, `import unicodedata`, `import itertools`, `import _io`, `import gc` and `import array`, where CPython
+imports its C modules.
 `tools/unicodedata_tables.py` writes the tables of `unicodedata`, `_pystachy_unicodedata_db.py` and
 `_pystachy_unicodedata_names.py`, from CPython's own module.
 `_pystachy_abc.py` is `abc`, which CPython imports as it starts, so that a program's own `abc.py`

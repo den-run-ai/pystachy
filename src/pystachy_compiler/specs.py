@@ -50,7 +50,7 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
                             "abc": "_pystachy_abc", "_struct": "_pystachy_struct", "_thread": "_pystachy_thread",
                             "_io": "_pystachy__io",
                             "unicodedata": "_pystachy_unicodedata", "itertools": "_pystachy_itertools",
-                            "_weakref": "_pystachy_weakref", "gc": "_pystachy_gc"}
+                            "_weakref": "_pystachy_weakref", "gc": "_pystachy_gc", "array": "_pystachy_array"}
 # lib/'s module-level functions whose CPython counterpart is no Python function, by module and
 # name: a builtin (operator.add, which _operator implements in C) or a class (argparse's
 # ArgumentParser), neither of which binds to an object it is read through, as a def does (#2117).
