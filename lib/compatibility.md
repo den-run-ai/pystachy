@@ -2273,7 +2273,7 @@ CPython's `asyncio/futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `except
 `__init__.py` with marked edits, the messages of its C accelerator (`_asyncio`), and subset
 implementations of `events.py`, `base_events.py` and `coroutines.py` (lib/provenance.md). The
 event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runner`, `sleep()`,
-`create_task()`, `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
+`create_task()`, `gather()`, `wait()`, `as_completed()`, `shield()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
 `CancelledError` and its message, `cancelling()` and `uncancel()`, `current_task()`,
 `all_tasks()`, `ensure_future()`, `new_event_loop()`, `get_event_loop()`, `run_until_complete()`,
 `run_forever()`, `stop()`, `call_soon()`, `call_later()` and `call_at()` with their handles, and
@@ -2331,11 +2331,13 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   ([test](../tests/programs/library/lib_asyncio_as_completed.py),
   [timeout](../tests/programs/library/lib_asyncio_as_completed_timeout.py)), and also rejects a
   single future ([error test](../tests/errors/library/lib_asyncio_as_completed_future.py)).
-- **Not supported:** `shield()`, `to_thread()`,
+- **`shield()` gives an object of its own**, which awaits as CPython's outer future does
+  ([test](../tests/programs/library/lib_asyncio_shield.py)), also for a finished task, where
+  CPython gives the task itself ([deviation](../tests/deviations/lib_asyncio_shield_done.py)).
+- **Not supported:** `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
-  `set_exception_handler()` too. Code that uses what `shield()` returns is rejected at
-  compile time, as a use of `None`. There are no task groups (`TaskGroup` raises exception groups, which a compiled program
+  `set_exception_handler()` too. There are no task groups (`TaskGroup` raises exception groups, which a compiled program
   cannot make), streams, subprocesses, transports,
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
