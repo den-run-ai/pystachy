@@ -909,11 +909,24 @@ def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget), but where
     # keep asks to keep it (lib/_pystachy_coro.py's peek: coroutines.py)
     pr = self.gen_promise(h)
-    s = self.mload("int", self.maddr("int", pr, str(GENRET)))
+    a = self.maddr("int", pr, str(GENRET))
     if r == BIG:
+        s = self.mload("int", a)
         v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
     else:
-        v = self.from_word(s, r)
+        # (the word read as what the generator returns, an int or the packed slot of an r, which
+        # the IR check holds to the generator's result type where it sees what made it:
+        # ircheck.gen_value_error; the mach.load and from_word it stands for, op for op)
+        t = self.rec_type(r)
+        w = Ins("gen.value", "int" if t == "int" else "*" + t, "")
+        w.a = [Val(a, "%ptr")]
+        self.put(w, 1)
+        v = Val(tmpname(w.r[0]), "int")
+        if t != "int":
+            u = Ins("slot.unpack", t, "")
+            u.a = [Val(tmpname(w.r[0]), "*" + t)]
+            self.put(u, 1)
+            v = Val(tmpname(u.r[0]), t)
     # (and a number's identity box, which gen.ret kept: utils.return_identity)
     ia = self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False))) if return_identity(r, self.idhere()) else ""
     identity = self.mload("dyn", ia) if ia != "" else ""

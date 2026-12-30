@@ -866,6 +866,9 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             o.append(f"  {tmpname(i.r[0])} = getelementptr i64, ptr %coro.promise, i64 0")
         else:
             o.append(f"  {tmpname(i.r[0])} = call ptr @llvm.coro.promise(ptr {i.a[0].v}, i32 8, i1 false)")
+    elif op == "gen.value":
+        # (the load that mach.load prints: the word is i64, as an int's or a packed slot's)
+        o.append(f"  {tmpname(i.r[0])} = load {lt(i.t)}, ptr {i.a[0].v}")
     elif op == "gen.resume":
         o.append("  " + self.invoke(f"call void @llvm.coro.resume(ptr {i.a[0].v})", i))
     elif op == "gen.drop" and not self.rtmode and i.a[0].t not in self.genplain:

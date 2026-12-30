@@ -3501,8 +3501,8 @@ class Emitter:
                     self.i32c(1)
                     self.op(0x71)  # trunc i64 to i1
             self.result(i, 0, i.t)
-        elif op == "mem.load" or op == "mach.load":
-            self.load(i)
+        elif op == "mem.load" or op == "mach.load" or op == "gen.value":
+            self.load(i)  # (gen.value: the mach.load of a promise's word, an int or a packed slot's i64)
         elif op == "mem.store" or op == "mach.store":
             self.store(i)
         elif op == "mach.addr":
