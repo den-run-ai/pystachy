@@ -62,9 +62,11 @@ class FnBuild:
         # while its body compiles, the coroutine variable whose send(None)s keep what the coroutine
         # returns as it finishes, in a slot of this function (its register, "none" for None) of a
         # type (stoptype, "?" where they differ); while its except clause compiles, the name that
-        # clause binds, whose .value reads the slot (Gen.stop_read)
+        # clause binds, whose .value reads the slot (Gen.stop_read); stopid, a number's identity box
+        # (utils.return_identity), beside it
         self.stopname = ""
         self.stopslot = ""
+        self.stopid = ""
         self.stoptype = ""
         self.stopvar = ""
 

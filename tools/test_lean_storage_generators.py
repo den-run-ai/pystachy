@@ -47,40 +47,41 @@ class GeneratorStorageTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(self.checked(paired_generator(kind, companion=False)), (True, 0))
 
-    def test_yield_pair_allows_null_or_existing_identity(self):
-        for identity in ("null", "%a2"):
-            with self.subTest(identity=identity):
-                fn = paired_generator()
-                fn["blocks"][0]["operations"][-1]["operands"][2]["value"] = identity
-                self.assertEqual(self.checked(fn), (True, 0))
+    def test_pair_allows_null_or_existing_identity(self):
+        for kind in ("gen.yield", "gen.ret"):
+            for identity in ("null", "%a2"):
+                with self.subTest(kind=kind, identity=identity):
+                    fn = paired_generator(kind)
+                    fn["blocks"][0]["operations"][-1]["operands"][2]["value"] = identity
+                    self.assertEqual(self.checked(fn), (True, 0))
 
     def test_yield_pair_requires_the_same_integer(self):
         fn = paired_generator()
         fn["blocks"][0]["operations"][1]["operands"][0]["value"] = "%a1"
         self.assertEqual(self.checked(fn), (False, 1))
 
-    def test_yield_identity_operand_still_requires_its_own_fit(self):
-        fn = paired_generator()
-        operations = fn["blocks"][0]["operations"]
-        operations[-1]["operands"][2]["value"] = "%t4"
-        operations[-1:-1] = [
-            ins("big.lo", "int", [("%a1", "int+")], 3),
-            ins("scalar.cast", "dyn", [("%t3", "int")], 4, "inttoptr")]
-        self.assertEqual(self.checked(fn), (False, 1))
-
-    def test_yield_transport_requires_exact_operand_shape(self):
-        for changed in (0, 1, 2, 3):
-            with self.subTest(changed=changed):
-                fn = paired_generator()
-                operands = fn["blocks"][0]["operations"][-1]["operands"]
-                if changed == 3:
-                    operands.append({"value": "null", "type": "dyn"})
-                else:
-                    operands[changed]["type"] = "int"
+    def test_identity_operand_still_requires_its_own_fit(self):
+        for kind in ("gen.yield", "gen.ret"):
+            with self.subTest(kind=kind):
+                fn = paired_generator(kind)
+                operations = fn["blocks"][0]["operations"]
+                operations[-1]["operands"][2]["value"] = "%t4"
+                operations[-1:-1] = [
+                    ins("big.lo", "int", [("%a1", "int+")], 3),
+                    ins("scalar.cast", "dyn", [("%t3", "int")], 4, "inttoptr")]
                 self.assertEqual(self.checked(fn), (False, 1))
 
-    def test_return_does_not_acquire_a_third_operand(self):
-        self.assertEqual(self.checked(paired_generator("gen.ret")), (False, 1))
+    def test_transport_requires_exact_operand_shape(self):
+        for kind in ("gen.yield", "gen.ret"):
+            for changed in (0, 1, 2, 3):
+                with self.subTest(kind=kind, changed=changed):
+                    fn = paired_generator(kind)
+                    operands = fn["blocks"][0]["operations"][-1]["operands"]
+                    if changed == 3:
+                        operands.append({"value": "null", "type": "dyn"})
+                    else:
+                        operands[changed]["type"] = "int"
+                    self.assertEqual(self.checked(fn), (False, 1))
 
     def test_compiled_numeric_generator_and_broken_pair(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
