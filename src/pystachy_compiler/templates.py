@@ -1418,15 +1418,15 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
             comparison_missing(g.node.kids[2], comparison_aliases(g.node.kids[2], f.params[1]), missing)
     late = [j for j in range(len(ts)) if j < len(f.ptypes) and ((f.ptypes[j] in ANNTYPES and ts[j] != f.ptypes[j] and ann_takes(self, f.ptypes[j], ts[j])) or bparameter(self, f, j, ts[j]) or seq_parameter(self, f, j, ts[j]))]
     if len(late) > 0 and cmpfields == "":
-        # an int for a float parameter, an enum member for an int or str one, or a list/dict
-        # subclass for its container annotation (see ann_param): in
+        # an int for a float parameter, an enum member for an int or str one, or a list, dict
+        # or set subclass for its container annotation (see ann_param): in
         # this instance's own copy of the def the parameter has no annotation, so its body may
         # bind it again, as a template's
         g.node = clone(f.node)
         for par in g.node.kids[0].kids:
             if par.kind == "param" and par.s in [f.params[j] for j in late]:
                 par.kids[0] = mk("noann", "", f.node.line, [])
-        if (g.ret in ANNTYPES or (any(bparameter(self, f, j, ts[j]) for j in late) and (is_list(unopt(g.ret)) or is_dict(unopt(g.ret))))) and not f.gen:
+        if (g.ret in ANNTYPES or (any(bparameter(self, f, j, ts[j]) for j in late) and (is_list(unopt(g.ret)) or is_dict(unopt(g.ret)) or is_set(unopt(g.ret))))) and not f.gen:
             # What this instance returns may be its int, member or container subclass,
             # which CPython returns as it is; its returns decide (the annotation again, where it
             # calls itself before one)

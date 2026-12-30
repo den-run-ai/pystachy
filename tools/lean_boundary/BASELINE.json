@@ -68,6 +68,7 @@
   "tests/programs/classes/builtin_set_init.py": {"fields": [["@m.Counted.__init__", "rejected"], ["@m.Keyed.__init__", "rejected"], ["@main.init", "rejected"]], "gc": [["@main.init", "rejected"]]},
   "tests/programs/classes/builtin_set_methods.py": {"fields": [["@m.Registry.__init__", "rejected"], ["@main.init", "rejected"]], "gc": [["@m.Registry.add", "rejected"], ["@m.Registry.merged", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/builtin_set_override.py": {"gc": [["@main.init", "rejected"]]},
+  "tests/programs/classes/builtin_set_returned.py": {"gc": [["@f.grow", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/builtin_subclass_closure_parameter.py": {"gc": [["@c.2", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/builtin_subclass_compared_annotations.py": {"gc": [["@f.main", "rejected"]]},
   "tests/programs/classes/builtin_subclass_compared_container.py": {"gc": [["@f.local", "rejected"], ["@m.BareKeys.__eq__", "rejected"], ["@main.init", "rejected"]]},

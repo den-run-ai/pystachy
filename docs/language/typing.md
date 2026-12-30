@@ -2959,11 +2959,14 @@ subclass's objects hash as frozensets do, so they serve as dict keys and set ele
 defines `__eq__` alone ([test](../../tests/programs/classes/builtin_frozenset_hash.py)).
 `isinstance()`, `issubclass()` and the `collections.abc` classes answer as for the builtin, and a
 `set[T]` or `frozenset[T]` parameter compiles for the subclass's object
-([test](../../tests/programs/classes/builtin_set_params.py)). Objects are collected as a set's
+([test](../../tests/programs/classes/builtin_set_params.py)); a function that returns that
+parameter returns the object itself
+([test](../../tests/programs/classes/builtin_set_returned.py)), but not where another of its
+returns is a plain set ([test](../../tests/errors/classes/builtin_set_returned_mixed.py)). Objects are collected as a set's
 are ([test](../../tests/programs/classes/builtin_set_gc.py)).
 
 Storing or passing such an object where a plain set, a frozenset or a dynamic `Any` value is
-expected, returning a specialized `set[T]` parameter, `copy.copy()`, `copy.deepcopy()`, a class
+expected, `copy.copy()`, `copy.deepcopy()`, a class
 deriving from such a class, multiple inheritance, a decorator, `__new__`, class patterns in
 `match`, an in-place operator on a frozenset subclass's object (CPython rebinds the variable to a
 new frozenset), `super().__init__(items)` in a frozenset subclass (CPython raises `TypeError`)
