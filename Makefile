@@ -568,6 +568,7 @@ check-fast-lean:
 	$(PY) -m unittest discover -s tools -p test_lean_pipeline.py
 	$(PY) -m unittest discover -s tools -p 'test_lean_storage*.py'
 	$(PY) -m unittest discover -s tools -p test_lean_layout_metadata.py
+	$(PY) -m unittest discover -s tools -p test_lean_ircheck_diff.py
 	$(PY) -m unittest discover -s tools -p test_source_lines.py
 	$(PY) -m unittest discover -s tools -p test_unwind_stop.py
 	$(PY) -m unittest discover -s tools -p test_pre_commit_check.py
@@ -598,6 +599,7 @@ check-lean-boundary:
 	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p test_lean_int.py
 	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p test_lean_pipeline.py
 	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p 'test_lean_storage*.py'
+	LEAN_BOUNDARY_REQUIRED=1 $(PY) -m unittest discover -s tools -p test_lean_ircheck_diff.py
 	$(PY) -m unittest discover -s tools -p test_lean_layout_metadata.py
 
 # Every dyn.payload read of the dynamic-Any test programs, each compiled by the hosted
@@ -647,6 +649,8 @@ lean-ratchet:
 check-repository:
 	$(PY) tools/check_repository_hygiene.py
 	$(PY) -m unittest discover -s tools -p test_repository_hygiene.py
+	$(PY) tools/check_doc_links.py
+	$(PY) -m unittest discover -s tools -p test_doc_links.py
 
 # ruff (findings only, ruff.toml), shellcheck of the scripts as POSIX sh, and clang's warnings on the C
 # sources; pip install -r tools/requirements-dev.txt gives the versions CI uses

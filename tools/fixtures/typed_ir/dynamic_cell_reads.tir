@@ -1,0 +1,403 @@
+; Reads of a dynamic value that the cell of a variable that closures take holds (Gen.cells), as
+; the type that a test of its box's DynType shows (#2273): the cell is a word of its own, whose
+; address a cast makes of a word of the function's environment. DynamicProof keeps what a test
+; showed of it, as ClassProof does, until a write that may store it: a store through an address
+; that is no private slot's, no field's and no slot's that only loads and stores name, a call of
+; unknown effects or one that may write an object, and a generator op. A store to the cell itself
+; gives it the box stored. Each function without an expected error verifies;
+; tools/test_typed_ir_text.py takes the tests away to see the reads fail. A read in a landing
+; block after a call that may raise keeps the facts after that call, as for a read after it.
+
+module version=4 {
+  class Node tag=1 fields=[" class":int name:dyn]
+}
+
+function @a_store_to_a_field(n: Node, d: dyn) -> None effects=wO {
+entry:
+  %t1 = field.addr index=1 (Node %a0) : &dyn
+  mem.store(&dyn %t1, dyn %a1)
+  ret
+}
+
+function @a_raising_store_to_a_field(n: Node, s: dyn) -> None effects="R wO" {
+entry:
+  %t1 = field.addr index=1 (Node %a0) : &dyn
+  mem.store(&dyn %t1, dyn %a1)
+  ret
+}
+
+function @a_function_without_a_summary() -> None {
+entry:
+  ret
+}
+
+function @a_cell_read_after_a_test(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_that_writes_a_list(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_to_a_slot_of_the_function(.env: env) -> int {
+  %h.16 = slot : int
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  mach.store(%ptr %h.16, int 0)
+  %t17 = mach.load(%ptr %h.16) : int
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_to_a_field(.env: env, n: Node, d: dyn) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  %t18 = field.addr index=1 (Node %a1) : &dyn
+  mem.store(&dyn %t18, dyn %a2)
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_it_stores_the_box_it_tested(.env: env, p: %ptr) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  mach.store(%ptr %a1, int 0)
+  mem.store(&dyn %t5, dyn %t6)
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_through_another_address(.env: env, p: %ptr) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  mach.store(%ptr %a1, int 0)
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_it_stores_another_box(.env: env, d: dyn) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  mem.store(&dyn %t5, dyn %a1)
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_that_may_write_an_object(.env: env, n: Node, d: dyn) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  call callee=@a_store_to_a_field (Node %a1, dyn %a2) : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_of_unknown_effects(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  call callee=@a_function_without_a_summary : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_whose_word_another_cast_makes_a_list_read_after_a_write_of_the_list(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t19 = cast bits (%ptr %t4) : list[int]
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  rt entry=list.append (list[int] %t19, *int 10) : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_word_of_no_environment_read_after_a_call_that_writes_a_list(p: %ptr, xs: list[int]) -> int {
+entry:
+  %t5 = cast bits (%ptr %a0) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  rt entry=list.append (list[int] %a1, *int 10) : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_generators_cell_read_after_a_yield(.env: env) -> gen[int] coroutine {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  gen.start(str @s.0) -> L20
+L20:
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  ~%t21 ~%t22 = gen.yield(%slot 0) -> L23
+L23:
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ~%t24 ~%t25 = gen.yield(%slot %t15) -> L10
+L10:
+  ~%t26 ~%t27 = gen.ret
+}
+
+function @a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list(.env: env, xs: list[int]) -> int {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9: handler=L20
+  rt entry=list.set (list[int] %a1, int 0, *int 10) : None
+  br -> L10
+L10:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+}
+
+function @a_cell_read_in_a_landing_block_after_a_raising_call_that_may_write_an_object(.env: env, n: Node, d: dyn) -> int {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9: handler=L20
+  call callee=@a_raising_store_to_a_field (Node %a1, dyn %a2) : None
+  br -> L10
+L10:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+}
+
+function @a_cell_read_in_a_landing_block_after_a_call_of_unknown_effects(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9: handler=L20
+  call callee=@a_function_without_a_summary : None
+  br -> L10
+L10:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+}

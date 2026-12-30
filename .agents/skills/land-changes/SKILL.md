@@ -30,8 +30,9 @@ where the maintainer has authorized it.
   Check for stray files (`*.rej`, `-`) and stale status text. When authorized, land
   independent green PRs instead of growing stacks; distinguish local trial merges from
   actual GitHub merges.
-- CI runs on PRs except Markdown/docs-only ones, main pushes and manual dispatch;
-  branches without PRs and conflicted PRs get no PR CI. Batch pushes: a new push can
+- CI runs on PRs, main pushes and manual dispatch; a Markdown/docs-only PR takes a light
+  plan that skips native verification ([CI](../../../docs/testing.md#continuous-integration)).
+  Branches without PRs and conflicted PRs get no PR CI. Batch pushes: a new push can
   cancel earlier checks. Do not rerun merely to restart the queue. Measure worker time,
   critical-path execution, setup/transfer and queue delay separately. Inspect live
   concurrency rather than hard-coding limits; preserve per-commit main release-gate runs.

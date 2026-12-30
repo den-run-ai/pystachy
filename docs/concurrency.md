@@ -6,8 +6,9 @@ use CPython to start separate processes, each importing an
 The [process-pool example](#process-pools-today) below shows this arrangement.
 
 This page describes current behavior and the probes that check it. Native
-parallel loops, shared-heap threads and `async def` remain unsupported; their
-proposals are linked under [design history](#design-history).
+parallel loops and shared-heap threads remain unsupported; their proposals are
+linked under [design history](#design-history). [Coroutines](language/semantics.md#coroutines)
+interleave on the owner thread, suspending only where they await.
 
 ## Capabilities
 
@@ -39,20 +40,25 @@ to check that the probes exist and that their test suites execute them.
 | `threading.Thread.start()` | refused: `NotImplementedError` | `tests/deviations/threading_start.py` |
 | A lock `acquire()` or a `join()` that would wait forever | refused: `RuntimeError` | `tests/deviations/lib_thread_deadlock.py` |
 | `concurrent.futures`: `ThreadPoolExecutor.submit()` and `map()` run each call on the owner thread and give finished futures; `wait()`, `as_completed()` and `Future` in the one thread | native | `tests/programs/library/lib_concurrent_futures_mypy.py`, `tests/programs/library/lib_concurrent_futures_submit.py`, `tests/programs/library/lib_concurrent_futures_wait.py`, `tests/programs/library/lib_concurrent_futures_future.py` |
+| `queue`'s `Queue`, `LifoQueue`, `PriorityQueue` and `SimpleQueue` in the one thread: items put and got, timeouts, `task_done()`, `join()` and `shutdown()` | native | `tests/programs/library/lib_queue.py` |
+| A queue's `get()`, `put()` or `join()` that would wait forever | refused: `RuntimeError` | `tests/deviations/lib_queue_deadlock.py` |
 | A submitted call that waits for the thread that submitted it | refused: the wait's `RuntimeError`, which the future keeps | `tests/deviations/lib_concurrent_futures_inline.py` |
 | `result()`, `exception()`, `wait()` or `as_completed()` that would wait forever for a pending future | refused: `RuntimeError` | `tests/deviations/lib_concurrent_futures_deadlock.py` |
 | `ProcessPoolExecutor` in a compiled program | refused at compile time | `tests/errors/library/lib_concurrent_futures_process.py` |
-| `async def`, `await`, `async for`, `async with` | refused at compile time | `tests/errors/generators/gen_async.py` |
+| `async def` and `await`: coroutine objects that `send(None)`, `throw()` and `close()` run through each await, and objects whose `__await__` is a generator method, whose suspended frames the collector scans | native | `tests/programs/generators/coro_basic.py`, `tests/programs/generators/coro_protocol.py`, `tests/programs/generators/coro_gc.py`, run under GC stress |
+| `async with`, `async for` and asynchronous comprehensions | native | `tests/programs/generators/coro_async_with.py`, `tests/programs/generators/coro_async_for.py`, `tests/programs/generators/coro_async_comp.py` |
+| Async generators and asynchronous generator expressions | refused at compile time | `tests/errors/generators/gen_async.py`, `tests/errors/generators/coro_async_genexp.py` |
 
 
-A compiled program cannot import `queue`, `asyncio`,
+A compiled program cannot import `asyncio`,
 `multiprocessing`, `contextvars`, `selectors`, `socket` or `signal`;
 use the hosted interfaces for those operations. Native process control provides
 [`subprocess`](../lib/compatibility.md#subprocess), `os.system()` and `os.execv()`, with no
 `os.fork()` or `os.pipe()`. `_thread`,
 `threading` and [`concurrent.futures`](../lib/compatibility.md#concurrentfutures) run
 only on the owner thread: importing them does not enable `Thread.start()`, and a
-`ThreadPoolExecutor` runs each call inside `submit()`.
+`ThreadPoolExecutor` runs each call inside `submit()`. [`queue`](../lib/compatibility.md#queue)
+runs there too.
 
 The optional [`netio` example](../examples/netio/README.md) prototypes native
 IPv4 TCP, local socket pairs and epoll/kqueue readiness through a separate C
