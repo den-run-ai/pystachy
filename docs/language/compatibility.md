@@ -376,11 +376,14 @@ or generator/async initializers retain eager formatting
   (CPython's `ssl` without `_ssl`). A failed module retains globals already assigned;
   a later import reruns its code over them. A subclass of `ImportError` ends the program
   instead of reaching the handler when an imported module's code raises it, or when the
-  statements after resolved imports raise it but cannot keep the `except` clauses. See
-  [optional imports](modules.md#optional-imports).
+  statements after resolved imports raise it but cannot keep the `except` clauses, as where a
+  `def` follows a statement that may raise ([test](../../tests/deviations/optional_subclass_def_after.py)).
+  See [optional imports](modules.md#optional-imports).
 - **Unbound globals** read as `m.x` raise `AttributeError` without CPython's
   circular-import/renaming hints. `from m import x` raises `ImportError`, using the
-  file path from compilation rather than a runtime installation.
+  file path from compilation rather than a runtime installation; a function's from-import of a
+  function or class that a circular import runs before its statement takes it without that error
+  ([test](../../tests/deviations/import_cycle_from_function_late.py)).
 - **Unbound globals that shadow builtin functions** fall back to the builtin for
   [calls](../../tests/programs/language/unbound_builtin_except.py) that compile for both
   bindings and [saved reads](../../tests/programs/language/unbound_builtin_if.py) with a

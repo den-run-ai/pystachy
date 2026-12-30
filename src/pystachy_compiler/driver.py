@@ -128,8 +128,10 @@ class Facts:
     # where it compiles a function again with the joins it found: Gen.joins_again).
     def __init__(self) -> None:
         # the optional imports whose except clauses an attempt keeps at run time (Loader.keeps),
-        # and that it keeps none, as after an attempt that kept some failed (Loader.nokeep)
-        self.keeps: dict[str, bool] = {}
+        # each with the statements after its imports that run before its try statement (-1: none,
+        # the imports too), and that it keeps none, as after an attempt that kept some failed
+        # (Loader.nokeep)
+        self.keeps: dict[str, int] = {}
         self.nokeep = False
         # the joins found (Gen.hints), the methods compiled without a declined specialization
         # (Gen.xnot) and the narrowings of class tuples that functions need (Gen.xwant)
@@ -242,7 +244,7 @@ def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str
             return ld.program(path, src)
         except NeedHandlers:
             for k in ld.newkeeps:
-                facts.keeps[k] = True
+                facts.keeps[k] = ld.newkeeps[k]
             diagnostics.TRIAL = True
             rewind_globals(lambdas, libs, linkdl)
 

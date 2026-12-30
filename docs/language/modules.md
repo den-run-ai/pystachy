@@ -104,6 +104,16 @@ resolve to a [builtin function](compatibility.md#modules-and-libraries). Other m
 names raise `NameError`. A [missing module attribute](../../tests/programs/imports/import_unbound_builtin.py)
 raises `AttributeError`, even if the name is a builtin.
 
+A from-import that a circular import runs before the module it names has run the `def`,
+`class` or assignment that binds the name raises `ImportError`, as CPython's does
+([test](../../tests/programs/imports/import_cycle_from_class.py)); run the other way round, the
+cycle binds the name first ([test](../../tests/programs/imports/import_cycle_from_order.py)). An
+optional import whose modules' code may run such a from-import keeps its `except` clauses at run
+time, around its imports too, so that its handler catches that `ImportError`
+([test](../../tests/programs/imports/import_cycle_from_global.py)). A function's from-import of a
+function or class, which runs where the function is called, is not checked
+([test](../../tests/deviations/import_cycle_from_function_late.py)).
+
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
 constants (`from m import K`, as mypy's `types.py` re-exports `type_visitor`'s `ANY_STRATEGY`).
@@ -126,7 +136,10 @@ class as its type argument, as mypy's `class TypeTranslator(TypeVisitor[Type])` 
 then. In a program that uses such a class, the imported modules' class statements read their
 bases when they run: a function's import that runs a module earlier, before a base's statement,
 raises `AttributeError`
-([test](../../tests/programs/imports/import_cycle_base_early.py)). A class declared below that
+([test](../../tests/programs/imports/import_cycle_base_early.py)). So does a class statement
+whose base another module's code declares below statements that may import the class's module,
+as a call of a function whose import runs it does
+([test](../../tests/programs/imports/import_cycle_base_call.py)). A class declared below that
 import is no base there ([test](../../tests/errors/imports/import_cycle_base_below.py)).
 
 When a template is compiled before module code has assigned a global it reads, Pystachy
@@ -229,9 +242,12 @@ rather than a fallback.
 
 When every import succeeds and the program defines a subclass of `ImportError`, the
 statements after the imports keep the `except` clauses wherever they may raise an exception.
-The handler then catches such a subclass as CPython's does. The clauses are still dropped, so
-that the exception ends the program, where the `try` statement is in a class body; where those
-statements, the handler or the `else` block define a function or class or import a module; or
+The handler then catches such a subclass as CPython's does. Function and class definitions
+that come before any statement that may raise, and run nothing that may raise themselves (no
+decorators, bases or defaults that call or read attributes), run first, outside the kept clauses,
+as nothing before them can reach the handler. The clauses are still dropped, so
+that the exception ends the program, where the `try` statement is in a class body; where the
+other statements, the handler or the `else` block define a function or class or import a module; or
 where they, or an `except` clause's `as` name, bind a builtin's name, a dunder name other than
 `__version__`, a name the imports bind (as `json = None` does) or one that module code binds
 to a module, function, class or type alias. They are also dropped for the whole program where
