@@ -10,7 +10,7 @@ from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, slot_register, tm
 from src.pystachy_compiler.specs import BIG, FXBIT, RAWW, RUNTIME
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_state import LiveAt, UnionState, intersect_tags, pkey, union_join, union_tags
-from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_opt, is_set, is_union, is_vtuple, nullable_union_members, rt_generic, rtsig, targs, umembers
+from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_opt, is_set, is_union, is_vtuple, nullable_union_members, rt_generic, rtsig, targs, umembers, unopt
 
 
 def has_length_word(t: str) -> bool:
@@ -518,6 +518,11 @@ class UnionProof:
         # earlier, wider rule, which forgets them at the loop or the call that such code has)
         self.direct: dict[str, bool] = {}
         self.cells: dict[str, bool] = {}
+        # (and every slot of the function, escaped or not: its frame's memory, which no cell, field
+        # or global is, so a store to it changes none of theirs. A call passes one as the buffer
+        # of its result's identity box, which the callee's store there, wB, changes: ircheck's
+        # identity_buffer_error)
+        self.ownslots: dict[str, bool] = {}
         suspends = False
         self.roots: dict[str, str] = {}
         self.addresses: dict[str, bool] = {}
@@ -572,10 +577,20 @@ class UnionProof:
             # would replace the local's storage type)
             v = slot_register(i)
             self.private[v] = True
+            self.ownslots[v] = True
             self.direct[v] = True
             self.roots[v] = v
             self.memtypes[v] = i.t
             self.typebase(pkey("MU:", v), i.t)
+        # (the int words that a slot.unpack reads as a slot of another type: an int's domain, int,
+        # would say it holds a box of a union's int member, where it holds no box that a type says:
+        # its domain is "%int", a machine word's, of no union, until memory's facts that a type
+        # declares give it theirs, as a generator promise's first word's do, #2280)
+        unpacked: dict[str, bool] = {}
+        for b in fn.blocks:
+            for i in b.code:
+                if i.op == "slot.unpack" and len(i.a) == 1 and i.t != "int":
+                    unpacked[i.a[0].v] = True
         for bn in range(len(fn.blocks)):
             b = fn.blocks[bn]
             if blocks is None:
@@ -606,7 +621,10 @@ class UnionProof:
                     # (an address, or the packed slot of a list read or a runtime call; a packed
                     # slot that another op makes is a value, as its %slot type made it)
                     held = i.t.startswith("&") or (i.t.startswith("*") and (i.op == "list.load" or i.op == "rt"))
-                    self.typebase(pkey("MU:" if held else "U:", tmpname(i.r[0])), i.t[1:] if held else i.t)
+                    if not held and i.t == "int" and tmpname(i.r[0]) in unpacked:
+                        self.base[pkey("U:", tmpname(i.r[0]))] = ["%int"]
+                    else:
+                        self.typebase(pkey("MU:" if held else "U:", tmpname(i.r[0])), i.t[1:] if held else i.t)
                     if held and i.op != "rt":
                         self.memtypes[tmpname(i.r[0])] = i.t[1:]
                 for j in range(len(i.a)):
@@ -1081,8 +1099,9 @@ class UnionProof:
         # any). A global's storage changes only by a write of globals (wG), a field's that a
         # field key names only by one of objects (wO), and a cell's by one of objects too
         # (cells). A store to a slot that only loads and stores name (direct) changes that
-        # slot alone
-        if effects == -1 or effects & FXBIT["wG"] != 0:
+        # slot alone, and one to any slot of the function (ownslots) no global, field or cell
+        own = address in self.ownslots
+        if effects & FXBIT["wG"] != 0 and not own:
             for v in list(s.loaded):
                 if s.loaded[v].startswith("@g."):
                     del s.wloaded()[v]
@@ -1105,11 +1124,13 @@ class UnionProof:
                 continue
             gone = False
             if k.startswith("MF:"):
-                if c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True):
+                if own or (c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True)):
                     continue
                 gone = effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0)
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
+                    continue
+                if own and (k[3:] in self.cells or k[3:].startswith("@g.")):
                     continue
                 if address == "" and effects != -1 and effects & FXBIT["wO"] == 0 and k[3:] in self.cells:
                     continue
@@ -1367,7 +1388,9 @@ class UnionProof:
                 s.copy(pkey("T:", r), self.tag(s, a[0].v))
         elif op == "slot.unpack":
             if pkey("U:", r) in self.base:
-                if pkey("U:", a[0].v) in s.d:
+                # (a word's facts, but a machine word's, "%int", as a value of a type that is no
+                # union: that type's own domain, which its static type says of it)
+                if pkey("U:", a[0].v) in s.d and (is_union(unopt(i.t)) or "%int" not in s.dom(pkey("U:", a[0].v))):
                     s.copy(pkey("U:", r), pkey("U:", a[0].v))
                 else:
                     s.set(pkey("U:", r), self.base[pkey("U:", r)])
@@ -1442,6 +1465,9 @@ class UnionProof:
             effects = self.call_effects(i)
             if effects < 0 or effects & (RAWW | FXBIT["wG"]) != 0:
                 self.killmem(s, "", effects & (RAWW | FXBIT["wG"]) if effects >= 0 else -1)
+            elif effects & FXBIT["wB"] != 0 and len(a) > 0 and a[-1].v in self.ownslots:
+                # (its callee's store of the result's identity box, through the slot passed last)
+                self.killmem(s, a[-1].v)
 
     def call_effects(self, i: Ins) -> int:
         # call op i's effects (FX bits), or -1 where they are not known: it may write and raise

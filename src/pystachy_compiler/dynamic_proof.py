@@ -6,10 +6,10 @@ facts; a copied SSA box keeps its tag when the original binding is overwritten. 
 cell of a variable that closures take (Gen.cells), keyed by the address a cast makes of the
 cell's word, so that a nested function's test of the variable proves its read of it (#2273).
 Code that the function does not show may write a cell, and another address may name it, so
-its facts last, as ClassProof's do, until a store through an address that is no private
-slot's, no field's and no slot's that only loads and stores name, a call that may write an
-object (its effects unknown or with wO: calls) and a generator op, where other code runs
-before the function goes on. A
+its facts last, as ClassProof's do, until a store through an address that is no field's and
+no slot's of the function, a call that may write an object (its effects unknown or with wO:
+calls; not wB, a result's identity box, which goes to a slot) and a generator op, where other
+code runs before the function goes on. A
 function's tag domain holds the DynTypes its tests and payload reads name, and an unknown
 member, which stands for every other DynType (a runtime iterator's, say). Tests compare a
 box's DynType with a DynType, call pys_dyn_isa or pys_dyn_role_isa (runtime.c), switch on
@@ -220,7 +220,9 @@ class DynamicProof:
         # (each cell address, a cast of a machine word to the address of a dyn that only loads and
         # stores use, or a store takes as its value, as the environment of a function nested
         # deeper holds the cell's address; the addresses of fields, which are in objects, and the
-        # slots that only loads and stores name, which no other address names, store no cell; and
+        # function's slots, escaped or not, which are its frame's memory, store no cell (a call it
+        # passes one to as its result's identity buffer stores there, wB: ircheck's
+        # identity_buffer_error); and
         # calls: the effects of each call op, by its op, s and x, where they are known, which
         # gen_verify gives where the function has a cell: ircheck.call_table)
         # A cell's word is one loaded from the function's environment, and it goes nowhere else but
@@ -229,7 +231,7 @@ class DynamicProof:
         # its effects name no write of an object.
         self.cells: dict[str, bool] = {}
         self.fieldaddrs: dict[str, bool] = {}
-        self.direct: dict[str, bool] = {}
+        self.slots: dict[str, bool] = {}
         self.calls: dict[str, dict[str, dict[str, int]]] = {}
         defs: dict[str, Ins] = {}
         for b in fn.blocks:
@@ -260,7 +262,7 @@ class DynamicProof:
         if len(self.cells) > 0:
             for i in fn.slots:
                 if i.k != 2:
-                    self.direct[slot_register(i)] = True
+                    self.slots[slot_register(i)] = True
             for b in fn.blocks:
                 for i in b.code:
                     if i.op == "field.addr" and len(i.r) == 1:
@@ -269,8 +271,6 @@ class DynamicProof:
                         v = i.a[j].v
                         if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
                             del self.cells[v]
-                        if v in self.direct and (j != 0 or (i.op != "mem.load" and i.op != "mem.store" and i.op != "mach.load" and i.op != "mach.store")):
-                            del self.direct[v]
         # (gen_verify gives each proof of a function the same liveness, #1644)
         self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
@@ -326,7 +326,7 @@ class DynamicProof:
                 s.forget("M:" + v)
         if len(self.cells) > 0 and self.writes_cells(i):
             self.forget_cells(s)
-        if len(self.cells) > 0 and (i.op == "mem.store" or i.op == "mach.store") and len(i.a) == 2 and i.a[0].v not in self.private and i.a[0].v not in self.fieldaddrs and i.a[0].v not in self.direct:
+        if len(self.cells) > 0 and (i.op == "mem.store" or i.op == "mach.store") and len(i.a) == 2 and i.a[0].v not in self.private and i.a[0].v not in self.fieldaddrs and i.a[0].v not in self.slots:
             # (any cell may be the one stored, as another address may name it; the cell stored
             # holds the value it is given)
             self.forget_cells(s)

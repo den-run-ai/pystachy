@@ -593,8 +593,8 @@ operations. Internal closure and runtime storage use the machine operations belo
 No LLVM instruction text is parsed to construct these operations.
 
 Effects retain the existing address classification: local slots have none, globals
-use `rG`/`wG`, known field addresses use `rO`/`wO`, and other addresses conservatively
-read/write lists, dictionaries and objects. Canonicalization follows reaching loads
+use `rG`/`wG`, known field addresses use `rO`/`wO`, a store through `%idret` uses `wB`, and
+other addresses conservatively read/write lists, dictionaries and objects. Canonicalization follows reaching loads
 and stores across native and machine operations, including the existing alias and
 call barriers, so the representation change preserves dictionary lookup fusion.
 
@@ -726,7 +726,8 @@ object, or a call that writes objects, does. A call writes a global's storage on
 word of the function's environment, read through the address that a `cast` makes of it: a
 nested function's test of the variable proves its later read until a store through another
 address, or a call that may write an object, which a store of a cell is. A call that writes a
-list alone, and a store to a slot that only loads and stores name (a loop's index), leave it;
+list alone or a result's identity box (`wB`), and a store to a slot of the function (a loop's
+index, the buffer of a result's identity box), which is its frame's memory, leave it;
 so does a store of the address itself, which the environment of a function nested deeper takes.
 In a generator each of them still forgets it: no rule forgets a fact where the generator
 suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). A read in an `except`
@@ -761,7 +762,7 @@ unless its [effects](#effects) are known and write no object (no `wO`). The cell
 variable that closures take carries facts as well, keyed by the address that a `cast` makes
 of the cell's word, so that a nested function's `isinstance` test of the variable proves its
 read. Code the function does not show may store a cell: a store through any address that is
-no field's and no slot's that only loads and stores name, a call that may write an object and
+no field's and no slot's of the function, a call that may write an object and
 a generator's op (where it suspends) forget every cell's facts. A `ptr.cmp`
 reads no class, so it needs none. A closed union read as a union without some of its members
 (`ircheck.union_reads`) needs the closed-union proof to show its box holds none of those.
@@ -779,8 +780,8 @@ each store their own string leaves its joins the same facts (`tools/scaling.py`'
 `tools/test_typed_union_proofs.py` checks malformed IR without lowering or executing it.
 The dynamic guard proof keeps, as the class proof does, the facts of a closure's cell of a captured
 `Any`: a nested function's test of the box's `DynType` proves its payload read, until a store
-through an address that is no private slot's, no field's and no slot's that only loads and stores
-name, a call that may write an object or a generator op
+through an address that is no field's and no slot's of the function, a call that may write an
+object or a generator op
 ([#2273](https://github.com/den-run-ai/pystachy/issues/2273),
 [`dynamic_cell_reads.tir`](../tools/fixtures/typed_ir/dynamic_cell_reads.tir)). Only a word of the
 function's environment that goes nowhere but into such casts, a store as its value and a call of
@@ -945,7 +946,10 @@ The verifier also checks the local registers that LLVM lowering will define. Eac
 a unique [register](../src/pystachy_compiler/ir.py) even when a local and its flag share
 a number. Each `%aN` names a passed parameter (`IFn.ps` keeps the original positions and
 omits `None`). Only functions using the numeric identity ABI receive `%aidN` for numeric
-parameters and `%idret` for a numeric result.
+parameters and `%idret` for a numeric result. A call of such a function passes one of its own
+slots as `%idret` (`ircheck.identity_buffer_error`), so the callee's store there writes no
+memory but that slot: its effect is `wB`
+([`identity_buffer.tir`](../tools/fixtures/typed_ir/identity_buffer.tir)).
 
 <a id="37-effects"></a>
 <a id="45-effects"></a>
@@ -978,6 +982,7 @@ fixed-point oracle; `tests/programs/language/summary_worklist.py` also executes 
 | `rO`, `wO` | Read/write object fields or assignment flags |
 | `rG`, `wG` | Read/write globals or assignment flags |
 | `rF`, `wF` | Read/write files |
+| `wB` | Write a numeric result's identity box through the caller's slot (`%idret`); optimizations treat it as `wL`, `wD` and `wO` |
 
 `mem.load`/`mem.store` and `mach.load`/`mach.store` classify their addresses directly,
 using known field addresses where needed. Effect analysis never parses LLVM text.

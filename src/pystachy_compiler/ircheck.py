@@ -61,7 +61,7 @@ class EffectSummaries:
         self.edge_visits = 0
         self.edge_bound = 0
         for j in affected:
-            self.fx[j] = direct[j] & FXALL
+            self.fx[j] = direct[j] & ~FXBIT["N"]  # (every letter but an op's own: wB too, which FXALL leaves to the raw writes)
             self.edge_bound += (len(FX) - 1) * len(callers[j])
         # Unchanged callees already have complete summaries. Dirty callees propagate below.
         pending: list[int] = []
@@ -755,6 +755,27 @@ def call_error(i: Ins, c: IFn) -> str:
     return ""
 
 
+def own_slots(fn: IFn) -> dict[str, bool]:
+    # the registers of fn's slots, each its frame's own memory (not a stack tuple's, k 2: a value)
+    own: dict[str, bool] = {}
+    for i in fn.slots:
+        if i.k != 2:
+            own[slot_register(i)] = True
+    return own
+
+
+def identity_buffer_error(i: Ins, c: IFn, own: dict[str, bool]) -> str:
+    # Why call op i of c, a compiled function that stores its numeric result's identity box
+    # through %idret (gen_ret_), does not pass one of its caller's slots there (own: own_slots), or
+    # "": c's store then writes no memory but that slot, which the effect wB says (specs.FX), so
+    # that the proofs keep what they know of cells, fields and globals across the call
+    if not identity_abi(c.f) or not numeric_identity(c.f.ret) or len(i.a) == 0:
+        return ""
+    if i.a[-1].v not in own:
+        return f"a call of {i.s} passes {i.a[-1].v} as its result's identity buffer, which is no slot of the calling function (wB)"
+    return ""
+
+
 def cast_error(self, fn: IFn, i: Ins, objects: dict[str, bool], types: dict[str, str]) -> str:
     # What the rule of cast i's kind (specs.CAST_KINDS) says of its operand and its result, or "".
     # Every kind keeps the operand's LLVM type, since lowering erases the cast and its uses read
@@ -1068,6 +1089,7 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     temps: dict[str, str] = {}  # (each lowering temporary that an op defines, OP_TEMPS: its op)
     objects: dict[str, bool] = {}  # (the values of object casts, which few ops may read: cast_error)
     casts = False
+    own = own_slots(fn)  # (the identity buffer a call passes: identity_buffer_error)
     for b in fn.blocks:
         if len(b.code) > 0 and b.code[0].op == "landing":
             lands[b.label] = True
@@ -1303,6 +1325,8 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 self.bad_ir(fn, b, f"a call of {i.s}, which is not compiled")
             if i.op == "call" and i.s in self.fll:
                 error = call_error(i, self.fns[self.fll[i.s]])
+                if error == "":
+                    error = identity_buffer_error(i, self.fns[self.fll[i.s]], own)
                 if error != "":
                     self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:
@@ -1488,6 +1512,8 @@ def gen_opfx(self, i: Ins, fa: dict[str, bool]) -> int:
             return 0  # a local slot: no address escapes
         if a in fa:
             return FXBIT["wO"] if st else FXBIT["rO"]
+        if st and a == "%idret":
+            return FXBIT["wB"]  # (its caller's slot: identity_buffer_error)
         return RAWW if st else RAWR
     return self.opfxs[i.op]
 
