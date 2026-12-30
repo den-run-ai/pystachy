@@ -12,6 +12,7 @@ from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     two_words,
+    cell_boxes,
     RtFn,
     clone,
     closure_default_slots,
@@ -361,10 +362,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         # A promoting value can also enter a template in a non-promoting module.
         # If any module opts in, reserve two words for every captured payload:
         # 15 and 23 for 16- and 24-byte cells, with the box in the third word.
+        # The closures size it alike, whatever this function's calling convention
+        # (cell_boxes: an exported function's cells hold boxes too, #2279).
         big = int_program()
+        boxed = cell_boxes()
         for cv in self.cellvars(f, body):
-            self.cells[cv] = self.rt("pys_alloc", "ptr", [("i64 23" if big else "i64 15") if identity_abi(f) else ("i64 15" if big else "i64 8")])
-            if identity_abi(f) and self.fn_identity(f):
+            self.cells[cv] = self.rt("pys_alloc", "ptr", [("i64 23" if big else "i64 15") if boxed else ("i64 15" if big else "i64 8")])
+            if boxed and self.fn_identity(f):
                 # Define the address before any branch or loop can first bind the cell.
                 self.idbox[cv] = self.cast(Val(self.maddr('int', self.cells[cv], '2' if big else '1', True), "%ptr"), "&dyn", "bits").v
         lf: dict[str, bool] = {}
@@ -453,7 +457,7 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             # (its env's word holds the address of the variable's cell)
             self.lreg[c.caps[i]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&" + c.ctypes[i], "bits").v
             self.ltype[c.caps[i]] = c.ctypes[i]
-            if numeric_identity(c.ctypes[i]) and identity_abi(f) and self.fn_identity(f):
+            if numeric_identity(c.ctypes[i]) and cell_boxes() and self.fn_identity(f):
                 self.idbox[c.caps[i]] = self.cast(Val(self.maddr('int', self.lreg[c.caps[i]], '2' if int_program() else '1', True), "%ptr"), "&dyn", "bits").v
         for j in range(len(c.iflags)):
             a = self.maddr('int', env, f'{len(c.caps) + closure_default_slots(c) + j}', True)

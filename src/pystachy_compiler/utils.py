@@ -1062,6 +1062,15 @@ def identity_abi(f: FnInfo) -> bool:
     return dynamic_program() and not f.extern and not f.export and not f.pyexport and f.node.kind == "def"
 
 
+def cell_boxes() -> bool:
+    # Does a cell (Gen.cells) hold, beside the value of the variable it keeps, the box of a numeric
+    # binding's object, which the closures that take the cell and their nonlocal writers share: in
+    # a program with dynamic values, whatever the calling convention of the function that owns the
+    # cell (identity_abi: an exported function's passes no boxes, but its closures read the box
+    # beside the cell all the same, #2279)
+    return dynamic_program()
+
+
 def numeric_identity(t: str) -> bool:
     # Storage which may hold an int/float object's identity, including joined locals.
     u = unopt(t)
