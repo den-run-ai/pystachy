@@ -1454,9 +1454,9 @@ class PullRequestProfileTests(unittest.TestCase):
             self.assertEqual(Counter(pairs), Counter((case, mode) for case in self.corpus))
         self.assertEqual({step["name"]: step["ci_group"] for step in native if step["modes"] == ["jit"]},
                          {"tests-native-jit-0": "hosted", "tests-native-jit-1": "native-aot-0",
-                          "tests-native-jit-2": "native-aot-1", "tests-native-jit-3": "native-aot-0"})
+                          "tests-native-jit-2": "safety-1", "tests-native-jit-3": "contracts"})
         for group in ("hosted", "native-aot-0", "native-aot-1", "native-aot-2", "native-aot-3",
-                      "safety-0", "safety-1", "opt-in", "gc-self", "benchmarks"):
+                      "safety-0", "safety-1", "opt-in", "contracts", "gc-self", "benchmarks"):
             path = self.directory / f"verification-{group}" / "verification.json"
             path.unlink()
             with self.subTest(missing=group), self.assertRaisesRegex(ValueError, "missing report groups"):
@@ -1504,7 +1504,8 @@ class PullRequestProfileTests(unittest.TestCase):
         self.merge()
 
     def test_scaling_halves_keep_exact_coverage_across_pr_workers(self):
-        self.assertEqual(self.groups["safety-1"], ["bootstrap", "tests-opt-off-0", "ubsan-0", "scaling-0"])
+        self.assertEqual(self.groups["safety-1"], ["bootstrap", "tests-native-jit-2", "tests-opt-off-0", "ubsan-0",
+                                                   "scaling-0"])
         self.assertEqual(self.groups["opt-in"], ["bootstrap", "dynany-optin-0", "python-int-optin-0",
                                                  "annotation-widening", "scaling-1"])
         result = self.merge()
@@ -1543,15 +1544,17 @@ class PullRequestProfileTests(unittest.TestCase):
                 ("native-aot-2", lambda data: data["steps"][1].update(shard_count=2)),
                 ("hosted", lambda data: data["steps"][2]["selected_cases"].pop()),
                 ("hosted", lambda data: data["steps"][2].update(modes=["aot"])),
-                ("native-aot-0", lambda data: data["steps"][3].update(modes=["jit", "aot"])),
-                ("native-aot-1", lambda data: data["steps"][2].update(compiler="CPython-hosted")),
+                ("native-aot-0", lambda data: data["steps"][2].update(modes=["jit", "aot"])),
+                ("native-aot-1", lambda data: data["steps"][1].update(compiler="CPython-hosted")),
+                ("contracts", lambda data: data["steps"][1]["selected_cases"].pop()),
+                ("safety-1", lambda data: data["steps"][1].update(shard_count=2)),
                 ("native-aot-1", lambda data: data["steps"][0].update(bootstrap_bundle_id="f" * 64)),
                 ("safety-0", lambda data: data["steps"][1].update(ir_cases=data["steps"][1]["ir_cases"] + 1)),
                 ("safety-0", lambda data: data["steps"][2]["selected_cases"].reverse()),
                 ("safety-0", lambda data: data["steps"][2].update(expected=1, passed=1)),
                 ("safety-0", lambda data: data["steps"][2].update(python_on_path=True)),
-                ("safety-1", lambda data: data["steps"][1].update(PYSTACHY_OPT=[])),
-                ("safety-1", lambda data: data["steps"][2].update(cflags="")),
+                ("safety-1", lambda data: data["steps"][2].update(PYSTACHY_OPT=[])),
+                ("safety-1", lambda data: data["steps"][3].update(cflags="")),
                 ("gc-self", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
                 ("gc-self", lambda data: data["steps"][3]["stressed_sample"].update(expected=1, passed=1)),
                 ("opt-in", lambda data: data["steps"][1]["optin"].update(subset=False)),

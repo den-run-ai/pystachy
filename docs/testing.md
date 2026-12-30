@@ -680,11 +680,11 @@ from the budget. Each test runner uses at most four processes within its worker.
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
 | Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter. The first safety worker compares the other half, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, after three of the **complete** corpus's JIT quarters: the second and fourth in the first worker, the third in the second, which then runs the bounded Lean null/union proofs and native thread-stack controls; the third worker then runs both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters; the second worker then runs the Lean ratchet on the selected cases, the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
 | Native JIT and variants (variants workers) | 2 | Seven sampled configurations, three and four, each worker's runtimes built side by side first; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. The job keeps its name. |
-| Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs them with the optimizer off, the sanitized rebuild beside it, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
+| Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half; shared pytest example APIs and native runner qualification. |
-| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
+| Contracts | 1 | The fourth JIT quarter, then complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone while it runs, within its own 10-minute bound; then the selected cases JIT and AOT with GC stress. |
 | Benchmarks | 1 | Correctness, BLAS and large upstream regex; the back-out check on the selected cases' other half. |
 | Full-only qualification | 1 skipped | O0 bootstrap comparison and native archive smoke run on main/manual CI. |
@@ -728,8 +728,8 @@ PR native work uses four JIT quarters and four AOT quarters, each with one execu
 Both modes retain every corpus case; the inexpensive rejection and parser checks repeat.
 The aggregate requires every exact case/mode pair once and the producer's bootstrap identity,
 including the native baselines deferred by opt-in checks. Each JIT quarter shares a job whose
-other steps leave room for it (step times of PR run 52829965355, the release PR's sample of 388
-cases), and finds the runtime that job's AOT quarter builds. CI creates 16 job
+other steps leave room for it (step times of PR runs 52829965355 and 52856419955 on the release PR's
+sample of 388 cases, whose runners differed in speed by up to 1.5 times). CI creates 16 job
 rows, including the skipped qualification row; all PR workflows together create 19.
 The compact cache/GC group finishes both parallel cache checks before starting its
 collector-stressed self-compilation, preserving the latter's ten-minute bound without
