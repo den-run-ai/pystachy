@@ -32,7 +32,7 @@ escaped slots receive the static class's domain.
 from __future__ import annotations
 
 from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, truth_read
-from src.pystachy_compiler.ir import Blk, IFn, Ins, slot_register, tmpname
+from src.pystachy_compiler.ir import Blk, IFn, Ins, owned_cell_casts, slot_register, tmpname
 from src.pystachy_compiler.specs import FXBIT
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
@@ -167,7 +167,8 @@ class ClassProof:
                     self.base[self.cells[tmpname(i.r[0])]] = self.domain(i.t[1:])
         # (and the addresses of fields, field.addr's: each is in an object, which no cell is;
         # and the function's slots, escaped or not: each is its frame's memory, which no cell is,
-        # so a store to it stores no cell)
+        # so a store to it stores no cell; a call it passes one to as its result's identity buffer
+        # stores there, wB: ircheck's identity_buffer_error)
         self.fieldaddrs: dict[str, bool] = {}
         self.slots: dict[str, bool] = {}
         if len(self.cells) > 0:
@@ -182,6 +183,12 @@ class ClassProof:
                         v = i.a[j].v
                         if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
                             del self.cells[v]
+        # (of those, the cells that no call this function makes stores: IFn.ownedcells)
+        owned = owned_cell_casts(fn)
+        self.calm: dict[str, bool] = {}
+        for v in self.cells:
+            if v in owned:
+                self.calm[v] = True
         # (the blocks that a phi reads a value from at a class that needs a proof: check_phis)
         self.phisources: dict[str, bool] = {}
         # (the blocks that may reach a read that needs a proof: a block with one, a block whose
@@ -268,10 +275,13 @@ class ClassProof:
             for k in [k for k in s.d if k.startswith(prefix) and (index < 0 or k.endswith(suffix))]:
                 s.forget(k)
 
-    def forget_cells(self, s: UnionState) -> None:
-        # forget what every cell holds: a write that the proof cannot place may have changed it
+    def forget_cells(self, s: UnionState, call: bool = False) -> None:
+        # forget what every cell holds: a write that the proof cannot place may have changed it;
+        # a call's, but what a cell holds that only its owner stores, which does not run then
+        # (calm)
         for a in self.cells:
-            s.forget(self.cells[a])
+            if not (call and a in self.calm):
+                s.forget(self.cells[a])
 
     def word_index(self, t: str) -> int:
         # the index of the field that holds the class word of an object of type t (its tag's,
@@ -406,20 +416,7 @@ class ClassProof:
                 self.forget_fields(s, -1, v)
             if v in self.cells:
                 s.forget(self.cells[v])
-        if (len(self.owners) > 0 or len(self.cells) > 0) and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
-            # (a call may store any field of any object, unless its effects are known and have
-            # no write of an object, wO, which a store through an address that the IR does not
-            # show to be a field's has too: big.cmp between a test of x.f and its read, #2249;
-            # and so a cell, which a nested function or the variable's own function stores)
-            effects = self.calls[i.op][i.s][i.x] if i.op in self.calls and i.s in self.calls[i.op] and i.x in self.calls[i.op][i.s] else -1
-            if effects < 0 or effects & FXBIT["wO"] != 0:
-                if len(self.owners) > 0:
-                    self.forget_fields(s, -1, "")
-                self.forget_cells(s)
-        elif len(self.cells) > 0 and i.op.startswith("gen."):
-            # (a generator's own op: where it suspends, the code that resumes it may have
-            # stored a cell meanwhile)
-            self.forget_cells(s)
+        self.call_writes(s, i)
         if r in self.words:
             s.copy(self.key(r), self.key(self.words[r]))
         elif (i.op == "mem.load" or i.op == "mach.load") and len(i.a) == 1 and i.a[0].v in self.private and r != "":
@@ -567,6 +564,33 @@ class ClassProof:
             k = bools[j]
             s.put_bool(k, bs[j].tmask(k, -1), bs[j].yes_of(k), bs[j].no_of(k))
 
+    def call_writes(self, s: UnionState, i: Ins) -> None:
+        # forget what op i, a call, may have written: any field of any object, unless its effects
+        # are known and have no write of an object, wO, which a store through an address that the
+        # IR does not show to be a field's has too (big.cmp between a test of x.f and its read,
+        # #2249), and so a cell, which a nested function or the variable's own function stores;
+        # and, at a generator's own op, where it suspends, a cell that the code that resumes it
+        # may have stored meanwhile, and any field it may have stored, where it suspends or drops a
+        # generator (whose finally code runs)
+        if (len(self.owners) > 0 or len(self.cells) > 0) and (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume"):
+            effects = self.calls[i.op][i.s][i.x] if i.op in self.calls and i.s in self.calls[i.op] and i.x in self.calls[i.op][i.s] else -1
+            if effects < 0 or effects & FXBIT["wO"] != 0:
+                if len(self.owners) > 0:
+                    self.forget_fields(s, -1, "")
+                self.forget_cells(s, True)
+        elif i.op.startswith("gen."):
+            if len(self.owners) > 0 and (i.op == "gen.yield" or i.op == "gen.start" or i.op == "gen.drop"):
+                self.forget_fields(s, -1, "")
+            if len(self.cells) > 0:
+                self.forget_cells(s)
+
+    def handler_facts(self, s: UnionState, i: Ins) -> UnionState:
+        # the facts on the edge from op i, which may raise, to its block's landing block: those
+        # before the op, s, less what a call may have written before it raised (call_writes)
+        ex = s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()
+        self.call_writes(ex, i)
+        return ex
+
     def flow(self, b: Blk, s: UnionState, targets: list[str], edges: list[UnionState]) -> None:
         # one block for the worklist (dataflow.forward_fixpoint): s, the facts at the block's
         # start, becomes its facts at its end, and each edge that leaves it for a block that may
@@ -577,7 +601,7 @@ class ClassProof:
             throwing = i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume" or i.op == "raise" or i.op == "throw" or i.op == "check"
             if b.handler != "" and throwing and b.handler in self.relevant:
                 targets.append(b.handler)
-                edges.append(s.conditional(i.a[0].v, True) if i.op == "check" else s.clone())
+                edges.append(self.handler_facts(s, i))
             self.transfer(s, i, b.label, False)
         last = b.code[-1]
         if last.op == "cbr":

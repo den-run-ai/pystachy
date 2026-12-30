@@ -1,0 +1,34 @@
+['web'] {'port': '8080', 'host': 'local', 'debug': None} http://x:8080/ None ['url', 'skip-innodb', 'key: value', 'port', 'host', 'debug']
+True True False
+['Key', 'other'] 1 2.5 ['Sect', 'Two']
+MissingSectionHeaderError | File contains no section headers.
+file: 'src.ini', line: 1
+'a = 1\n' | True
+ParsingError | Source contains parsing errors: 'src.ini'
+	[line  2]: '=1\n'
+	[line  6]: '= 2\n' | True
+DuplicateSectionError | While reading from 'src.ini' [line  2]: section 's' already exists | False
+DuplicateOptionError | While reading from 'src.ini' [line  3]: option 'a' in section 's' already exists | False
+[('s', [('a', '2')])]
+MultilineContinuationError | Key without value continued with an indented line.
+file: 'src.ini', line: 3
+'  more\n' | True
+[('s', [('a', '1\n\n2')])]
+ParsingError | Source contains parsing errors: 'src.ini'
+	[line  6]: '  3\n' | True
+EXAMPLE.ORG 5433 1.0 False
+True False 4 {'host': 'example.org', 'port': '5432', 'ratio': '0.5', 'on': 'true'}
+['host', 'port', 'ratio', 'on'] ['example.org', '5432', '0.5', 'true'] [('host', 'example.org'), ('port', '5432'), ('ratio', '0.5'), ('on', 'true')] True
+gone 1.5 True
+TypeError option values must be strings
+KeyError 'nope'
+KeyError 'nope'
+['db'] [('host', 'example.org'), ('port', '5432'), ('on', 'true')] True True
+True []
+[('a', 'b')] True False dflt True
+['lines', 'u'] ['DEFAULT', 'lines', 'u'] ['DEFAULT', 'lines', 'u'] lines ['u']
+u [] y {'x': 'y'}
+y ('z', '1') 0
+[] ['DEFAULT'] True
+DEFAULT 10
+[exit 0]

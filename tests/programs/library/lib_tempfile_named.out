@@ -1,0 +1,19 @@
+True x 13 True True
+8 8 0 b'one\n' b'two\n' 0 [b'one\n', b'two\n']
+rb+ False True True True True
+True False
+True tmp 11
+['text', 'more'] w+ False
+True False
+KeyError 'inside' False
+True b'kept'
+True True
+True
+False
+2 0 b'x' 1 1
+b'' rb
+ValueError invalid mode: 'q'
+ValueError binary mode doesn't take an encoding argument
+FileNotFoundError True
+[]
+[exit 0]

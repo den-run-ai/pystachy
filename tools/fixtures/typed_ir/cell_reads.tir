@@ -498,3 +498,95 @@ L21:
   %t11 = rt entry=text.len (str %t10) : int
   ret(int %t11)
 }
+
+; (a cell that only its owner stores, which does not run during a call this function makes: the
+; ownedcells attribute names its environment's word, and a call of unknown effects keeps what a
+; test showed of it, #2277; a store through another address still forgets it, and so does a call
+; where the attribute names another word)
+function @an_owned_cell_read_after_a_call_of_unknown_effects(.env: env) -> int ownedcells=[0] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  call callee=@a_function_without_a_summary : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @an_owned_cell_read_in_a_landing_block_after_a_call_of_unknown_effects(.env: env) -> int ownedcells=[0] {
+  %.env.1 = slot name=.env : env
+  %h.24 = slot : exc
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8: handler=L20
+  call callee=@a_function_without_a_summary : None
+  br -> L9
+L9:
+  ret(int -1)
+L20:
+  ~%t22 ~%t23 = landing(%addr %h.24) -> L21 : exc
+L21:
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+}
+
+function @an_owned_cell_read_after_a_store_through_another_address(.env: env, q: %ptr, s: opt[str]) -> int ownedcells=[0] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  %t12 = cast bits (%ptr %a1) : &opt[str]
+  mem.store(&opt[str] %t12, opt[str] %a2)
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_where_another_word_is_owned(.env: env) -> int ownedcells=[1] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  call callee=@a_function_without_a_summary : None
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}

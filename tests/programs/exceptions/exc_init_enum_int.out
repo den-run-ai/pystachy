@@ -1,0 +1,6 @@
+2 <Code.BAD: 2> Code True 2 Failed(<Code.BAD: 2>)
+caught <Code.OK: 0> 1
+True (<Code.BAD: 2>, 'no') Kept(<Code.BAD: 2>, 'no')
+3 Failed(4)
+3 3 Ratio(2.5) True
+[exit 0]

@@ -1,0 +1,5 @@
+datetime.datetime(2024, 1, 2, 0, 0)
+NotImplementedError: %Z of the local time zone's name 'EST' is not supported: Pystachy has no time.tzname; parse a UTC offset with %z, or remove the name from the string
+NotImplementedError: %Z of the local time zone's name 'EDT' is not supported: Pystachy has no time.tzname; parse a UTC offset with %z, or remove the name from the string
+ValueError: time data '2024-01-02 PST' does not match format '%Y-%m-%d %Z'
+[exit 0]

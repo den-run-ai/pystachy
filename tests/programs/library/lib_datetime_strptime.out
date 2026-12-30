@@ -1,0 +1,65 @@
+datetime.datetime(2024, 1, 2, 3, 4, 5)
+datetime.datetime(2024, 1, 2, 3, 4, 5, 123000)
+datetime.datetime(2024, 1, 2, 3, 4, 5, 1)
+datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone(datetime.timedelta(seconds=19800)))
+datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=61200)))
+datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone(datetime.timedelta(seconds=3723, microseconds=500000)))
+datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+datetime.datetime(2024, 1, 2, 3, 4, 5)
+datetime.datetime(2024, 1, 2, 0, 0)
+datetime.datetime(2024, 1, 2, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(seconds=3600), 'UTC'))
+datetime.datetime(2024, 1, 2, 3, 4, 5)
+datetime.datetime(2024, 1, 2, 0, 0)
+datetime.datetime(2024, 1, 2, 23, 30)
+datetime.datetime(2024, 1, 1, 0, 0)
+datetime.datetime(2024, 1, 1, 12, 15)
+datetime.datetime(2024, 2, 29, 0, 0)
+datetime.datetime(2024, 12, 31, 0, 0)
+datetime.datetime(2068, 1, 1, 0, 0)
+datetime.datetime(1969, 1, 1, 0, 0)
+datetime.datetime(2024, 1, 29, 0, 0)
+datetime.datetime(2024, 2, 7, 0, 0)
+datetime.datetime(2023, 12, 31, 0, 0)
+datetime.datetime(2024, 1, 30, 0, 0)
+datetime.datetime(2021, 1, 4, 0, 0)
+datetime.datetime(2024, 1, 10, 0, 0)
+datetime.datetime(2024, 1, 2, 0, 0)
+ValueError: time data '  2024-01-02' does not match format '%Y-%m-%d'
+ValueError: time data '2024-01-02' does not match format '%Y-%m-%d   '
+datetime.datetime(2024, 1, 2, 0, 0)
+datetime.datetime(2024, 1, 5, 0, 0)
+datetime.datetime(2024, 9, 1, 0, 0)
+datetime.datetime(1900, 1, 1, 10, 30, 45)
+datetime.datetime(2024, 1, 1, 0, 0)
+ValueError: time data '2024 13:30' does not match format '%Y %T'
+datetime.datetime(2024, 1, 1, 13, 30)
+datetime.datetime(2024, 1, 2, 3, 4, 5)
+datetime.datetime(2024, 1, 2, 23, 4, 5)
+datetime.datetime(2024, 1, 2, 0, 0)
+datetime.datetime(1999, 1, 2, 0, 0)
+datetime.datetime(1900, 1, 1, 3, 4, 5)
+datetime.datetime(1900, 1, 1, 15, 4, 5)
+ValueError: time data '13:04:05 PM' does not match format '%r'
+ValueError: time data '2024-01-02 03:04:05' does not match format '%x'
+ValueError: time data '2024-13-01' does not match format '%Y-%m-%d'
+ValueError: unconverted data remains:  extra
+ValueError: time data '2024-01-02' does not match format '%Y-%m-%d %H'
+ValueError: day is out of range for month
+ValueError: day is out of range for month
+ValueError: 'Q' is a bad directive in format '%Y %Q'
+ValueError: stray % in format '%Y %'
+ValueError: stray % in format '%Y %%%'
+ValueError: time data '2024-01-02 03:04:05+05:3' does not match format '%Y-%m-%d %H:%M:%S%z'
+ValueError: unconverted data remains: :1
+ValueError: time data '2024-01-02 EST' does not match format '%Y-%m-%d %Z'
+ValueError: ISO week directive '%V' is incompatible with the year directive '%Y'. Use the ISO year '%G' instead.
+ValueError: Day of the year directive '%j' is not compatible with ISO year directive '%G'. Use '%Y' instead.
+ValueError: ISO year directive '%G' must be used with the ISO week directive '%V' and a weekday directive ('%A', '%a', '%w', or '%u').
+ValueError: ISO year directive '%G' must be used with the ISO week directive '%V' and a weekday directive ('%A', '%a', '%w', or '%u').
+ValueError: ISO week directive '%V' is incompatible with the year directive '%Y'. Use the ISO year '%G' instead.
+ValueError: ISO year directive '%G' must be used with the ISO week directive '%V' and a weekday directive ('%A', '%a', '%w', or '%u').
+datetime.datetime(2024, 1, 1, 0, 0)
+ValueError: time data ' ' does not match format '%Y'
+2024-06-30T23:59:58.500000-03:30 -1 day, 20:30:00 UTC-03:30 500000
+1999-01-01 0
+[exit 0]

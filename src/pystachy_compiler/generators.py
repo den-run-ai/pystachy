@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -493,6 +493,12 @@ def gen_gen_ret(self, v: Val) -> None:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
     elif v.t != "None":
         i.a = [Val(self.to_slot(v), "%slot")]
+    if v.t != "None" and return_identity(v.t, self.idhere()):
+        # a number's identity box, as a call's %idret gives it (null for a new number), which the
+        # reader of the value takes (gen_returned); a fresh optional's box is only its
+        # representation, as gen_slots passes a yield's
+        fresh = v.t in ["opt[int]", "opt[float]"] and v.idfrom == "" and v.idslot == ""
+        i.a = i.a + ([] if len(i.a) == 2 else [Val("null", "%ptr")]) + [Val("null", "dyn") if fresh else self.dyn_id_arg(v)]
     self.put(i, 2)
     self.term = True
 
@@ -898,27 +904,41 @@ def gen_gen_value_type(self, t: str) -> str:
     return BIG if t == "int" and int_program() and self.read_policy() else t
 
 
-def gen_gen_returned(self, h: Val, r: str) -> Val:
+def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # the value that finished generator h returned, of type r (the value of a yield from): a
-    # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget)
+    # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget), but where
+    # keep asks to keep it (lib/_pystachy_coro.py's peek: coroutines.py)
     pr = self.gen_promise(h)
     s = self.mload("int", self.maddr("int", pr, str(GENRET)))
     if r == BIG:
         v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
     else:
         v = self.from_word(s, r)
-    self.gen_forget(pr)
-    return v
+    # (and a number's identity box, which gen.ret kept: utils.return_identity)
+    ia = self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False))) if return_identity(r, self.idhere()) else ""
+    identity = self.mload("dyn", ia) if ia != "" else ""
+    if not keep:
+        self.gen_forget(pr, identity != "")
+    elif identity != "":
+        # read again (a task's result()): a new number gets its box at the first read, which the
+        # promise keeps, so that every read gives that object, as CPython's task its one result
+        box = self.dyn_id_box(yield_snapshot(self, v, identity))
+        self.mstore("dyn", box.v, ia)
+        identity = box.v
+    return yield_snapshot(self, v, identity)
 
 
-def gen_gen_forget(self, p: str) -> None:
+def gen_gen_forget(self, p: str, identity: bool = False) -> None:
     # the value that the generator whose promise is at p returned (GENRET, and a promoting int's
     # pointer in GENRETP), once the step that finished it has given it to its consumer or to no
     # one: forgotten, as CPython's generator keeps no reference to it, only the StopIteration of
-    # that step does (#2174)
+    # that step does (#2174); with its identity box, where the reader knows its promise has one
+    # (a consumer that knows no return type leaves the box to the frame, a number's object only)
     self.mstore("int", "0", self.maddr("int", p, str(GENRET)))
     if int_program():
         self.mstore("int", "0", self.maddr("int", p, str(GENRETP)))
+    if identity:
+        self.mstore("dyn", "null", self.maddr("int", p, str(generator_slots(self.gproto, int_program(), False))))
 
 
 def gen_yield_from_iter(self, what: str) -> None:
@@ -1430,21 +1450,27 @@ def gen_gen_send(self, g: Val, args: list[Node]) -> Val:
     return r
 
 
-def binds(n: Node, x: str, loop: bool) -> int:
+def binds(n: Node, x: str, loop: bool, hidden: bool = True) -> int:
     # how often code n binds name x as a local of its function: 2 where it may bind it again (in a
     # loop, a for loop's target, a global or nonlocal declaration), not counting the functions,
-    # lambdas, classes and comprehensions it defines (but a def's or class's own name)
+    # lambdas, classes and comprehensions it defines (but a def's or class's own name). With
+    # hidden, also what v0.14.0's count missed: a := of x (2 in a comprehension, a lambda's
+    # default or a def's, which may run it again or later: outer_walrus), a match statement's
+    # capture and a type statement. Without it, the count that decides which programs
+    # genexp_value rejects, which counts no such binding (#2269)
     k = n.kind
-    if k == "def" or k == "class" or k == "subclass":
-        return (2 if loop else 1) if n.s == x else 0
-    if k == "lambda" or k == "listcomp" or k == "setcomp" or k == "dictcomp" or k == "nestedcomp":
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda" or k == "listcomp" or k == "setcomp" or k == "dictcomp" or k == "nestedcomp":
+        if hidden and outer_walrus(n, x):
+            return 2
+        if k == "def" or k == "class" or k == "subclass":
+            return (2 if loop else 1) if n.s == x else 0
         return 0
     if (k == "global" or k == "nonlocal") and len([g for g in n.kids if g.s == x]) > 0:
         return 2
     tg: list[Node] = []
     if k == "assign":
         tg = n.kids[:-1]
-    elif k == "annassign" or k == "augassign" or k == "for" or k == "walrus":
+    elif k == "annassign" or k == "augassign" or k == "for":
         tg = [n.kids[0]]
     elif k == "with":
         tg = [it.kids[1] for it in n.kids[:-1] if len(it.kids) == 2]
@@ -1456,13 +1482,48 @@ def binds(n: Node, x: str, loop: bool) -> int:
     c = len([nm for nm in names if nm == x])
     if (k == "except" and n.s == x) or (k == "import" and len([a for a in n.kids if a.s == x]) > 0):
         c += 1
+    if hidden and (((k == "walrus" or k == "typealias") and n.s == x) or (k == "pattern" and x in n.s.split())):
+        c += 1
     if c > 0 and (loop or k == "for"):
         return 2
     for kid in n.kids:
-        c += binds(kid, x, loop or k == "for" or k == "while")
+        c += binds(kid, x, loop or k == "for" or k == "while", hidden)
         if c > 1:
             return 2
     return c
+
+
+def outer_walrus(n: Node, x: str) -> bool:
+    # does a := in code n bind x in the function that n is in: in n's comprehensions too, and in
+    # the defaults, annotations and decorators of the functions and lambdas it defines and in the
+    # bases and decorators of its classes (analysis.py's scope_binds), not in their bodies
+    k = n.kind
+    if k == "walrus" and n.s == x:
+        return True
+    parts: list[Node] = n.kids
+    if k == "def" or k == "lambda":
+        parts = [a for p in n.kids[0].kids for a in p.kids[:2]] + ([n.kids[1]] + n.kids[3:] if k == "def" else [])
+    elif k == "class":
+        parts = n.kids[1:]
+    elif k == "subclass":
+        parts = n.kids[0].kids[1:] + n.kids[1:]
+    for p in parts:
+        if outer_walrus(p, x):
+            return True
+    return False
+
+
+def declares_nonlocal(n: Node, x: str) -> bool:
+    # does code n declare x nonlocal (not in the functions, lambdas and classes it defines)
+    k = n.kind
+    if k == "nonlocal":
+        return len([g for g in n.kids if g.s == x]) > 0
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return False
+    for kid in n.kids:
+        if declares_nonlocal(kid, x):
+            return True
+    return False
 
 
 def maybe_unbound(n: Node, x: str) -> bool:
@@ -1615,8 +1676,8 @@ def first_of(top: Node, g: Node) -> bool:
 
 
 def starts_after(fbody: list[Node], x: str, g: Node) -> bool:
-    # can the generator of expression g only start once the function has bound parameter x for
-    # the last time: a statement of the function's own body (so it runs once) assigns the
+    # can the generator of expression g only start once the function has bound x, a parameter or
+    # a local, for the last time: a statement of the function's own body (so it runs once) assigns the
     # expression (or one that g is the first iterable of: first_of) to a name, which nothing
     # else in the function uses before the statement that
     # binds x (binds counts 1: it runs at most once) has run. No code reaches the generator until
@@ -1642,7 +1703,9 @@ def starts_after(fbody: list[Node], x: str, g: Node) -> bool:
                 if uses_name(fbody[k], name):
                     return False
                 if k > i and binds(fbody[k], x, False) > 0:
-                    return True
+                    # (the function's last binding of x: it binds x once, and no statement after
+                    # it binds x; a local's bindings before the expression's statement have run)
+                    return binds(fbody[k], x, False) == 1 and len([j for j in range(k + 1, len(fbody)) if binds(fbody[j], x, False) > 0]) == 0
             return False
     return False
 
@@ -1659,18 +1722,21 @@ def stale_test(self, f: FnInfo, x: str, g: Node) -> bool:
     return self.narrowable(x) and (filter_then_loop(g, x) or (f.gen and tests_name(g, x, False)))
 
 
-def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
-    # does generator expression g, being made a value, read parameter x of f, which f binds again
-    # once and not before the expression (bound_before), from f's cell of x where it runs, as
-    # CPython's reads it (#2265). Where f has no cell of x yet, the next compile of f keeps it in
-    # one (the LATE fact: genexp_late), and this one passes x's value, as every compile does
-    # where a closure cannot read x as the expression does here: a del unbinds it, its type is
-    # not known yet, a test narrowed it (the cell holds its declared type), an Any value makes it
-    # dynamic from f's first store (dyn_widen, which no cell is), or no pass follows this one.
+def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
+    # may generator expression g, being made a value, read variable x of f (a parameter or a
+    # local), which f may bind again once the expression is evaluated,
+    # from f's cell of x where it runs, as CPython's reads it (#2265, #2269): LATECELL where it
+    # does. Where f has no cell of x yet, the next compile of f keeps it in one (the LATE fact:
+    # genexp_late), and this one, which nobody runs, passes x's value: "ask". Otherwise ""; the
+    # expression passes x's value, which genexp_value rejects where v0.14.0 did (more bindings
+    # than one that it counted), as every compile does where a closure cannot read x as the
+    # expression does here: a del or an except clause unbinds it, its type is not known yet, a
+    # test narrowed it (the cell holds its declared type), an Any value makes it dynamic from f's
+    # first store (dyn_widen, which no cell is), or no pass follows this one.
     # So does one whose test of x in the generator may not hold where the generator reads x
-    # (stale_test), unless the generator can only start once f has bound x (starts_after): each
-    # test of x it makes then holds for good, and it reads the cell once, as it starts
-    # (genexp_value).
+    # (stale_test), unless the generator can only start once f has bound x for the last time
+    # (starts_after): each test of x it makes then holds for good, and it reads the cell once, as
+    # it starts (genexp_value).
     # And so does one that holds a generator expression which an earlier pass made a value where
     # that one's own code names x (inner_genexp_reads): such a one takes the variables of its own
     # function only, so g's function has x as its parameter. Whether one is made a value shows
@@ -1683,18 +1749,38 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
-    if x in dels or t == "" or t == NONEVAR or "?" in t or self.static_type(mk("name", x, g.line, [])) != t:
-        return False
+    if x in dels or t == "" or t == NONEVAR or "?" in t:
+        return ""
+    if narrowed_at(self, x, g) != t and not seedable(self, f, x, g):
+        return ""
     if stale_test(self, f, x, g) and not starts_after(fbody, x, g):
-        return False
+        return ""
     key = self.fnkey(f) + LATE + x
     if self.hint(key) == LATEVALUE:
-        return False
+        return ""
     if x in self.cells:
-        return True
+        return LATECELL
     if self.hint(key) == "" and not self.last_pass() and not self.dyn_widened(x):
         self.newhints[key] = LATECELL
-    return False
+        return "ask"
+    return ""
+
+
+def narrowed_at(self, x: str, g: Node) -> str:
+    # the type that variable x has where generator expression g is written: the one a test
+    # there narrowed it to, or its own
+    return self.static_type(mk("name", x, g.line, []))
+
+
+def seedable(self, f: FnInfo, x: str, g: Node) -> bool:
+    # may generator expression g, which reads f's variable x late, take what a test narrowed x to
+    # where g is written as a stale test (Closure.seed): each read in g's own code tests x again,
+    # or takes x's own type where that gives CPython's result (variables.py's cell_stale), so a
+    # read finds what the function bound x to since. Where such a test is made of x's type
+    # (stale_testable), g makes no test of x that a read may outlast (stale_test, which reads x
+    # once) and no lambda in it names x (a lambda takes the cell, at x's own type)
+    t = self.ltype[x]
+    return self.stale_testable(t, narrowed_at(self, x, g)) and not stale_test(self, f, x, g) and not lambda_names(g, x)
 
 
 def gen_genexp_value(self, n: Node) -> Val:
@@ -1702,20 +1788,25 @@ def gen_genexp_value(self, n: Node) -> Val:
     # CPython's (never a list): it is evaluated here, the rest where the generator runs. The
     # variables of this function it reads are passed to it as they are now, which is what they
     # hold when it runs: each is a parameter never bound again, or bound once before the
-    # expression, or a local bound once (outside any loop), surely assigned here. A parameter
-    # bound once that is not bound before the expression is read where the generator runs, from
-    # the cell this function keeps it in (late_read): at each read, or once, as the generator
-    # starts, where a test of it there might not hold otherwise (stale_test: the generator
-    # starts once the parameter is bound, starts_after, so that is what each read finds; the
-    # slot it reads it into is its own, which the typed-IR check can follow as it does a
-    # local's, but a lambda that the generator makes takes the cell, so that one reads the cell).
-    # Another variable (a comprehension's, one bound again) is an error
+    # expression, or a local bound once (outside any loop), surely assigned here. One that this
+    # function may bind again after the expression (by any binding: binds) is read where the
+    # generator runs, from the cell this function keeps it in (late_read): at each read, or
+    # once, as the generator starts, where a test of it there might not hold otherwise
+    # (stale_test: the generator starts once the variable is bound for the last time,
+    # starts_after, so that is what each read finds; the slot it reads it into is its own, which
+    # the typed-IR check can follow as it does a local's, but a lambda that the generator makes
+    # takes the cell, so that one reads the cell). Where no cell can hold it, a parameter bound
+    # once takes its value from here (docs/language/semantics.md#generators), and another variable
+    # bound again is an error, as are a comprehension's variable and one that may be unbound
     line = n.line
     noann = mk("noann", "", line, [])
     body = comp_clauses(n, [mk("expr", "", line, [mk("yield", "", line, [n.kids[0]])])], False)
     # its first iterable: a value made here, or range(), enumerate(), zip() or reversed() of
     # arguments evaluated here (those are no values: the generator's loop makes them)
     first = n.kids[2]
+    packed = self.zip_pack(first)
+    if packed is not None:
+        first = packed  # (zip(*rows), made here as CPython makes it: calls.py)
     ps: list[Node] = [mk("param", ".0", line, [noann, noann])]
     itn = mk("name", ".0", line, [])
     if self.iterator_call(first):
@@ -1735,6 +1826,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     caps: list[str] = []
     late: list[str] = []
     once: dict[str, bool] = {}
+    seed: dict[str, str] = {}
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1751,16 +1843,33 @@ def gen_genexp_value(self, n: Node) -> Val:
             self.err(f"a generator expression that reads '{x}', a variable of a function around {short(f.name)}(), is not supported")
         if self.modlevel or not (x in self.assigned or x in f.params):
             continue  # (a global, read where the generator runs)
+        # (f binds x nb times, seen of which v0.14.0 counted: binds. Where one may follow the
+        # expression, the generator reads x from f's cell where it can, late_read; elsewhere it
+        # takes x's value, or the expression is rejected where seen is more than one binding)
         nb = 0
+        seen = 0
         for st in fbody:
             nb += binds(st, x, False)
-        if nb > (0 if x in f.params and x not in self.assigned else 1) or x in self.nlw or maybe_unbound(n, x):
-            self.err(f"a generator expression that reads '{x}' is not supported where {short(f.name)}() may bind it again, or it may be unbound, before the generator runs (a generator expression reads it then)")
-        if nb == 1 and x in f.params and self.drying == 0 and not bound_before(fbody, x, n) and late_read(self, f, fbody, x, n):
+            seen += binds(st, x, False, False)
+        rebinds = f"a generator expression that reads '{x}' is not supported where {short(f.name)}() may bind it again, or it may be unbound, before the generator runs (a generator expression reads it then)"
+        if x in self.nlw or maybe_unbound(n, x):
+            self.err(rebinds)
+        later = nb > 0 and not (nb == 1 and (x not in f.params or bound_before(fbody, x, n))) and x not in self.gdecl and not any(declares_nonlocal(st, x) for st in fbody)
+        how = ""
+        if later:
+            how = LATECELL if self.drying > 0 else late_read(self, f, fbody, x, n)
+        if how == LATECELL and self.drying == 0:
             late.append(x)  # (not passed: its closure takes the cell, see below)
-            if stale_test(self, f, x, n) and not lambda_names(d, x):
+            nt = narrowed_at(self, x, n)
+            if nt != self.ltype[x]:
+                seed[x] = nt  # (a test narrowed it here: seedable)
+            elif stale_test(self, f, x, n) and not lambda_names(d, x):
                 once[x] = True
         else:
+            # (speculative typing passes x's value, of x's type, as a pass that asks for the cell
+            # does: late_read's "ask")
+            if how == "" and seen > (0 if x in f.params and x not in self.assigned else 1):
+                self.err(rebinds)
             caps.append(x)
     caps.sort()
     for x in caps:
@@ -1818,6 +1927,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         c = self.closures[int(made.t[5 : made.t.find(":", 5)])]
         c.f.gfirst = own
         c.once = once
+        c.seed = seed
         for x in late:
             c.late[x] = self.fnkey(f) + LATE + x
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])

@@ -159,6 +159,12 @@ def compare_digest(a, b) -> bool:
         if not a.isascii() or not b.isascii():
             raise TypeError("comparing strings with non-ASCII characters is not supported")
         return _same_bytes(a.encode(), b.encode())
-    if isinstance(a, bytes) and isinstance(b, bytes):
-        return _same_bytes(a, b)
-    raise TypeError("unsupported operand types(s) or combination of types: '%s' and '%s'" % (type(a).__name__, type(b).__name__))
+    # (as CPython's _operator: the combination's error where neither is a buffer, else that of
+    # the first that is not one, as its buffer is requested)
+    if not isinstance(a, bytes) and not isinstance(b, bytes):
+        raise TypeError("unsupported operand types(s) or combination of types: '%s' and '%s'" % (type(a).__name__, type(b).__name__))
+    if not isinstance(a, bytes):
+        raise TypeError("a bytes-like object is required, not '%s'" % type(a).__name__)
+    if not isinstance(b, bytes):
+        raise TypeError("a bytes-like object is required, not '%s'" % type(b).__name__)
+    return _same_bytes(a, b)
