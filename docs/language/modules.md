@@ -229,9 +229,12 @@ rather than a fallback.
 
 When every import succeeds and the program defines a subclass of `ImportError`, the
 statements after the imports keep the `except` clauses wherever they may raise an exception.
-The handler then catches such a subclass as CPython's does. The clauses are still dropped, so
-that the exception ends the program, where the `try` statement is in a class body; where those
-statements, the handler or the `else` block define a function or class or import a module; or
+The handler then catches such a subclass as CPython's does. Function and class definitions
+that come before any statement that may raise, and run nothing that may raise themselves (no
+decorators, bases or defaults that call or read attributes), run first, outside the kept clauses,
+as nothing before them can reach the handler. The clauses are still dropped, so
+that the exception ends the program, where the `try` statement is in a class body; where the
+other statements, the handler or the `else` block define a function or class or import a module; or
 where they, or an `except` clause's `as` name, bind a builtin's name, a dunder name other than
 `__version__`, a name the imports bind (as `json = None` does) or one that module code binds
 to a module, function, class or type alias. They are also dropped for the whole program where

@@ -2605,6 +2605,20 @@ def import_family(n: Node, fam: dict[str, bool]) -> bool:
     return more
 
 
+def still(n: Node) -> bool:
+    # does code n, which raises_in() finds calls nothing, also hold no call (of a builtin), attribute
+    # read, raise or import: not in a function's body, nor in the annotations raises_in() passes over
+    k = n.kind
+    if k == "call" or k == "attr" or k == "raise" or k == "import" or k == "uimport" or k == "badimport" or k == "guard":
+        return False
+    for i in range(len(n.kids)):
+        if (k == "def" and (i == 1 or i == 2)) or (k == "annassign" and i == 1) or (k.endswith("param") and i == 0):
+            continue
+        if not still(n.kids[i]):
+            return False
+    return True
+
+
 def last_name(s: str) -> str:
     # a name without its module (errors$Missing, errors.Missing: Missing)
     return s[max(s.rfind("$"), s.rfind(".")) + 1 :]
@@ -2740,15 +2754,16 @@ class Loader:
         self.siterest: list[Node] = []
         # and each one's try statement, its key (its file and line) where all its imports succeed,
         # else "", and where it is (1 module code, 0 a function, -1 a class body): the optional
-        # imports whose statements after the imports keep the except clauses at run time, by key, as
-        # an earlier load found them (keep_site(), #1504), unless nokeep (the compilation that kept
-        # them failed: driver.compile_program), and those this load finds
+        # imports whose statements after the imports keep the except clauses at run time, by key,
+        # each with how many of those statements run before its try statement, as an earlier load
+        # found them (keep_site(), #1504), unless nokeep (the compilation that kept them failed:
+        # driver.compile_program), and those this load finds
         self.sitetry: list[Node] = []
         self.sitekey: list[str] = []
         self.sitetop: list[int] = []
-        self.keeps: dict[str, bool] = {}
+        self.keeps: dict[str, int] = {}
         self.nokeep = False
-        self.newkeeps: list[str] = []
+        self.newkeeps: dict[str, int] = {}
         # what raises() found for a module, where that does not depend on the modules whose code was
         # running (rcyc: a result that did); the function fn_raises() found, "?" before it looks
         self.rmemo: dict[str, int] = {}
@@ -4550,9 +4565,11 @@ class Loader:
             # every import succeeds, and the statements after them may raise a subclass of
             # ImportError (keep_site()): they run in a try statement of their own, with the except
             # clauses and the else block, as CPython runs them (also for scan(), whose names they bind
-            # only maybe)
-            out.extend(st.kids[0].kids[:n])
-            out.append(mk("try", st.s, line, [mk("block", "", st.kids[0].line, st.kids[0].kids[n:])] + st.kids[1:]))
+            # only maybe). The statements up to the last def or class statement of those that run
+            # nothing that may raise (keep_site()'s lead) run first, before the try statement
+            at = n + self.keeps[key]
+            out.extend(st.kids[0].kids[:at])
+            out.append(mk("try", st.s, line, [mk("block", "", st.kids[0].line, st.kids[0].kids[at:])] + st.kids[1:]))
             return True
         if bad == "" or h == 0:
             # every import succeeds, or the exception is not caught: the body runs (the failing
@@ -4942,12 +4959,14 @@ class Loader:
             if why != "":
                 s.kind = "badimport"
                 s.s = why
-            elif not self.nokeep and self.sitekey[i] != "" and self.sitekey[i] not in self.keeps and self.keep_site(i, r, fam):
-                self.newkeeps.append(self.sitekey[i])
+            elif not self.nokeep and self.sitekey[i] != "" and self.sitekey[i] not in self.keeps:
+                lead = self.keep_site(i, r, fam)
+                if lead >= 0:
+                    self.newkeeps[self.sitekey[i]] = lead
         if len(self.newkeeps) > 0:
             raise NeedHandlers()
 
-    def keep_site(self, i: int, r: int, fam: dict[str, bool]) -> bool:
+    def keep_site(self, i: int, r: int, fam: dict[str, bool]) -> int:
         # do the statements after the imports of optional import i, which all succeed, keep its
         # except clauses at run time (#1504)? Where the program may raise a subclass of ImportError
         # (a class whose bases name one, import_family()) and these statements may raise an
@@ -4960,10 +4979,13 @@ class Loader:
         # imports bind (json = None), or that module code binds to anything but a variable; a
         # dunder name other than __version__, which only module code's top level binds as it means
         # (__all__); and a builtin's name (len = ...), which a read takes for a NameError where the
-        # except clause has not bound it
+        # except clause has not bound it. But the statements up to the last def or class statement
+        # that run nothing that may raise (quiet()) run before the try statement, where CPython runs
+        # them alike, as none of them can reach an except clause: how many (the lead), or -1 where
+        # the site keeps none
         rest = self.siterest[i]
         if len(rest.kids) == 0 or self.sitetop[i] < 0 or not (r > 0 or has_kind(rest, "raise") or has_kind(rest, "attr")):
-            return False
+            return -1
         if len(fam) == 0:
             fam["ImportError"] = True
             fam["ModuleNotFoundError"] = True
@@ -4977,13 +4999,22 @@ class Loader:
                             fam[x] = True  # (from errors import Missing as E)
                             more = True
         if len(fam) == 2:
-            return False
-        body: list[Node] = list(rest.kids)
+            return -1
+        m = self.sitem[i]
+        lead = 0
+        for j in range(len(rest.kids)):
+            if not self.quiet(rest.kids[j], m):
+                break
+            if rest.kids[j].kind == "def" or rest.kids[j].kind == "class":
+                lead = j + 1
+        if lead == len(rest.kids):
+            return -1  # (nothing left that may raise: an annotation's attribute read, which runs nothing)
+        body: list[Node] = list(rest.kids[lead:])
         for h in self.sitetry[i].kids[1:]:
             body.extend(h.kids[1].kids if h.kind == "except" else h.kids)
         for st in body:
             if has_kind(st, "def") or has_kind(st, "class") or has_kind(st, "subclass") or has_kind(st, "import") or has_kind(st, "uimport"):
-                return False
+                return -1
         names: dict[str, bool] = {}
         binds(body, names, True)
         for h in self.sitetry[i].kids[1:]:
@@ -4993,11 +5024,20 @@ class Loader:
                 names[h.s] = True
         imported: dict[str, bool] = {}
         binds([d for d in self.sitetry[i].kids[0].kids if d.kind == "import"], imported, True)
-        m = self.sitem[i]
         for x in names:
             if (x.startswith("__") and x.endswith("__") and x != "__version__") or x in PYBUILTINS or x in imported or (self.sitetop[i] == 1 and m.kinds.get(x, "v") != "v"):
-                return False
-        return True
+                return -1
+        return lead
+
+    def quiet(self, st: Node, m: Mod) -> bool:
+        # does statement st of module m, after an optional import's imports, run nothing that may
+        # raise an exception: no call, operator, attribute's read, raise or import, but for what a
+        # def or class statement does not run (a function's body, and the annotations, which call
+        # nothing: raises_in()). So a def or class statement without decorators or bases, whose
+        # defaults and class body are such, is quiet
+        if self.raises_in(st, m, False, {}) > 0:
+            return False
+        return still(st)
 
     def failing(self, t: Mod, m: Mod) -> str:
         # what keeps an optional import in module m of module t, whose code raises ImportError at its
