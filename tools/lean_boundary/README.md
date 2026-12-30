@@ -24,7 +24,8 @@ the model does not establish that the exporter or runtime implements that model.
 
 All accepted certificates are checked by Lean. Mutation controls exercise the
 Python adapters, including lost inventories, exceptional edges and forged facts.
-Parsing, inference, specialization, collector roots and lifetime, general optimization
+[TRUST.md](TRUST.md) lists, check by check, what each adapter asserts without proof and
+which mutations of real compiled IR it must reject. Parsing, inference, specialization, collector roots and lifetime, general optimization
 equivalence, exception semantics and LLVM lowering remain unproved.
 
 [REPORT.md](REPORT.md) gives every check's current counts over the whole test corpus and
