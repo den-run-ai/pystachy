@@ -163,6 +163,18 @@ def callable_ints(t: str) -> str:
     return out + t[i:]
 
 
+def promoting_arg(self, v: Node) -> bool:
+    # (builtins' args_first, calls' int_args_first) is argument v (int_arg) a promoting int: a call of
+    # a function of the program that annotates its return, by that type, else as dry() types it.
+    # (Drying such a call nested in another's first argument once for each call around it took
+    # time quadratic in their depth, #2236)
+    if v.kind == "call" and v.kids[0].kind == "name" and v.kids[0].s in self.funcs and v.kids[0].s not in self.ltype:
+        f = self.funcs[v.kids[0].s]
+        if f.node.kind == "def" and f.node.kids[1].kind != "noann" and not f.generic and not f.gen and f.bad == "" and f.ret != "" and "?" not in f.ret:
+            return f.ret == BIG
+    return self.dry(v) == BIG
+
+
 def narrow_type(t: str) -> str:
     # type t with its promoting ints 64-bit ints, as ctype makes the item type of a container of it:
     # but for those that a Callable in it takes and returns, in a program whose Callables take
