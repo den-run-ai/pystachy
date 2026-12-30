@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BFAMILY_OFF, BITEM, BITER, BSTORE, bborrow, bstorage_join
 from src.pystachy_compiler.utils import identity_default, is_union, typed_choice, umembers
 import os
+from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.analysis import (
     aliases,
     ann_target,
@@ -22,6 +23,7 @@ from src.pystachy_compiler.analysis import (
     none_display,
     none_sites,
     only_none,
+    rebound_after,
     scope_binds,
     shows_items,
     spell_counts,
@@ -30,12 +32,12 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
+from src.pystachy_compiler.dynamic import DYN, DYNINT, DYNTESTED, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, LATECELL, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, LATECELL, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, STALE, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
@@ -522,7 +524,8 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
     idx = len(self.closures)
     # declare_fn erases generic signature annotations. Each enclosing specialization
     # needs the original header, including the lexical TypeVars a later Callable asks for.
-    f = self.declare_fn(mk("def", d.s, d.line, [clone(d.kids[0]), clone(d.kids[1]), d.kids[2]]), "")  # (its decorators apply to the closure: decorate)
+    # (its decorators apply to the closure, decorate; an async def keeps the async keyword's node)
+    f = self.declare_fn(mk("def", d.s, d.line, [clone(d.kids[0]), clone(d.kids[1]), d.kids[2]] + ([d.kids[3]] if is_async(d) else [])), "")
     for sp in list(f.sentinels) if not self.modlevel else []:
         if not self.globread(f.sentinels[sp]):
             # its default reads a variable of the function around it (a parameter, a local or a
@@ -610,6 +613,18 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
         c.ctypes.append(t)
         if x in self.nlw:
             c.nlw[x] = True
+        if x in mine:
+            # (a variable of a function further out: whether that one binds it again once the
+            # closure it is made in exists, and is a generator)
+            oc = self.closures[outer.clo]
+            if x in oc.rebound:
+                c.rebound[x] = True
+            if x in oc.resumed:
+                c.resumed[x] = True
+        elif outer.node.kind != "def" or rebound_after(outer.node.kids[2].kids, n, x):
+            c.rebound[x] = True
+            if outer.gen:
+                c.resumed[x] = True
     # the defaults that are no constants: the env holds their values, after the cells
     for j in range(1, len(f.params)):
         if not is_const(f.defaults[j]) or (identity_default(f.defaults[j]) and self.idhere()):
@@ -979,7 +994,190 @@ def gen_read(self, n: Node, want: str) -> Val:
         return val
     if name not in self.ltype and name not in self.gtypes and name not in self.funcs and name not in self.aliases and name in self.classes:
         self.class_ready(n)  # (a class value is unbound before its class statement runs)
+    if STALE + name in self.narrowed and name not in self.narrowed and name in self.ltype:
+        return self.cell_stale(n, name)  # (a closure's variable whose test is stale: specs.py's STALE)
     return self.load_name(name)
+
+def gen_cell_stale(self, n: Node, name: str) -> Val:
+    # read n of a closure's variable whose test is stale (specs.py's STALE): the function that owns
+    # it may have bound it again. Where what reads it (analysis.py's stale_contexts) gives, of the
+    # variable's own type, what CPython gives, of the type the narrowed read's would have (a test
+    # of it, its text, an optional's operation, which raises CPython's TypeError for None), the read
+    # is of that own type; elsewhere it is tested again (cell_recheck), and of the narrowed type
+    v = self.load_name(name)
+    nt = self.narrowed[STALE + name]
+    mode = ""
+    nodes = self.fn.build.stalenodes
+    for i in range(len(nodes)):
+        if mode == "" and nodes[i] is n:
+            mode = self.fn.build.stalemodes[i]
+    if stale_declared(self, mode, v.t, nt):
+        return v
+    rechecked = self.cell_recheck(v, nt, name, mode[5:] if mode.startswith("attr:") or mode.startswith("meth:") else "")
+    return rechecked if rechecked.t != "" else v
+
+
+def stale_declared(self, mode: str, t: str, nt: str) -> bool:
+    # does a stale read of a variable of type t that a test narrowed to nt give, read in context
+    # mode (analysis.py's stale_contexts) at type t, what CPython gives, of the type a read at nt
+    # would give: a truth test, its text, a comparison for equality or identity, isinstance(); an
+    # optional's arithmetic, ordering, subscript, iteration and attributes, whose operation raises
+    # CPython's TypeError or AttributeError for None; and a member that a class and its subclass
+    # nt have of one type. Not a dynamic value's in a program that opts in to Any nowhere, which
+    # only the narrowed read's operations take
+    if mode == "":
+        return False
+    p = mode.find(":")
+    kind = mode if p < 0 else mode[:p]
+    arg = "" if p < 0 else mode[p + 1 :]
+    if t == DYN:
+        if not dynamic_program() or nt == DYNTESTED:
+            return False
+        return kind == "test" or kind == "fstr" or (kind == "call" and not self.bound(arg))
+    if kind == "test" or kind == "fstr":
+        return True
+    plain = is_opt(t) and not is_union(unopt(t)) and nt == unopt(t)  # (an optional, narrowed by a None test)
+    scalar = nt == "int" or nt == BIG or nt == "float" or nt == "str"
+    if kind == "call":
+        return not self.bound(arg) and (arg != "len" or plain)
+    if kind == "cmp":
+        ops = arg.split(",")
+        if len([o for o in ops if o != "is" and o != "is not" and o != "==" and o != "!="]) == 0:
+            return True
+        return plain and scalar and len([o for o in ops if o not in ["<", "<=", ">", ">=", "==", "!=", "is", "is not"]]) == 0
+    if kind == "arith":
+        return plain and scalar
+    if kind == "index":
+        return plain and (is_list(nt) or is_dict(nt) or is_tuple(nt) or nt == "str")
+    if kind == "iter":
+        return plain and (is_list(nt) or is_dict(nt) or is_tuple(nt) or is_set(nt) or nt == "str")
+    if kind == "attr" or kind == "meth" or kind == "store":
+        c = unopt(t)
+        if plain and (nt in self.classes or kind != "store"):
+            return True
+        if c in self.classes and nt in self.classes and c != nt and self.derives(nt, c) and not is_union(c):
+            return same_member(self, c, nt, arg, kind)
+    return False
+
+
+def same_member(self, c: str, nt: str, a: str, kind: str) -> bool:
+    # does attribute a of an object of class c, which kind ("attr" a read, "meth" a call, "store"
+    # an assignment) uses, give what it gives of the object as one of subclass nt, of one type: a
+    # field of the same type in both; the same method, or a method nt overrides whose call
+    # returns the type both annotate
+    ci = self.classes[c]
+    ni = self.classes[nt]
+    if a in ci.ftypes and a in ni.ftypes:
+        return ci.ftypes[a] == ni.ftypes[a]
+    if kind == "store" or a not in ci.methods or a not in ni.methods:
+        return False
+    f = ci.methods[a]
+    g = ni.methods[a]
+    if f is g:
+        return True
+    same = kind == "meth" or (f.prop and g.prop)
+    return same and f.deco == g.deco and not f.infer and not g.infer and f.node.kids[1].kind != "noann" and g.node.kids[1].kind != "noann" and f.ret == g.ret
+
+
+def gen_cell_recheck(self, v: Val, nt: str, name: str, attr: str) -> Val:
+    # v, a read of closure variable name whose test, which narrowed it to nt, is stale (specs.py's
+    # STALE), as of type nt: tested again, a TypeError where the function owning the variable bound
+    # it to a value of another type since (docs/language/compatibility.md); where it is the object
+    # of attribute attr, CPython's AttributeError for an object without it. Val("", "") where no
+    # test of v's type is made here
+    t = v.t
+    if nt == t:
+        return v
+    if v.idfrom != "" and t != BIGOPT and (is_opt(t) or is_union(t)):
+        # (its box's test, as load_name's narrowed read's)
+        box = Val(v.idfrom, "dyn")
+        ms = umembers(unopt(nt)) if is_union(unopt(nt)) else [unopt(nt)]
+        if is_opt(nt):
+            ms.append("None")
+        stale_raise(self, self.dyn_test(box, ms), v, nt, name, attr)
+        return self.dyn_unbox(box, nt).identity(v)
+    ok = stale_test(self, v, nt)
+    if ok == "":
+        return Val("", "")
+    stale_raise(self, ok, v, nt, name, attr)
+    return self.narrow_val(v, nt)
+
+
+def stale_raise(self, ok: str, v: Val, nt: str, name: str, attr: str) -> None:
+    # raise where test ok fails, of a stale read v of variable name (cell_recheck)
+    if ok == "true":
+        return
+    if attr != "":
+        good = self.label()
+        bad = self.label()
+        self.cbr(ok, good, bad)
+        self.place(bad)
+        cls = self.refl_type_attr(self.vnode(v), "__name__")
+        self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), cls, Val(self.sconst(f"' object has no attribute '{attr}'"), "str")]).v)
+        self.place(good)
+        return
+    shown = "int" if nt == DYNINT else typestr(nt)
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(name)}' is no {shown} here: the function that owns it bound it again after this closure's test")
+
+
+def stale_test(self, v: Val, nt: str) -> str:
+    # i1: does v, a value of a variable's own type, hold one of the type nt a test narrowed it to
+    # (narrow_val's cases), or "" where no test of its type is made here
+    t = v.t
+    m = unopt(t)
+    null = Val("null", "None")
+    if t == DYN:
+        if nt == DYNTESTED:
+            return "true"  # (dynamic operations on its box, whatever it holds: dyn_narrowed)
+        return self.dyn_test(v, ["int", "bool"] if nt == DYNINT else [nt])
+    if nt == "None" and is_opt(t):
+        return self.ptr_cmp("==", v, null).v
+    if is_opt(t) and not is_union(m):
+        ok = self.ptr_cmp("!=", v, null).v
+        if nt == m:
+            return ok
+        if m in self.classes and nt in self.classes and self.classes[m].tag > 0 and self.derives(nt, m):
+            l0 = self.cur
+            lobj = self.label()
+            lend = self.label()
+            self.cbr(ok, lobj, lend)
+            self.place(lobj)
+            hit = class_tag_test(self, v, [nt])
+            l1 = self.cur
+            self.br(lend)
+            self.place(lend)
+            ph = Ins("phi", "bool", "")
+            self.incoming(ph, "false", l0)
+            self.incoming(ph, hit, l1)
+            return self.phi(ph)
+        return ""
+    if is_union(m):
+        nm = unopt(nt)
+        ms = umembers(nm) if is_union(nm) else [nm]
+        if len([x for x in ms if x not in umembers(m)]) > 0:
+            return ""
+        if is_opt(t) and nm == m:
+            return self.ptr_cmp("!=", v, null).v  # (an optional union, narrowed by a None test)
+        ok = self.utest(v, ms, is_opt(t) or self.reference_union(t) or self.object_union(t))
+        if is_opt(nt) and is_opt(t):
+            ok = self.scalar("or", [Val(ok, "bool"), Val(self.ptr_cmp("==", v, null).v, "bool")])
+        return ok
+    if t in self.classes and self.classes[t].tag > 0:
+        ms = umembers(nt) if is_union(nt) else [nt]
+        if len([x for x in ms if x not in self.classes or not (self.derives(x, t) or x in self.classes[t].overlaps)]) == 0:
+            return class_tag_test(self, v, ms)
+    return ""
+
+
+def class_tag_test(self, v: Val, ms: list[str]) -> str:
+    # i1: is v's object (not None) of a class that derives from one of classes ms, by its tag
+    tag = self.mload("int", v.v)
+    ok = "false"
+    for c in self.classes.values():
+        if c.tag > 0 and len([m for m in ms if self.derives(c.name, m)]) > 0:
+            hit = self.num_cmp("==", Val(tag, "int"), Val(str(c.tag), "int")).v
+            ok = hit if ok == "false" else self.scalar("or", [Val(ok, "bool"), Val(hit, "bool")])
+    return ok
 
 def gen_modchk(self, n: Node) -> None:
     # n reads an import binding, or a module's attribute through it
@@ -2410,7 +2608,19 @@ def gen_dry(self, e: Node, want: str = "") -> str:
     preads = len(self.preadn)
     self.pdry += 1
     self.psess.append(self.pdry)
+    # (nor have its yields and calls made a closure's tests stale: cell_void)
+    cells: dict[str, str] = {}
+    for nm in self.narrowed:
+        if nm in self.fn.build.cellyield or nm in self.fn.build.cellcall:
+            cells[nm] = self.narrowed[nm]
+    stale = [nm for nm in cells if STALE + nm in self.narrowed]
     t = self.expr(e, want).t
+    for nm in cells:
+        if nm not in self.narrowed:
+            self.narrowed = dict(self.narrowed)
+            self.narrowed[nm] = cells[nm]
+            if nm not in stale:
+                self.narrowed.pop(STALE + nm, "")
     self.psess.pop()
     self.path_undo(pmark, [], [])
     self.pcall = pcall

@@ -1498,8 +1498,7 @@ can still need an explicit `list[Any]` destination.
   classes with additional methods and no existing boxed adapter, uncompiled
   initializers and `__init__` stored as class data. An imported class whose
   constructor dependencies are discovered on demand reaches this error when called
-  through `Any` before a static call compiles its initializer, where
-  v0.5.0-alpha.3 rejected the program at compile time.
+  through `Any` before a static call compiles its initializer.
 
 - A stored class gives its class attributes, static methods and class methods, read
   with or without a call. A method of its objects, a property, and a member whose use
@@ -2103,20 +2102,17 @@ allocate no boxes.
 
 The compiler decides this once, from the modules' opt-ins, before any code compiles, so it never
 makes a program compile again ([#1942](https://github.com/den-run-ai/pystachy/issues/1942)).
-Earlier releases tracked only the modules that an opt-in module imports: v0.8.0 compiled a
-program again with every module tracking when a number left that scope, and v0.9.0 let such a
-number cross by value, a new object on the other side. The cost of tracking every module is
+The cost of tracking every module is
 bookkeeping in code that never observes identity: a typed module that imports `tomllib` keeps
 box slots and companion fields that it would not need on its own. `tools/test_identity_scope.py`
 pins both layouts, and `tests/ir/dynany_identity_scope.py` the tracked one.
 
 ### The `identity-inert` comment
 
-v0.9.0 read `# pystachy: identity-inert` at the start of a module as a request to keep the
-module's numbers by value at its boundary. It is now an ordinary comment: a module that carries
-it tracks numeric identity like every other module of its program
-([test](../tests/programs/inference/dynany_identity_inert_value.py)). The shipped `json` and
-`_pystachy_bytescan` modules no longer carry it.
+`# pystachy: identity-inert`, which v0.9.0 read as a request to keep a module's numbers by
+value at its boundary, is an ordinary comment: a module that carries it tracks numeric identity
+like every other module of its program
+([test](../tests/programs/inference/dynany_identity_inert_value.py)).
 
 ## Policy and programs that do not opt in
 

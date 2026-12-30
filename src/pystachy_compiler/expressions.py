@@ -56,7 +56,7 @@ from src.pystachy_compiler.specs import (
     UNSUPPORTED,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, comp_names, made_var, mk, names_in
+from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, mk, names_in
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
@@ -86,6 +86,7 @@ from src.pystachy_compiler.utils import (
     is_dict,
     is_fn,
     is_fset,
+    is_coro,
     is_gen,
     is_kw,
     is_list,
@@ -334,8 +335,12 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
     # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
     # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...),
-    # but for x := x, which leaves x the value it was (walrus_changes)
+    # but for x := x, which leaves x the value it was (walrus_changes). So does a yield in it, of
+    # a closure's variable that its owner may bind again (cell_void; and path_void, of one that a
+    # call may let it bind again)
     self.path_void()
+    if len(self.fn.build.cellyield) > 0 and len([st for st in body if has_kind(st, "yield") or has_kind(st, "await")]) > 0:
+        self.cell_void(self.fn.build.cellyield)
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         collect(body, names)
@@ -1388,11 +1393,15 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
     if k == "set":
         return self.set_display(n, want, False, returnctx, resultsoft)
     if k == "setcomp" or k == "dictcomp":
-        if n.kids[0].kind != "listcomp":
+        if n.kids[0].kind != "listcomp" and not (n.kids[0].kind == "asynccomp" and n.kids[0].s != "gen"):
             self.err(UNSUPPORTED[n.kids[0].kind])
         return self.listcomp(n.kids[0], want, "", "", None, k[:-4], resultsoft)
+    if k == "asynccomp" and n.s != "gen":
+        return self.listcomp(n, want, "", "", None, "list", resultsoft)  # (an asynchronous list comprehension: its async for clauses' loops are async_for's)
     if k == "dictstar":
         return self.dict_merge(n, want)
+    if k == "await":
+        return self.await_value(n, want)  # (what the awaitable returns: coroutines.py)
     if k == "yield":
         return self.yield_value(n)  # (what send() sends the generator)
     if k in UNSUPPORTED:
@@ -1617,6 +1626,11 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
             if n.s == "_field_defaults":
                 return self.nt_defaults(self.classes[o.t].origin if self.classes[o.t].origin != "" else o.t)
             return self.tuple_([Val(self.sconst(x), "str") for x in self.classes[o.t].fields])
+        sv = self.stop_read(n) if o.t == "exc" and n.s == "value" else Val("", "")
+        if sv.t != "":
+            return sv  # (StopIteration.value of a coroutine's send(None): coroutines.stop_pattern)
+        if is_coro(unopt(o.t)):
+            self.err(f"'coroutine' object attribute '{n.s}' is not supported")
         if o.t == "exc" and n.s == "__cause__" and self.causeread:
             # (raise ... from c's c, or the StopIteration of PEP 479's RuntimeError; else None)
             return Val(self.rt("pys_exc_cause", "ptr", [f"ptr {o.v}"]), "opt[exc]")
@@ -2158,7 +2172,9 @@ def gen_class_ready(self, cn: Node) -> ClassInfo:
     if ci.bad != "":
         self.err(ci.bad)
     self.modchk(cn)
-    if (cn.chk or self.foreign(c)) and c in self.gflag:
+    if (cn.chk or self.foreign(c)) and c in self.gflag and not cn.made:
+        # (not C of the reads of C.x that typing_forms makes of a class body's names, which
+        # read the namespace of the class statement that runs: class_consts)
         self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{c}.def'), 'bool'), Val('true', 'bool')]), self.unbound(c))
     return ci
 
@@ -4296,7 +4312,9 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
         if c.kind == "compfor":
             shared: list[str] = []
             comp_shared(n, j, shared)
-            body = [mk("compfor", mode if mode == "any" or mode == "all" else "", n.line, [c.kids[0], c.kids[1], inner, mk("names", " ".join(shared), n.line, [])])]
+            # (an async for clause's loop is async, s: no any() or all() takes an asynchronous
+            # comprehension, which is a generator expression there)
+            body = [mk("compfor", "async" if c.s == "async" else mode if mode == "any" or mode == "all" else "", n.line, [c.kids[0], c.kids[1], inner, mk("names", " ".join(shared), n.line, [])])]
         else:
             body = [mk("if", "", n.line, [c.kids[0] if c.kind == "compif" else c, inner, mk("block", "", n.line, [])])]
     self.lcs.append(res)
@@ -4312,7 +4330,10 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     # (a comprehension the program writes, not one the compiler makes of a call (made_var),
     # iterates iter() of its iterable's iterator, as CPython 3.13's does: see for_)
     written = not n.kids[1].made
-    self.for_(mk("for", "comp" if written else "", n.line, [n.kids[1], n.kids[2], mk("block", "", n.line, body)]), own, arg)
+    if n.kind == "asynccomp" and n.s == "async":
+        self.async_for(mk("for", "async", n.line, [n.kids[1], n.kids[2], mk("block", "", n.line, body)]), own)  # (its first clause is async for: coroutines.py)
+    else:
+        self.for_(mk("for", "comp" if written else "", n.line, [n.kids[1], n.kids[2], mk("block", "", n.line, body)]), own, arg)
     self.narrowed = self.forget_walrus(pre, [n])
     self.compshare = share
     et = self.lct.pop()

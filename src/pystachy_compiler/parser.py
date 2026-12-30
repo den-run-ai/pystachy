@@ -68,6 +68,19 @@ def int_digits(r: float) -> str:
     return ("-" if r < 0 and d != "0" else "") + d
 
 
+def unwrap_async(n: Node) -> None:
+    # each async with and async for statement in code n, an "async" node that holds its with or
+    # for statement (Symtable has checked it where it is), becomes that statement, marked async
+    # (s): the analyses see the targets it binds as any with's and for's, and code generation
+    # compiles its awaits (coroutines.py)
+    for i in range(len(n.kids)):
+        k = n.kids[i]
+        if k.kind == "async" and len(k.kids) == 1 and (k.kids[0].kind == "with" or k.kids[0].kind == "for"):
+            k.kids[0].s = "async"
+            n.kids[i] = k.kids[0]
+        unwrap_async(n.kids[i])
+
+
 class Parser:
     def __init__(self, toks: list[Tok]):
         self.toks = toks
@@ -317,6 +330,8 @@ class Parser:
         st.tparams = self.tparams
         st.tpx = self.tpx
         st.check(body, doc)
+        for x in body:
+            unwrap_async(x)  # (async with and async for, once checked as CPython does)
         module = mk("block", "doc" if doc else "", 1, body)
         lower_matches(module, [0])
         return module  # (with its docstring: Loader.docstring())

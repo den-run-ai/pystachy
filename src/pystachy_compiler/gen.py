@@ -382,6 +382,7 @@ from src.pystachy_compiler.unions import (
     gen_unarrowed as unions_unarrowed,
     gen_path_key as unions_path_key,
     gen_path_void as unions_path_void,
+    gen_cell_void as unions_cell_void,
     gen_path_stamp as unions_path_stamp,
     gen_path_event as unions_path_event,
     gen_path_live as unions_path_live,
@@ -1266,6 +1267,23 @@ from src.pystachy_compiler.flow import (
     gen_scc as flow_scc,
     gen_user_call as flow_user_call,
 )
+from src.pystachy_compiler.coroutines import (
+    gen_async_for as coroutines_async_for,
+    gen_async_with as coroutines_async_with,
+    gen_await_dead as coroutines_await_dead,
+    gen_await_handle as coroutines_await_handle,
+    gen_await_object as coroutines_await_object,
+    gen_await_value as coroutines_await_value,
+    gen_coro_declare as coroutines_coro_declare,
+    gen_coro_method as coroutines_coro_method,
+    gen_coro_returned as coroutines_coro_returned,
+    gen_coro_settle as coroutines_coro_settle,
+    gen_coro_stop as coroutines_coro_stop,
+    gen_coro_type as coroutines_coro_type,
+    gen_stop_keep as coroutines_stop_keep,
+    gen_stop_pattern as coroutines_stop_pattern,
+    gen_stop_read as coroutines_stop_read,
+)
 from src.pystachy_compiler.generators import (
     gen_exc_back as generators_exc_back,
     gen_exc_mark as generators_exc_mark,
@@ -1646,6 +1664,8 @@ from src.pystachy_compiler.variables import (
     gen_wrap_names as variables_wrap_names,
     gen_default_want as variables_default_want,
     gen_dry as variables_dry,
+    gen_cell_recheck as variables_cell_recheck,
+    gen_cell_stale as variables_cell_stale,
     gen_early as variables_early,
     gen_empty as variables_empty,
     gen_empty_default_typed as variables_empty_default_typed,
@@ -3832,8 +3852,8 @@ class Gen:
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)
 
-    def typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False) -> list[Node]:
-        return declarations_typing_forms(self, m, body, cls, attrs, top)
+    def typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False, cname: str = "") -> list[Node]:
+        return declarations_typing_forms(self, m, body, cls, attrs, top, cname)
 
     def stub(self, m: Mod, st: Node) -> bool:
         return declarations_stub(self, m, st)
@@ -4556,6 +4576,12 @@ class Gen:
     def dry(self, e: Node, want: str='') -> str:
         return variables_dry(self, e, want)
 
+    def cell_recheck(self, v: Val, nt: str, name: str, attr: str) -> Val:
+        return variables_cell_recheck(self, v, nt, name, attr)
+
+    def cell_stale(self, n: Node, name: str) -> Val:
+        return variables_cell_stale(self, n, name)
+
     def fill(self, n: Node, m: str, args: list[Node], want: str='') -> Val:
         return variables_fill(self, n, m, args, want)
 
@@ -4631,6 +4657,51 @@ class Gen:
 
     def gen_begin(self, f: FnInfo) -> None:
         return generators_gen_begin(self, f)
+
+    def async_for(self, n: Node, hide: list[str] | None = None) -> None:
+        return coroutines_async_for(self, n, hide)
+
+    def async_with(self, n: Node) -> None:
+        return coroutines_async_with(self, n)
+
+    def await_dead(self, want: str) -> Val:
+        return coroutines_await_dead(self, want)
+
+    def await_handle(self, h: Val, r: str, callee: FnInfo | None) -> Val:
+        return coroutines_await_handle(self, h, r, callee)
+
+    def await_object(self, v: Val, want: str, kind: str = "") -> Val:
+        return coroutines_await_object(self, v, want, kind)
+
+    def await_value(self, n: Node, want: str) -> Val:
+        return coroutines_await_value(self, n, want)
+
+    def coro_declare(self, f: FnInfo, d: Node) -> str:
+        return coroutines_coro_declare(self, f, d)
+
+    def coro_method(self, o: Val, m: str, args: list[Node]) -> Val:
+        return coroutines_coro_method(self, o, m, args)
+
+    def coro_returned(self, h: Val, r: str) -> Val:
+        return coroutines_coro_returned(self, h, r)
+
+    def coro_settle(self, f: FnInfo) -> None:
+        return coroutines_coro_settle(self, f)
+
+    def coro_stop(self, o: Val, r: str) -> None:
+        return coroutines_coro_stop(self, o, r)
+
+    def coro_type(self, r: str) -> str:
+        return coroutines_coro_type(self, r)
+
+    def stop_keep(self, v: Val) -> None:
+        return coroutines_stop_keep(self, v)
+
+    def stop_pattern(self, n: Node, hs: list[Node], vals: list[bool]) -> str:
+        return coroutines_stop_pattern(self, n, hs, vals)
+
+    def stop_read(self, n: Node) -> Val:
+        return coroutines_stop_read(self, n)
 
     def gen_cleanup(self) -> int:
         return generators_gen_cleanup(self)
@@ -4753,8 +4824,8 @@ class Gen:
     def gen_stop(self) -> None:
         return generators_gen_stop(self)
 
-    def gen_raised(self, e: Val) -> None:
-        return generators_gen_raised(self, e)
+    def gen_raised(self, e: Val, what: str = "generator") -> None:
+        return generators_gen_raised(self, e, what)
 
     def gen_close(self, h: Val, returned: bool = False) -> None:
         return generators_gen_close(self, h, returned)
@@ -4762,8 +4833,8 @@ class Gen:
     def exc_mark(self) -> str:
         return generators_exc_mark(self)
 
-    def pep479(self, e: Val) -> None:
-        return generators_pep479(self, e)
+    def pep479(self, e: Val, what: str = "generator") -> None:
+        return generators_pep479(self, e, what)
 
     def exc_back(self, old: str) -> None:
         return generators_exc_back(self, old)
@@ -7182,6 +7253,9 @@ class Gen:
 
     def path_void(self) -> None:
         return unions_path_void(self)
+
+    def cell_void(self, names: dict[str, bool]) -> None:
+        return unions_cell_void(self, names)
 
     def path_stamp(self, key: str) -> None:
         return unions_path_stamp(self, key)

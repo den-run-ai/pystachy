@@ -25,6 +25,7 @@ unsupported forms, see [compatibility](compatibility.md).
 | `TextIO` | Text files |
 | `IO[str]` | Native text files and, when imported, the shipped `io.StringIO` |
 | `Generator[Y, S, R]`; `Iterator[T]` or `Iterable[T]` as a generator function's return | Generator objects that yield `Y` (any generator function's) and take `S` from `send()`; see [generators](semantics.md#generators). Elsewhere `Iterator[T]` and `Iterable[T]` type nothing ([iterators](semantics.md#iterators)), but in a protocol's methods and, for `Iterable[T]`, in a class body's field declarations ([stored interfaces](#protocols-and-stored-interfaces)) |
+| `Coroutine[Y, S, R]` | The coroutine objects of `async def`s that return `R`, with `None` or `Any` as `Y` and `S`; see [coroutines](semantics.md#coroutines) |
 | `typing.Protocol` classes | Objects of any class that defines the protocol's methods ([stored interfaces](#protocols-and-stored-interfaces)) |
 
 A `bytes` value comes from a literal (`b"\x00ab"`, `rb"..."`), `bytes()` (empty, `bytes(n)` zero
@@ -688,6 +689,19 @@ a method, a property's read, a generator's resume or `yield`), at a store to an 
 that name on any object or to a global, at an assignment to the local, at the start and the
 end of a loop, and in an `except` or `finally` block. From there the attribute has its declared
 type again: test it again, or copy it to a local first.
+
+A closure's test of a variable of the function around it lasts until code may run that lets
+that function bind the variable again: a `yield` of the closure and, where the function is a
+generator, a call that may resume it (the calls listed above for attributes), also at the start
+of a loop whose body does either, and in an `except` block. This holds only where the function
+binds the variable after making the closure, or in a loop around it; a parameter it never
+assigns, or a local it assigns once before the `def`, keeps the narrowing. From there each read
+tests the value again and keeps the narrowed type, raising `TypeError` where the function bound a
+value the test excludes ([deviation](compatibility.md#errors-and-control-flow)). Where the
+declared type gives CPython's result, of the same type, the read takes the declared type: a
+truth test, `str()`, `repr()`, `print()`, an f-string field, `isinstance()`, a comparison for
+equality or identity, and, for an `X | None` tested against `None`, its arithmetic, ordering,
+subscripts, iteration, `len()` and attributes, which raise CPython's error for `None`.
 
 Globals, properties and cells assigned by a `nonlocal` closure are not narrowed. Copy their
 value to an ordinary local before testing it. The copy remains
@@ -1400,7 +1414,7 @@ another module
 stored interface: the object stored, not a copy, whatever its type
 ([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
 that class's `__init__`, and of a subclass's, take the interface too, so the class is no
-[class template](#class-templates), annotations can name it and it keeps its base
+[class template](#class-templates-and-generic-classes), annotations can name it and it keeps its base
 ([inheritance](../../tests/programs/classes/class_iterable_field_inherit.py),
 [bases](../../tests/programs/classes/class_iterable_field_base.py),
 [secondary bases](../../tests/programs/classes/class_iterable_field_secondary.py),
@@ -2407,10 +2421,52 @@ assignments infer their type, except in dataclasses and NamedTuples, where annot
 required. For example, `EPS = sys.float_info.epsilon` infers `float` and
 `BITS = sys.float_info.mant_dig` infers `int`. Supported subclasses also inherit their
 base's fields and class attributes.
+
+An unannotated class attribute bound to `None` (`values = None`) takes `T | None` from the first
+other value the program gives it, as a field that `__init__` sets to `None` does: the body of a
+class deriving from its class that binds it again (`values = [1, 2]`), `self.values = v` or
+`cls.values = v` in a method of either, or `C.values = v` of either in a method, a function or
+module code ([subclasses](../../tests/programs/classes/class_attr_none_subclass.py),
+[stores](../../tests/programs/classes/class_attr_none_store.py),
+[class methods](../../tests/programs/classes/class_attr_none_classmethod.py)). Objects read their
+own class's value until they assign their own, as for an annotated attribute
+([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). A store through another object
+(`box.item = v`) types nothing
+([rejection](../../tests/errors/classes/class_attr_none_other_object.py)), and a class body that
+binds a value of another type is rejected
+([rejection](../../tests/errors/classes/class_attr_none_types.py)). Where no code gives it another
+value, it holds `None` ([test](../../tests/programs/classes/class_attr_none_only.py)). A special
+method's name bound to `None` (`__hash__ = None`), which CPython reads as the absence of the
+operation, and `None` that hides a method stay errors
+([rejection](../../tests/errors/classes/class_attr_none_hash.py),
+[rejection](../../tests/errors/classes/class_attr_none_hides.py)).
+
 In a module-level class without decorators or a `NamedTuple` base, a later class-body value
-or method default may read a name the body binds once to a constant (`op_str = {ADD: "+"}`),
-as CPython reads the class namespace; lambdas and comprehensions past their first iterable
-do not see it.
+or method default may read a name the body binds once before it, as CPython reads the class
+namespace: a constant is that constant (`op_str = {ADD: "+"}`), and another value is the class
+attribute it bound, the same object (`CASES = ROUNDTRIP + ("x",)`, `SAME = TAGS`;
+[test](../../tests/programs/classes/class_body_reads.py),
+[imported](../../tests/programs/imports/class_body_forms_import.py)). Lambdas and comprehensions
+past their first iterable do not see it, and a name the body binds twice is not read so
+([rejection](../../tests/errors/classes/class_body_reads_twice.py)).
+
+A class body's chained assignment of a constant or a name (`tol = rel = 0`,
+`__add__ = __radd__ = plus`) binds each name in turn, as CPython binds them all to the one value
+([test](../../tests/programs/classes/class_body_chained.py)); one of another value, which binds
+every name to one object (`a = b = []`), is rejected
+([rejection](../../tests/errors/classes/class_body_chained_display.py)). An augmented assignment
+right after the statement that binds its name to a `str`, `bytes`, `int` or `float`
+(`rawdata = b"..."`, then `rawdata += bytes(range(256))`) binds the name to the result where the
+other operand's builtin type keeps that type: these types have no in-place operation, so CPython
+computes the same value, in the same order
+([test](../../tests/programs/classes/class_body_augassign.py); in a module whose ints promote, an
+int's result is a promoting int:
+[test](../../tests/programs/classes/class_body_augassign_python_int.py)). Others, such as a list's, which
+extends it in place, and one after another statement are rejected
+([rejection](../../tests/errors/classes/class_body_augassign_list.py),
+[rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
+that holds one is left out, an error only where the program uses it
+([test](../../tests/programs/imports/class_body_leftout_import.py)).
 
 A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
 `grow = scale`) names that method twice: either name calls it, through the class, an object or
@@ -2576,7 +2632,10 @@ defines before. A class inside a function that may run more than once, which CPy
 each time ([test](../../tests/errors/classes/local_class_called_twice.py)), one whose methods
 read the function's variables ([test](../../tests/errors/classes/local_class_capture.py)), and
 one inside a loop, an `if` or a nested function stay errors, which name the reason. A program
-that names functions or attributes at run time (`getattr()`, `globals()`) keeps them all errors.
+that names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
+keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
+`getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
+([test](../../tests/programs/classes/local_class_literal_getattr.py)).
 
 ## Single inheritance
 

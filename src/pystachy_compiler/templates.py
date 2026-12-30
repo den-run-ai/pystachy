@@ -1318,9 +1318,12 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # programs valid, but fix their consumed ABI before emitting a call.
                 # The first-return path refuses any later non-None inference.
                 # (Where its returns that do not depend on the recursion return a value of
-                # one type, that type instead, as below: such a program was rejected)
-                seed = self.recursion_seed(f, g)
+                # one type, that type instead, as below: such a program was rejected. A
+                # coroutine function takes no seed and keeps None, as before the seed)
+                seed = self.recursion_seed(f, g) if not f.aio else ""
                 g.ret = seed if seed != "" else "None"
+            elif f.aio:
+                self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type (async def {short(f.name)}(...) -> T)")
             elif f.gen:
                 # (what its yields that do not depend on the recursion yield: def walk(n): if n > 0:
                 # yield from walk(n - 1), then yield n. Each later yield keeps to it)
@@ -1380,6 +1383,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     g.orig = f.orig
     g.iters = f.iters
     g.gen = f.gen
+    g.aio = f.aio
     g.gret = f.gret
     g.gretinfer = f.gretinfer
     g.gsend = f.gsend

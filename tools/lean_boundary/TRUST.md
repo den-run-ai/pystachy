@@ -1,0 +1,115 @@
+# What each Lean check trusts
+
+Lean checks a candidate: a normalized program, its obligations and an untrusted certificate.
+It does not check how a Python adapter made that candidate from the compiler's typed IR. An
+adapter decides which operations are obligations (its inventory), which facts hold without a
+guard (its assumptions), where control can go (its edges) and which code cannot run. A wrong
+decision there can make Lean accept unsafe IR, and no theorem would notice. This page lists,
+check by check, what the adapter and its extraction assert without proof, whether a wrong
+adapter could make Lean accept unsafe IR, and which mutations of real compiled IR the check
+must reject. Each check's own document gives its model and theorem.
+
+The controls run in `make check-fast` (when the checker is built) and `make check-lean-boundary`,
+which Lint runs for every change to the checks, the compiler or the inspection exporter
+([testing](../../docs/testing.md#continuous-integration)). Each corrupts a snapshot that
+`tools/inspect_compiler.py` made of a real program, as a compiler bug could, and requires a
+rejection, or an unsupported result where the adapter refuses the form; the unmodified program
+must stay proved.
+
+## Audit of 2026-12-30
+
+An audit of `efaded89` read each adapter for the points below and tried mutations at the points
+no control exercised. Lean accepted eleven of them although the mutated program is unsafe:
+
+- **Collector scanning** ([GC.md](GC.md)): an atomic list packed as a list of strs, whether the
+  pack's operand view, the item's view or a tuple's item type disagreed (only the operand view was
+  obliged); a consumer that unpacks a generator's lists of ints as lists of strs (it trusted its
+  own view, not the generator's `gen[T]`); a container global that one view of another family or a
+  compared address left untyped (each access then kept its own view); and an atomic list passed
+  through a `Callable[[list[str]], None]` (indirect calls trusted their operands' views).
+- **Closed-union reads** ([GUARDS.md](GUARDS.md)): a generator, and a list append, writing a raw
+  word that a reader unpacks as a union (no write of a generic word was obliged but a
+  `slot.pack`'s); an indirect call passing null or an unboxed int to a union parameter (only
+  union-annotated arguments were obliged, and a Callable constant's code was not taken); a function
+  a Callable runs before a global's store taken to run only after it, on an unmodified program
+  too, where only the compiler's own `NameError` check kept the read safe; a definition flag set
+  through a computed address; a box's payload overwritten through its slot reloaded under a class
+  type; and a payload word read by a machine load of a type other than `int` (not inventoried).
+
+Each is now rejected, or unsupported where the adapter refuses the form, and each is a control in
+the suite named below. The fixes only add obligations, weaken assumptions or refuse forms; no
+theorem changed. Every function of the corpus that was proved stays proved ([REPORT.md](REPORT.md)).
+
+| Check | Asserted without proof | Could a wrong adapter accept unsafe IR? | Negative controls |
+|---|---|---|---|
+| [Dynamic payload reads](README.md) | Operation roles (reads, guards, slot accesses); the DynType table and class layouts the inspector exports; edges (terminators, `check_targets`, landing blocks, dropped landing blocks); slot privacy and pairing; box immutability; cast erasure as lowering does it | Yes: a read classified as something else, a missing edge or a slot taken for private. Layout prefixes are checked by Lean; the table's copies of runtime.c are tested, not proved | `test_lean_boundary.py`: a removed or reversed guard, a rebinding or store between test and branch, the None exclusion, a subclass read after a base test, an int read whose test admits a float, swapped and renumbered dispatch cases, an escaped slot, each edge form; `test_lean_boundary_layouts.py` |
+| [Unchecked accesses](ACCESS.md) | `RUNTIME` effects and the descriptor rule, the independent body scan (`check_lean_effects.py`), path splitting, slot, global and field naming, container contracts, the classes table's disjointness, the identity-return ABI | Yes: a write the effects omit keeps a stale length or entry | `test_lean_access.py`, `test_lean_effects.py`, `test_lean_closure_cells.py`, `test_lean_range_bounds.py`: writes between test and read, another list's or a signed test, stale entries, forged certificates, erased summaries |
+| [Removed null checks](GUARDS.md#removed-checks-through-memory) | The removal inventory, matched against the pass's rewrite count; the before-pass graph; the effects above | Yes: an inventory that missed a removal; the count match fails closed | `test_lean_null_access.py`: null and aliasing stores, calls, raw stores, a reversed test, an exception edge, an escaped slot, global and cell writes; `test_lean_guards.py`'s inventory tests |
+| [Closed-union reads](GUARDS.md) | Declared domains; typed union memory keys and their fixed point; functions whose address is taken; definition flags; functions that run only after `@main.init` stores a word; initialized classes; possible box writes; the read inventory; joins and slot pairing | Yes, at each of these | `test_lean_guards.py`, `test_lean_guard_mutations.py`, `test_lean_union_effects.py`, `test_lean_union_memory.py`, `test_lean_generators.py` (new: generator words, indirect arguments, Callable constants, definition flags, box writes through reloaded slots, machine reads of any type) |
+| [Union payload bits](GUARDS.md#payload-bits-and-split-locals) | The inspector's split-local records, operand and item types, the member type of each use | Yes: a split pair the record misnames | `test_lean_union_split.py`: wrong tags, swapped phi edges, a missing test, bits of another member, unrecorded pairs |
+| [Field initialization](GUARDS.md#field-initialization) | Class layouts and views; that only `alloc.fixed` makes objects of the program's classes; flags set after fields; the closure layout; escape exemptions; whether a contract lets its object escape (computed in Python) | Yes: a missed escape drops subclass fields from a call's obligation | `test_lean_fields.py`: a forgotten field, a read before its store, a flag before its field, a join, an escape before the store, calls below their contracts, closures; `test_lean_generators.py` |
+| [Collector scanning](GC.md) | Type holes, key descriptors, the producer tables, the `WRITES` and `FILLS` inventory, item types, memory word typing, `relevant()`'s choice of functions | Yes, at each of these | `test_lean_gc.py`: holes, allocators, key kinds, returns, stores, arguments, `list.store`, open globals, `empty.kind`, generators, boxes (new: packed and tuple items, generator consumers, untyped globals, Callable arguments) |
+| [Promoting-int fit claims](INT.md) | The inventory of null-digit selects of `pys_big_op`, operator codes, the condition's atoms | Yes: a claim in another form is not inventoried | `test_lean_int.py`: swapped select arms, a remainder, a shift, a sign without its fit, a commuted mask |
+| [Inline arithmetic](INT.md#actual-inline-overflow-tests) | The inventory of overflow words that reconstructions use; edges | Yes: an unchecked reconstruction outside the inventory | `test_lean_inline.py`: an unchecked reconstruction, a transport, a weakened guard, changed edges |
+| [Promoting-int storage](STORAGE.md) | Layouts, decoders, container helpers' digits, batching | Yes: a decode the adapter does not recognize as one | `test_lean_storage*.py`: a bypassed fit guard, an exception bypass, a missing marker or narrowing guard |
+| [Typed-IR shape](SHAPE.md) | The operation table, operand classification, the edges of the control-flow graph | Yes: an edge it omits | `test_lean_boundary_shape.py`: each malformed shape, a read before its definition on one path, a contradicted dominator tree |
+| [Compiler stages](PIPELINE.md) | The Python state machine and exporter correspondence | Yes, for a report the exporter forged | `test_lean_pipeline.py`: reordered, duplicated or omitted stages, foreign snapshots, stale states |
+| Reference boxing and list companions ([README](README.md#reference-aliases-and-tracing-roots)) | The C-AST and Python-AST adapters, layout extraction, allocator kinds | Yes, for a shape the adapter misreads; unknown shapes fail closed | `test_lean_boundary_alias.py`, `test_lean_boundary_companion.py`: overwritten stores, wrong offsets, atomic allocations, truncated extents |
+| Wasm frames and callbacks | The emitter's section layout | Yes, for a section the binding misreads | `check_lean_wasm_frame.py`, `check_lean_wasm_dispatch.py`: changed loads, signedness, frame sizes, element targets, stores |
+
+Every check also trusts the inspection snapshot to be the IR that lowering consumes (the
+snapshot is taken at finalization; [`test_typed_ir_compile.py`](../test_typed_ir_compile.py)
+compiles the text form of each program to the compiler's LLVM), the Lean compiler and runtime
+that run the checkers, and the runtime contracts each document lists.
+
+## Open points
+
+These are trusted and have no control, or are outside what the check covers:
+
+- Field initialization obliges only reads without an "is assigned" flag test. A read of a flagged
+  field that skips its test is accepted, and no other check covers it: a compiler bug that drops a
+  flag test would pass. Whether a contract lets its object escape is computed in Python; no
+  control isolates it.
+- Collector scanning's `WRITES` and `FILLS` tables name the runtime functions that write container
+  arrays; nothing ties them to `specs.py`'s write effects (78 runtime functions with list or dict
+  write effects are not listed; those read by hand remove, reorder or write side arrays). The
+  weaker assumptions for words that `list.load` and `tuple.load` read, other generator frame words
+  and calls outside the snapshot, and the refusal of an unknown Callable, have no control.
+- Closed-union reads take a value whose static type names a member class as that member
+  (`static_member`): a raw object annotated as the union, written where a union is read, passes.
+- A dynamic payload read's result type is its operation's text; the descriptor table is trusted.
+- Unchecked accesses and removed null checks rest on `RUNTIME`'s effects and the classes table.
+  The independent body scan treats a raw machine store as writing anything, which keeps it sound
+  but leaves some removals unproved (a bytearray's buffer store taken to write a global).
+
+## Agreement with the compiler's verifier
+
+The compiler checks its own typed IR too ([validation](../../docs/typed-ir.md#validation):
+`ircheck.py` and its union, class and dynamic proofs). [`lean_ircheck_diff.py`](../lean_ircheck_diff.py)
+lists the functions one side accepts and the other rejects, where a Lean check states an obligation
+the verifier states too (shape and def-before-use, dynamic payload reads, closed-union reads); the
+other Lean checks' rejections are listed apart, as obligations the verifier does not state.
+
+```sh
+python3.13 tools/lean_ircheck_diff.py PROGRAM.py ...      # or --corpus [--shard I/N]
+python3.13 tools/lean_ircheck_diff.py fixtures             # tools/fixtures/typed_ir
+python3.13 tools/lean_ircheck_diff.py controls --report /tmp/controls.json
+```
+
+On the corpus, `lean_report.py` compiles with `PYSTACHY_IRCHECK=1`, so the verifier accepts every
+function it reports on, and each disagreement is a Lean rejection: [REPORT.md](REPORT.md)'s
+closed-union rows are functions the verifier's union proof accepts. The fixtures are the verifier's
+own rejection cases; Lean's shape check accepts all 128 of them: most are type rules outside its
+model, but some are structure it does not state (a phi of a block that does not branch to it, a phi
+after other operations, an entry block that is not first, a cycle with two entries, repeated switch
+cases). `controls` runs every Lean control and gives each corrupted snapshot to the verifier: it
+detects a corruption where it rejects a function that it accepts in the unmodified program.
+Of the 142 corrupted snapshots the controls made on 2026-12-30, 37 lack tables the verifier
+needs. The verifier detects 27 and misses 78: 58 corrupt obligations it does not state (field
+initialization 37, collector scanning 21) and 20 closed-union ones. Most of those 20 corrupt what
+the verifier takes from types: an argument, field, packed word or return outside its union, an
+unassigned field or global, a box written through an alias. Two are gaps in it: it keeps a union
+global's tag, stored before a generator suspends, after the generator resumes, though its caller may
+store another member meanwhile (`test_a_suspension_may_change_a_global`); and it lets a generator
+of a union yield a word that is no box of it (`test_a_generator_yields_only_words_of_its_union`).
+The compiled programs test the tag again and yield boxes: neither is a miscompilation.

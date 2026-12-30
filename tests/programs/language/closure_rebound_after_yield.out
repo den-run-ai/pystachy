@@ -1,0 +1,11 @@
+issue: TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+in_a_loop: TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+[11, 12, -1]
+in_one_branch: TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+[0] [4]
+in_a_handler: TypeError unsupported operand type(s) for +: 'NoneType' and 'int'
+[1]
+['x', 'None!', 'None']
+nested: TypeError unsupported operand type(s) for *: 'NoneType' and 'int'
+[1]
+[exit 0]

@@ -10,7 +10,7 @@ and what it reports once the facts are stable (transfer, checking).
 """
 from __future__ import annotations
 
-from src.pystachy_compiler.ir import Blk, IFn, slot_register, tmpname
+from src.pystachy_compiler.ir import Blk, IFn, Ins, slot_register, tmpname
 from src.pystachy_compiler.union_state import LiveAt, UnionState, union_join
 
 
@@ -185,6 +185,10 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
                         read.append(w)
                     source = incoming
                     start = 0
+                    # (the phis take their operands together, on the edge: each read phi's result
+                    # is cleared before any operand is set, so that one phi's operand that is
+                    # another's result stays read, as a swap's does, #2274)
+                    taken: list[Ins] = []
                     for i in code:
                         if i.op != "phi":
                             break
@@ -194,15 +198,17 @@ def live_values(fn: IFn, blocks: dict[str, int]) -> dict[str, LiveAt]:
                         r = index[tmpname(i.r[0])]
                         if (incoming[r >> 5] >> (r & 31)) & 1 != 0:
                             incoming[r >> 5] &= ~(1 << (r & 31))
-                            if b.label in i.b:
-                                v = i.a[i.b.index(b.label)].v
-                                if v.startswith("%"):
-                                    w = index[v] >> 5
-                                    # (a word that a phi's result left empty is listed again:
-                                    # read twice, it adds nothing the second time)
-                                    if incoming[w] == 0:
-                                        read.append(w)
-                                    incoming[w] |= 1 << (index[v] & 31)
+                            taken.append(i)
+                    for i in taken:
+                        if b.label in i.b:
+                            v = i.a[i.b.index(b.label)].v
+                            if v.startswith("%"):
+                                w = index[v] >> 5
+                                # (a word that a phi's result left empty is listed again: read
+                                # twice, it adds nothing the second time)
+                                if incoming[w] == 0:
+                                    read.append(w)
+                                incoming[w] |= 1 << (index[v] & 31)
                 # (a block that loops to itself without phis reads its own values here, all of
                 # which it already has, so nothing is added to the values being read, nor to
                 # the list of its words that is being read)
@@ -313,17 +319,22 @@ def live_values_by_block(fn: IFn, blocks: dict[str, int], stored: dict[str, bool
                 code = fn.blocks[blocks[target]].code
                 incoming = live_at[target]
                 if len(code) > 0 and code[0].op == "phi":
+                    # (the phis take their operands together: every read phi's result goes
+                    # before any operand is added, #2274)
                     incoming = dict(incoming)
+                    taken: list[Ins] = []
                     for i in code:
                         if i.op != "phi":
                             break
                         r = tmpname(i.r[0])
                         if r in incoming:
                             del incoming[r]
-                            if b.label in i.b:
-                                v = i.a[i.b.index(b.label)].v
-                                if v.startswith("%"):
-                                    incoming[v] = True
+                            taken.append(i)
+                    for i in taken:
+                        if b.label in i.b:
+                            v = i.a[i.b.index(b.label)].v
+                            if v.startswith("%"):
+                                incoming[v] = True
                 # (a block that loops to itself without phis reads its own values here, all of
                 # which it already has, so nothing is added to the values being read; a slot's
                 # contents are the block's own only past its store, which an op that raises
