@@ -528,9 +528,45 @@ def header_copies(fn, producers, types, kinds, slots):
     return copies
 
 
+def declared_results(snapshot, returns):
+    """Whether a generator frame's GENRET word holds, for a handle of static type coro[Y,S,R] or
+    gen[Y,S,R], an R word or null: where each generator function's gen.ret packs only the R its
+    own handle type declares (generator_returns), and each other store into a frame's word stores
+    null into GENRET (as result() and a dropped generator clear it) or into none of its words but
+    those the frame's own code writes. A handle's static type is the IR's (trusted), so the
+    generator a handle of type coro[Y,S,R] names declares R."""
+    for fn in snapshot["functions"]:
+        if not (fn.get("recursion") or {}).get("generator"):
+            continue
+        handle = fn.get("return_representation") or ""
+        parts = targs(handle) if handle.startswith(("coro[", "gen[")) and handle.endswith("]") else []
+        found = returns.get(fn["symbol"])
+        if found is None or (found and (len(parts) != 3 or any(typ != parts[2] for typ in found))):
+            return False
+    for fn in snapshot["functions"]:
+        producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+        for block in fn["blocks"]:
+            for op in block["operations"]:
+                if op["op"] not in {"mem.store", "mach.store"} or len(op["operands"]) != 2:
+                    continue
+                address = producers.get(op["operands"][0]["value"])
+                if address is None or address["op"] != "mach.addr" or not address["operands"]:
+                    continue
+                base = producers.get(address["operands"][0]["value"])
+                if base is None or base["op"] != "gen.promise":
+                    continue
+                index = address["operands"][1]["value"] if len(address["operands"]) == 2 else ""
+                if not index.isdigit() or (int(index) == GENRET and op["operands"][1]["value"] not in {"0", "null"}):
+                    return False
+    return True
+
+
 def program_tables(snapshot):
-    """What normalize reads of the whole program: its interface tables and generators' returns."""
-    return {"interfaces": interface_tables(snapshot), "returns": generator_returns(snapshot)}
+    """What normalize reads of the whole program: its interface tables, generators' returns and
+    whether a handle's static type gives what its generator returned (declared_results)."""
+    returns = generator_returns(snapshot)
+    return {"interfaces": interface_tables(snapshot), "returns": returns,
+            "declared_results": declared_results(snapshot, returns)}
 
 
 def indirect_callees(op, producers, types, interfaces, declared):
@@ -1012,9 +1048,16 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                     word = int(address["operands"][1]["value"]) if address["operands"][1]["value"].isdigit() else -1
                     address = base
             if address is not None and address["op"] == "gen.promise" and address["operands"] and word == GENRET:
-                # (what the generator function a direct call made returned: each gen.ret's pack type)
+                # (what the generator function a direct call made returned: each gen.ret's pack type;
+                # else the R of the handle's static type coro[Y,S,R], where declared_results holds)
                 made = producers.get(address["operands"][0]["value"])
                 returned = program["returns"].get(made["text"]) if made is not None and made["op"] == "call" else None
+                if returned is None and program.get("declared_results"):
+                    handle = address["operands"][0]
+                    for typ in (handle["type"], types.get(handle["value"], "")):
+                        if typ.startswith(("coro[", "gen[")) and typ.endswith("]") and len(targs(typ)) == 3:
+                            returned = [targs(typ)[2]]
+                            break
                 return None if returned is None else described + returned
             if address is not None and address["op"] == "gen.promise" and address["operands"]:
                 if word != GENVAL:

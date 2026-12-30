@@ -32,7 +32,7 @@ its tags:
 | a phi, a select, a private slot (one only direct loads and stores reach) | its operands' or stored values' (copies); a slot starts null, as lowering zero-initializes it |
 | `empty.kind` | a dict's keys, or a set: its old tag or the stored kind's (its next tables have that kind, a table it holds keeps its own; a set's first eight slots are scanned) |
 | a parameter, a direct call's result | what its declared type allows: either for an array of numbers, scanned for one that may hold pointers; a callee's declared return type, not the use's view |
-| an unpacked word, an indirect call's result | no more than each type that describes it allows (the union of their tags): its own view, the word's `*T`, a `list.load`'s list item type, a `tuple.load`'s tuple item type, the yield type of the generator whose promise it was loaded from (`gen[T]`, by the generator's view and the call that made it), the pack type of each word the generator function that a direct call made returns (for its returned word), each return type its callee may declare (below); nothing for another word of a generator's frame, a returned word of another generator or a call of a symbol outside the snapshot |
+| an unpacked word, an indirect call's result | no more than each type that describes it allows (the union of their tags): its own view, the word's `*T`, a `list.load`'s list item type, a `tuple.load`'s tuple item type, the yield type of the generator whose promise it was loaded from (`gen[T]`, by the generator's view and the call that made it), the pack type of each word the generator function that a direct call made returns, else the `R` of the handle's `coro[Y,S,R]` where `declared_results` holds (for its returned word), each return type its callee may declare (below); nothing for another word of a generator's frame, a returned word of another generator or a call of a symbol outside the snapshot |
 | a load of a memory word | what the program's stores of that word are checked to hold (below); nothing for an untyped word |
 | `alloc.fixed` of a list, dict, set or frozenset subclass | nothing, until its last hidden header word is stored: then its source container's (below) |
 
@@ -105,7 +105,13 @@ A generator's suspension (`gen.yield`) is a use of what it yields as its declare
 consumer's `slot.unpack` of the word it loads from the generator's promise assumes no more than
 the generator's type allows, whatever its own view says, and of the word a finished generator
 returned (`yield from`'s value), no more than the pack type of each word that the generator
-function a direct call made returns at `gen.ret` allows. Another yielded word is unsupported where `T`'s arrays
+function a direct call made returns at `gen.ret` allows. Through a handle of another origin (a
+parameter, as `_pystachy_coro`'s `peek()` and `result()` take a coroutine), that word is the `R`
+of the handle's static type `coro[Y,S,R]` or `gen[Y,S,R]`, or null, where the program shows it
+(`declared_results`): each generator function's `gen.ret` packs only the `R` its own handle type
+declares, and every other store into a frame's result word stores null (`result()` clearing it),
+none into a word it does not name by a constant. The handle's static type is the IR's (trusted),
+so a handle of type `coro[Y,S,R]` is of a generator that declares `R`. Another yielded word is unsupported where `T`'s arrays
 may hold pointers. Its first resumption and its end (`gen.start`, `gen.ret`) are edges.
 
 The assumptions at parameters, results, loads and words hold by induction over a run where every
@@ -171,7 +177,10 @@ from an atomic list, the dict subclass's from a dict of int keys, an int key kin
 copied from another list or not copied at all is unsupported. A fourth has a `set[str]` subclass
 whose method adds strs and a `frozenset[str]` subclass: the set subclass's header copied from a set
 of int keys and a use before the copy are rejected; a header word from another set, one not
-copied, and a frozenset subclass's header word read as a set's are unsupported.
+copied, and a frozenset subclass's header word read as a set's are unsupported. On
+`coro_peek.py`, `peek()` reads its coroutine's result as a list of strs; it is rejected where the
+coroutine's `gen.ret` packs a list of ints, or where another store writes a word into a frame's
+result word (with that premise taken as given instead, Lean accepts the first).
 
 ## Run and coverage
 

@@ -889,5 +889,64 @@ class SetSubclassTests(unittest.TestCase):
         self.assertEqual(self.record(snapshot, "@main.init")["status"], "rejected")
 
 
+class CoroutineResultTests(unittest.TestCase):
+    """_pystachy_coro's peek() reads the word a finished coroutine's frame keeps its result in
+    (GENRET), through a handle of static type coro[None,None,list[str]], as a list[str]
+    (tests/programs/generators/coro_peek.py). That word holds what the coroutine's gen.ret packed,
+    or null, where each generator function packs only the R its handle type declares and every
+    other store into a frame's GENRET word stores null (declared_results). Corruptions: the
+    coroutine's gen.ret packing another type than its declared R, and another store of a word into
+    a frame's GENRET word."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for coroutine result controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.snapshot = inspect(Path(__file__).resolve().parent.parent / "tests/programs/generators/coro_peek.py",
+                               Path(cls.temp.name) / "coro_peek")
+
+    def peeks(self, snapshot):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        found = {r["function"]: r["status"] for r in report["records"] if r["function"].startswith("@f._pystachy_coro$peek")}
+        self.assertTrue(found)
+        return set(found.values())
+
+    def test_original_proves_each_read(self):
+        self.assertTrue(gc.program_tables(copy.deepcopy(self.snapshot))["declared_results"])
+        self.assertEqual(self.peeks(copy.deepcopy(self.snapshot)), {"accepted"})
+
+    def test_a_gen_ret_of_another_type_than_its_declared_result_is_rejected(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        words = ArrayKindTests.function(snapshot, "@f.words")
+        producers = {f"%t{n}": op for block in words["blocks"] for op in block["operations"] for n in op["results"]}
+        returned = next(op for block in words["blocks"] for op in block["operations"]
+                        if op["op"] == "gen.ret" and op["operands"])
+        pack = producers[returned["operands"][0]["value"]]
+        self.assertEqual(pack["type"], "*list[str]")
+        pack["type"] = "*list[int]"  # (an atomic list's word kept as a list of strs)
+        self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+        self.assertIn("rejected", self.peeks(snapshot))
+
+    def test_another_store_into_a_frames_result_word_is_rejected(self):
+        # (peek stores its handle's word into the frame's result word: no gen.ret made it)
+        snapshot = copy.deepcopy(self.snapshot)
+        peek = next(fn for fn in snapshot["functions"] if fn["symbol"].startswith("@f._pystachy_coro$peek"))
+        for block in peek["blocks"]:
+            for offset, op in enumerate(block["operations"]):
+                if op["op"] == "mach.addr" and op["operands"][1]["value"] == "1":
+                    block["operations"].insert(offset + 1, instruction(
+                        "mach.store", "", operands=[(f"%t{op['results'][0]}", "%ptr"), (op["operands"][0]["value"], "%ptr")]))
+                    break
+            else:
+                continue
+            break
+        self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+        self.assertIn("rejected", self.peeks(snapshot))
+
+
 if __name__ == "__main__":
     unittest.main()
