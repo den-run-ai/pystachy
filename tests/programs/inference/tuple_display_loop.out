@@ -1,0 +1,18 @@
+base
+leap
+404
+418
+500
+1
+2.5
+x
+False 1
+True None
+False 3
+['1', '2.5']
+eval a
+eval 2.5
+body a
+body 2.5
+6.5
+[exit 0]

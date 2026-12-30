@@ -795,7 +795,12 @@ print(mean([1.5, 2.5]), half(4), half(5))  # 2.0 2 2.5
 returns an `int | float`. So does a conditional expression whose arms are two of `int`,
 `float` and `str`, where nothing expects a type (`return 1 if n == 0 else n / 2`); where an
 annotation or a parameter expects one, each arm must have it
-([test](../../tests/programs/inference/ifexp_scalar_union.py)). The members are `int`,
+([test](../../tests/programs/inference/ifexp_scalar_union.py)). A tuple display that a `for`
+loop or a comprehension steps through where it is written, `for obj in (Base(), Leap())` or
+`for v in (1, 2.5, "x")`, is iterated as a list display of its items, whose types join as below;
+a tuple held in a variable keeps its item types, and a loop over one of several is an error
+([test](../../tests/programs/inference/tuple_display_loop.py),
+[rejection](../../tests/errors/containers/tuple_variable_loop_mixed.py)). The members are `int`,
 `float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a

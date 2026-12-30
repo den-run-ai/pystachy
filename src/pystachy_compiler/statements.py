@@ -2366,11 +2366,29 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
                     self.for_seq(tgt, [v], "", body, "0", hide, arg)
             return
     self.gencall = ""
+    loop = f"tuple-loop:{self.fnkey(self.curfn)}:{it.line}:{len(it.kids)}" if it.kind == "tuple" else ""
     if it.kind == "set" and folds(mk("tuple", "", it.line, it.kids)):
         # (CPython iterates the frozenset constant it makes of a display of constants)
         seq = self.set_display(it, "", True)
+    elif it.kind == "tuple" and self.hint_has(loop) and not self.is_declined(loop):
+        # a tuple display that the loop steps through where it is written, whose items an earlier
+        # pass found of several types that iterable rejects (for obj in (Base(), Leap()), for v
+        # in (1, 2.5)): nothing else sees the tuple, so the loop is compiled over a list display
+        # of its items, which join (their base class, T | None, a scalar union), evaluated in the
+        # same order. An error in that loop declines the attempt, and the next pass rejects the
+        # tuple as before
+        previous = self.xtry
+        self.xtry = loop
+        try:
+            self.for_(mk(n.kind, n.s, n.line, [tgt, mk("list", "", it.line, it.kids)] + n.kids[2:]), hide, arg)
+        finally:
+            self.xtry = previous
+        return
     else:
         ev = self.expr(it, "")
+        if it.kind == "tuple" and self.mixed_items(ev.t) and not self.hint_has(loop) and not self.last_pass():
+            self.newhints[loop] = "1"  # (the next pass compiles the loop over a list display, above)
+            raise Rejoin()
         if ev.t == RANGEC:
             # a range object: its numbers, as for x in range(start, stop, step) takes them
             self.notnone(ev, "TypeError: 'NoneType' object is not iterable")
@@ -2392,6 +2410,21 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
         return
     self.for_seq(tgt, [seq], "", body, "0", hide, arg)
     self.close_temp(it, seq)
+
+def gen_mixed_items(self, t: str) -> bool:
+    # is t a tuple whose items' types iterable rejects in a loop: they differ, and are not class
+    # objects of classes with a base in common, nor 64-bit and promoting ints
+    if not is_tuple(t) or t == "tuple[]" or "..." in t:
+        return False
+    ts = targs(t)
+    if all(x == ts[0] for x in ts) or (BIG in ts and all(x == "int" or x == BIG for x in ts)):
+        return False
+    if all(is_clsval(x) for x in ts):
+        jt = ts[0]
+        for x in ts[1:]:
+            jt = self.join(jt, x) if jt != "" else ""
+        return jt == ""
+    return True
 
 def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not iterable") -> Val:
     # what a for loop steps through (for_seq): a tuple as it is, whose items must then share

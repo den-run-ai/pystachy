@@ -1537,6 +1537,7 @@ from src.pystachy_compiler.statements import (
     gen_suppress_item as statements_suppress_item,
     gen_loop as statements_loop,
     gen_may_change as statements_may_change,
+    gen_mixed_items as statements_mixed_items,
     gen_no_class_names as statements_no_class_names,
     gen_none_operand as statements_none_operand,
     gen_none_operands as statements_none_operands,
@@ -5644,6 +5645,9 @@ class Gen:
 
     def iterable(self, v: Val, msg: str="TypeError: 'NoneType' object is not iterable") -> Val:
         return statements_iterable(self, v, msg)
+
+    def mixed_items(self, t: str) -> bool:
+        return statements_mixed_items(self, t)
 
     def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='', sub: bool=False) -> Val:
         return statements_ival(self, n, none, index, recv, recvnone, sub)
