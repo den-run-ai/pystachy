@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import typed_ir_ops
 from src.pystachy_compiler import specs
 from src.pystachy_compiler.gen import Gen
-from src.pystachy_compiler.ir import Blk, IFn, Ins, Val
+from src.pystachy_compiler.ir import Blk, IFn, Ins, Val, slot_register
 from src.pystachy_compiler.ircheck import OpTypes, op_shape_error, op_type_error, value_types
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.syntax import Node
@@ -218,6 +218,20 @@ class TypeCheckTests(unittest.TestCase):
             self.assertIs(check.where, positions)
         self.assertEqual(op_type_error(check, typed("mem.load", "int", [("%slot.0", "&float")])),
                          "mem.load result needs float ($T is float at operand 0), got int")
+
+    def test_a_keep_names_a_value_or_one_of_the_functions_own_slots(self):
+        # (a generator keeps its locals' slots, Gen.keep_bindings #2154; any other address, as a
+        # field's, would keep memory that no binding of the function owns)
+        fn = function([])
+        slot = Ins("slot", "str", "a")
+        slot.r = [3]
+        fn.slots.append(slot)
+        check = OpTypes(fn, {}, {})
+        self.assertEqual(op_type_error(check, typed("keep", "", [(slot_register(slot), "&str")])), "")
+        self.assertEqual(op_type_error(check, typed("keep", "", [("%a0", "str")])), "")
+        self.assertEqual(op_type_error(check, typed("keep", "", [("%t5", "&str")])),
+                         "keep operand 0 is the address %t5, where a keep names an address only of one of the function's own slots")
+        self.assertIn("keep operand 0 needs", op_type_error(check, typed("keep", "", [("%a0", "int")])))
 
     def test_calls_are_left_to_their_signatures(self):
         self.assertEqual(self.error(typed("rt", "anything", [("%a0", "S")], "list.len")), "")

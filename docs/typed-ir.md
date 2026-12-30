@@ -422,7 +422,7 @@ one, whatever block defines it.
 | `field.addr` | none | 1 | 1 | 0 | `t`, `k:index` | first | `class -> &$F` |
 | `slot.pack` | none | 1 | 1 | 0 | `t` | first | `native -> packed` |
 | `slot.unpack` | none | 1 | 1 | 0 | `t` | first | `packed -> native` |
-| `keep` | none | 1 | 0 | 0 | none | none | `ref` |
+| `keep` | none | 1 | 0 | 0 | none | none | `kept` |
 | `cast` | none | 1 | 1 | 0 | `t`, `s:operator` | none | `any -> any` |
 | `scalar.bin` | none | 1 to 2 | 1 | 0 | `t`, `s:operator`, `x:flags` | first | `$T:arith, $T -> $T` |
 | `scalar.cast` | none | 1 | 1 | 0 | `t`, `s:operator` | first | `bits -> bits` |
@@ -459,6 +459,7 @@ one, whatever block defines it.
 | `machine` | a native value type other than None, %ptr, %byte, %i32, %slot or a packed slot |
 | `packed` | a packed slot *T of a native T, or %slot: eight bytes that claim no type |
 | `ref` | a native reference type or None |
+| `kept` | a native reference type or None, or the address &T of one of the function's own slots of a native T |
 | `number` | int or float |
 | `numeric` | bool, int or float |
 | `arith` | bool, %byte, %i32, int or float |
@@ -1298,9 +1299,15 @@ class with a field that reaches one; a container, tuple, `Any`, callable or othe
 that does not say what it holds reaches any. With an `id()` of an `Any` value in the
 program's own modules (`Gen.idseen`; not `lib/`'s), every pointer slot and box slot is
 kept. A program that makes no weak reference (`Gen.weakcls`) and has no such `id()` gets
-no keep, nor do runtime mode, generator functions (a value kept to `gen.ret` would stay
-in the finished frame) and slots that `IFn.unkept` names (comprehension variables, and
-names that `del` or an `except ... as` clause's end unbinds). A binding of a generator or
+no keep, nor do runtime mode and slots that `IFn.unkept` names (comprehension variables,
+and names that `del` or an `except ... as` clause's end unbinds). A generator function keeps
+its slots themselves before each `gen.ret`: its `keep` names the slot's address (the `kept`
+type class, which the IR check holds to the function's own slots), so the slot stays in the
+coroutine's frame, which the collector scans while the generator is suspended, until the
+generator finishes and clears that frame. Nothing loads the object for that keep, so no
+register keeps a copy that a later prologue could store on the stack once the frame is
+cleared; a parameter that no slot holds is kept by its value
+([#2154](https://github.com/den-run-ai/pystachy/issues/2154)). A binding of a generator or
 an iterator is kept like any other: a finished generator's frame and an exhausted iterator
 hold nothing, as CPython's
 ([internals](internals.md#generators)). A name bound again to a
