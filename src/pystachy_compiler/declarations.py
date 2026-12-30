@@ -1274,9 +1274,28 @@ def class_binds(body: list[Node]) -> dict[str, int]:
             n[st.kids[0].s] = n.get(st.kids[0].s, 0) + 1
         elif st.kind == "def":
             n[st.s] = n.get(st.s, 0) + 1
+        elif st.kind == "augassign" and st.kids[0].kind == "name":
+            n[st.kids[0].s] = n.get(st.kids[0].s, 0) + 1  # (x += v binds x again: class_fields' fold_aug)
         elif st.kind != "annassign" and st.kind != "pass" and st.kind != "expr":
             return {}
     return n
+
+
+def split_chains(body: list[Node]) -> list[Node]:
+    # class body body, where a chained assignment of a constant or a name to names (tol = rel = 0,
+    # __add__ = __radd__ = plus) is an assignment for each name, in order: CPython binds each to
+    # the one value, which the constant, or the name read again, is (a name that a target binds
+    # holds that value by then). Not one of another value, which binds every name to one object
+    # (a = b = []), nor one to other targets
+    out: list[Node] = []
+    for st in body:
+        v = st.kids[-1] if st.kind == "assign" and len(st.kids) > 2 else None
+        if v is None or not (is_const(v) or v.kind == "name") or v.kind == "noann" or len([t for t in st.kids[:-1] if t.kind != "name"]) > 0:
+            out.append(st)
+            continue
+        for i in range(len(st.kids) - 1):
+            out.append(mk("assign", st.s, st.line, [st.kids[i], v if i == 0 else clone(v)]))
+    return out if len(out) > len(body) else body
 
 
 def class_consts(e: Node, consts: dict[str, Node]) -> Node:
@@ -1298,7 +1317,7 @@ def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     return e
 
 
-def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False) -> list[Node]:
+def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False, cname: str = "") -> list[Node]:
     # what typing decides before any code runs, in the statements of body (a class body if cls,
     # the module's if top) and in those they hold: a def decorated with @overload is a stub that
     # the def after it replaces, so it is dropped (unless no def of its name follows in its
@@ -1309,9 +1328,11 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
     # class has __annotations__: refl_annotated); x: Final[T] is x: T, x: ClassVar[T] = v is
     # x: T = v where attrs (a dataclass's is no field), and x: Final alone does nothing. Where
     # attrs, a name that the body binds once, to a constant, is that constant where the class
-    # scope reads it further on (class_consts)
+    # scope reads it further on (class_consts). A class body's chained assignment of a constant
+    # or a name is one assignment for each name (split_chains)
     out: list[Node] = []
     defs: dict[str, bool] = {}
+    body = split_chains(body) if cls else body
     binds = class_binds(body) if attrs else {}
     consts: dict[str, Node] = {}
     for i in range(len(body)):
@@ -1375,13 +1396,22 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
         v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3) else None
         if v is not None and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and is_const(v) and v.kind != "noann":
             consts[st.kids[0].s] = v
+        elif v is not None and cname != "" and st.kids[0].kind == "name" and binds.get(st.kids[0].s, 0) == 1 and v.kind != "noann" and v.kind != "name" and not st.kids[0].s.startswith("__"):
+            # (a value that is no constant: class cname's attribute, which the class statement has
+            # bound by then, read through the class, C.x, as CPython reads the namespace's value,
+            # where no binding of the class's name, still unbound, is checked: class_ready; not a
+            # name, which may be a method's alias)
+            cn = mk("name", cname, st.line, [])
+            cn.made = True
+            consts[st.kids[0].s] = mk("attr", st.kids[0].s, st.line, [cn])
         for k in st.kids:
             if k.kind == "block":
-                put_kids(k, self.typing_forms(m, k.kids, st.kind == "class", top and st.kind == "class" and len(st.kids) == 1))
+                plain = top and st.kind == "class" and len(st.kids) == 1
+                put_kids(k, self.typing_forms(m, k.kids, st.kind == "class", plain, False, st.s if plain else ""))
             elif k.kind == "class":
                 # (a subclass's: decorators follow its block, and its bases it)
                 plain = top and len(k.kids) == 1 and len([b for b in st.kids[1:] if self.nt_base(b)]) == 0
-                put_kids(k.kids[0], self.typing_forms(m, k.kids[0].kids, True, plain))
+                put_kids(k.kids[0], self.typing_forms(m, k.kids[0].kids, True, plain, False, st.s if plain else ""))
             elif k.kind == "except":
                 put_kids(k.kids[1], self.typing_forms(m, k.kids[1].kids, False))
         out.append(st)
@@ -2363,8 +2393,11 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
     kwmode = ci.kwonly  # (@dataclass(kw_only=True), or after _: KW_ONLY)
     kwseen = False
     flines: dict[str, int] = {}  # (a dataclass's fields its body declares, and where)
+    prev: Node | None = None  # (the statement before: one that binds a name to a value is what x += v may fold into)
     for st in ci.node.kids[0].kids:
         self.line = st.line
+        before = prev if prev is not None and prev.kind == "annassign" and len(prev.kids) == 3 and prev.kids[0].kind == "name" else None
+        prev = st
         binds: dict[str, bool] = {}
         stmt_walrus(st, binds)
         if has_kind(st, "walrus") or len(binds) > 0:
@@ -2446,10 +2479,16 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             bt = self.classes[cbase].ftypes.get(st.kids[0].s, "") if cbase in self.classes else ""
             if t != "" and bt != "" and (self.widens(t, bt) or self.boxes(t, bt) or (t == "int" and bt == BIG)):
                 t = bt  # (a class attribute of the base bound again, with a value of its type)
+            why = ""
+            if t == "" and st.kids[1].kind == "None":
+                t = class_none_type(self, ci, st.kids[0].s, cbase)
+                why = t[1:] if t.startswith("!") else ""
+                t = "" if why != "" else t
             if t == "" and ci.mod == "":
-                self.err(f"cannot infer the type of class attribute '{st.kids[0].s}'; annotate it ({st.kids[0].s}: {'Final[T]' if st.s == 'Final' else 'T'} = ...)")
+                self.err(why if why != "" else f"cannot infer the type of class attribute '{st.kids[0].s}'; annotate it ({st.kids[0].s}: {'Final[T]' if st.s == 'Final' else 'T'} = ...)")
             if t == "":
-                ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: cannot infer the type of class attribute '{st.kids[0].s}'"
+                why = why if why != "" else f"cannot infer the type of class attribute '{st.kids[0].s}'"
+                ci.bad = ci.bad if ci.bad != "" else f"class {shown(ci.name)} is not supported: {why}"
                 t = "int"
             self.add_field(ci, st.kids[0].s, t)
             ci.fdefault[st.kids[0].s] = st.kids[1]
@@ -2458,6 +2497,8 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         elif st.kind == "class" or st.kind == "subclass":
             # (Loader's nested_classes made the others classes of the module)
             self.err(f"class {short(ci.name)}.{st.s} is not supported: a class nests classes in the body of a class statement of a module's body (not of an if or try statement), but not of an enum class or a generic class of PEP 695")
+        elif st.kind == "augassign" and before is not None and not self.is_dc(ci.name) and fold_aug(self, ci, before, st):
+            prev = before  # (folded into the statement that binds the name, which the next x += v may fold into too)
         elif st.kind != "def" and st.kind != "pass" and not (st.kind == "expr" and (st.kids[0].kind == "str" or st.kids[0].kind == "ellipsis")):
             what = "an assignment to anything but one name (x = v)" if st.kind == "assign" else "an expression statement" if st.kind == "expr" else f"a{'n' if st.kind[0] in 'aeiou' else ''} {st.kind} statement"
             self.err(f"a class body may only contain fields, methods, a docstring, pass and ..., not {what}")
@@ -2603,6 +2644,105 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
             post = mk("attr", "__post_init__", d.line, [mk("name", me, d.line, [])])
             body.append(mk("expr", "", d.line, [mk("call", "", d.line, [post])]))
     ci.methods["__init__"] = f
+
+def class_none_type(self, ci: ClassInfo, name: str, cbase: str) -> str:
+    # the type of class attribute name that class ci's body binds to None without an annotation
+    # (name = None, which guess does not type), as if annotated: where base cbase binds it as a
+    # class attribute that may be None, its type (the class sets it back to None); else T | None
+    # for the first value of another type that the program gives it, as guess types it: in the
+    # body of a class deriving from ci (a test mixin's values = None, which its subclasses bind
+    # again), self.name = v or cls.name = v in a method of ci or of such a class, and C.name = v
+    # of such a class C in a method, a function or a module's code; NONEVAR, a pointer that reads
+    # as None (none_field), where no code of the program may give it another value (maxDiff =
+    # None); else "" (annotate it). Never for a special method's name, which CPython reads as the
+    # absence of the operation (__hash__ = None, __iter__ = None), or a method's, which None
+    # hides (test_x = None in a subclass): "!" and why
+    if cbase in self.classes and name in self.classes[cbase].ftypes:
+        b = self.classes[cbase]
+        bt = b.ftypes[name]
+        return bt if name in b.fdefault and name not in b.methods and self.widens("None", bt) else ""
+    if name.startswith("__") and name.endswith("__"):
+        how = "a class that defines __eq__ without __hash__ is unhashable already: remove the statement" if name == "__hash__" else "write a method that raises TypeError instead"
+        return f"!{name} = None in the body of class {short(ci.name)} is not supported: CPython reads None bound to a special method's name as the absence of the operation ({how})"
+    if name in ci.methods:
+        return f"!class attribute '{name}' = None hides method {name}() of {short(ci.methods[name].cls)} (not supported: CPython's lookup finds None, not the method)"
+    fam = [ci] + [c for c in self.classes.values() if c is not ci and self.derives(c.name, ci.name)]
+    names: dict[str, bool] = {}
+    for c in fam:
+        names[c.name] = True
+    for c in fam[1:]:
+        for st in c.node.kids[0].kids:
+            v = st.kids[-1] if (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3 and st.kids[1].kind == "noann") else None
+            if v is not None and st.kids[0].kind == "name" and st.kids[0].s == name and v.kind != "None":
+                t = self.guess(v, FnInfo("", "", c.node, ""))
+                if none_fill(self, t):
+                    return self.optional(t)
+    for c in fam:
+        for m in c.methods.values():
+            if m.node.kind != "def" or m.bad != "":
+                continue
+            # (a class method's cls is its class's name in its body: declare_fn)
+            me = m.params[0] if takes_self(m) and len(m.params) > 0 else ""
+            found: list[Node] = []
+            attr_fills(m.node.kids[2].kids, name, found)
+            for i in range(0, len(found), 2):
+                x = found[i]
+                e = found[i + 1]
+                if x.kind == "name" and (x.s == me or x.s in names) and e.kind != "None" and e.kind != "index" and not empty_display(e):
+                    t = self.guess(e, m)
+                    if none_fill(self, t):
+                        return self.optional(t)
+    outer: list[FnInfo] = [f for f in self.funcs.values() if f.cls == "" and f.node.kind == "def" and f.bad == ""]
+    for f in outer + [self.inits[mod] for mod in self.inits]:
+        found = []
+        attr_fills(f.node.kids[2].kids if f.node.kind == "def" else f.node.kids, name, found)
+        for i in range(0, len(found), 2):
+            x = found[i]
+            e = found[i + 1]
+            if x.kind == "name" and x.s in names and e.kind != "None" and e.kind != "index" and not empty_display(e):
+                t = self.guess(e, f)
+                if none_fill(self, t):
+                    return self.optional(t)
+    for c in fam[1:]:
+        for st in c.node.kids[0].kids:
+            if (st.kind == "def" and st.s == name) or ((st.kind == "assign" or st.kind == "annassign") and st.kids[0].kind == "name" and st.kids[0].s == name and st.kids[-1].kind != "None"):
+                return ""  # (a class deriving from ci binds it again, to a value guess does not type)
+    return "" if self.set_elsewhere(ci, name) else NONEVAR
+
+def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
+    # x op= w in class ci's body right after statement b, which binds class attribute x to a value
+    # v of type t (b: x = v, as class_fields leaves it): b binds x = v op w instead, and st does
+    # nothing, where t is a str, bytes, int or float, which has no in-place operation, and w a
+    # value of a builtin type for which v op w has type t (bytes + bytes, int - int, float * int;
+    # in a module whose ints promote, int - int is a promoting int, as guess types it, which the
+    # attribute then holds): CPython computes the same value, in the same order, as nothing runs
+    # between the two
+    x = st.kids[0]
+    if x.kind != "name" or x.s != b.kids[0].s or x.s not in ci.fdefault or ci.fdefault[x.s] is not b.kids[2] or x.s not in ci.ftypes or x.s in ci.methods:
+        return False
+    t = ci.ftypes[x.s]
+    w = st.kids[1]
+    made = w.kind == "call" and w.kids[0].kind == "name" and w.kids[0].s == "bytes" and not self.bound("bytes")
+    wt = "bytes" if made else self.guess(w, FnInfo("", "", ci.node, ""))
+    op = st.s
+    arith = op == "+" or op == "-" or op == "*"
+    big = self.int_policy(st.line)
+    ints = arith and (t == "int" or (big and t == BIG)) and (wt == "int" or wt == "bool" or (big and wt == BIG))
+    if not ((t == "str" or t == "bytes") and op == "+" and wt == t) and not ints and not (t == "float" and arith and (wt == "int" or wt == "bool" or wt == "float")):
+        return False
+    v = mk("binop", op, st.line, [b.kids[2], w])
+    put_kid(b, 2, v)
+    ci.fdefault[x.s] = v
+    if ints and big:
+        ci.ftypes[x.s] = BIG  # (as add_field types it: no code is compiled yet)
+    put_kind(st, "pass")
+    put_kids(st, [])
+    return True
+
+def none_fill(self, t: str) -> bool:
+    # (class_none_type) is t, which guess gives a value stored to a class attribute that its class
+    # body binds to None, a type that T | None makes of it
+    return t != "" and t != "None" and t != "dyn" and t != NONEVAR and not t.startswith("!") and "?" not in t and self.optional(t) != ""
 
 def gen_nt_class(self, ci: ClassInfo) -> None:
     # class P(NamedTuple): a dataclass (its __init__ and __repr__) whose fields are never

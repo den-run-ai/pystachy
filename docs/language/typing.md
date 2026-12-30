@@ -2347,10 +2347,52 @@ assignments infer their type, except in dataclasses and NamedTuples, where annot
 required. For example, `EPS = sys.float_info.epsilon` infers `float` and
 `BITS = sys.float_info.mant_dig` infers `int`. Supported subclasses also inherit their
 base's fields and class attributes.
+
+An unannotated class attribute bound to `None` (`values = None`) takes `T | None` from the first
+other value the program gives it, as a field that `__init__` sets to `None` does: the body of a
+class deriving from its class that binds it again (`values = [1, 2]`), `self.values = v` or
+`cls.values = v` in a method of either, or `C.values = v` of either in a method, a function or
+module code ([subclasses](../../tests/programs/classes/class_attr_none_subclass.py),
+[stores](../../tests/programs/classes/class_attr_none_store.py),
+[class methods](../../tests/programs/classes/class_attr_none_classmethod.py)). Objects read their
+own class's value until they assign their own, as for an annotated attribute
+([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). A store through another object
+(`box.item = v`) types nothing
+([rejection](../../tests/errors/classes/class_attr_none_other_object.py)), and a class body that
+binds a value of another type is rejected
+([rejection](../../tests/errors/classes/class_attr_none_types.py)). Where no code gives it another
+value, it holds `None` ([test](../../tests/programs/classes/class_attr_none_only.py)). A special
+method's name bound to `None` (`__hash__ = None`), which CPython reads as the absence of the
+operation, and `None` that hides a method stay errors
+([rejection](../../tests/errors/classes/class_attr_none_hash.py),
+[rejection](../../tests/errors/classes/class_attr_none_hides.py)).
+
 In a module-level class without decorators or a `NamedTuple` base, a later class-body value
-or method default may read a name the body binds once to a constant (`op_str = {ADD: "+"}`),
-as CPython reads the class namespace; lambdas and comprehensions past their first iterable
-do not see it.
+or method default may read a name the body binds once before it, as CPython reads the class
+namespace: a constant is that constant (`op_str = {ADD: "+"}`), and another value is the class
+attribute it bound, the same object (`CASES = ROUNDTRIP + ("x",)`, `SAME = TAGS`;
+[test](../../tests/programs/classes/class_body_reads.py),
+[imported](../../tests/programs/imports/class_body_forms_import.py)). Lambdas and comprehensions
+past their first iterable do not see it, and a name the body binds twice is not read so
+([rejection](../../tests/errors/classes/class_body_reads_twice.py)).
+
+A class body's chained assignment of a constant or a name (`tol = rel = 0`,
+`__add__ = __radd__ = plus`) binds each name in turn, as CPython binds them all to the one value
+([test](../../tests/programs/classes/class_body_chained.py)); one of another value, which binds
+every name to one object (`a = b = []`), is rejected
+([rejection](../../tests/errors/classes/class_body_chained_display.py)). An augmented assignment
+right after the statement that binds its name to a `str`, `bytes`, `int` or `float`
+(`rawdata = b"..."`, then `rawdata += bytes(range(256))`) binds the name to the result where the
+other operand's builtin type keeps that type: these types have no in-place operation, so CPython
+computes the same value, in the same order
+([test](../../tests/programs/classes/class_body_augassign.py); in a module whose ints promote, an
+int's result is a promoting int:
+[test](../../tests/programs/classes/class_body_augassign_python_int.py)). Others, such as a list's, which
+extends it in place, and one after another statement are rejected
+([rejection](../../tests/errors/classes/class_body_augassign_list.py),
+[rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
+that holds one is left out, an error only where the program uses it
+([test](../../tests/programs/imports/class_body_leftout_import.py)).
 
 A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
 `grow = scale`) names that method twice: either name calls it, through the class, an object or

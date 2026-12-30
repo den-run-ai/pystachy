@@ -622,8 +622,11 @@ See [context-manager semantics](semantics.md#context-managers) and
   variable from-imports, immediate `C = C()` rebinding and module-level definitions replacing
   imports under the [module-scope rules](modules.md#module-scope).
 - **Class scope:** defaults referring to earlier class attributes, even builtin-like names or
-  `__name__`, except constants an ordinary class binds once; class-body `__doc__`; `:=`,
-  including in a lambda default evaluated there.
+  `__name__`, except those a module-level class without decorators binds once
+  ([class scope](typing.md#fields-dataclasses-and-namedtuples)); class-body `__doc__`; `:=`,
+  including in a lambda default evaluated there; class-body statements other than fields,
+  methods, a docstring and `pass`, but for a chained assignment of a constant or a name and an
+  augmented assignment of a `str`, `bytes`, `int` or `float` right after its name's binding.
 - **Local scope:** reads textually before the first assignment, or where only discarded code
   binds the local. `del`, `def`, `class`, `:=`, match captures and `type` also establish locals.
   Declare the type before an early read: `x: int`.
@@ -829,7 +832,10 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 - **Properties and attributes:** getter decorators, duplicate/misnamed setters or deleters,
   `property()` calls, assigning `super().x`, deleting nonproperty attributes; unannotated
   dataclass/NamedTuple class attributes, writes to them through their classes or to other class
-  attributes lacking a class-body binding; reading a Python-function class attribute through an instance.
+  attributes lacking a class-body binding; reading a Python-function class attribute through an instance;
+  an unannotated class attribute bound to `None` that no other value types, a special method's
+  name bound to `None` (`__hash__ = None`) and `None` that hides a method
+  ([`None` class attributes](typing.md#fields-dataclasses-and-namedtuples)).
 - **Dataclass options:** `slots=True`, `weakref_slot`, nonliteral boolean options,
   `field(metadata=...)`, `InitVar`, factories beyond functions/classes/zero-argument lambdas;
   `fields()` outside loop iteration; custom factories or incompatible field joins in

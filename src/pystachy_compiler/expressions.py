@@ -2166,7 +2166,9 @@ def gen_class_ready(self, cn: Node) -> ClassInfo:
     if ci.bad != "":
         self.err(ci.bad)
     self.modchk(cn)
-    if (cn.chk or self.foreign(c)) and c in self.gflag:
+    if (cn.chk or self.foreign(c)) and c in self.gflag and not cn.made:
+        # (not C of the reads of C.x that typing_forms makes of a class body's names, which
+        # read the namespace of the class statement that runs: class_consts)
         self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{c}.def'), 'bool'), Val('true', 'bool')]), self.unbound(c))
     return ci
 
