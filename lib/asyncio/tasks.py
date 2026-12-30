@@ -26,6 +26,7 @@ __all__ = (
 import math
 from collections.abc import Callable  # Pystachy port: callbacks' type
 from types import GenericAlias
+from typing import Self  # Pystachy port: (_AsCompletedIterator's iterators)
 
 import _pystachy_coro  # Pystachy port: the step of a coroutine
 
@@ -34,6 +35,7 @@ from . import coroutines
 from . import events
 from . import exceptions
 from . import futures
+from . import queues
 from . import timeouts
 
 
@@ -525,13 +527,111 @@ async def _cancel_and_wait(fut):
         fut.remove_done_callback(cb)
 
 
-# Pystachy port: no _AsCompletedIterator (as_completed())
+class _AsCompletedIterator:
+    """Iterator of awaitables representing tasks of asyncio.as_completed.
+
+    As an asynchronous iterator, iteration yields futures as they finish. As a
+    plain iterator, new coroutines are yielded that will return or raise the
+    result of the next underlying future to complete.
+    """
+    # Pystachy port: a class template of the awaitables' type. Its queue holds the index of each
+    # done future in _futs, and -1 for the timeout's sentinel, where CPython's holds the future
+    # and None (a Queue names its items' type); _todo marks which futures are still to be done
+    # (CPython's set), _todo_count how many
+
+    def __init__(self, aws, timeout) -> None:
+        self._done = queues.Queue[int]()  # Pystachy port: (see above)
+        self._timeout_handle: "events.TimerHandle | None" = None  # Pystachy port: annotated
+        loop = events.get_event_loop()
+        # Pystachy port: each awaitable once, found by identity (a coroutine has no hash()), in
+        # their order, where CPython makes a set of them
+        futs = []
+        for i, aw in enumerate(aws):
+            first = 0
+            while aws[first] is not aw:
+                first += 1
+            if first == i:
+                futs.append(ensure_future(aw, loop=loop))
+        self._futs = futs
+        self._todo = [True for f in futs]
+        self._todo_count = len(futs)
+        for f in futs:
+            f.add_done_callback(self._handle_completion)
+        if futs and timeout is not None:
+            self._timeout_handle = (
+                loop.call_later(timeout, self._handle_timeout)
+            )
+        self._todo_left = len(futs)
+
+    def __aiter__(self) -> Self:  # Pystachy port: annotated
+        return self
+
+    def __iter__(self) -> Self:  # Pystachy port: annotated
+        return self
+
+    async def __anext__(self):
+        if not self._todo_left:
+            raise StopAsyncIteration
+        assert self._todo_left > 0
+        self._todo_left -= 1
+        return await self._wait_for_one()
+
+    def __next__(self):
+        if not self._todo_left:
+            raise StopIteration
+        assert self._todo_left > 0
+        self._todo_left -= 1
+        return self._wait_for_one_result()  # Pystachy port: (see _wait_for_one())
+
+    def _handle_timeout(self) -> None:
+        for i in range(len(self._futs)):  # Pystachy port: (see __init__)
+            if self._todo[i]:
+                self._futs[i].remove_done_callback(self._handle_completion)
+                self._done.put_nowait(-1)  # Sentinel for _wait_for_one().
+                self._todo[i] = False
+        self._todo_count = 0
+
+    def _handle_completion(self, f: futures.Future) -> None:  # Pystachy port: annotated
+        if not self._todo_count:
+            return  # _handle_timeout() was here first.
+        # Pystachy port: the index of f in _futs, which _todo marks done (see __init__)
+        i = 0
+        while self._futs[i] is not f:
+            i += 1
+        self._todo[i] = False
+        self._todo_count -= 1
+        self._done.put_nowait(i)
+        if not self._todo_count and self._timeout_handle is not None:
+            self._timeout_handle.cancel()
+
+    async def _wait_for_one(self):
+        # Wait for the next future to be done and return it unless resolve is
+        # set, in which case return either the result of the future or raise
+        # an exception.
+        # Pystachy port: resolve is _wait_for_one_result(), as what each returns has a type of
+        # its own
+        i = await self._done.get()
+        if i < 0:
+            # Dummy value from _handle_timeout().
+            raise exceptions.TimeoutError
+        return self._futs[i]
+
+    async def _wait_for_one_result(self):
+        # Pystachy port: _wait_for_one(resolve=True)
+        f = await self._wait_for_one()
+        return f.result()
 
 
 def as_completed(fs, *, timeout=None):
     """Create an iterator of awaitables or their results in completion order."""
-    # Pystachy port: not supported
-    raise NotImplementedError("asyncio.as_completed() is not supported yet: await the tasks with asyncio.gather()")
+    # Pystachy port: a future or coroutine is no iterable of awaitables, as inspect.isawaitable()
+    # finds it
+    if futures.isfuture(fs) or coroutines.iscoroutine(fs):
+        raise TypeError(
+            f"expects an iterable of awaitables, not {type(fs).__name__}"
+        )
+
+    return _AsCompletedIterator(fs, timeout)
 
 
 class _PystachySleep0:

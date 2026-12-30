@@ -1,0 +1,11 @@
+raised failed after 1
+result 20
+result 30
+empty 0
+got 2
+timed out
+timed out
+async got 1
+async timed out
+twice [10]
+[exit 0]
