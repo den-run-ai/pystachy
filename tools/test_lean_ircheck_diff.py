@@ -88,11 +88,10 @@ class HarnessTests(unittest.TestCase):
 
 
 class VerifierGapTests(unittest.TestCase):
-    """Two mutations of compiled IR that the Lean union check rejects and the compiler's verifier
-    accepts today: gaps in the verifier's union proof (ircheck.py, union_proof.py), which its owner
-    fixes. Each test asserts today's wrong acceptance, so a fix turns it red: then assert the
-    verifier's union rejection instead. Neither is a miscompilation: the compiled programs test the
-    tag again and yield boxes."""
+    """Two mutations of compiled IR that the Lean union check rejected while the compiler's
+    verifier accepted them, gaps in its union proof that v0.15.0-alpha.2 closed: each side now
+    rejects each. Neither was a miscompilation: the compiled programs test the tag again and yield
+    boxes."""
 
     @classmethod
     def setUpClass(cls):
@@ -118,12 +117,12 @@ class VerifierGapTests(unittest.TestCase):
         return next(r["status"] for r in report["records"] if r["function"] == symbol
                     and r.get("scope") != diff.guards.REMOVALS)
 
-    def test_gap_the_verifier_keeps_a_global_tag_across_a_suspension(self):
-        # GAP (expected accept today): bump stores an int into the global state, suspends at
-        # gen.yield and tests state's tag again before reading it. Without that test the read is
-        # unsafe, as a caller may store a str while bump is suspended; the verifier keeps the tag
-        # it knew before the suspension and accepts. (test_lean_generators.py's
-        # test_a_suspension_may_change_a_global is the Lean side.)
+    def test_both_sides_forget_a_global_tag_across_a_suspension(self):
+        # bump stores an int into the global state, suspends at gen.yield and tests state's tag
+        # again before reading it. Without that test the read is unsafe, as a caller may store a
+        # str while bump is suspended: the verifier kept the tag it knew before the suspension and
+        # accepted, until alpha.2. (test_lean_generators.py's test_a_suspension_may_change_a_global
+        # is the Lean side.)
         self.assertIsNone(diff.verifier_verdicts(copy.deepcopy(self.generators_raw), {"@f.bump.1"})["@f.bump.1"])
         self.assertEqual(self.union_status(copy.deepcopy(self.generators), "@f.bump.1"), "accepted")
         mutated = []
@@ -134,12 +133,12 @@ class VerifierGapTests(unittest.TestCase):
             mutated.append(snapshot)
         raw, erased = mutated
         self.assertEqual(self.union_status(erased, "@f.bump.1"), "rejected")
-        self.assertIsNone(diff.verifier_verdicts(raw, {"@f.bump.1"})["@f.bump.1"])  # (the gap)
+        self.assertEqual(diff.category(diff.verifier_verdicts(raw, {"@f.bump.1"})["@f.bump.1"]), "union")
 
-    def test_gap_the_verifier_lets_a_union_generator_yield_no_box(self):
-        # GAP (expected accept today): items, an Iterator[int | str], yields packed boxes, whose tags
-        # consume reads. A yield of the str's raw word, or of a literal word, is no box of the union;
-        # the verifier accepts both functions. (test_lean_generators.py's
+    def test_both_sides_reject_a_union_generator_yielding_no_box(self):
+        # items, an Iterator[int | str], yields packed boxes, whose tags consume reads. A yield of
+        # the str's raw word, or of a literal word, is no box of the union: the verifier accepted
+        # both functions until alpha.2, and now rejects items. (test_lean_generators.py's
         # test_a_generator_yields_only_words_of_its_union is the Lean side.)
         for case in ("raw str word", "literal word"):
             with self.subTest(case=case):
@@ -158,7 +157,7 @@ class VerifierGapTests(unittest.TestCase):
                 raw, erased = mutated
                 self.assertEqual(self.union_status(erased, "@f.consume"), "rejected")
                 verdicts = diff.verifier_verdicts(raw, {"@f.items.1", "@f.consume"})
-                self.assertEqual(verdicts, {"@f.items.1": None, "@f.consume": None})  # (the gap)
+                self.assertEqual(diff.category(verdicts["@f.items.1"]), "union")
 
 
 if __name__ == "__main__":

@@ -142,4 +142,5 @@ unassigned field or global, a box written through an alias. Two are gaps in it: 
 global's tag, stored before a generator suspends, after the generator resumes, though its caller may
 store another member meanwhile (`test_a_suspension_may_change_a_global`); and it lets a generator
 of a union yield a word that is no box of it (`test_a_generator_yields_only_words_of_its_union`).
-The compiled programs test the tag again and yield boxes: neither is a miscompilation.
+The compiled programs test the tag again and yield boxes: neither is a miscompilation. v0.15.0-alpha.2's
+verifier rejects both (`test_lean_ircheck_diff.py`'s `VerifierGapTests` asserts both sides' rejection).
