@@ -29,7 +29,7 @@ import sys
 from check_lean_boundary import (INVOKES, MAX_PROGRAM_BYTES, OUTCOMES, SEVERITY,
                                  TERMINATORS, Unsupported, check_header, checker_result,
                                  instruction_fields, name, read_snapshot, require)
-from check_lean_effects import WORD, fresh_addresses, fresh_store, summaries, tagged_classes
+from check_lean_effects import ELEMENT_BYTES, WORD, fresh_addresses, fresh_store, summaries, tagged_classes
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -38,7 +38,9 @@ from src.pystachy_compiler.specs import IROPS, RUNTIME  # noqa: E402
 DEFAULT_CHECKER = ROOT / "tools/lean_boundary/.lake/build/bin/pystachy-access"
 MAX_INSTRUCTIONS = 16384
 MAX_NODES = 65536
-MAX_FACTS_AT = 4096
+# (facts inferred at one point: a wide object's field cells grow quadratically, and its 130 fields
+# need 65,536; the certificate's own bounds, MAX_FACTS and the checker's, still apply)
+MAX_FACTS_AT = 65536
 MAX_FACTS = 1048576
 MAX_CANDIDATE_BYTES = 64 * 1024 * 1024
 MIN_I64 = -(2 ** 63)
@@ -88,6 +90,9 @@ PARTIAL_WORDS = frozenset({"int+", "bool", "%byte", "%i32", "None"})
 PAYLOAD_READS = frozenset({"union.payload", "union.raw", "dyn.payload", "dyn.raw"})
 BOX = "<box>"
 CELL = "<closure-cell>"  # (a closure cell's value word: no class of the program names it)
+# (a word that a machine load reads at a constant offset of a value: a cell of that value at that
+# byte offset, which no class of the program names, so every write that may reach memory kills it)
+MACHINE = "<machine-word>"
 # The model's obligation nodes (PystachyAccess.Safe): an unchecked list read, a reused dict
 # entry and a read through a pointer whose null check the nullcheck pass removed.
 OBLIGATIONS = ("load", "value", "deref")
@@ -1312,6 +1317,25 @@ def normalize_program(snapshot, function, effects_of=None, derefs=None, record=N
     field_of = {f"%t{op['results'][0]}": (op["operands"][0]["value"], op["operands"][0]["type"], op["immediate"])
                 for op in definitions.values() if op["op"] == "field.addr" and op["results"]
                 and len(op["operands"]) == 1 and op["operands"][0]["value"].startswith("%")}
+    # Each address a mach.addr makes at a literal index of a protocol value (a box of an interface
+    # class: its table, object and environment words, which only raw stores and code that may
+    # write objects change, never a list or dict write): the value and the byte offset (its
+    # element's size times the index; mach.addr's operands are SSA values too).
+    lowered = snapshot.get("lowering") if isinstance(snapshot.get("lowering"), dict) else {}
+    interfaces = {name for name, entry in (lowered.get("classes") or {}).items()
+                  if isinstance(entry, dict) and entry.get("interface") is True}
+    parameter_types = {f"%a{index}": parameter.get("representation")
+                       for index, parameter in enumerate(fn.get("parameters", []))}
+    word_of = {}
+    for op in definitions.values():
+        base = op["operands"][0]["value"] if op["op"] == "mach.addr" and op["operands"] else ""
+        defined = definitions[base]["type"] if base in definitions else parameter_types.get(base)
+        if (op["op"] == "mach.addr" and op["text"] in ELEMENT_BYTES and len(op["results"]) == 1
+                and len(op["operands"]) == 2 and base.startswith("%") and defined in interfaces
+                and isinstance(operand_of(op["operands"][1]["value"]), int)):
+            offset = ELEMENT_BYTES[op["text"]] * operand_of(op["operands"][1]["value"])
+            if 0 <= offset <= MAX_I64:
+                word_of[f"%t{op['results'][0]}"] = (op["operands"][0]["value"], offset)
     # A write of one class's field keeps every field of a class unrelated to it (no object is
     # both): the function's field classes that the classes table relates to neither.
     related, known_class = class_relation(snapshot)
@@ -1463,6 +1487,13 @@ def normalize_program(snapshot, function, effects_of=None, derefs=None, record=N
         if kind in ("mem.store", "mach.store") and len(values) == 2 and (
                 values[0] in private or (direct(op) and values[0] in tracked_globals)):
             return [], store(values[0], values[1])
+        if (kind == "mach.load" and len(values) == 1 and values[0] in word_of and len(op["results"]) == 1
+                and op["text"] == "" and op["type"] not in PARTIAL_WORDS and op["type"] != "%byte"):
+            # (a whole word of a protocol value's box: a cell of it, which raw stores, unknown
+            # calls and calls that may write objects kill, as they kill every cell)
+            obj, offset = word_of[values[0]]
+            return [], [{"op": "read_field", "dst": f"%t{op['results'][0]}", "object": obj, "class": MACHINE,
+                         "index": offset}]
         if kind == "mem.load" and values and values[0] in field_of and op["results"]:
             obj, cls, index = field_of[values[0]]
             return [], [{"op": "read_field", "dst": f"%t{op['results'][0]}", "object": obj, "class": cls,

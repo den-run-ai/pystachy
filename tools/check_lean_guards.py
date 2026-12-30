@@ -986,7 +986,8 @@ FRESH_MEMORY = frozenset({"alloc", "alloc_atomic", "new"})
 # one is a box by its type).
 OPAQUE_RESULTS = frozenset({"mem.load", "mach.load", "tuple.load", "tuple.store", "list.load", "list.len", "union.tag",
                             "dyn.type", "call", "icall", "init", "rt", "gen.promise", "gen.resume",
-                            "ptr.cmp", "num.cmp", "int.ucmp", "scalar.cmp", "exc.match", "landing"})
+                            "ptr.cmp", "num.cmp", "int.ucmp", "scalar.cmp", "exc.match", "landing",
+                            "vtuple.make"})  # (a fresh vtuple of its operands, as ubox makes a fresh box)
 WORD_READS = frozenset({"union.payload", "union.raw", "dyn.payload", "dyn.raw"})
 
 
@@ -1833,6 +1834,9 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                 kind == "rt" and op["text"] in {"ubox", "ubox_opt"} and position == 1):
             return None
         typ = op["type"] if kind in {"slot.unpack", "select"} else operand["type"]
+        own = fn.get("return_representation") or ""
+        if kind == "gen.yield" and own.startswith("gen[") and own.endswith("]"):
+            typ = own[4:-1]  # (what the generator yields, as its consumer reads it: word_writes)
         if typ.startswith("*") and typ not in GENERIC_WORDS:
             typ = typ[1:]  # (an encoded *element word, as a list write takes it: typed-ir.md)
         if kind == "rt" and op["text"] == "box" and position == 0:
