@@ -1,9 +1,6 @@
 {
  "version": 1,
  "programs": {
-  "tests/deviations/classvar_bound_read_is.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
-  "tests/deviations/classvar_descriptor_read.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
-  "tests/deviations/classvar_unbindable_field.py": {"fields": [["@main.init", "rejected"]]},
   "tests/deviations/complex_union_none.py": {"union": [["@main.init", "rejected"]]},
   "tests/deviations/dynany_class_construct_deferred.py": {"fields": [["@f.re$_parse", "unsupported"]]},
   "tests/deviations/dynany_native_int_list_store.py": {"gc": [["@f._pystachy_copy$_memo_get", "rejected"]]},
@@ -57,13 +54,6 @@
   "tests/programs/classes/class_ids_wide.py": {"fields": [["@main.init", "unsupported"]], "gc": [["@main.init", "unsupported"]]},
   "tests/programs/classes/class_iterable_field_import.py": {"union": [["@m.iterable_field_support$reports$ErrorWatcher.on_error", "rejected"]]},
   "tests/programs/classes/class_value_calls.py": {"fields": [["@main.init", "unsupported"]]},
-  "tests/programs/classes/classvar_bind_args_base.py": {"fields": [["@main.init", "rejected"]]},
-  "tests/programs/classes/classvar_bind_args_object.py": {"fields": [["@main.init", "rejected"]]},
-  "tests/programs/classes/classvar_callable_closure.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
-  "tests/programs/classes/classvar_callable_defaults.py": {"fields": [["@main.init", "rejected"]]},
-  "tests/programs/classes/classvar_callable_factory.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
-  "tests/programs/classes/classvar_optional_field_bind.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
-  "tests/programs/classes/classvar_path_bind.py": {"fields": [["@dyn.callback.bind", "rejected"], ["@main.init", "rejected"]]},
   "tests/programs/classes/dynany_enum_class_issubclass_value.py": {"fields": [["@main.init", "unsupported"]]},
   "tests/programs/classes/float_field_namedtuple.py": {"union": [["@main.init", "unsupported"]]},
   "tests/programs/classes/float_field_plain.py": {"union": [["@main.init", "unsupported"]]},
