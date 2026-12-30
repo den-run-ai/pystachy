@@ -739,6 +739,21 @@ or two ASCII `str`s in time that depends on the second one's length only.
 - The `HMAC` class takes the hash's name; a constructor goes through `new()` or `digest()`. A
   module as `digestmod` (PEP 247) is not supported.
 
+### `secrets`
+
+`secrets` is CPython 3.13.16's `Lib/secrets.py` with marked edits. Its functions draw from
+`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`, private to this
+module and `tempfile`'s; Pystachy's `os` has none): `token_bytes()`, `token_hex()`,
+`token_urlsafe()`, `randbelow()`, `randbits()`, `choice()` of a sequence and `compare_digest()`
+(`hmac`'s) give CPython's lengths, alphabets, ranges and errors
+([test](../tests/programs/library/lib_secrets.py)). `randbits()`, `_randbelow()` and `choice()`
+are `SystemRandom`'s methods as functions, where CPython binds those of its `_sysrand`.
+
+- `SystemRandom` is not compiled, as Pystachy compiles no subclass of `random.Random`: the
+  module has no such name ([error test](../tests/errors/library/lib_secrets_systemrandom.py)).
+- Ints are 64-bit: `randbits(k)` of a `k` over 63 raises `OverflowError`, every time, where
+  CPython returns a bigger int ([deviation](../tests/deviations/lib_secrets_randbits.py)).
+
 ### `codecs`
 
 `codecs` is CPython 3.13.16's `Lib/codecs.py` with three marked edits, on `_pystachy_codecs`,

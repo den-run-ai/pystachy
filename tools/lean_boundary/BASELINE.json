@@ -310,6 +310,7 @@
   "tests/programs/library/lib_re_unicode_memo.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_re_utf8_overlong.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_reprlib_builtins.py": {"null": [["@main.init", "rejected"]], "union": [["@dyn.iop2", "unsupported"], ["@dyn.op0", "unsupported"], ["@dyn.op2", "unsupported"], ["@m._pystachy_complex$complex.__radd__", "unsupported"], ["@m._pystachy_complex$complex.__rmul__", "unsupported"]]},
+  "tests/programs/library/lib_secrets.py": {"fields": [["@f.re$_parse", "unsupported"]]},
   "tests/programs/library/lib_shlex.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"], ["@main.init", "unsupported"]]},
   "tests/programs/library/lib_shlex_upstream.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_string.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"], ["@main.init", "unsupported"]]},
