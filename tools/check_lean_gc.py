@@ -16,10 +16,13 @@ into an array (an item, or another container's words) writes into a scanned one,
 an atomic one. A value's tag comes from what made it: an allocation (its runtime function, type hole
 and key kind), a runtime copy or column (an operand's), a phi or select (its operands'), empty.kind
 (its old tag or the stored kind's), or else a load, parameter, call result or unpacked word, which
-may be what its declared type allows: either kind of a numeric array, a scanned other. A memory
-word is typed once for the program (memory_types; an open global by what its stores hold), and a
-list's items or a dict's values that a declared result type leaves open are scanned. That rests on
-every use that stores, passes or returns such a value being checked, in every function (a
+may be what its declared type allows: either kind of a numeric array, a scanned other (an unpacked
+word or an indirect call's result, no more than each type that describes it allows). A memory word
+is typed once for the program (memory_types; an open global by what its stores hold; a word whose
+views disagree on its family or whose address escapes, not at all), and a list's items or a dict's
+values that a declared result type leaves open are scanned. That rests on every use that stores,
+packs, passes or returns such a value being checked at each type that describes where it goes
+(a list's or tuple's item type, a Callable's parameter type), in every function (a
 container a runtime function takes as a pointer, as an Any box's payload, at its own type and its
 box's payload type, BOXES): a program is proved where Lean accepts each of its functions.
 """
@@ -34,7 +37,7 @@ import subprocess
 
 import check_lean_boundary as boundary
 from check_lean_effects import RUNTIME, targs
-from src.pystachy_compiler.specs import LIST_READS, LIST_WRITES  # (check_lean_effects puts the checkout on sys.path)
+from src.pystachy_compiler.specs import GENRET, GENVAL, LIST_READS, LIST_WRITES  # (check_lean_effects puts the checkout on sys.path)
 from check_lean_guards import argument_parameters, direct_access, memory_key
 
 NONE = "none"  # (a null value has no array: every use allows it)
@@ -208,9 +211,11 @@ def memory_types(snapshot):
     """Each memory word's arrays for the whole program, whatever view one access types it by: a module
     global's or class variable's (by its symbol) or a field's (by its word: check_lean_guards'
     memory_key), from all its views' concrete container types (the strictest where they differ).
-    Returns ({key: {suffix: tags}}, the globals every view of which leaves open). A word whose
-    address some operation uses other than as a load's or store's is neither: its accesses keep
-    their own views. Every store of a word is checked against what its loads then assume."""
+    Returns ({key: {suffix: tags}}, the globals every view of which leaves open, the untyped words).
+    A container word whose address some operation uses other than as a load's or store's, or whose
+    views are of different families, is untyped: its loads assume nothing, and each store is
+    checked by its own views. Every store of a typed word is checked against what its loads then
+    assume."""
     context = {"classes": snapshot.get("classes") or {}, "layouts": snapshot.get("class_layouts") or {}}
     views, escaped = {}, set()
     for fn in snapshot["functions"]:
@@ -228,9 +233,10 @@ def memory_types(snapshot):
                         key = memory_key(context, producers, operand["value"])
                         if key is not None:
                             escaped.add(key)
-    types, opened = {}, set()
+    types, opened, untyped = {}, set(), set()
     for key, seen in views.items():
         if key in escaped or len({family(typ) for typ in seen}) != 1:
+            untyped.add(key)
             continue
         concrete = [typ for typ in seen if not any(map(open_part, targs(typ)))]
         if not concrete:
@@ -242,7 +248,7 @@ def memory_types(snapshot):
             for suffix, tags in requirement(typ).items():
                 merged[suffix] = sorted(set(merged.get(suffix, tags)) & set(tags))
         types[key] = merged
-    return types, opened
+    return types, opened, untyped
 
 
 # Runtime functions whose results' arrays the runtime makes from their operands' (atomic_items: a
@@ -340,12 +346,106 @@ def signatures(snapshot):
                               other.get("return_representation") or "") for other in snapshot["functions"]}
 
 
-def normalize(snapshot, fn, memory=None, declared=None):
+def interface_tables(snapshot):
+    """The program's interface tables (lowering's itab constants: each slot's code symbol, or null),
+    each with the interface classes whose values compiled code makes with it (a value the table is
+    stored into at word 0 and that a use views as, or a cast makes, the class; empty where none is
+    seen), and the interface classes, whose values dispatch through them."""
+    lowering = snapshot.get("lowering") or {}
+    interfaces = {name for name, entry in (lowering.get("classes") or {}).items()
+                  if isinstance(entry, dict) and entry.get("interface")}
+    tables = {constant.get("name"): constant.get("refs") or [] for constant in lowering.get("constants") or []
+              if isinstance(constant, dict) and constant.get("kind") == "itab"}
+    owners = {name: set() for name in tables}
+    for fn in snapshot["functions"]:
+        stored, cast = {}, {}
+        for block in fn["blocks"]:
+            for op in block["operations"]:
+                args = op["operands"]
+                if op["op"] == "mach.store" and len(args) == 2 and args[1]["value"] in tables:
+                    stored.setdefault(args[0]["value"], set()).add(args[1]["value"])
+                # (each class a use views the value as, or a cast gives it: read_snapshot erases casts)
+                for a in args:
+                    if container(a["type"]) in interfaces:
+                        cast.setdefault(a["value"], set()).add(container(a["type"]))
+                if op["op"] == "cast" and args and container(op["type"]) in interfaces:
+                    cast.setdefault(args[0]["value"], set()).add(container(op["type"]))
+        for value, names in stored.items():
+            for name in names:
+                owners[name] |= cast.get(value, set())
+    return [(refs, owners[name]) for name, refs in tables.items()], interfaces
+
+
+def generator_returns(snapshot):
+    """Each generator function's returned words' types: the own type of the slot.pack that made
+    each gen.ret's word (checked where it packs), none for a number or null; None where a gen.ret
+    returns another word."""
+    returns = {}
+    for fn in snapshot["functions"]:
+        if not (fn.get("recursion") or {}).get("generator"):
+            continue
+        producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+        found = []
+        for block in fn["blocks"]:
+            for op in block["operations"]:
+                if op["op"] != "gen.ret" or not op["operands"] or found is None:
+                    continue
+                word = op["operands"][0]["value"]
+                packer = producers.get(word)
+                if packer is not None and packer["op"] == "slot.pack" and packer["type"].startswith("*"):
+                    found.append(packer["type"][1:])
+                elif word.startswith("%") or "@" in word:
+                    found = None
+        returns[fn["symbol"]] = found
+    return returns
+
+
+def program_tables(snapshot):
+    """What normalize reads of the whole program: its interface tables and generators' returns."""
+    return {"interfaces": interface_tables(snapshot), "returns": generator_returns(snapshot)}
+
+
+def indirect_callees(op, producers, types, interfaces, declared):
+    """The types an icall's callee declares, ([return types], [[types of each argument]]), or None
+    where the IR does not give them. Its code operand is loaded (mach.load) either from a value of
+    type callable[R,P...] (an optional one's too), or from slot k of the table that word 0 of a
+    value of an interface class holds: the code at slot k of each interface table made for that
+    class (interface_tables), or made for none seen, may be the callee, which declares its receiver,
+    then its arguments (a slot of no compiled function: None). The arguments follow the code and
+    the environment."""
+    tables, classes = interfaces
+    code = producers.get(op["operands"][0]["value"]) if op["operands"] else None
+    if code is None or code["op"] != "mach.load" or not code["operands"]:
+        return None
+    typ = container(types.get(code["operands"][0]["value"]) or code["operands"][0]["type"])
+    if typ.startswith("callable[") and typ.endswith("]"):
+        parts = targs(typ)
+        return ([parts[0]], [[part] for part in parts[1:]]) if parts else None
+    slot, table = 0, producers.get(code["operands"][0]["value"])
+    if table is not None and table["op"] == "mach.addr" and table["text"] == "%ptr" and len(table["operands"]) == 2 \
+            and table["operands"][1]["value"].isdigit():
+        slot, table = int(table["operands"][1]["value"]), producers.get(table["operands"][0]["value"])
+    holder = container(types.get(table["operands"][0]["value"]) or "") if table is not None and table["operands"] else ""
+    if table is None or table["op"] != "mach.load" or holder not in classes:
+        return None
+    # (the tables made for the holder's class, and those no value is seen made with)
+    callees = [refs[slot] for refs, owners in tables if (holder in owners or not owners)
+               and slot < len(refs) and refs[slot] != "null"]
+    if not callees or any(callee not in declared for callee in callees):
+        return None
+    width = max(len(declared[callee][0]) for callee in callees) - 1
+    return ([declared[callee][1] for callee in callees],
+            [[declared[callee][0][j + 1] for callee in callees if j + 1 < len(declared[callee][0])] for j in range(width)])
+
+
+def normalize(snapshot, fn, memory=None, declared=None, program=None):
     """The finite-tag candidate of fn. memory: (memory_types' words, {open global: {suffix: tags} or
-    None}); with it, a load of a word assumes what the program's stores of it are checked to hold, and
-    meta["stored"] gives the facts the open globals' stores of fn have, by which check_all infers them.
-    declared: signatures(snapshot), if the caller has them."""
-    words, invariants = memory or ({}, {})
+    None}, memory_types' untyped words); with it, a load of a word assumes what the program's stores
+    of it are checked to hold (an untyped word's, nothing), and meta["stored"] gives the facts the
+    open globals' stores of fn have, by which check_all infers them. declared: signatures(snapshot),
+    and program: program_tables(snapshot), if the caller has them."""
+    words, invariants, *rest = memory or ({}, {})
+    untyped = rest[0] if rest else set()
     context = {"classes": snapshot.get("classes") or {}, "layouts": snapshot.get("class_layouts") or {}}
     validation = dict(snapshot, functions=[boundary.word_validation(fn)])
     try:
@@ -356,6 +456,8 @@ def normalize(snapshot, fn, memory=None, declared=None):
     holes = snapshot.get("holes")
     descriptors = snapshot.get("key_descriptors") or {}
     declared = signatures(snapshot) if declared is None else declared
+    program = program_tables(snapshot) if program is None else program
+    interfaces = program["interfaces"]
     producers, types = {}, {f"%a{n}": p["representation"] for n, p in enumerate(fn["parameters"])}
     for block in fn["blocks"]:
         for op in block["operations"]:
@@ -364,8 +466,11 @@ def normalize(snapshot, fn, memory=None, declared=None):
                 types[f"%t{n}"] = op["type"]
     def word(address):
         """What a memory word holds, {suffix: tags}, for an address of a typed word or an open global
-        (None: unknown); or None where the address names no such word (its accesses keep their views)."""
+        (None: unknown), nothing ({}) for an untyped word; or None where the address names no such
+        word (its accesses keep their views)."""
         key = memory_key(context, producers, address)
+        if key in untyped:
+            return {}
         if key in words:
             return words[key]
         if key in invariants:
@@ -444,6 +549,10 @@ def normalize(snapshot, fn, memory=None, declared=None):
                 note(a["value"], operand_view(op, position))
                 if op["op"] == "call" and op["text"] in declared and position < len(declared[op["text"]][0]):
                     note(a["value"], declared[op["text"]][0][position])
+                if op["op"] == "icall" and position >= 2:
+                    called = indirect_callees(op, producers, types, interfaces, declared)
+                    for typ in called[1][position - 2] if called is not None and position - 2 < len(called[1]) else ():
+                        note(a["value"], typ)
                 if op["op"] in ("mem.store", "mach.store") and position == 1 and args[0]["type"].startswith("&"):
                     note(a["value"], args[0]["type"][1:])
                 if op["op"] == "ret":
@@ -516,7 +625,21 @@ def normalize(snapshot, fn, memory=None, declared=None):
         if producer is not None and producer["op"] == "slot.pack" and producer["operands"]:
             return {producer["operands"][0]["type"]}
         if producer is not None and producer["op"] == "tuple.load" and producer["text"]:
-            return {producer["text"]}
+            # (its text, and the item type of each type of the tuple it was read from)
+            found = {producer["text"]}
+            for typ in (producer["operands"][0]["type"], types.get(producer["operands"][0]["value"], "")) \
+                    if producer["operands"] else ():
+                typ = container(typ)
+                described = targs(typ) if typ.endswith("]") else []
+                if typ.startswith("tuple[") and producer["immediate"] < len(described):
+                    found.add(described[producer["immediate"]])
+            return found
+        if producer is not None and producer["op"] == "list.load" and producer["operands"]:
+            # (its own type, and the item type of each static type of the list it was read from)
+            found = {producer["type"][1:] if producer["type"].startswith("*") else "?"}
+            return found | {targs(container(typ))[0] for typ in (producer["operands"][0]["type"],
+                                                               *static.get(producer["operands"][0]["value"], ()))
+                            if family(typ) == "list"}
         if producer is not None and producer["op"] in ("phi", "select"):
             found = set()
             for a in producer["operands"][1:] if producer["op"] == "select" else producer["operands"]:
@@ -611,6 +734,73 @@ def normalize(snapshot, fn, memory=None, declared=None):
     def suffixes(value):
         return ["", KEYS] if kinds.get(value) == "dict" else [""]
 
+    def receiver_items(op, receiver, suffix):
+        """The types a write's receiver gives the items of its array suffix: by its view at the
+        write and each of its static container types."""
+        value = op["operands"][receiver]["value"]
+        parts = []
+        for typ in (operand_view(op, receiver), *static.get(value, ())):
+            name = family(typ)
+            if name is not None:
+                described = targs(container(typ))
+                parts.append(described[1] if name == "dict" and suffix == "" else described[0])
+        return parts
+
+    def tuple_items(op):
+        """The types a tuple.store gives the word it stores: its text, and the tuple's item type."""
+        parts = [op["text"]] if op["text"] else []
+        holder = op["operands"][0]
+        for typ in (holder["type"], types.get(holder["value"], "")):
+            typ = container(typ)
+            described = targs(typ) if typ.endswith("]") else []
+            if typ.startswith("tuple[") and op["immediate"] < len(described):
+                parts.append(described[op["immediate"]])
+            elif typ.startswith("vtuple[") and described:
+                parts.append(described[0])
+        return parts
+
+    def item_obligation(word, parts, origin):
+        """A word written as an item whose types (parts) are containers: the container a slot.pack
+        here packed into it needs its arrays as each part allows (the strictest); any other word,
+        such as one read from another container, needs each type that describes it (item_types,
+        each already obliged where the word was made) to allow no more, else it is rejected."""
+        nonlocal obligations
+        needs = []
+        for part in parts:
+            wanted = [(suffix, tags) for suffix, tags in arrays(part) if tags is not None]
+            if wanted:
+                needs.append((family(part), wanted))
+        if not needs:
+            return
+        packer = producers.get(word["value"])
+        value = packer["operands"][0]["value"] if packer is not None and packer["op"] == "slot.pack" \
+            and packer["operands"] else None
+        if value in kinds and value not in slots:
+            for name, wanted in needs:
+                for suffix, tags in wanted:
+                    # (a part of another family than the packed container: its arrays are unknown)
+                    location = value + suffix if name == kinds[value] else word["value"] + "#item"
+                    if name != kinds[value]:
+                        follow({"op": "havoc", "dst": location})
+                    follow({"op": "payload", "value": location, "tags": tags})
+                    origins[id(nodes[-1])] = origin
+                    obligations += 1
+            return
+
+        def allows(typ, name, wanted):
+            if holds_pointer(typ) is False:
+                return True  # (a number or null: no array)
+            have = dict(arrays(typ)) if family(typ) == name else {}
+            return all(have.get(suffix) is not None and set(have[suffix]) <= set(tags) for suffix, tags in wanted)
+        found = item_types(word, set()) | item_types(dict(word, type=""), set())  # (its view, and what made it)
+        if found and all(allows(typ, name, wanted) for typ in found for name, wanted in needs):
+            return
+        location = word["value"] + "#item"
+        follow({"op": "havoc", "dst": location})
+        follow({"op": "payload", "value": location, "tags": needs[0][1][0][1]})
+        origins[id(nodes[-1])] = origin
+        obligations += 1
+
     def made(dst, tags, target):
         return ("node", {"op": "havoc", "dst": dst, "next": target if tags is None else (
             "node", {"op": "guard", "value": dst, "tags": tags, "yes": target, "no": stop})})
@@ -652,6 +842,61 @@ def normalize(snapshot, fn, memory=None, declared=None):
                     after = made(result + suffix, None, after)
         return after
 
+    def word_views(operand):
+        """The types, besides its own view, of the container in a word that a slot.unpack unpacks:
+        the word's *T view; the item type of the list a list.load read it from, or of the tuple a
+        tuple.load did (its text, the tuple's type); the yield type of each type of the generator
+        whose promise it was loaded from (gen[T]: the generator value's view, and the declared
+        result of the call that made it); the type of each word that the generator function a
+        direct call made returns (generator_returns), for its returned word. None where it is
+        another word of a generator's frame, or a returned word of another generator."""
+        described = [operand["type"][1:]] if operand["type"].startswith("*") else []
+        producer = producers.get(operand["value"])
+        args = producer["operands"] if producer is not None else []
+        if not args:
+            return described
+        if producer["op"] == "list.load":
+            if producer["type"].startswith("*"):
+                described.append(producer["type"][1:])
+            for typ in (args[0]["type"], *static.get(args[0]["value"], ())):
+                if family(typ) == "list":
+                    described.append(targs(container(typ))[0])
+        elif producer["op"] == "tuple.load":
+            if producer["text"]:
+                described.append(producer["text"])
+            for typ in (args[0]["type"], types.get(args[0]["value"], "")):
+                typ = container(typ)
+                parts = targs(typ) if typ.endswith("]") else []
+                if typ.startswith("tuple[") and producer["immediate"] < len(parts):
+                    described.append(parts[producer["immediate"]])
+                elif typ.startswith("vtuple[") and parts:
+                    described.append(parts[0])
+        elif producer["op"] == "mach.load":
+            address, word = producers.get(args[0]["value"]), GENVAL
+            if address is not None and address["op"] == "mach.addr" and len(address["operands"]) == 2:
+                base = producers.get(address["operands"][0]["value"])
+                if base is not None and base["op"] == "gen.promise" and base["operands"]:
+                    # (a word of a generator's frame: what it yields, what it returned or another)
+                    word = int(address["operands"][1]["value"]) if address["operands"][1]["value"].isdigit() else -1
+                    address = base
+            if address is not None and address["op"] == "gen.promise" and address["operands"] and word == GENRET:
+                # (what the generator function a direct call made returned: each gen.ret's pack type)
+                made = producers.get(address["operands"][0]["value"])
+                returned = program["returns"].get(made["text"]) if made is not None and made["op"] == "call" else None
+                return None if returned is None else described + returned
+            if address is not None and address["op"] == "gen.promise" and address["operands"]:
+                if word != GENVAL:
+                    return None  # (another word of a generator's frame than what it yields or returned)
+                generator = address["operands"][0]
+                made = producers.get(generator["value"])
+                for typ in (generator["type"], types.get(generator["value"], ""),
+                            declared[made["text"]][1] if made is not None and made["op"] == "call"
+                            and made["text"] in declared else generator["type"]):
+                    if not (typ.startswith("gen[") and typ.endswith("]") and targs(typ)):
+                        return None
+                    described.append(targs(typ)[0])
+        return described
+
     def defined(op, result, after):
         """The node chain that gives result's arrays their kinds, then after."""
         kind, args = op["op"], op["operands"]
@@ -665,6 +910,34 @@ def normalize(snapshot, fn, memory=None, declared=None):
             for suffix in reversed(suffixes(result)):
                 chain = made(result + suffix, known.get(suffix), chain)
             return chain
+
+        def weakest(described):
+            # (what every type in described allows each array: the union of their tags, unknown
+            # where one of them leaves it unknown; described None: unknown)
+            chain = after
+            for suffix in reversed(suffixes(result)):
+                tags = set() if described else None
+                for typ in described or ():
+                    allowed = dict(assumed(typ)).get(suffix) if family(typ) == kinds.get(result) else None
+                    if allowed is None:
+                        tags = None
+                        break
+                    tags |= set(allowed)
+                chain = made(result + suffix, None if tags is None else sorted(tags), chain)
+            return chain
+        if kind == "param":
+            return typed(op["type"])
+        if kind == "slot.unpack":
+            # (no more than every type that describes the word allows: its own view, and the
+            # generator's yield type, the list's item type or the tuple's that word_views finds)
+            extra = word_views(args[0]) if args else []
+            return weakest(None if extra is None else [op["type"], *extra])
+        if kind == "icall":
+            # (no more than each return type its callee may declare allows, as well as its own view)
+            called = indirect_callees(op, producers, types, interfaces, declared)
+            return weakest(None if called is None else [op["type"], *called[0]])
+        if kind == "call" and op["text"] not in declared:
+            return weakest(None)  # (a symbol outside the snapshot: no declared result to assume)
         if kind == "rt":
             name = op["text"]
             if name in NUMERIC_MAKERS:
@@ -736,7 +1009,7 @@ def normalize(snapshot, fn, memory=None, declared=None):
                 emit({"op": "jump", "next": made(slot + suffix, [NONE], len(nodes) + 1)})
     for value in list(types)[:len(fn["parameters"])]:
         if value in kinds:
-            emit({"op": "jump", "next": defined({"op": "call", "type": types[value], "operands": [], "text": ""}, value,
+            emit({"op": "jump", "next": defined({"op": "param", "type": types[value], "operands": [], "text": ""}, value,
                                                  len(nodes) + 1)})
 
     def yielded(op):
@@ -775,6 +1048,16 @@ def normalize(snapshot, fn, memory=None, declared=None):
                     views, required = [operand_view(op, position) if kind != "gen.yield" else operand["type"]], {}
                     if kind == "call" and op["text"] in declared and position < len(declared[op["text"]][0]):
                         views.append(declared[op["text"]][0][position])
+                    if kind == "icall" and position >= 2:
+                        # (an argument of an indirect call, at each parameter type its callee may
+                        # declare too: its Callable's, or each interface table's code at its slot)
+                        called = indirect_callees(op, producers, types, interfaces, declared)
+                        if called is not None and position - 2 < len(called[1]) and called[1][position - 2]:
+                            views.extend(called[1][position - 2])
+                        elif operand["value"] in kinds:
+                            raise boundary.Unsupported("a container passed by an indirect call whose callee's types the IR does not give")
+                    if kind == "slot.pack" and position == 0 and op["type"].startswith("*"):
+                        views.append(op["type"][1:])  # (the word's own type: what reads of it assume)
                     if kind == "ret":
                         views.append(fn.get("return_representation") or "")
                         required.update(open_results(fn.get("return_representation") or ""))
@@ -816,6 +1099,14 @@ def normalize(snapshot, fn, memory=None, declared=None):
                         obligations += 1
                     for suffix, location in sourced:
                         either(operand["value"] + suffix, location, (label, offset, kind, position))
+                # (an item written into a container or a tuple word holds what the receiver's item
+                # type allows: the arrays of the container it packs, whatever the item's views say)
+                for receiver, suffix, source in writes_of(op):
+                    if source[0] == "item" and max(receiver, source[1]) < len(args):
+                        item_obligation(args[source[1]], receiver_items(op, receiver, suffix),
+                                        (label, offset, kind, source[1]))
+                if kind == "tuple.store" and len(args) == 2:
+                    item_obligation(args[1], tuple_items(op), (label, offset, kind, 1))
             if kind == "br":
                 emit({"op": "jump", "next": into(label, op["targets"][0])})
                 continue
@@ -974,6 +1265,17 @@ def relevant(fn, declared, stored=frozenset()):
                 return True
             if writes_of(op) or (op["op"] == "rt" and op["text"] in FILLS):
                 return True
+            # (an indirect call, by its Callable's types; a word packed or stored into a tuple, by its
+            # own type and the tuple's)
+            if op["op"] == "icall" or (op["op"] == "slot.pack" and restricts(op["type"][1:])):
+                return True
+            if op["op"] == "tuple.store" and op["operands"]:
+                held = container(op["operands"][0]["type"])
+                parts = targs(held) if held.startswith(("tuple[", "vtuple[")) and held.endswith("]") else []
+                part = parts[0] if held.startswith("vtuple[") and parts else parts[op["immediate"]] \
+                    if op["immediate"] < len(parts) else ""
+                if restricts(op["text"]) or restricts(part):
+                    return True
     # (its returns are checked where their type leaves list items or dict values open: open_results;
     # a generator's suspensions, by what it yields)
     made = fn.get("return_representation") or ""
@@ -982,7 +1284,7 @@ def relevant(fn, declared, stored=frozenset()):
     return restricts(made) or bool(open_results(made))
 
 
-def infer_invariants(snapshot, words, opened, rounds=3, declared=None):
+def infer_invariants(snapshot, words, opened, rounds=3, declared=None, untyped=frozenset(), program=None):
     """What each open global holds, {suffix: tags} or None (unknown): the facts its stores' values
     have, with null (a global starts as null), found again with the loads assuming them until they
     hold. Only a guess: Lean checks each store of a global against what its loads then assume."""
@@ -1002,7 +1304,7 @@ def infer_invariants(snapshot, words, opened, rounds=3, declared=None):
         held, unknown = {}, set()
         for fn, keys in storing:
             try:
-                _, meta = normalize(snapshot, fn, (words, invariants), declared)
+                _, meta = normalize(snapshot, fn, (words, invariants, untyped), declared, program)
             except (boundary.Unsupported, ValueError, KeyError, RecursionError):
                 unknown |= keys
                 continue
@@ -1025,9 +1327,10 @@ def check_all(snapshot, checker=boundary.DEFAULT_CHECKER):
     records, codes = [], [0]
     declared = {fn["symbol"]: [fn["parameters"][i]["representation"] for i in argument_parameters(fn["parameters"])]
                 for fn in snapshot["functions"]}
-    words, opened = memory_types(snapshot)
+    words, opened, untyped = memory_types(snapshot)
     typed = signatures(snapshot)
-    invariants = infer_invariants(snapshot, words, opened, declared=typed)
+    program = program_tables(snapshot)
+    invariants = infer_invariants(snapshot, words, opened, declared=typed, untyped=untyped, program=program)
     context = {"classes": snapshot.get("classes") or {}, "layouts": snapshot.get("class_layouts") or {}}
     for fn in snapshot["functions"]:
         producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
@@ -1038,7 +1341,7 @@ def check_all(snapshot, checker=boundary.DEFAULT_CHECKER):
         if not relevant(fn, declared, stored):
             continue
         try:
-            candidate, meta = normalize(snapshot, fn, (words, invariants), typed)
+            candidate, meta = normalize(snapshot, fn, (words, invariants, untyped), typed, program)
             origins = meta.pop("origins")
             meta.pop("stored")
             encoded = boundary.encode(candidate)
