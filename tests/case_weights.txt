@@ -505,8 +505,6 @@ default rejection 3
 3 tests/errors/generators/gen_close_value.py
 3 tests/errors/generators/gen_dict.py
 3 tests/errors/generators/gen_expression_comprehension.py
-4 tests/errors/generators/gen_expression_loop.py
-3 tests/errors/generators/gen_expression_rebound.py
 3 tests/errors/generators/gen_len.py
 3 tests/errors/generators/gen_mixed_yields.py
 2 tests/errors/generators/gen_print.py

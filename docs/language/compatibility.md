@@ -576,10 +576,10 @@ See [generator semantics](semantics.md#generators).
   generators; printing, comparing, `reversed()`, `len()` or `dict()` of a generator; passing
   one where a list is required. A dict comprehension works.
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
-  of an outer function, or a local that may be unbound or rebound. These require late binding.
-  A parameter may be rebound once, outside a loop: where that is not before the expression,
-  the generator [reads the parameter when it runs](semantics.md#generators), except in the cases
-  listed there, where it silently reads the value from where the expression is written
+  of an outer function, or a local that may be unbound. A variable that the function may bind
+  again after the expression is [read when the generator runs](semantics.md#generators), from the
+  function's cell, except in the cases listed there: a local bound again is then rejected, and a
+  parameter bound once more silently gives the value from where the expression is written
   ([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
   A `:=` in one may bind a local that the function also reads only if the function assigns
   that local first.
