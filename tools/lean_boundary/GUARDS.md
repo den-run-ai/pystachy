@@ -420,12 +420,17 @@ value word stores it as its annotation (`*X`) or its receiver's item type says (
 container subclass's by lowering's `builtin`); one that returns it where a key is missing (a
 default, which `dict.get` and its kin store nowhere) gives it the call's result type;
 `list.store` a list's item, `tuple.store` the item its text names, `gen.yield` its generator's
-item and a store at a promise's first word that generator's item; a runtime function that only
+(or coroutine's `coro[Y,S,R]`) item, `gen.ret` what its generator returns (the `R` of its handle
+type, else lowering's `gret`, the word a `gen.value` reads) and a store at a promise's first word
+that generator's item; a runtime function that only
 compares or looks up its value words (`list.remove`, `set.has`, `repr`, ...) writes none, and
 any other runtime function's value words are of no known type. Each such word must be a `slot.pack` of a
 `U` value, null (or a word literal 0) where `U` has it, a phi or select of such words or a word read as `U` (a list,
 tuple or runtime read of `*U`, a `U` generator's promise, a private slot that holds only such
-words), else `U`'s key is none; a written word of no known type leaves no packed key.
+words), else `U`'s key is none; a written word of no known type leaves no packed key. In
+`gen_value_returned.py`, `delegate` reads `sub_union`'s returned box through `gen.value`: it is
+rejected where `sub_union` returns its str's raw word or a literal word, or has no known result
+type (without `gen.ret`'s write, Lean accepted each).
 Each read assumes the key's domain: a load of the memory, an unpacked word, a parameter (of a
 function whose address code takes, only while indirect calls are proved) and a call's
 result. A function's address is taken where an operand names it, anywhere but as a direct

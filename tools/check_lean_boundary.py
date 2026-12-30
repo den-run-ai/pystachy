@@ -158,20 +158,29 @@ def erase_casts(function):
     return function
 
 
+GEN_VALUE = "gen_value_reads"  # (a function record's loads that as_promise_loads made of gen.value ops)
+
+
 def as_promise_loads(function):
     """A function record whose gen.value ops, each a typed read of a finished generator's returned
     value that the compiler's verifier holds to the generator (ircheck.gen_value_error), read as
     the mach.load of the promise's word that each stands for: an int, which a slot.unpack takes as
-    %slot. The adapters model that load as they did before gen.value (#2286)."""
+    %slot. The adapters model that load as they did before gen.value (#2286); the function's
+    GEN_VALUE list names each such load's result, so that a rule may hold only for a finished
+    generator's returned word (check_lean_gc's result through a handle's type)."""
     blocks = [b for b in function["blocks"] if isinstance(b, dict) and isinstance(b.get("operations"), list)]
-    words = {}
+    words, read = {}, []
     for block in blocks:
         for op in block["operations"]:
             if isinstance(op, dict) and op.get("op") == "gen.value":
                 op["op"] = "mach.load"
+                if isinstance(op.get("results"), list) and len(op["results"]) == 1:
+                    read.append(f"%t{op['results'][0]}")
                 if isinstance(op.get("results"), list) and len(op["results"]) == 1 and op.get("type") != "int":
                     words[f"%t{op['results'][0]}"] = True
                 op["type"] = "int"
+    if read:
+        function[GEN_VALUE] = read
     if words:
         for block in blocks:
             for op in block["operations"]:

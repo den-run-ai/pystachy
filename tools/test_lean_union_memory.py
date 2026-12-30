@@ -681,6 +681,34 @@ class UnionMemoryTests(unittest.TestCase):
         store["operands"][2] = dict(store["operands"][1])
         self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
 
+    def test_a_generators_returned_word_is_a_word_of_what_it_returns(self):
+        # (tests/programs/generators/gen_value_returned.py: sub_union, a Generator[int, None,
+        # int | str], returns boxes of its union, which delegate reads through gen.value and tests;
+        # main awaits a coroutine. Each gen.ret writes a word of what its generator returns, R or
+        # lowering's gret: a str's raw word, a literal word, or a generator whose R is unknown, is
+        # rejected)
+        snapshot = inspect(ROOT / "tests/programs/generators/gen_value_returned.py", Path(self.temp.name) / "returned")
+        for symbol in ("@f.delegate", "@f.main"):
+            self.assertEqual(self.status(copy.deepcopy(snapshot), symbol), "accepted")
+        def returned(fn):
+            producers = {f"%t{n}": op for _, _, op in self.operations(fn) for n in op["results"]}
+            op = next(op for _, _, op in self.operations(fn) if op["op"] == "gen.ret" and op["operands"])
+            box = producers[op["operands"][0]["value"]]
+            while not (box["op"] == "rt" and box["text"] == "ubox"):
+                box = producers[box["operands"][0]["value"]]
+            return op, box
+        for case in ("raw str word", "literal word", "unknown result"):
+            with self.subTest(case=case):
+                mutated = copy.deepcopy(snapshot)
+                sub = self.function(mutated, "@f.sub_union")
+                op, box = returned(sub)
+                if case == "unknown result":
+                    mutated["lowering"]["functions"]["@f.sub_union"]["gret"] = ""
+                else:
+                    word = box["operands"][1]["value"] if case == "raw str word" else "5"
+                    op["operands"][0] = {"value": word, "type": "%slot"}
+                self.assertEqual(self.status(mutated, "@f.delegate"), "rejected")
+
 
 if __name__ == "__main__":
     unittest.main()

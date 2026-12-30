@@ -630,15 +630,33 @@ WORD_LOOKUPS = frozenset({
     "list.remove_identity", "repr", "set.discard", "set.has", "set.remove", "vtuple.count", "vtuple.index"})
 
 
-def word_writes(fn, producers, types, builtins=None):
+def yielded(typ):
+    """The item a generator of handle type typ yields (gen[Y], gen[Y,S,R], coro[Y,S,R]), or None."""
+    return targs(typ)[0] if typ.startswith(("gen[", "coro[")) and typ.endswith("]") and targs(typ) else None
+
+
+def returned_type(snapshot, fn):
+    """What generator function fn returns, the word its gen.ret writes and gen.value reads: the R
+    of its handle type gen[Y,S,R] or coro[Y,S,R], else lowering's gret of it, else None."""
+    own = fn.get("return_representation") or ""
+    if own.startswith(("gen[", "coro[")) and own.endswith("]") and len(targs(own)) == 3:
+        return targs(own)[2]
+    record = ((snapshot.get("lowering") or {}).get("functions") or {}).get(fn["symbol"])
+    gret = record.get("gret") if isinstance(record, dict) else None
+    return gret if isinstance(gret, str) and gret else None
+
+
+def word_writes(fn, producers, types, builtins=None, returned=None):
     """Each word fn writes into storage that holds generic words (the words a slot.unpack reads):
     (value, item types it may be read as, site). A runtime function of WORD_STORES stores (or
     returns) each of those value words (*T, *K, *V) as its own annotation (*X) or its receiver's
     item type (a dict.fromkeys its result's) says; list.store a list's item; tuple.store the tuple
-    item its text names; gen.yield its generator's item; and a store at a promise's first word the
-    item of that promise's generator. An item type of None: a word of no type this check knows,
-    such as any value word of a runtime function neither WORD_STORES nor WORD_LOOKUPS lists.
-    (vtuple.make's operands are union values, each a typed union memory write: writes_of.)"""
+    item its text names; gen.yield its generator's (or coroutine's) item; gen.ret what its
+    generator returns (returned: returned_type, the word gen.value reads); and a store at a
+    promise's first word the item of that promise's generator. An item type of None: a word of no
+    type this check knows, such as any value word of a runtime function neither WORD_STORES nor
+    WORD_LOOKUPS lists. (vtuple.make's operands are union values, each a typed union memory write:
+    writes_of.)"""
     found = []
     own = fn.get("return_representation") or ""
     for block in fn["blocks"]:
@@ -673,14 +691,16 @@ def word_writes(fn, producers, types, builtins=None):
             elif kind == "tuple.store" and len(args) == 2:
                 found.append((args[1]["value"], {op["text"] or None}, site))
             elif kind == "gen.yield" and args:
-                found.append((args[0]["value"], {targs(own)[0] if own.startswith("gen[") else None}, site))
+                found.append((args[0]["value"], {yielded(own)}, site))
+            elif kind == "gen.ret" and args:
+                found.append((args[0]["value"], {returned}, site))
             elif kind in {"mem.store", "mach.store"} and len(args) == 2:
                 address = producers.get(args[0]["value"])
                 if address is not None and address["op"] == "mach.addr" and [a["value"] for a in address["operands"][1:]] == ["0"]:
                     address = producers.get(address["operands"][0]["value"])
                 if address is not None and address["op"] == "gen.promise":
                     typ = types.get(address["operands"][0]["value"], "") if address["operands"] else own
-                    found.append((args[1]["value"], {targs(typ)[0] if typ.startswith("gen[") else None}, site))
+                    found.append((args[1]["value"], {yielded(typ)}, site))
     return found
 
 
@@ -760,7 +780,7 @@ def memory_keys(snapshot):
             written.add(("return", symbol))
         producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
         types = value_types(fn)
-        for value, items, _ in word_writes(fn, producers, types, builtins):
+        for value, items, _ in word_writes(fn, producers, types, builtins, returned_type(snapshot, fn)):
             for typ in items - {None}:
                 if union_members(typ) is not None and not packed_word(fn, producers, types, value, typ, builtins=builtins):
                     conflicts.add(("packed", typ))

@@ -1052,7 +1052,8 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                 # else the R of the handle's static type coro[Y,S,R], where declared_results holds)
                 made = producers.get(address["operands"][0]["value"])
                 returned = program["returns"].get(made["text"]) if made is not None and made["op"] == "call" else None
-                if returned is None and program.get("declared_results"):
+                if (returned is None and program.get("declared_results") and producer["results"]
+                        and f"%t{producer['results'][0]}" in fn.get(boundary.GEN_VALUE, ())):
                     handle = address["operands"][0]
                     for typ in (handle["type"], types.get(handle["value"], "")):
                         if typ.startswith(("coro[", "gen[")) and typ.endswith("]") and len(targs(typ)) == 3:

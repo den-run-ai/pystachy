@@ -105,8 +105,9 @@ A generator's suspension (`gen.yield`) is a use of what it yields as its declare
 consumer's `slot.unpack` of the word it loads from the generator's promise assumes no more than
 the generator's type allows, whatever its own view says, and of the word a finished generator
 returned (`yield from`'s value), no more than the pack type of each word that the generator
-function a direct call made returns at `gen.ret` allows. Through a handle of another origin (a
-parameter, as `_pystachy_coro`'s `peek()` and `result()` take a coroutine), that word is the `R`
+function a direct call made returns at `gen.ret` allows. Read by a `gen.value` through a handle
+of another origin (a parameter, as `_pystachy_coro`'s `peek()` and `result()` take a coroutine;
+a raw load of that word, as an async generator reads a flag there, takes nothing), that word is the `R`
 of the handle's static type `coro[Y,S,R]` or `gen[Y,S,R]`, or null, where the program shows it
 (`declared_results`): each generator function's `gen.ret` packs only the `R` its own handle type
 declares, and every other store into a frame's result word stores null (`result()` clearing it),
