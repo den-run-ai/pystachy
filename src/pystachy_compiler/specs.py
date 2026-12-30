@@ -1682,7 +1682,7 @@ RUNTIME: dict[str, str] = {
     "exc.brepr": "str:%ptr,str|A|", "exc.cls": "str:%ptr|A|", "exc.name": "str:exc|A|", "exc.qualname": "str:exc|A|", "exc.type": "str:exc|A|",
     "exc.setcause": "None:exc,opt[exc]|wO|", "exc.cause": "opt[exc]:exc|rO|", "exc.errcls": "str:int|A|",
     "exc.setargv": "None:exc,vtuple[dyn]|wO|", "exc.args": "vtuple[dyn]:exc|R A rO|",
-    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.stop_value": "dyn:exc|R A rO|", "exc.args_on": "None:int|I|",
+    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.stop_value": "dyn:exc|R A rO|", "exc.args_on": "None:|I|",
     # exception classes as values: class objects (runtime.c's exceptions)
     "exc.proto": "exc:str,%ptr|A I|", "exc.canon": "exc:exc|A I|", "exc.sub": "int:exc,exc,str||", "exc.module": "str:exc|A|", "exc.setmodule": "None:%ptr,str|R I|",
     "exc.ctor": "%ptr:exc,%ptr||", "exc.make": "exc:exc,int,str,str,int,int|R A|",

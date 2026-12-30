@@ -1020,9 +1020,10 @@ static Exc *exc_raise(Str *kind, Str *msg);
 static Exc *exc_line(const char *m);
 static Exc *exc_exit(I c, Str *msg);
 /* a program that reads an exception's args (pys_exc_args_on): the run time's KeyErrors keep their
-   keys, its OSErrors their errno and strerror, as object values (fail_args, exc_line); bit 2: one
-   of its tables holds bytes keys, which a table holds as it holds strs, so that a key of that kind
-   is not known to be a str */
+   keys, its OSErrors their errno and strerror, as object values (fail_args, exc_line). A table
+   holds bytes keys as it holds strs: compiled code raises the KeyError of a bytes key itself, before
+   it calls an operation here that would (exceptions.gen_bytes_lookup), so that a key here of that
+   kind is a str */
 static int exc_args_on;
 /* GC_NO_ROOT(args_unknown): an immutable empty marker that references nothing: the args of an
    exception whose arguments no object value made here can hold (key_args, pys_exc_args) */
@@ -2960,8 +2961,7 @@ static Dyn *dyn_of(I v, const char *d) {
    an object of a class of the program, whose box only compiled code makes) */
 static int dyn_boxes(const char *d) {
   switch (*d) {
-  case 'i': case 'j': case 'J': case 'b': case 'f': case 'A': return 1;
-  case 's': return !(exc_args_on & 2);
+  case 'i': case 'j': case 'J': case 'b': case 'f': case 's': case 'A': return 1;
   case '?': return dyn_boxes(d + 1);
   case 'T': {
     I n = d[1] - '0'; const char *e = d + 2;
@@ -2973,8 +2973,7 @@ static int dyn_boxes(const char *d) {
 }
 /* (k,), the args of the KeyError of key k of descriptor d, in a program that reads an exception's
    args (else NULL); args_unknown for a key no box made here holds (an object of the program's
-   classes, a bytes, a str where a table may hold bytes: exceptions.gen_excargs_key), whose args
-   raise NotImplementedError where they are read */
+   classes), whose args raise NotImplementedError where they are read */
 static VTuple *key_args(I k, const char *d) {
   if (!exc_args_on) return 0;
   opt_in();   /* (the boxes below: a program that reads args stores object values, and is no plain one) */
@@ -5014,7 +5013,7 @@ void pys_exc_setcause(Exc *e, Exc *c) { e->cause = c; }
    key that compiled code checked is read back from its repr. A value no object value can hold, a
    UnicodeDecodeError's bytes or a slice key, raises NotImplementedError: a deviation
    (docs/language/compatibility.md) */
-void pys_exc_args_on(I bytes) { exc_args_on = bytes ? 3 : 1; }   /* 2: a table of the program holds bytes keys */
+void pys_exc_args_on(void) { exc_args_on = 1; }
 static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a) {   /* pys_fail(m), of args a (NULL: from m) */
   if (a && xthrow && !io_intr) { Exc *e = exc_line(m); e->argv = a; xthrow(e); }
   pys_fail(m);

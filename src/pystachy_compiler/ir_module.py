@@ -56,7 +56,6 @@ class IRModule:
         # an extension module's name and whether it is runtime.py's
         self.opts: dict[str, bool] = {}
         self.eh = False
-        self.bytekeys = False  # (Gen.bytekeys: the runtime's KeyErrors of str-like keys have unknown args)
         self.gproto = False
         self.ext = ""
         self.rtmode = False
@@ -171,7 +170,6 @@ def gen_ir_module(self) -> IRModule:
     m = IRModule(self.fns, self.source_lines)
     m.opts = self.opts
     m.eh = self.eh
-    m.bytekeys = self.bytekeys
     m.gproto = self.gproto
     m.ext = self.ext
     m.rtmode = self.rtmode

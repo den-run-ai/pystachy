@@ -1028,7 +1028,7 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_args_of as exceptions_exc_args_of,
     gen_exc_stop_value as exceptions_exc_stop_value,
     gen_key_error as exceptions_key_error,
-    gen_excargs_key as exceptions_excargs_key,
+    gen_bytes_lookup as exceptions_bytes_lookup,
     gen_exc_kw as exceptions_exc_kw,
     gen_exc_match as exceptions_exc_match,
     gen_exc_object as exceptions_exc_object,
@@ -2204,9 +2204,6 @@ class Gen:
         # the program reads an exception's __cause__ (generators.reads_cause): raise ... from c
         # and PEP 479's RuntimeError record it (pys_exc_setcause)
         self.causeread = False
-        # in a program that reads an exception's args, a dict or set of bytes keys (or tuples that
-        # hold bytes): the run time's KeyErrors of str-like keys have unknown args (excargs_key)
-        self.bytekeys = False
         self.stmtexpr: Node | None = None  # the expression of the expression statement being compiled
         self.mcall: Node | None = None  # the call o.m(...) whose method Gen.method is compiling (close())
         # tupleret (Gen.tuple_rets): the functions lowered to return their tuple's slots by value,
@@ -5545,8 +5542,8 @@ class Gen:
     def key_error(self, k: Val) -> None:
         return exceptions_key_error(self, k)
 
-    def excargs_key(self, kt: str) -> None:
-        return exceptions_excargs_key(self, kt)
+    def bytes_lookup(self, k: Val, kt: str, has: str, av: list[str], x: str) -> None:
+        return exceptions_bytes_lookup(self, k, kt, has, av, x)
 
     def exc_init_keeps(self, c: str, init: FnInfo) -> bool:
         return exceptions_exc_init_keeps(self, c, init)

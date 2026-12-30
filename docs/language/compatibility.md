@@ -354,9 +354,8 @@ immediately ([deviation](../../tests/deviations/exc_syntax_error_truth.py)).
 args hold the `bytes` it could not decode, which no object value holds: reading them raises
 `NotImplementedError`, though catching, `str(e)` and `repr(e)` are CPython's
 ([deviation](../../tests/deviations/exc_args_decode_error.py)). So do the args of a `KeyError`
-the runtime raises for a key it cannot box as an object value (an object of the program's
-classes, a `bytes`, and a `str` in a program with a table of `bytes` keys, which the runtime
-holds as strs), those of lib's exceptions whose ports do not keep CPython's args (decimal's
+the runtime raises for a key that no object value holds (an object of the program's classes,
+also in a tuple, or a `bytes`), those of lib's exceptions whose ports do not keep CPython's args (decimal's
 signals and the classes of configparser, smtplib, http.client and urllib.error, whose CPython
 `__init__` assigns `self.args`), and those of an exception lib's code makes of an argument that
 cannot be an object value (subprocess's `CalledProcessError` of its command list)
