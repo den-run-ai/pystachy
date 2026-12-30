@@ -915,9 +915,9 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (18, 15))
-        # (the two functions that the cases about calls call read no object at a narrower class)
-        callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (21, 17))
+        # (the functions that the cases about calls call read no object at a narrower class)
+        callees = ["@a_store_to_a_field", "@a_function_without_a_summary", "@a_raising_store_to_a_field", "@a_raising_call_that_writes_no_object"]
         admitted = [a for a in admitted if a not in callees]
         for found in expected:
             for e in found:
@@ -941,11 +941,24 @@ entry:
             unknown = text.verify_errors(source)
         # (and what it showed of a cell, the word of a variable that closures take, which a
         # nested function or the variable's own function stores: such a store has wO too)
-        self.assertEqual(len(unknown), 2)
+        self.assertEqual(len(unknown), 3)
         self.assertRegex(unknown[0], r"^@a_field_read_after_a_call_that_writes_no_object: unexpected error in block L7: "
                                      r"field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf$")
         self.assertRegex(unknown[1], r"^@a_cell_read_after_a_call_that_writes_no_object: unexpected error in block L5: "
                                      r"field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf$")
+        # (and so on the edge to a landing block, which takes what the call may have written)
+        self.assertRegex(unknown[2], r"^@a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_no_object: unexpected error in block L19: "
+                                     r"field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf$")
+        # (the edge to a landing block as it was, with the facts before the op that raised: the
+        # reads in the landing blocks after a call that may store the field or the cell would be
+        # admitted)
+        from src.pystachy_compiler.class_proof import ClassProof
+
+        with patch.object(ClassProof, "handler_facts", lambda proof, s, i: s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()):
+            missed = text.verify_errors(source)
+        self.assertEqual([p.split(":")[0] for p in missed], ["@a_field_read_in_a_landing_block_after_a_raising_call_that_may_store_it", "@a_cell_read_in_a_landing_block_after_a_raising_call_that_may_store_it"])
+        for problem in missed:
+            self.assertTrue(problem.endswith("was not reported"), problem)
 
     def test_a_union_read_at_a_union_without_its_members_needs_a_test_of_its_tag(self):
         def errors(source, utags):

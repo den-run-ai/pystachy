@@ -242,6 +242,18 @@ entry:
   ret
 }
 
+function @a_raising_store_to_a_field(x: Ref, b: Base) -> None effects="R wO" {
+entry:
+  %t1 = field.addr(Ref %a0) : &Base
+  mem.store(&Base %t1, Base %a1)
+  ret
+}
+
+function @a_raising_call_that_writes_no_object() -> None effects=R {
+entry:
+  ret
+}
+
 function @a_field_read_after_a_call_that_writes_no_object(x: Ref, b: Base) -> int {
   %x.1 = slot name=x : Ref
 entry:
@@ -535,4 +547,80 @@ L10:
   ~%t14 ~%t15 = gen.yield(%slot %t13) -> L7
 L7:
   ~%t16 ~%t17 = gen.ret
+}
+
+; (the edge from an op that may raise to its block's landing block, an except clause's, takes the
+; facts before the op, less what the op may have written before it raised: a field's and a
+; cell's at a call that may write an object, as after the call)
+function @a_field_read_in_a_landing_block_after_a_raising_call_that_may_store_it(x: Ref, b: Base) -> int {
+  %x.1 = slot name=x : Ref
+  %h.20 = slot : exc
+entry:
+  mem.store(&Ref %x.1, Ref %a0)
+  %t2 = mem.load(&Ref %x.1) : Ref
+  %t3 = field.addr(Ref %t2) : &Base
+  %t4 = mem.load(&Base %t3) : Base
+  %t5 = mach.load(%ptr %t4) : int
+  %t6 = num.cmp == (int %t5, int 3) : bool
+  cbr(bool %t6) -> L7, L8
+L7: handler=L18
+  call callee=@a_raising_store_to_a_field (Ref %a0, Base %a1) : None
+  br -> L8
+L8:
+  ret(int 0)
+L18:
+  ~%t21 ~%t22 = landing(%addr %h.20) -> L19 : exc
+L19:
+  %t9 = mem.load(&Ref %x.1) : Ref
+  %t10 = field.addr(Ref %t9) : &Base
+  %t11 = mem.load(&Base %t10) : Base
+  ; expected-error {{field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf}}
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ret(int %t13)
+}
+
+function @a_cell_read_in_a_landing_block_after_a_raising_call_that_may_store_it(p: %ptr, x: Ref, b: Base) -> int {
+  %h.20 = slot : exc
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5: handler=L18
+  call callee=@a_raising_store_to_a_field (Ref %a1, Base %a2) : None
+  br -> L6
+L6:
+  ret(int 0)
+L18:
+  ~%t21 ~%t22 = landing(%addr %h.20) -> L19 : exc
+L19:
+  %t7 = mem.load(&Base %t1) : Base
+  ; expected-error {{field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf}}
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+}
+
+function @a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_no_object(p: %ptr) -> int {
+  %h.20 = slot : exc
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5: handler=L18
+  call callee=@a_raising_call_that_writes_no_object : None
+  br -> L6
+L6:
+  ret(int 0)
+L18:
+  ~%t21 ~%t22 = landing(%addr %h.20) -> L19 : exc
+L19:
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
 }
