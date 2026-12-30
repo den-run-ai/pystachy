@@ -51,6 +51,11 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
                             "_io": "_pystachy__io",
                             "unicodedata": "_pystachy_unicodedata", "itertools": "_pystachy_itertools",
                             "_weakref": "_pystachy_weakref", "gc": "_pystachy_gc"}
+# lib/'s functions that a call with one starred list for its positional arguments calls as the
+# function of their module that this names, with the list (and the call's keywords): CPython's *
+# puts the list's items in the tuple of their *args, which a tuple of run-time length cannot be
+# here where they are coroutines (asyncio.gather(*coros): calls.gen_star_list)
+STAR_LISTS: dict[str, str] = {"asyncio.tasks.gather": "_pystachy_gather_list"}
 # lib/'s module-level functions whose CPython counterpart is no Python function, by module and
 # name: a builtin (operator.add, which _operator implements in C) or a class (argparse's
 # ArgumentParser), neither of which binds to an object it is read through, as a def does (#2117).

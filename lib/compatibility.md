@@ -2188,11 +2188,14 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
 
 - **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
   different result types are rejected
-  ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)), and so is a list unpacked
-  into its arguments, as Pystachy unpacks no list into a function's arguments
-  ([error test](../tests/errors/library/lib_asyncio_gather_list.py)). `return_exceptions=True` and
-  `gather()` of nothing raise `NotImplementedError`; `gather()` finds an awaitable given twice by
-  comparing each with those before it.
+  ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)). A list unpacked as all of
+  its arguments, `gather(*aws)`, gives its results in the list's order, `[]` for an empty list
+  ([test](../tests/programs/library/lib_asyncio_gather_list.py),
+  [exceptions and cancellation](../tests/programs/library/lib_asyncio_gather_list_raise.py)); a
+  list after other arguments is rejected, as Pystachy unpacks no other list into a function's
+  arguments ([error test](../tests/errors/library/lib_asyncio_gather_star_mixed.py)).
+  `return_exceptions=True` and `gather()` of nothing raise `NotImplementedError`; `gather()` finds
+  an awaitable given twice by comparing each with those before it.
 - **A `Future` that a program makes holds `None`**: `set_result()` of another value raises
   `NotImplementedError`; await a task for a value. A task is a `Future`, whose `__await__()` gives
   the task's result, and so is the future that `loop.create_future()` makes, of a class of its
