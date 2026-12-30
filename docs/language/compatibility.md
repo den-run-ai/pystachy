@@ -125,8 +125,6 @@ applies. Bytes case methods remain ASCII-only.
   `ValueError: Too many decimal digits in format string`. CPython accepts widths
   and most precisions up to `2**63 - 1`, and float precision up to `2**31 - 1`;
   its overflow messages differ (`width too big` / `precision too big`).
-- Non-ASCII decimal digits in a format specification, such as `f"{x:٣}"`, raise
-  `ValueError`; CPython reads them as numbers.
 
 ### Containers and evaluation order
 
