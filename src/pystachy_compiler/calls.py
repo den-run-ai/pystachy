@@ -487,6 +487,14 @@ def gen_class_new(self, c: str, args: list[Node], want: str, resultsoft: bool = 
     # call that names the class, or one of a class object that is c's: class_values.py)
     if self.classes[c].bad != "":
         self.err(self.classes[c].bad)
+    if c == "collections$Counter" and len(args) > 0 and len([a for a in args if a.kind != "kw"]) == 0 and lib_source(self.classes[c].node.line, self.libdir, "collections/__init__.py"):
+        # Counter(a=3, b=1): lib's Counter of the dict of those counts, which CPython's __init__
+        # gives update() as its kwds, in order (lib's takes no keyword arguments)
+        counts: list[Node] = []
+        for a in args:
+            counts.append(mk("str", a.s, a.line, []))
+            counts.append(a.kids[0])
+        args = [mk("dict", "", self.line, counts)]
     if self.classes[c].mod in GLUE and self.curfn.mod != self.classes[c].mod:
         m = self.classes[c].mod
         self.err(f"{m}.{short(c)}() cannot be called: Pystachy's {m} module makes its objects (with {', '.join([x for x in GLUE[m] if x != short(c)])})")

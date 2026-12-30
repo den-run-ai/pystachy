@@ -185,6 +185,42 @@ def gen_modattr(self, path: str) -> Val:
 FSPRIMS: dict[str, str] = {"__pys_stat_mode": "pathlib shutil", "__pys_touch": "pathlib", "__pys_copyfile": "shutil", "__pys_copymode": "shutil",
                             "__pys_rmtree": "shutil"}
 
+def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -> Val:
+    # dict(k=v, ...) and dict(source, k=v, ...): a new dict of source's items (a mapping's, or
+    # its (key, value) pairs), then each keyword's name and value, in order, as CPython's dict()
+    # takes them: source is evaluated first, then the keyword values, then source's items are
+    # taken (here, dict(source) as without keywords) and the keywords stored after them, a name
+    # already there keeping its place and taking the keyword's value. A lazy source (a
+    # generator expression, zip(), map(), ...), whose items this takes before the keyword values,
+    # takes constant ones only
+    line = self.line
+    pos = [a for a in args if a.kind != "kw"]
+    kws = [a for a in args if a.kind == "kw"]
+    if len(pos) == 0:
+        kids: list[Node] = []
+        for a in kws:
+            kids.append(mk("str", a.s, a.line, []))
+            kids.append(a.kids[0])
+        return self.expr(mk("dict", "", line, kids), want, resultsoft=resultsoft)
+    p = pos[0]
+    lazy = self.iterator_call(p) or self.is_mapcall(p) or (p.kind == "listcomp" and p.s == "gen")
+    if lazy and len([a for a in kws if not pure_arg(a.kids[0])]) > 0:
+        self.err("dict() of an iterator and keyword arguments that are not constants is not supported (CPython evaluates them before it takes the items): make the dict first, d = dict(...), then d.update(k=v)")
+    src = p if lazy else self.vnode(self.expr(p, ""))
+    vals: list[Node] = []
+    for a in kws:
+        vals.append(a.kids[0] if pure_arg(a.kids[0]) else self.vnode(self.expr(a.kids[0], "")))
+    self.line = line
+    made = self.builtin("dict", [src], "", resultsoft)
+    if not is_dict(made.t):
+        self.err(f"dict() of a {typestr(made.t)} with keyword arguments is not supported: of a dict or (key, value) pairs it is")
+    kids = [mk("dstar", "", line, [self.vnode(made)])]
+    for i in range(len(kws)):
+        kids.append(mk("str", kws[i].s, kws[i].line, []))
+        kids.append(vals[i])
+    return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
+
+
 def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool = False) -> Val:
     # retval's open-result marker belongs to forwarding calls, not to the
     # arguments a builtin consumes (sorted/list/dict may reuse their context).
@@ -227,6 +263,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.expr(mk("list", "", self.line, [mk("str", d, self.line, []) for d in self.moddirs]), "list[str]")
     if (name == "min" or name == "max") and len([a for a in args if a.kind == "kw" and a.s == "default"]) > 0:
         return self.minmax_default(name, args)
+    if name == "dict" and len([a for a in args if a.kind == "kw"]) > 0 and len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) == 0 and len([a for a in args if a.kind != "kw"]) <= 1:
+        return dict_keywords(self, args, want, resultsoft)
     if name == "__pys_ctypes_value":
         # ctypes' generic conversion helpers keep concrete scalars unboxed, but
         # must not accept int(float), float(str), or arbitrary conversion methods.

@@ -735,7 +735,8 @@ the counts; a `defaultdict`'s also replaces `default_factory`).
   `__hash__` runs more often than with CPython's: twice for a lookup, as where a
   defaultdict is indexed, and four times for each key of a copy
   ([deviation](../tests/deviations/lib_collections_mapping_hashes.py)).
-- `Counter` counts with ints. It supports missing counts of zero, `update` and
+- `Counter` counts with ints. `Counter(a=3, b=1)` counts keyword arguments alone (with an
+  iterable too they are rejected at compile time). It supports missing counts of zero, `update` and
   `subtract` from iterables and mappings, `most_common(n)`, `elements()`,
   `total()`, `+ - | &`, unary `+` and `-`, their in-place forms, and the 3.10
   comparisons, which raise CPython's `TypeError` for a `None` operand. `|` of a
