@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_gen, is_list, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -118,6 +118,11 @@ def reads_cause(n: Node) -> bool:
     return False
 
 
+def handle_kind(h: Val) -> str:
+    # what CPython's messages call the object of handle h: a coroutine or a generator
+    return "coroutine" if is_coro(h.t) else "generator"
+
+
 def finished_exit(b: Blk) -> None:
     # (the raise or throw that ends block b leaves a generator that has finished: lowering releases
     # its frame first, as at gen.ret)
@@ -125,13 +130,13 @@ def finished_exit(b: Blk) -> None:
         b.code[len(b.code) - 1].k = 1
 
 
-def gen_pep479(self, e: Val) -> None:
-    # PEP 479's RuntimeError, raised for StopIteration e that leaves a generator: its __cause__
-    # is e where the program reads it (Gen.causeread)
+def gen_pep479(self, e: Val, what: str = "generator") -> None:
+    # PEP 479's RuntimeError, raised for StopIteration e that leaves a generator (what: or a
+    # coroutine): its __cause__ is e where the program reads it (Gen.causeread)
     if not self.causeread:
-        self.raise_("RuntimeError", self.sconst("generator raised StopIteration"))
+        self.raise_("RuntimeError", self.sconst(f"{what} raised StopIteration"))
         return
-    r = self.exc_value("RuntimeError", [Val(self.sconst("generator raised StopIteration"), "str")])
+    r = self.exc_value("RuntimeError", [Val(self.sconst(f"{what} raised StopIteration"), "str")])
     self.rt("pys_exc_setcause", "void", [f"ptr {r.v}", f"ptr {e.v}"])
     self.throw(r)
 
@@ -395,12 +400,17 @@ def gen_gen_end(self, f: FnInfo) -> None:
     if not self.term:
         self.gen_none_end()
         self.gen_ret(Val("null", "None"))
-    if f.ret == "":
+    if f.ret == "" and not f.aio:
         f.ret = self.gen_type("None", f.gsend)  # (no yield is reached: it yields nothing)
     if f.gret == "":
         f.gret = "None"
-    elif fn.gnone and f.gret != "None" and f.gretinfer:
+    elif fn.gnone and f.gret != "None" and f.gretinfer and (not f.aio or self.optional(f.gret) == f.gret or f.ll not in self.retseen):
         f.gret = self.optional(f.gret)  # (it also ends without a value: R | None, the same pointer)
+    elif fn.gnone and f.gret != "None" and f.gretinfer:
+        # (a coroutine that awaits itself, whose call already made coroutines that return R)
+        self.err(f"{short(f.name)}() returns {typestr(f.gret)} and ends without a value elsewhere, and awaits itself: annotate it async def {short(f.name)}(...) -> {typestr(f.gret)} | None")
+    if f.aio:
+        self.coro_settle(f)
     if fn.gpad != "":
         self.handler = ""
         slot = self.alloca("exc", "")
@@ -429,7 +439,7 @@ def gen_gen_end(self, f: FnInfo) -> None:
         lo = self.label()
         self.cbr(self.exc_match(e, self.builtin_catch("StopIteration")), ls, lo)
         self.place(ls)
-        self.pep479(e)
+        self.pep479(e, "coroutine" if f.aio else "generator")
         finished_exit(self.blk)
         self.place(lo)
         self.throw(e)
@@ -488,6 +498,8 @@ def gen_gen_none_end(self) -> None:
     # returning a number would need a box: an error
     f = self.curfn
     r = f.gret
+    if r != "" and r != "None" and self.optional(r) != r and (not f.gretinfer or not self.none_null(r)) and f.aio:
+        self.err(f"{short(f.name)}() returns {typestr(r)} and ends without a value elsewhere: annotate it async def {short(f.name)}(...) -> {typestr(r)} | None" if f.gretinfer else f"{short(f.name)}() is annotated to return {typestr(r)}, which cannot be None, and ends without a value here: return a value, or annotate it -> {typestr(r)} | None")
     if r != "" and r != "None" and self.optional(r) != r and (not f.gretinfer or not self.none_null(r)):
         self.err(f"{short(f.name)}() returns {typestr(r)} and ends without a value elsewhere: annotate it Generator[Y, {typestr(f.gsend)}, {typestr(r)} | None]" if not f.gretinfer else f"{short(f.name)}() returns {typestr(r)} and ends without a value elsewhere, which the value of yield from cannot hold: return a value on every path, or annotate it Generator[Y, {typestr(f.gsend)}, {typestr(r)} | None]")
     self.fn.gnone = True
@@ -508,14 +520,18 @@ def gen_gen_return(self, n: Node) -> None:
         v = self.expr(n.kids[0], r if r != "None" else "")
         if (r == "" or r == "None") and v.t == "None":
             self.gen_none_end()  # (return f(), return (yield): a value that is None, as a return without one)
+        elif r == "None" and f.aio:
+            self.err(f"{short(f.name)}() is annotated to return None: annotate it async def {short(f.name)}(...) -> R to return a value")
         elif r == "None":
             self.err(f"{short(f.name)}() is annotated to return no value (Iterator[T], Iterable[T] or Generator[Y, {'None' if f.gsend == 'None' else 'S'}, None]): annotate it Generator[Y, {typestr(f.gsend)}, R] to return one")
         elif r == "":
             if "?" in v.t:
-                self.err(f"cannot infer what {short(f.name)}() returns from {typestr(v.t)}; annotate it Generator[Y, {typestr(f.gsend)}, R]")
+                self.err(f"cannot infer what {short(f.name)}() returns from {typestr(v.t)}; annotate it " + (f"async def {short(f.name)}(...) -> R" if f.aio else f"Generator[Y, {typestr(f.gsend)}, R]"))
             if self.fn.gnone and self.optional(v.t) != v.t and not self.none_null(v.t):
-                self.err(f"{short(f.name)}() returns {typestr(v.t)} and ends without a value elsewhere, which the value of yield from cannot hold: return a value on every path, or annotate it Generator[Y, {typestr(f.gsend)}, {typestr(v.t)} | None]")
+                self.err(f"{short(f.name)}() returns {typestr(v.t)} and ends without a value elsewhere: return a value on every path, or annotate it async def {short(f.name)}(...) -> {typestr(v.t)} | None" if f.aio else f"{short(f.name)}() returns {typestr(v.t)} and ends without a value elsewhere, which the value of yield from cannot hold: return a value on every path, or annotate it Generator[Y, {typestr(f.gsend)}, {typestr(v.t)} | None]")
             f.gret = v.t
+            if f.aio:
+                self.coro_settle(f)  # (its calls compiled from now on make coroutines that return it)
         else:
             v = self.coerce(v, r)
     else:
@@ -968,7 +984,7 @@ def gen_gen_next(self, h: Val, done: str, returned: bool = False) -> str:
     go = self.label()
     self.cbr(self.num_cmp("==", Val(s0, "int"), Val(str(GENDONE), "int")).v, done, go)
     self.place(go)
-    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENRUN), "int")).v, "ValueError: generator already executing")
+    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENRUN), "int")).v, f"ValueError: {handle_kind(h)} already executing")
     resumed = self.gen_resume_enter(st)
     self.mstore("int", str(GENRUN), st)
     i = Ins("gen.resume", "", "")
@@ -1218,18 +1234,19 @@ def gen_gen_stop(self) -> None:
     # (in a generator with exceptions off, which nothing in it can catch, PEP 479's RuntimeError
     # at once)
     if self.curfn.gen and not self.eh:
-        self.raise_("RuntimeError", self.sconst("generator raised StopIteration"))
+        self.raise_("RuntimeError", self.sconst(("coroutine" if self.curfn.aio else "generator") + " raised StopIteration"))
     else:
         self.raise_("StopIteration", self.sconst(""))
 
 
-def gen_gen_raised(self, e: Val) -> None:
-    # exception e, which leaves a generator, raised here: a StopIteration as PEP 479's RuntimeError
+def gen_gen_raised(self, e: Val, what: str = "generator") -> None:
+    # exception e, which leaves a generator (what: or a coroutine), raised here: a StopIteration
+    # as PEP 479's RuntimeError
     ls = self.label()
     lo = self.label()
     self.cbr(self.exc_match(e, self.builtin_catch("StopIteration")), ls, lo)
     self.place(ls)
-    self.pep479(e)
+    self.pep479(e, what)
     self.place(lo)
     self.throw(e)
 
@@ -1246,7 +1263,7 @@ def gen_gen_close(self, h: Val, returned: bool = False) -> None:
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
-    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENRUN), "int")).v, "ValueError: generator already executing")
+    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENRUN), "int")).v, f"ValueError: {handle_kind(h)} already executing")
     fin = self.label()
     if self.eh:
         # (with exceptions off, no yield is in a try or with block: nothing runs as one closes)
@@ -1269,7 +1286,7 @@ def gen_gen_close(self, h: Val, returned: bool = False) -> None:
         lok = self.label()
         self.cbr(self.ptr_cmp("!=", e, Val("null", "None")).v, lr, lok)
         self.place(lr)
-        self.gen_raised(e)
+        self.gen_raised(e, handle_kind(h))
         self.place(lok)
         s1 = self.mload("int", st)
         lign = self.label()
@@ -1281,7 +1298,7 @@ def gen_gen_close(self, h: Val, returned: bool = False) -> None:
             self.br(end)
         self.place(lign)
         self.mstore("int", "0", ca)
-        self.raise_("RuntimeError", self.sconst("generator ignored GeneratorExit"))
+        self.raise_("RuntimeError", self.sconst(f"{handle_kind(h)} ignored GeneratorExit"))
         self.place(fin)
         self.mstore("int", str(GENDONE), st)
         self.gen_drop(h)  # (finished: destroying it releases its frame, as finishing does)
@@ -1322,7 +1339,7 @@ def gen_gen_throw_into(self, h: Val, e: Val, done: str, returned: bool = False) 
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
-    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENRUN), "int")).v, "ValueError: generator already executing")
+    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENRUN), "int")).v, f"ValueError: {handle_kind(h)} already executing")
     go = self.label()
     lnot = self.label()
     self.cbr(self.num_cmp("==", Val(s0, "int"), Val(str(GENCLEAN), "int")).v if self.eh else "false", go, lnot)
@@ -1333,7 +1350,7 @@ def gen_gen_throw_into(self, h: Val, e: Val, done: str, returned: bool = False) 
     self.place(lsusp)
     self.mstore("int", str(GENDONE), st)
     self.gen_drop(h)  # (finished: destroying it releases its frame, as finishing does)
-    self.gen_raised(e)
+    self.gen_raised(e, handle_kind(h))
     self.place(lraw)
     self.mstore("int", str(GENDONE), st)
     self.gen_drop(h)

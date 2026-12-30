@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BFAMILY_OFF, BITEM, BITER, BSTORE, bborrow, bstorage_join
 from src.pystachy_compiler.utils import identity_default, is_union, typed_choice, umembers
 import os
+from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.analysis import (
     aliases,
     ann_target,
@@ -514,7 +515,8 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
     idx = len(self.closures)
     # declare_fn erases generic signature annotations. Each enclosing specialization
     # needs the original header, including the lexical TypeVars a later Callable asks for.
-    f = self.declare_fn(mk("def", d.s, d.line, [clone(d.kids[0]), clone(d.kids[1]), d.kids[2]]), "")  # (its decorators apply to the closure: decorate)
+    # (its decorators apply to the closure, decorate; an async def keeps the async keyword's node)
+    f = self.declare_fn(mk("def", d.s, d.line, [clone(d.kids[0]), clone(d.kids[1]), d.kids[2]] + ([d.kids[3]] if is_async(d) else [])), "")
     for sp in list(f.sentinels) if not self.modlevel else []:
         if not self.globread(f.sentinels[sp]):
             # its default reads a variable of the function around it (a parameter, a local or a

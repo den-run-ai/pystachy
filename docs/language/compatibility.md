@@ -439,6 +439,15 @@ or generator/async initializers retain eager formatting
   `finally`/`with` cleanup is lost. A generator created as a `for` iterable closes
   when that loop exits, as do its `yield from` delegates when it is closed
   ([deviation](../../tests/deviations/gen_finalization.py)).
+- **Dropped coroutines are silent and never close.** A coroutine that is never awaited writes
+  no `RuntimeWarning: coroutine '...' was never awaited`, and one dropped while suspended keeps
+  its `finally` cleanup unrun; `close()` closes it as CPython does
+  ([never awaited](../../tests/deviations/coro_never_awaited.py),
+  [dropped](../../tests/deviations/coro_finalization.py)).
+- **Coroutine return values:** the `StopIteration` of a coroutine that returns a value other
+  than a number, a bool or a str shows no value in `str()` and `repr()`; `e.value` gives the
+  value where [it is supported](semantics.md#coroutines)
+  ([deviation](../../tests/deviations/coro_stop_repr.py)).
 - **Generator-expression cleanup can be early.** When an exception escapes a
   consumer's generator expression, its inner generator closes before the handler;
   CPython retains it through the handler's traceback ([deviation](../../tests/deviations/gen_genexp_close_timing.py)).
@@ -573,6 +582,24 @@ See [generator semantics](semantics.md#generators).
   ([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
   A `:=` in one may bind a local that the function also reads only if the function assigns
   that local first.
+
+### Coroutines
+
+See [coroutine semantics](semantics.md#coroutines).
+
+- **Not yet:** `async with`, `async for`, asynchronous comprehensions and async generators;
+  `@types.coroutine`; `asyncio`; the attributes of a coroutine object (`cr_await`, `cr_frame`,
+  `__name__`); `await` in a parameter's default.
+- **Yielded and sent values:** an `__await__` that yields a value (a coroutine yields `None` to
+  the code that runs it), or that returns an iterator object instead of yielding; `send()` of a
+  value other than `None`; `Coroutine[Y, S, R]` with a `Y` or `S` other than `None` or `Any`.
+- **Awaited values:** an `Any` value, a union, or an object of a class from which another class
+  that defines its own `__await__` derives.
+- **Return types:** an unannotated coroutine that awaits itself before a return decides its
+  type; one that returns a number on one path and ends without a value on another (annotate
+  `-> int | None`).
+- **`StopIteration.value`** outside a `try` statement whose body only drives one coroutine
+  ([semantics](semantics.md#coroutines)), and using `close()`'s result.
 
 ### Context managers
 

@@ -470,7 +470,7 @@ one, whatever block defines it.
 | `velem` | a runtime-length tuple's element type |
 | `item` | a list's item type: one type, no machine representation |
 | `dictset` | a dict or a set |
-| `gen` | a generator |
+| `gen` | a generator or a coroutine |
 | `return` | the function's return type, or T where it is opt[T] of a reference T |
 
 | Type view | An operand of type U reads a value of definition type D where |

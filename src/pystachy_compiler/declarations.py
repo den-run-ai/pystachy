@@ -2,6 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.utils import is_union, nullable_union_members, umembers
 from src.pystachy_compiler.analysis import READS_ONLY_FNS, attr_fills, attr_values, called_only, calls_init, local_names, none_display, nonexpr, only_reads_items, stmt_walrus
+from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.bigints import PROMOTES, callable_ints, narrow_type, narrowed
 from src.pystachy_compiler.builtin_bases import BFAMILY_OFF, bstorage_callable
 from src.pystachy_compiler.class_values import enum_meta
@@ -334,6 +335,18 @@ def gen_ann(self, n: Node) -> str:
             # (an iterator of another kind, as #477 makes them, is not one of these)
             yr = self.gen_ann_ret(n)
             return "!" + yr[0] if len(yr) == 1 else self.gen_type(yr[0], yr[2])
+        if base == "coroutine":
+            # Coroutine[Y, S, R] (typing's or collections.abc's): the coroutine objects of async defs
+            # that return R (coroutines.py), whose Y and S are None (Any stands for None there)
+            if len(a) != 3:
+                return "!Coroutine[...] takes three types: Coroutine[Y, S, R]"
+            for x in a[:2]:
+                if x.kind != "None" and not self.any_in([x]):
+                    return "!Coroutine[Y, S, R] is supported with None (or Any) as Y and S: Pystachy's coroutines yield None to the code that runs them, and are sent None"
+            if self.any_in([a[2]]) and not self.dyn_policy(n.line):
+                return "!Coroutine[Y, S, R] needs a concrete R, what the coroutine returns"
+            r = self.ann(a[2]) if a[2].kind != "None" else "None"
+            return r if r.startswith("!") else self.coro_type(r)
         if base == "callable":
             # Callable[[A, B], R] (typing's or collections.abc's): callable[R,A,B]
             if len(a) != 2 or (a[0].kind != "list" and a[0].kind != "ellipsis"):
@@ -1711,9 +1724,10 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         if x.s != "async" and deco == "":
             deco = x.s
         stub = stub or self.imported(x.s) == "typing.overload"
-    if cls != "" and len(d.kids) == 4 and len(d.kids[3].kids) == 0 and (deco == "staticmethod" or deco == "classmethod"):
+    decos = d.kids[4:] if is_async(d) else d.kids[3:]  # (its decorators: an async def's follow the async keyword's node)
+    if cls != "" and len(decos) == 1 and len(decos[0].kids) == 0 and (deco == "staticmethod" or deco == "classmethod"):
         f.deco = deco  # (a method that takes no self, or its class as cls)
-    f.prop = cls != "" and len(d.kids) == 4 and len(d.kids[3].kids) == 0 and deco == "property"
+    f.prop = cls != "" and len(d.kids) == 4 and len(d.kids[3].kids) == 0 and deco == "property" and not is_async(d)
     if f.prop:
         for st in self.classes[cls].node.kids[0].kids:
             if st is d:
@@ -1854,6 +1868,10 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     if cls in self.classes and self.classes[cls].origin != "" and (tok or init):
         f.generic = True  # (a specialization's methods: compiled where they are called, see specialize)
     gbad = self.gen_declare(f, d) if has_kind(d.kids[2], "yield") and not self.rtmode else ""
+    if is_async(d) and gbad == "" and not f.gen and not self.rtmode:
+        gbad = self.coro_declare(f, d)  # (a coroutine function: coroutines.py)
+    elif is_async(d) and self.rtmode:
+        gbad = "async functions are not supported in runtime.py"
     # an __iter__ annotated -> Iterator[T] (or Iterable[T]) that returns something other than
     # iter(x), its own object or another iterator object: its return is inferred, as an
     # unannotated one's is (an iterator class's __next__ gives the items)
@@ -1950,8 +1968,8 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         f.npos = len(f.params) if f.kwarg < 0 else f.kwarg
     if f.vararg >= 0:
         f.npos = f.vararg
-    if len(d.kids) > 3 and f.deco == "" and not f.prop and f.acc == "" and not f.extern and not f.pyexport and not (deco == "" and (f.unchecked or f.cold or f.inlining != "")):
-        bad = f"unsupported decorator @{deco}" if deco != "" else "async functions are not supported"
+    if len(decos) > 0 and f.deco == "" and not f.prop and f.acc == "" and not f.extern and not f.pyexport and not (deco == "" and (f.unchecked or f.cold or f.inlining != "")):
+        bad = f"unsupported decorator @{deco}"
         bad = STUB.replace("NAME", short(d.s)) if stub else bad
     if f.deco != "" and d.s.startswith("__") and d.s.endswith("__"):
         bad = f"@{f.deco} on the special method {d.s} is not supported"

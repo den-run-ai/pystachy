@@ -86,6 +86,7 @@ from src.pystachy_compiler.utils import (
     is_dict,
     is_fn,
     is_fset,
+    is_coro,
     is_gen,
     is_kw,
     is_list,
@@ -1393,6 +1394,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         return self.listcomp(n.kids[0], want, "", "", None, k[:-4], resultsoft)
     if k == "dictstar":
         return self.dict_merge(n, want)
+    if k == "await":
+        return self.await_value(n, want)  # (what the awaitable returns: coroutines.py)
     if k == "yield":
         return self.yield_value(n)  # (what send() sends the generator)
     if k in UNSUPPORTED:
@@ -1617,6 +1620,11 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
             if n.s == "_field_defaults":
                 return self.nt_defaults(self.classes[o.t].origin if self.classes[o.t].origin != "" else o.t)
             return self.tuple_([Val(self.sconst(x), "str") for x in self.classes[o.t].fields])
+        sv = self.stop_read(n) if o.t == "exc" and n.s == "value" else Val("", "")
+        if sv.t != "":
+            return sv  # (StopIteration.value of a coroutine's send(None): coroutines.stop_pattern)
+        if is_coro(unopt(o.t)):
+            self.err(f"'coroutine' object attribute '{n.s}' is not supported")
         if o.t == "exc" and n.s == "__cause__" and self.causeread:
             # (raise ... from c's c, or the StopIteration of PEP 479's RuntimeError; else None)
             return Val(self.rt("pys_exc_cause", "ptr", [f"ptr {o.v}"]), "opt[exc]")

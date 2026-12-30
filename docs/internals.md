@@ -696,6 +696,35 @@ the expression is kept in a cell instead, which the generator's closure reads as
 for a variable that a `:=` in the expression assigns. Programs without `yield` and without such
 generator expressions emit the same typed IR and LLVM IR as before.
 
+## Coroutines
+
+An `async def` compiles as a generator function does ([`coroutines.py`](../src/pystachy_compiler/coroutines.py)):
+its call makes an LLVM coroutine handle, of type `coro[None,None,R]` (shown as
+`Coroutine[None, None, R]`), and runs none of its body. The type differs from a generator's, so
+no loop, consumer or `next()` takes a coroutine, and it holds `R`, so an `await` of a coroutine
+held in a variable reads what it returns. A coroutine yields `None` to the code that runs it and
+is sent `None`: the value word of its promise is always zero, and nothing passes a sent value on.
+A program that defines an `async def` uses the generator protocol's promise words (`Gen.gproto`),
+so a coroutine that has not started (`GENNEW`) is told from one suspended where it awaits.
+
+`await x` is `yield from` restricted to awaitables (PEP 492): the awaiting coroutine resumes `x`
+(a coroutine, or the generator that `x.__await__()` made), suspends with a zero word while `x` is
+suspended, throws what is thrown into it into `x` (closing `x` for `GeneratorExit`) and, once `x`
+has finished, reads what `x` returned from its promise (`GENRET`, with `GENRETP` for a promoting
+int). An awaitable that a call there made is destroyed once it returns, as a loop destroys the
+generator it owns. One made elsewhere is checked first, as CPython checks it: finished
+(`cannot reuse already awaited coroutine`) or suspended (`coroutine is being awaited already`).
+`send(None)` and `throw(e)` of a coroutine resume or throw into it as a generator's do; where it
+finishes they raise `StopIteration`, built from the returned value where that is a number, a bool
+or a str.
+
+`StopIteration.value` needs a static type, which a builtin exception's attribute has not. A `try`
+statement whose body drives one coroutine variable and can raise `StopIteration` nowhere else
+(`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()` or
+`throw()` of that variable finishes it (`stop_keep`, `FnBuild.stopslot`), and its one
+`except StopIteration as e` clause reads `e.value` from the slot (`stop_read`). `e.value`
+anywhere else is still rejected.
+
 <a id="whole-program-optimization"></a>
 <a id="two-tiers"></a>
 
