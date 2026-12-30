@@ -1274,6 +1274,7 @@ from src.pystachy_compiler.coroutines import (
     gen_await_value as coroutines_await_value,
     gen_coro_declare as coroutines_coro_declare,
     gen_coro_method as coroutines_coro_method,
+    gen_coro_prim as coroutines_coro_prim,
     gen_coro_returned as coroutines_coro_returned,
     gen_coro_settle as coroutines_coro_settle,
     gen_coro_stop as coroutines_coro_stop,
@@ -4626,6 +4627,9 @@ class Gen:
 
     def coro_method(self, o: Val, m: str, args: list[Node]) -> Val:
         return coroutines_coro_method(self, o, m, args)
+
+    def coro_prim(self, name: str, args: list[Node]) -> Val:
+        return coroutines_coro_prim(self, name, args)
 
     def coro_returned(self, h: Val, r: str) -> Val:
         return coroutines_coro_returned(self, h, r)

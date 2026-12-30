@@ -229,6 +229,10 @@ to the compiled paths listed here and in the compatibility reference.
 `curses/__init__.py` is a Pystachy stand-in for the package that normally imports
 `_curses`; it does not provide terminal control.
 
+`_pystachy_coro.py` is Pystachy's own: the step of a coroutine (`step()`, `throw()`, `result()`),
+which tells whether the coroutine finished and keeps what it returned, where CPython's callers
+catch `StopIteration` for its value ([internals](../docs/internals.md#coroutines)).
+
 `_pystachy_binascii.py` is `binascii`, `_pystachy_codecs.py` is `_codecs`, `_pystachy_atexit.py` is
 `atexit`, `_pystachy_struct.py` is `_struct`, `_pystachy_thread.py` is `_thread`,
 `_pystachy_unicodedata.py` is `unicodedata`, `_pystachy_itertools.py` is `itertools`,

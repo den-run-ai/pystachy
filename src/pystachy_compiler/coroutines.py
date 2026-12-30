@@ -17,9 +17,9 @@ from src.pystachy_compiler.generators import binds
 from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
-from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE
+from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE, GENVAL
 from src.pystachy_compiler.syntax import Node, has_kind, mk
-from src.pystachy_compiler.utils import cret, fbits, is_const, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, tname, typestr, unopt
+from src.pystachy_compiler.utils import cret, fbits, is_const, lib_source, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, tname, typestr, unopt
 
 # CPython 3.13's messages
 REUSED = "cannot reuse already awaited coroutine"
@@ -596,3 +596,53 @@ def gen_async_for(self, n: Node, hide: list[str] | None = None) -> None:
         ends.extend(brks)
     self.narrowed = meet(ends)
     self.place(l3)
+
+
+def gen_coro_prim(self, name: str, args: list[Node]) -> Val:
+    # lib/_pystachy_coro.py's step primitives, in that module only, which asyncio's Task uses to
+    # run its coroutine (a step that tells it has finished, and its value, without raising
+    # StopIteration, whose value has no static type): __pys_coro_step(c) sends None to coroutine
+    # c, __pys_coro_throw(c, e) throws exception e into it; each gives True where c finished then,
+    # its value kept in its promise (GENRET, marked kept by GENVAL 1: the value word nothing reads
+    # once it has finished), False where it suspended, and lets what c raises go on, as send()
+    # and throw() do. __pys_coro_result(c) gives what finished c returned, once: the kept value is
+    # cleared as it is read, and a coroutine that has not finished, or whose value was read
+    # already, raises RuntimeError. The kept value lives in c's frame, which the collector scans
+    # while c is reachable
+    nargs = 2 if name == "__pys_coro_throw" else 1
+    if (name != "__pys_coro_step" and name != "__pys_coro_throw" and name != "__pys_coro_result") or len(args) != nargs or self.curfn.mod != "_pystachy_coro" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_coro.py") or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
+        self.err(f"name '{name}' is not defined")
+    c = self.expr(args[0], "")
+    if not is_coro(c.t):
+        self.err(f"{name}() takes a coroutine, not {typestr(c.t)}")
+    p = self.gen_promise(c)
+    st = self.maddr("int", p, str(GENSTATE))
+    kept = self.maddr("int", p, str(GENVAL))
+    s0 = self.mload("int", st)
+    if name == "__pys_coro_result":
+        done = self.num_cmp("==", Val(s0, "int"), Val(str(GENDONE), "int")).v
+        has = self.num_cmp("==", Val(self.mload("int", kept), "int"), Val("1", "int")).v
+        ok = self.scalar("and", [Val(done, "bool"), Val(has, "bool")])
+        self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), "RuntimeError: no result of the coroutine is kept: it has not finished, or its result was read already")
+        self.mstore("int", "0", kept)
+        r = cret(c.t)
+        if r == "None":
+            return Val("null", "None")
+        return self.coro_returned(c, r)
+    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENDONE), "int")).v, "RuntimeError: " + REUSED)
+    e = self.exc_operand(args[1]) if name == "__pys_coro_throw" else Val("", "")
+    res = self.alloca("bool", "")
+    done = self.label()
+    end = self.label()
+    if name == "__pys_coro_throw":
+        self.gen_throw_into(c, e, done, True)
+    else:
+        self.gen_next(c, done, True)
+    self.mstore("bool", "false", res)
+    self.br(end)
+    self.place(done)
+    self.mstore("int", "1", kept)
+    self.mstore("bool", "true", res)
+    self.br(end)
+    self.place(end)
+    return Val(self.mload("bool", res), "bool")

@@ -729,6 +729,17 @@ target's assignment and the body are outside it. Asynchronous comprehensions tak
 for` clauses' items so. No variable holds a manager, an iterator or a flag, so no name of the
 program's can collide with one (#1279's review found such a collision).
 
+A scheduler that holds its coroutines in fields or lists takes their steps through
+[`lib/_pystachy_coro.py`](../lib/_pystachy_coro.py), whose functions alone may name the step
+primitives (`coro_prim`; anywhere else the name is undefined). `__pys_coro_step(c)` sends `None`
+and `__pys_coro_throw(c, e)` throws `e`, as `send()` and `throw()` do, but where `c` finishes they
+return `True` instead of raising `StopIteration`: the value stays in `c`'s promise (`GENRET`), and
+the value word, which nothing reads once a coroutine has finished, marks it kept. The frame is
+scanned while `c` is reachable, so the kept value survives collections until
+`__pys_coro_result(c)` takes it, which clears it; one that is not kept (not finished, or taken
+already) raises `RuntimeError`. They are made of the generator ops (`gen.promise`, `gen.resume`)
+and memory ops, whose effects those ops declare.
+
 `StopIteration.value` needs a static type, which a builtin exception's attribute has not. A `try`
 statement whose body drives one coroutine variable and can raise `StopIteration` nowhere else
 (`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()` or
