@@ -109,6 +109,10 @@ class Repr:
             # deriving from list or dict, a collections mapping), which CPython writes as below where
             # no subclass of Repr has a method of its type's name: that method is not looked for
             return self._repr_subclass(x, level)
+        if isinstance(x, bytes):
+            # Pystachy port: repr_instance() of a bytes object, whose repr() does not raise, without
+            # its id(), as a bytes value cannot become an Any value
+            return self._repr_subclass(x, level)
         return self.repr_instance(x, level)
 
     def _join(self, pieces, level):
