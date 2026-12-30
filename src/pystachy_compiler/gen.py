@@ -532,6 +532,7 @@ from src.pystachy_compiler.builtins import (
     gen_call_key as builtins_call_key,
     gen_callable_type as builtins_callable_type,
     gen_consume as builtins_consume,
+    gen_dict_keywords as builtins_dict_keywords,
     gen_dotted as builtins_dotted,
     gen_is_mapcall as builtins_is_mapcall,
     gen_iterator_call as builtins_iterator_call,
@@ -6710,6 +6711,9 @@ class Gen:
 
     def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_seed(self, f, g)
+
+    def dict_keywords(self, args: list[Node], want: str) -> Val:
+        return builtins_dict_keywords(self, args, want)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)
