@@ -15,6 +15,7 @@ from src.pystachy_compiler.analysis import (
     genexp_names,
     genexp_walrus,
     globals_in,
+    inert_table,
     lambda_def,
     lambda_flags,
     local_names,
@@ -25,6 +26,7 @@ from src.pystachy_compiler.analysis import (
     rebound_after,
     scope_binds,
     shows_items,
+    spell_counts,
     stmt_binds,
     typed_default,
     walrus_values,
@@ -121,13 +123,19 @@ def gen_load_name(self, name: str) -> Val:
         return Val("null", "None")
     if "?" in self.qtype(name) and not self.allowq and self.lookahead(name) == "":
         t = self.qtype(name)
-        if self.unfilled(name) and self.dead and not aliases(self.curfn.node.kids[2], name):
+        u = self.unfilled(name)
+        if u and self.dead and not aliases(self.curfn.node.kids[2], name):
             # only code these argument types leave out fills it, and nothing else gets it to
             # fill: it is always empty here
             self.refine(name, "list[int]" if is_list(t) else "set[int]" if is_set(t) else "dict[int,int]")
             self.guessed[self.curfn.ll] = f"'{name}' of {short(self.curfn.name)}() is always empty for these arguments, and taken as {typestr(self.ltype[name])}: annotate it ({name}: {empty_ann(t)})"
         elif not self.globread(name) or self.copying or "?" in self.early(name):
-            self.no_type(name)
+            if self.never_filled(name, u):
+                # nothing fills it, and no read depends on what it would hold: any item type
+                # gives what CPython does (and no diagnostic names the type taken)
+                self.refine(name, "list[int]" if is_list(t) else "set[int]" if is_set(t) else "dict[int,int]", name not in self.ltype)
+            else:
+                self.no_type(name)
     if name in self.ltype:
         t = self.ltype[name]
         if t == NONEVAR:
@@ -2048,6 +2056,40 @@ def gen_lookahead(self, name: str, ahead: bool = False) -> str:
     self.refine(name, r)
     self.line = here
     return r
+
+def gen_never_filled(self, name: str, unfilled: bool) -> bool:
+    # is name an empty list, set or dict without a type, in a function or in the main module's
+    # code, that only empty displays bind and whose every read is one inert_table allows (which
+    # leaves out fills, aliases, returns, closures and passing it on; == and != only with an
+    # empty display of its own kind), so that its item type cannot change what the program does.
+    # (Where load_name asks, no look-ahead types it. unfilled: what unfilled said of a local,
+    # that only empty displays bind it and nothing fills it)
+    t = self.qtype(name)
+    if NONE_ITEM in t or not (is_list(t) or is_set(t) or is_dict(t)) or name in self.compvars or self.copying:
+        return False
+    body = self.curfn.node.kids[2] if self.curfn.node.kind == "def" else self.curfn.node
+    if self.curfn.node.kind == "def":
+        if name not in self.ltype or not unfilled:
+            return False
+    elif self.curfn.name != "<module>" or self.curfn.mod != "" or name in self.ltype or not self.only_empties(body.kids, name):
+        return False
+    calls: list[str] = []
+    for c in ["print", "len", "str", "repr", "bool"]:
+        if not self.bound(c):
+            calls.append(c)
+    key = " ".join(calls)
+    if self.curfn.inertkey != key:
+        # (one walk of the body for all its variables, kept with the function: inert_table)
+        spelled: dict[str, int] = {}
+        spell_counts(body, spelled)
+        table: dict[str, str] = {}
+        inert_table(body, calls, spelled, table)
+        self.curfn.inert = table
+        self.curfn.inertkey = key
+    if self.curfn.node.kind != "def" and ("globals" in self.curfn.inert or "vars" in self.curfn.inert or "locals" in self.curfn.inert):
+        return False  # (module code that may reach its globals by name)
+    v = self.curfn.inert.get(name, "")
+    return v == "" or v == ("list" if is_list(t) else "dict" if is_dict(t) else "-")
 
 def gen_unfilled(self, name: str) -> bool:
     # is name a local empty list or dict without a type, which no use in its function's source
