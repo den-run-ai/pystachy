@@ -1,18 +1,29 @@
+# Pystachy port of CPython 3.13.16's Lib/asyncio/queues.py (lib/provenance.md). Queue is a
+# generic class of its items' type, as a field has one type: a program names it,
+# asyncio.Queue[int]() or q: asyncio.Queue[int] = asyncio.Queue(), as for concurrent.futures'
+# Future. A generic class has no other base, so Queue has _LoopBoundMixin's field and method
+# itself, and no class derives from it: PriorityQueue and LifoQueue are left out. The fields and
+# arguments are annotated. Each change is marked "Pystachy port".
+
 __all__ = (
     'Queue',
-    'PriorityQueue',
-    'LifoQueue',
+    # Pystachy port: no PriorityQueue and LifoQueue (see above)
     'QueueFull',
     'QueueEmpty',
     'QueueShutDown',
 )
 
 import collections
-import heapq
 from types import GenericAlias
+from typing import Generic, TypeVar  # Pystachy port: the items' type
 
+from . import base_events  # Pystachy port: the loop's type
+from . import events  # Pystachy port: (_LoopBoundMixin's _get_loop())
+from . import futures  # Pystachy port: the waiters' type
 from . import locks
-from . import mixins
+# Pystachy port: no heapq (no PriorityQueue) and mixins (see above)
+
+_T = TypeVar("_T")  # Pystachy port: the items' type
 
 
 class QueueEmpty(Exception):
@@ -30,7 +41,7 @@ class QueueShutDown(Exception):
     pass
 
 
-class Queue(mixins._LoopBoundMixin):
+class Queue(Generic[_T]):  # Pystachy port: (see the module's note)
     """A queue, useful for coordinating producer and consumer coroutines.
 
     If maxsize is less than or equal to zero, the queue size is infinite.
@@ -42,33 +53,45 @@ class Queue(mixins._LoopBoundMixin):
     interrupted between calling qsize() and doing an operation on the Queue.
     """
 
-    def __init__(self, maxsize=0):
+    def __init__(self, maxsize: int = 0) -> None:  # Pystachy port: annotated
+        self._loop: base_events.BaseEventLoop | None = None  # Pystachy port: _LoopBoundMixin's
         self._maxsize = maxsize
 
         # Futures.
-        self._getters = collections.deque()
+        self._getters: collections.deque[futures.Future] = collections.deque()  # Pystachy port: annotated
         # Futures.
-        self._putters = collections.deque()
+        self._putters: collections.deque[futures.Future] = collections.deque()  # Pystachy port: annotated
         self._unfinished_tasks = 0
         self._finished = locks.Event()
         self._finished.set()
-        self._init(maxsize)
+        # Pystachy port: _init()'s field, assigned here, as a field is assigned in __init__
+        self._queue: collections.deque[_T] = collections.deque()
         self._is_shutdown = False
+
+    # Pystachy port: _LoopBoundMixin's method (see the module's note)
+    def _get_loop(self) -> "base_events.BaseEventLoop | None":
+        loop = events._get_running_loop()
+
+        if self._loop is None:
+            self._loop = loop
+        if loop is not self._loop:
+            raise RuntimeError(f'{self!r} is bound to a different event loop')
+        return loop
 
     # These three are overridable in subclasses.
 
-    def _init(self, maxsize):
+    def _init(self, maxsize: int) -> None:  # Pystachy port: annotated
         self._queue = collections.deque()
 
-    def _get(self):
+    def _get(self) -> _T:  # Pystachy port: annotated
         return self._queue.popleft()
 
-    def _put(self, item):
+    def _put(self, item: _T) -> None:  # Pystachy port: annotated
         self._queue.append(item)
 
     # End of the overridable methods.
 
-    def _wakeup_next(self, waiters):
+    def _wakeup_next(self, waiters: collections.deque[futures.Future]) -> None:  # Pystachy port: annotated
         # Wake up the next waiter (if any) that isn't cancelled.
         while waiters:
             waiter = waiters.popleft()
@@ -76,8 +99,10 @@ class Queue(mixins._LoopBoundMixin):
                 waiter.set_result(None)
                 break
 
-    def __repr__(self):
-        return f'<{type(self).__name__} at {id(self):#x} {self._format()}>'
+    def __repr__(self) -> str:
+        # Pystachy port: the address is the queue's hash, as lib/concurrent/futures/_base.py's
+        # _id() gives it, for id(self)
+        return f'<{type(self).__name__} at {hash(self) & 0xffffffffffff:#x} {self._format()}>'
 
     def __str__(self):
         return f'<{type(self).__name__} {self._format()}>'
@@ -86,7 +111,7 @@ class Queue(mixins._LoopBoundMixin):
 
     def _format(self):
         result = f'maxsize={self._maxsize!r}'
-        if getattr(self, '_queue', None):
+        if self._queue:  # Pystachy port: (set by __init__, for getattr(self, '_queue', None))
             result += f' _queue={list(self._queue)!r}'
         if self._getters:
             result += f' _getters[{len(self._getters)}]'
@@ -122,7 +147,7 @@ class Queue(mixins._LoopBoundMixin):
         else:
             return self.qsize() >= self._maxsize
 
-    async def put(self, item):
+    async def put(self, item: _T) -> None:  # Pystachy port: annotated
         """Put an item into the queue.
 
         Put an item into the queue. If the queue is full, wait until a free
@@ -153,7 +178,7 @@ class Queue(mixins._LoopBoundMixin):
                 raise
         return self.put_nowait(item)
 
-    def put_nowait(self, item):
+    def put_nowait(self, item: _T) -> None:  # Pystachy port: annotated
         """Put an item into the queue without blocking.
 
         If no free slot is immediately available, raise QueueFull.
@@ -169,7 +194,7 @@ class Queue(mixins._LoopBoundMixin):
         self._finished.clear()
         self._wakeup_next(self._getters)
 
-    async def get(self):
+    async def get(self) -> _T:  # Pystachy port: annotated
         """Remove and return an item from the queue.
 
         If queue is empty, wait until an item is available.
@@ -200,7 +225,7 @@ class Queue(mixins._LoopBoundMixin):
                 raise
         return self.get_nowait()
 
-    def get_nowait(self):
+    def get_nowait(self) -> _T:  # Pystachy port: annotated
         """Remove and return an item from the queue.
 
         Return an item if one is immediately available, else raise
@@ -249,7 +274,7 @@ class Queue(mixins._LoopBoundMixin):
         if self._unfinished_tasks > 0:
             await self._finished.wait()
 
-    def shutdown(self, immediate=False):
+    def shutdown(self, immediate: bool = False) -> None:  # Pystachy port: annotated
         """Shut-down the queue, making queue gets and puts raise QueueShutDown.
 
         By default, gets will only raise once the queue is empty. Set
@@ -280,30 +305,4 @@ class Queue(mixins._LoopBoundMixin):
                 putter.set_result(None)
 
 
-class PriorityQueue(Queue):
-    """A subclass of Queue; retrieves entries in priority order (lowest first).
-
-    Entries are typically tuples of the form: (priority number, data).
-    """
-
-    def _init(self, maxsize):
-        self._queue = []
-
-    def _put(self, item, heappush=heapq.heappush):
-        heappush(self._queue, item)
-
-    def _get(self, heappop=heapq.heappop):
-        return heappop(self._queue)
-
-
-class LifoQueue(Queue):
-    """A subclass of Queue that retrieves most recently added entries first."""
-
-    def _init(self, maxsize):
-        self._queue = []
-
-    def _put(self, item):
-        self._queue.append(item)
-
-    def _get(self):
-        return self._queue.pop()
+# Pystachy port: no PriorityQueue and LifoQueue (see the module's note)

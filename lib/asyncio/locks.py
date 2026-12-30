@@ -1,5 +1,13 @@
 """Synchronization primitives."""
 
+# Pystachy port of CPython 3.13.16's Lib/asyncio/locks.py (lib/provenance.md). A lock's,
+# condition's or semaphore's base is _LoopBoundMixin alone, and each defines the __aenter__()
+# and __aexit__() of _ContextManagerMixin, whose methods call the subclass's acquire() and
+# release() (Pystachy's second base is a class whose methods stand alone); the futures that wake
+# a waiter hold None (lib/asyncio/futures.py), where CPython's hold True or False; a condition's
+# locked(), acquire() and release() are methods that call its lock's; the fields and arguments
+# are annotated. Each change is marked "Pystachy port".
+
 __all__ = ('Lock', 'Event', 'Condition', 'Semaphore',
            'BoundedSemaphore', 'Barrier')
 
@@ -7,7 +15,14 @@ import collections
 import enum
 
 from . import exceptions
+from . import futures  # Pystachy port: the waiters' type
 from . import mixins
+
+def _pystachy_object_repr(obj) -> str:
+    # Pystachy port: object.__repr__(obj), whose address is the object's hash, as
+    # lib/concurrent/futures/_base.py's _id() gives it
+    return '<%s.%s object at %#x>' % (type(obj).__module__, type(obj).__qualname__, hash(obj) & 0xffffffffffff)
+
 
 class _ContextManagerMixin:
     async def __aenter__(self):
@@ -20,7 +35,7 @@ class _ContextManagerMixin:
         self.release()
 
 
-class Lock(_ContextManagerMixin, mixins._LoopBoundMixin):
+class Lock(mixins._LoopBoundMixin):  # Pystachy port: (see the module's note)
     """Primitive lock objects.
 
     A primitive lock is a synchronization primitive that is not owned
@@ -72,12 +87,22 @@ class Lock(_ContextManagerMixin, mixins._LoopBoundMixin):
 
     """
 
-    def __init__(self):
-        self._waiters = None
+    def __init__(self) -> None:  # Pystachy port: annotated
+        self._waiters: collections.deque[futures.Future] | None = None
         self._locked = False
 
+    # Pystachy port: _ContextManagerMixin's methods (see the module's note)
+    async def __aenter__(self) -> None:
+        await self.acquire()
+        # We have no use for the "as ..."  clause in the with
+        # statement for locks.
+        return None
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
     def __repr__(self):
-        res = super().__repr__()
+        res = _pystachy_object_repr(self)  # Pystachy port: for super().__repr__()
         extra = 'locked' if self._locked else 'unlocked'
         if self._waiters:
             extra = f'{extra}, waiters:{len(self._waiters)}'
@@ -152,7 +177,7 @@ class Lock(_ContextManagerMixin, mixins._LoopBoundMixin):
 
         # .done() means that the waiter is already set to wake up.
         if not fut.done():
-            fut.set_result(True)
+            fut.set_result(None)  # Pystachy port: (see the module's note)
 
 
 class Event(mixins._LoopBoundMixin):
@@ -164,12 +189,12 @@ class Event(mixins._LoopBoundMixin):
     initially false.
     """
 
-    def __init__(self):
-        self._waiters = collections.deque()
+    def __init__(self) -> None:  # Pystachy port: annotated
+        self._waiters: collections.deque[futures.Future] = collections.deque()
         self._value = False
 
     def __repr__(self):
-        res = super().__repr__()
+        res = _pystachy_object_repr(self)  # Pystachy port: for super().__repr__()
         extra = 'set' if self._value else 'unset'
         if self._waiters:
             extra = f'{extra}, waiters:{len(self._waiters)}'
@@ -189,7 +214,7 @@ class Event(mixins._LoopBoundMixin):
 
             for fut in self._waiters:
                 if not fut.done():
-                    fut.set_result(True)
+                    fut.set_result(None)  # Pystachy port: (see the module's note)
 
     def clear(self):
         """Reset the internal flag to false. Subsequently, tasks calling
@@ -216,7 +241,7 @@ class Event(mixins._LoopBoundMixin):
             self._waiters.remove(fut)
 
 
-class Condition(_ContextManagerMixin, mixins._LoopBoundMixin):
+class Condition(mixins._LoopBoundMixin):  # Pystachy port: (see the module's note)
     """Asynchronous equivalent to threading.Condition.
 
     This class implements condition variable objects. A condition variable
@@ -226,20 +251,38 @@ class Condition(_ContextManagerMixin, mixins._LoopBoundMixin):
     A new Lock object is created and used as the underlying lock.
     """
 
-    def __init__(self, lock=None):
+    def __init__(self, lock: Lock | None = None) -> None:  # Pystachy port: annotated
         if lock is None:
             lock = Lock()
 
         self._lock = lock
         # Export the lock's locked(), acquire() and release() methods.
-        self.locked = lock.locked
-        self.acquire = lock.acquire
-        self.release = lock.release
+        # Pystachy port: as methods (below)
 
-        self._waiters = collections.deque()
+        self._waiters: collections.deque[futures.Future] = collections.deque()
+
+    # Pystachy port: the lock's methods, which CPython's __init__ binds to fields
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    async def acquire(self) -> bool:
+        return await self._lock.acquire()
+
+    def release(self) -> None:
+        self._lock.release()
+
+    # Pystachy port: _ContextManagerMixin's methods (see the module's note)
+    async def __aenter__(self) -> None:
+        await self.acquire()
+        # We have no use for the "as ..."  clause in the with
+        # statement for locks.
+        return None
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.release()
 
     def __repr__(self):
-        res = super().__repr__()
+        res = _pystachy_object_repr(self)  # Pystachy port: for super().__repr__()
         extra = 'locked' if self.locked() else 'unlocked'
         if self._waiters:
             extra = f'{extra}, waiters:{len(self._waiters)}'
@@ -338,7 +381,7 @@ class Condition(_ContextManagerMixin, mixins._LoopBoundMixin):
 
             if not fut.done():
                 idx += 1
-                fut.set_result(False)
+                fut.set_result(None)  # Pystachy port: (see the module's note)
 
     def notify_all(self):
         """Wake up all threads waiting on this condition. This method acts
@@ -349,7 +392,7 @@ class Condition(_ContextManagerMixin, mixins._LoopBoundMixin):
         self.notify(len(self._waiters))
 
 
-class Semaphore(_ContextManagerMixin, mixins._LoopBoundMixin):
+class Semaphore(mixins._LoopBoundMixin):  # Pystachy port: (see the module's note)
     """A Semaphore implementation.
 
     A semaphore manages an internal counter which is decremented by each
@@ -364,14 +407,24 @@ class Semaphore(_ContextManagerMixin, mixins._LoopBoundMixin):
     ValueError is raised.
     """
 
-    def __init__(self, value=1):
+    def __init__(self, value: int = 1) -> None:  # Pystachy port: annotated
         if value < 0:
             raise ValueError("Semaphore initial value must be >= 0")
-        self._waiters = None
+        self._waiters: collections.deque[futures.Future] | None = None
         self._value = value
 
+    # Pystachy port: _ContextManagerMixin's methods (see the module's note)
+    async def __aenter__(self) -> None:
+        await self.acquire()
+        # We have no use for the "as ..."  clause in the with
+        # statement for locks.
+        return None
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
     def __repr__(self):
-        res = super().__repr__()
+        res = _pystachy_object_repr(self)  # Pystachy port: for super().__repr__()
         extra = 'locked' if self.locked() else f'unlocked, value:{self._value}'
         if self._waiters:
             extra = f'{extra}, waiters:{len(self._waiters)}'
@@ -380,8 +433,9 @@ class Semaphore(_ContextManagerMixin, mixins._LoopBoundMixin):
     def locked(self):
         """Returns True if semaphore cannot be acquired immediately."""
         # Due to state, or FIFO rules (must allow others to run first).
+        waiters = self._waiters  # Pystachy port: a deque or None, for (self._waiters or ())
         return self._value == 0 or (
-            any(not w.cancelled() for w in (self._waiters or ())))
+            waiters is not None and any(not w.cancelled() for w in waiters))
 
     async def acquire(self):
         """Acquire a semaphore.
@@ -442,7 +496,7 @@ class Semaphore(_ContextManagerMixin, mixins._LoopBoundMixin):
         for fut in self._waiters:
             if not fut.done():
                 self._value -= 1
-                fut.set_result(True)
+                fut.set_result(None)  # Pystachy port: (see the module's note)
                 # `fut` is now `done()` and not `cancelled()`.
                 return True
         return False
@@ -455,7 +509,7 @@ class BoundedSemaphore(Semaphore):
     above the initial value.
     """
 
-    def __init__(self, value=1):
+    def __init__(self, value: int = 1) -> None:  # Pystachy port: annotated
         self._bound_value = value
         super().__init__(value)
 
@@ -482,7 +536,7 @@ class Barrier(mixins._LoopBoundMixin):
     have all made their call.
     """
 
-    def __init__(self, parties):
+    def __init__(self, parties: int) -> None:  # Pystachy port: annotated
         """Create a barrier, initialised to 'parties' tasks."""
         if parties < 1:
             raise ValueError('parties must be >= 1')
@@ -494,7 +548,7 @@ class Barrier(mixins._LoopBoundMixin):
         self._count = 0       # count tasks in Barrier
 
     def __repr__(self):
-        res = super().__repr__()
+        res = _pystachy_object_repr(self)  # Pystachy port: for super().__repr__()
         extra = f'{self._state.value}'
         if not self.broken:
             extra += f', waiters:{self.n_waiting}/{self.parties}'
@@ -505,7 +559,7 @@ class Barrier(mixins._LoopBoundMixin):
         # when start draining release and return index of waited task
         return await self.wait()
 
-    async def __aexit__(self, *args):
+    async def __aexit__(self, exc_type, exc, tb) -> None:  # Pystachy port: its arguments named, for *args
         pass
 
     async def wait(self):

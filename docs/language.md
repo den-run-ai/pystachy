@@ -48,7 +48,7 @@ their own contracts; [interoperability](ffi.md) covers C, embedded CPython and e
 | [Modules](language/modules.md) | 🟡 Bounded | Modules and packages; relative, circular and optional imports; compile-time `__main__`, platform and version branches | CPython C extensions; imports chosen at run time (`importlib.import_module()` of a computed name, `__import__`) | A builtin module's import binds program-wide; a module whose code raises keeps its partial globals |
 | [Standard library](stdlib.md#library-support-at-a-glance) | 🟡 Bounded | [Common builtins](language/modules.md#builtins); `sys`, `os`, `math`, `time`, `errno`, `tempfile`, `select`; shipped `re`, `json`, `collections`, `itertools`, `functools`, `datetime`, `tomllib`, `logging` and more | Starting threads (`threading` runs one), `asyncio`, `socket`, `multiprocessing` and other unshipped modules | Each module supports its own API subset |
 | [Memory and lifetime](language/compatibility.md#memory-and-resource-lifetime) | 🟡 Bounded | Automatic memory through a conservative, batched collector; `with` closes files; experimental `weakref.ref` | Finalizers: `__del__` never runs | A dropped file closes at a later collection; no weak containers |
-| [Interop and concurrency](ffi.md) | 🧪 Experimental | C calls (`ffi`); CPython embedded through `pyobj`; extension modules that CPython imports, also in [process pools](concurrency.md); `asyncio`'s [event loop and tasks](../lib/compatibility.md#asyncio) without I/O | Native threads; `asyncio`'s I/O, locks and queues | `pyobj` converts scalars only; an extension runs only on the thread that imported it |
+| [Interop and concurrency](ffi.md) | 🧪 Experimental | C calls (`ffi`); CPython embedded through `pyobj`; extension modules that CPython imports, also in [process pools](concurrency.md); `asyncio`'s [event loop, tasks, locks and queues](../lib/compatibility.md#asyncio) without I/O | Native threads; `asyncio`'s I/O | `pyobj` converts scalars only; an extension runs only on the thread that imported it |
 
 The table describes the current source tree; the [release notes](releases/) record what changed
 between releases. [Unsupported features](#unsupported-features) and
@@ -369,7 +369,7 @@ can avoid compiling unused branches that contain one. The main gaps:
   generators ([coroutines](language/semantics.md#coroutines) compile), `except*` and unrestricted argument
   expansion.
 - **Run-time code:** `eval`, `exec` and imports chosen at run time.
-- **Concurrency:** native threads, and `asyncio`'s I/O, locks and queues; CPython can run compiled
+- **Concurrency:** native threads, and `asyncio`'s I/O; CPython can run compiled
   extension modules in [process pools](concurrency.md) instead.
 
 The [detailed restriction list](language/compatibility.md#rejected-rather-than-miscompiled)

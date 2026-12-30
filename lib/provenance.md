@@ -54,6 +54,9 @@ observable contract.
 | `asyncio.tasks` | `Lib/asyncio/tasks.py` | `a3d11a934e769de1156d65bb84fc08d2b3113c7632a010b4c7db4bbdd32c65b6` |
 | `asyncio.runners` | `Lib/asyncio/runners.py` | `6b95ce20871b9e39c260c95d51a5f21153bbf8ca8cfe2b53156b6261620652da` |
 | `asyncio.timeouts` | `Lib/asyncio/timeouts.py` | `2ae184db5190da7a7dee453557f71a8d3eb3dc2b9f3b2fb57ee658216c3fe6e2` |
+| `asyncio.locks` | `Lib/asyncio/locks.py` | `c26af87d900bf8e7f8ac686a65cc547f205c2a8cc6ff895150f56b213059f420` |
+| `asyncio.queues` | `Lib/asyncio/queues.py` | `9ce87bf63f113509d479ea25fecd25a705766d750c304a180d1bff02a0fe6f6a` |
+| `asyncio.mixins` | `Lib/asyncio/mixins.py` | `8f4a3e16eca845ebfba422550cbcee7340ec8166d2bff6b750a8ed0de6b9ae3c` |
 
 `heapq` adapts its top-k routines, and its heap functions to those of `Modules/_heapqmodule.c`
 (SHA-256 `5072eb373c4963e8a19040010a86f341243708d0696907b0984b4a73db3d6bf1`), which CPython
@@ -83,7 +86,7 @@ the package file `Lib/concurrent/__init__.py`, which stays unchanged (lib/README
 later commits to them are the port's edits. The edits take out the worker threads, their queue,
 the waiters and the locks, run a submitted call in `submit()` and make `Future` a generic class
 of its result's type; `Lib/concurrent/futures/process.py` is not taken.
-`asyncio`'s six adapted modules were committed unchanged from the `Python-3.13.16` release first;
+`asyncio`'s nine adapted modules were committed unchanged from the `Python-3.13.16` release first;
 the later commits to them are the port's edits. Where CPython imports its C accelerator over them
 (`Modules/_asynciomodule.c`, SHA-256
 `94c18f5ef8464044709f2d6623cb145dd88b618cc87a660c0a1f4b90f34e0cd1`), the edits take its

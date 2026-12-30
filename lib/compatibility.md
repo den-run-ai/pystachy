@@ -2172,7 +2172,19 @@ event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runn
 [loop](../tests/programs/library/lib_asyncio_loop.py),
 [futures](../tests/programs/library/lib_asyncio_futures.py),
 [results kept across collections](../tests/programs/library/lib_asyncio_gc.py)). A task takes
-its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#coroutines).
+its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#coroutines). `locks.py`,
+`queues.py` and `mixins.py` are CPython's too: `Lock`, `Event`, `Semaphore` and
+`BoundedSemaphore` ([test](../tests/programs/library/lib_asyncio_locks.py)), `Condition` and
+`Barrier` ([test](../tests/programs/library/lib_asyncio_condition.py)), and `Queue` with
+`QueueEmpty`, `QueueFull` and `QueueShutDown`
+([test](../tests/programs/library/lib_asyncio_queue.py)).
+
+- **`Queue` is generic in its items' type**, as `concurrent.futures`' `Future` is: a program names
+  it, `q: asyncio.Queue[int] = asyncio.Queue()` or `asyncio.Queue[int]()`, and a bare
+  `asyncio.Queue()` is rejected ([error test](../tests/errors/library/lib_asyncio_queue_bare.py)).
+  No class derives from a generic class in Pystachy, so `PriorityQueue` and `LifoQueue` are left
+  out ([error test](../tests/errors/library/lib_asyncio_priority_queue.py)). A lock's, a
+  condition's or a semaphore's repr shows its hash for its address.
 
 - **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
   different result types are rejected
@@ -2192,9 +2204,8 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
 - **Not supported:** `wait()`, `as_completed()`, `shield()`, `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
-  `set_exception_handler()` too. There are no locks, queues, events, semaphores, task groups,
-  streams, subprocesses, transports, signal handlers or event loop policies; `iscoroutinefunction()`
-  is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
+  `set_exception_handler()` too. There are no task groups, streams, subprocesses, transports,
+  signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.
 - **What CPython reports as objects are freed** is not reported: a task's exception that no code
