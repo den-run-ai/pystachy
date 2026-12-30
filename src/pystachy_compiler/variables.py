@@ -2101,7 +2101,7 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         found.append(n.kids[0].kids[0].kids[1])
         found.append(mk("set", "", n.line, [n.kids[-1]]))
         return
-    if n.kind == "call" and n.kids[0].kind == "attr" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s == name:
+    if n.kind == "call" and n.kids[0].kind == "attr" and self.fill_receiver(n.kids[0].kids[0], name):
         m = n.kids[0].s
         a = n.kids[1:]
         if (m == "append" and len(a) == 1) or (m == "insert" and len(a) == 2) or (m == "add" and len(a) == 1):
@@ -2124,6 +2124,17 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         # (not the operand of a conditional expression, and or or that the types leave out)
         if s < 0 or not ((n.kind == "ifexp" and i == (2 if s == 1 else 1)) or (n.kind == "boolop" and i == 1 and (s == 1) == (n.s == "or"))):
             self.fill_calls(n.kids[i], name, found)
+
+def gen_fill_receiver(self, r: Node, name: str) -> bool:
+    # is r, the object of a method call, variable name: name itself, or an arm of a conditional
+    # expression that may give it ((evens if i % 2 == 0 else odds).append(i), whose item fills
+    # whichever it gives; not an arm that the types leave out)
+    if r.kind == "name":
+        return r.s == name
+    if r.kind != "ifexp":
+        return False
+    s = self.static_whole(r.kids[0], r.line)
+    return (s != 0 and self.fill_receiver(r.kids[1], name)) or (s != 1 and self.fill_receiver(r.kids[2], name))
 
 def item_of(e: Node, name: str) -> bool:
     # is e an item of variable name, name[k]
