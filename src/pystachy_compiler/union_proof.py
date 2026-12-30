@@ -518,6 +518,9 @@ class UnionProof:
         # earlier, wider rule, which forgets them at the loop or the call that such code has)
         self.direct: dict[str, bool] = {}
         self.cells: dict[str, bool] = {}
+        # (and every slot of the function, escaped or not: its frame's memory, which no cell, field
+        # or global is, so a store to it changes none of theirs)
+        self.ownslots: dict[str, bool] = {}
         suspends = False
         self.roots: dict[str, str] = {}
         self.addresses: dict[str, bool] = {}
@@ -572,6 +575,7 @@ class UnionProof:
             # would replace the local's storage type)
             v = slot_register(i)
             self.private[v] = True
+            self.ownslots[v] = True
             self.direct[v] = True
             self.roots[v] = v
             self.memtypes[v] = i.t
@@ -1081,8 +1085,9 @@ class UnionProof:
         # any). A global's storage changes only by a write of globals (wG), a field's that a
         # field key names only by one of objects (wO), and a cell's by one of objects too
         # (cells). A store to a slot that only loads and stores name (direct) changes that
-        # slot alone
-        if effects == -1 or effects & FXBIT["wG"] != 0:
+        # slot alone, and one to any slot of the function (ownslots) no global, field or cell
+        own = address in self.ownslots
+        if effects & FXBIT["wG"] != 0 and not own:
             for v in list(s.loaded):
                 if s.loaded[v].startswith("@g."):
                     del s.wloaded()[v]
@@ -1105,11 +1110,13 @@ class UnionProof:
                 continue
             gone = False
             if k.startswith("MF:"):
-                if c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True):
+                if own or (c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True)):
                     continue
                 gone = effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0)
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
+                    continue
+                if own and (k[3:] in self.cells or k[3:].startswith("@g.")):
                     continue
                 if address == "" and effects != -1 and effects & FXBIT["wO"] == 0 and k[3:] in self.cells:
                     continue

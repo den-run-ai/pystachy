@@ -914,7 +914,7 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (17, 15))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (18, 15))
         # (the two functions that the cases about calls call read no object at a narrower class)
         callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
         admitted = [a for a in admitted if a not in callees]
@@ -1085,7 +1085,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (8, 11))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 12))
         for found in expected:
             for e in found:
                 self.assertEqual(e["message"], "rt operand 0 reads %t10 as str without a proof that it is not None")
@@ -1099,8 +1099,10 @@ L4:
         # forgets what the test showed, as every call with a raw write did)
         with patch.object(UnionProof, "env_word", lambda proof, v: False):
             wider = text.verify_errors(source)
-        self.assertEqual(len(wider), 3)
-        for problem, name, block in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_whose_address_a_store_takes_as_its_value", "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list"), ("L8", "L8", "L21"), strict=True):
+        self.assertEqual(len(wider), 5)
+        for problem, name, block in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_read_after_a_store_to_a_slot_that_another_op_names", "a_cell_whose_address_a_store_takes_as_its_value",
+                                                "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list", "a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot"),
+                                        ("L8", "L8", "L8", "L21", "L21"), strict=True):
             self.assertEqual(problem, "@" + name + ": unexpected error in block " + block + ": rt operand 0 reads %t10 as str without a proof that it is not None")
         # (the landing block's edge as it was, which forgot every storage fact: the read in the
         # landing block after a call that writes a list is an error, #2277)
@@ -1112,7 +1114,8 @@ L4:
             return ex
 
         with patch.object(UnionProof, "handler_facts", forgetting):
-            self.assertEqual(text.verify_errors(source), ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None"])
+            self.assertEqual(text.verify_errors(source), ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None",
+                                                          "@a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None"])
 
     def test_a_closures_cell_keeps_its_dynamic_test_until_a_write_that_may_store_it(self):
         # A nested function that tests the DynType of a captured Any, then reads it as that type
