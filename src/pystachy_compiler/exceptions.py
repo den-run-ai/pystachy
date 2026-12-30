@@ -24,7 +24,7 @@ from src.pystachy_compiler.specs import (
     EXCEPTIONS,
     EXCKW,
     HELD,
-    NONEVAR,
+    EXCARGS_UNKNOWN,
     PYBUILTINS,
     STALE,
     exc_base_of,
@@ -35,6 +35,7 @@ from src.pystachy_compiler.syntax import NOKIDS, Node, has_kind, mk, put_kid, pu
 from src.pystachy_compiler.unions import field_value
 from src.pystachy_compiler.utils import (
     is_callable,
+    lib_file,
     is_const,
     is_opt,
     is_sopt,
@@ -1011,8 +1012,8 @@ def kept_args(self, e: Val, name: str, vals: list[Val]) -> Val:
     # program reads an exception's args (exc_argv)
     if EXCARGS[0] and not self.rtmode:
         a = self.exc_argv(name, vals)
-        if a.v != "":
-            self.rt("pys_exc_setargv", "void", [f"ptr {e.v}", f"ptr {a.v}"])
+        # (null: args that no object value holds, which raise NotImplementedError where read)
+        self.rt("pys_exc_setargv", "void", [f"ptr {e.v}", f"ptr {a.v if a.v != '' else 'null'}"])
     return e
 
 def gen_exc_argv(self, c: str, vals: list[Val]) -> Val:
@@ -1023,11 +1024,16 @@ def gen_exc_argv(self, c: str, vals: list[Val]) -> Val:
     # where it is not None (two to five arguments: Pystachy takes three). A value that cannot be an
     # object value is a compile error that names the remedy, as only such a program meets it.
     # Val("", "") for a UnicodeDecodeError, whose bytes no object value holds: its args raise
-    # NotImplementedError (runtime.c's pys_exc_args, tests/deviations/exc_args_decode_error.py)
+    # NotImplementedError (runtime.c's pys_exc_args, tests/deviations/exc_args_decode_error.py), as
+    # for an argument of lib's own code that cannot be one
     if (self.derives(c, "UnicodeDecodeError") if c in self.classes else exc_base_of(c, "UnicodeDecodeError")):
         return Val("", "")
+    if args_unknown_module(self, c) != "":
+        return Val("", "")  # (its CPython __init__ assigns self.args: unknown, NotImplementedError where read)
     for v in vals:
         why = self.dyn_boxable(v.t)
+        if why != "" and lib_file(self.line, self.libdir):
+            return Val("", "")  # (lib's own exception: its args are unknown, not a remedy it cannot take)
         if why != "":
             fix = f"have {short(c)}.__init__ pass super().__init__() what can be one (str(x)) and keep x in a field" if c in self.classes else "pass str(x) or repr(x) of it, or keep it in a field of an exception class of the program"
             self.err(f"a program that reads an exception's args (e.args) keeps every exception's arguments as object values, and {why}: {fix}")
@@ -1075,6 +1081,9 @@ def gen_exc_args_of(self, o: Val, n: Node) -> Val:
         self.err(f"{r.s}.args of a UnicodeDecodeError is not supported: its args hold the bytes it could not decode, which no object value can hold; read str({r.s}) or repr({r.s}) instead")
     if is_opt(o.t):
         o = self.unwrap(o, "AttributeError: 'NoneType' object has no attribute 'args'")
+    lost = args_unknown_module(self, o.t) if o.t in self.classes else ""
+    if lost != "":
+        self.err(f"{short(o.t)}.args is not supported: CPython's {lost} gives its exceptions other args than lib's port of it keeps; read str(e) or repr(e), or the exception's fields")
     if o.t == "exc":
         return Val(self.rt("pys_exc_args", "ptr", [f"ptr {o.v}"]), "vtuple[dyn]")
     self.notnone(o, "AttributeError: 'NoneType' object has no attribute 'args'")
@@ -1112,29 +1121,33 @@ def handlers_of(body: list[Node], me: str, found: list[int]) -> None:
 
 def gen_key_error(self, k: Val) -> None:
     # raise KeyError(k) of key k, which compiled code looked up: an exception that keeps k as its
-    # args where the program reads them (EXCARGS), else raised by its text, k's repr
-    if EXCARGS[0] and self.eh and not self.rtmode:
+    # args where the program reads them (EXCARGS) and k can be an object value, else raised by its
+    # text, k's repr (of a bytes, whose args raise NotImplementedError: runtime.c's pys_exc_args)
+    if EXCARGS[0] and self.eh and not self.rtmode and self.dyn_boxable(k.t) == "":
         self.throw(self.exc_value("KeyError", [k]))
         return
     self.raise_("KeyError", self.repr(k).v)
 
-def gen_excargs_key(self, kt: str, what: str) -> None:
-    # in a program that reads an exception's args, the key type kt of a dict (or element type of a
-    # set) whose KeyError the run time raises: its args hold the key, which the run time boxes only
-    # where it is a number, a str, None, an Any value or a tuple of these (runtime.c's key_args):
-    # else a compile error that names the remedy
-    if not EXCARGS[0] or self.rtmode or self.drying or runtime_boxes(kt):
-        return
-    self.err(f"a program that reads an exception's args (e.args) cannot key a {what} by {typestr(kt)} values: a KeyError's args hold its key, which the run time keeps only as its repr here; key it by an int, a str or a tuple of these (a field of the object, or id(x)), or read str(e) instead of e.args")
+def gen_excargs_key(self, kt: str) -> None:
+    # in a program that reads an exception's args, a dict's key type or a set's element type kt:
+    # bytes (also in a tuple), which the run time's tables hold as they hold strs, makes the run
+    # time leave the args of its KeyErrors of such keys unknown (Gen.bytekeys: pys_exc_args_on),
+    # since it cannot tell a str key from a bytes one
+    if EXCARGS[0] and not self.rtmode and "bytes" in kt:
+        self.bytekeys = True
 
-def runtime_boxes(t: str) -> bool:
-    # can the run time box a key of type t as an object value (gen_excargs_key)
-    u = unopt(t)
-    if u in ["int", "float", "bool", "str", "None", "dyn", BIG, NONEVAR]:
-        return True
-    if is_tuple(u):
-        return all(runtime_boxes(x) for x in targs(u))
-    return False
+def args_unknown_module(self, c: str) -> str:
+    # the module of lib's (EXCARGS_UNKNOWN) that defines exception class c or a base of it, whose
+    # CPython __init__ assigns self.args, which its port does not: such an exception's args are
+    # unknown (exc_argv), else ""
+    for _ in range(len(self.classes) + 1):
+        if c not in self.classes:
+            return ""
+        ci = self.classes[c]
+        if ci.mod in EXCARGS_UNKNOWN and lib_file(ci.node.line, self.libdir):
+            return ci.mod
+        c = ci.base
+    return ""
 
 def gen_exit_(self, vals: list[Val], sysx: bool) -> None:
     # sys.exit(code) (sysx) and raise SystemExit(code): None is status 0, an int is the status,

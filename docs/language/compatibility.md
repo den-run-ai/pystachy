@@ -352,11 +352,17 @@ immediately ([deviation](../../tests/deviations/exc_syntax_error_truth.py)).
 `e.args` holds object values ([semantics](semantics.md#exceptions)). A `UnicodeDecodeError`'s
 args hold the `bytes` it could not decode, which no object value holds: reading them raises
 `NotImplementedError`, though catching, `str(e)` and `repr(e)` are CPython's
-([deviation](../../tests/deviations/exc_args_decode_error.py)). So does a `KeyError`'s raised
-for a key that no object value made by the runtime holds, which only a table that lib's code
-makes can have. A program that reads `args` is rejected where an exception's argument cannot be
-an object value, where a `dict` or `set` is keyed by objects of its classes, and where a name
-that only `except UnicodeDecodeError` binds has its `args` read.
+([deviation](../../tests/deviations/exc_args_decode_error.py)). So do the args of a `KeyError`
+the runtime raises for a key it cannot box as an object value (an object of the program's
+classes, a `bytes`, and a `str` in a program with a table of `bytes` keys, which the runtime
+holds as strs), those of lib's exceptions whose ports do not keep CPython's args (decimal's
+signals and the classes of configparser, smtplib, http.client and urllib.error, whose CPython
+`__init__` assigns `self.args`), and those of an exception lib's code makes of an argument that
+cannot be an object value (subprocess's `CalledProcessError` of its command list)
+([deviation](../../tests/deviations/exc_args_unknown.py)). A program that reads `args` is
+rejected where an exception's argument cannot be an object value, and where a name that can only
+hold such an exception (`except UnicodeDecodeError as e`, `except decimal.DivisionByZero as e`)
+has its `args` read.
 
 For user exceptions, redundant formatting is omitted when `__init__` is proven
 to replace it: its first initializer call must be `super().__init__(...)` or
