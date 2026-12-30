@@ -633,6 +633,7 @@ from src.pystachy_compiler.calls import (
     gen_star_who as calls_star_who,
     gen_zip_pack as calls_zip_pack,
     gen_zip_unzip as calls_zip_unzip,
+    gen_runtime_str_format as calls_runtime_str_format,
     gen_static_callee as calls_static_callee,
     gen_tests as calls_tests,
     gen_to_callable as calls_to_callable,
@@ -6222,6 +6223,9 @@ class Gen:
 
     def zip_unzip(self, t0: Node, val: Node) -> None:
         return calls_zip_unzip(self, t0, val)
+
+    def runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
+        return calls_runtime_str_format(self, fmt, args, want)
 
     def print_star(self, n: Node, args: list[Node]) -> Val:
         return calls_print_star(self, n, args)

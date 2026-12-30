@@ -369,7 +369,7 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
   does: `None` defines `__repr__()`, `__str__()`, `__hash__()` and `__bool__()`, and
   `x.__len__()` raises `AttributeError`. Special methods called with arguments or read as
   values are rejected.
-- `str.format()` and `str.format_map()` of a string literal (see
+- `str.format()` of any str, and `str.format_map()` of a string literal (see
   [formatting](semantics.md#literals-and-formatting)).
 
 `a | b` of two dicts of one type is a new dict, and `a |= b` updates `a` as `a.update(b)` does.

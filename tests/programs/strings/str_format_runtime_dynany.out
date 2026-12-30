@@ -1,0 +1,5 @@
+x 'x'    7
+P<1|> P(1) 2.50
+ab   |'\xe9'
+IndexError: Replacement index 1 out of range for positional args tuple
+[exit 0]

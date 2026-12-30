@@ -127,6 +127,12 @@ applies. Bytes case methods remain ASCII-only.
   its overflow messages differ (`width too big` / `precision too big`).
 - Non-ASCII decimal digits in a format specification, such as `f"{x:٣}"`, raise
   `ValueError`; CPython reads them as numbers.
+- `str.format()` of a format string computed at run time does not read an attribute or an
+  item of an argument: a field such as `{0.real}`, `{0[1]}` or `{cfg[host]}` raises
+  `NotImplementedError`, naming the field, where the formatter reaches it, after the fields
+  before it are formatted; CPython reads the attribute or item. A malformed field name still
+  raises CPython's `ValueError`
+  ([deviation](../../tests/deviations/str_format_runtime_fields.py)).
 
 ### Containers and evaluation order
 

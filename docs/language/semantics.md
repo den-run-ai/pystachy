@@ -146,15 +146,28 @@ applied to a tuple display with one item for each, is evaluated as CPython 3.11+
 as an f-string: each item just before its conversion. Any other `%` evaluates all its
 arguments first.
 
-`str.format()` and `str.format_map()` (also `str.format(FMT, ...)`) also require a literal format
-string or such a module global, compiled like an f-string: automatic and manual numbering, keyword
+`str.format()` and `str.format_map()` (also `str.format(FMT, ...)`) of a literal format string or
+such a module global are compiled like an f-string: automatic and manual numbering, keyword
 fields, `.attr` and `[key]` lookups, `!r`, `!s`, `!a` and nested fields in a spec. The arguments
 are evaluated first, then the fields are formatted left to right; a malformed format, mixed
 numbering, a missing argument or an unknown conversion raises CPython's error when that field is
 reached. `*` unpacks a tuple, or a list after the other positional arguments; `**` unpacks a
 function's `**kwargs`, a dict display with string keys or one `dict[str, T]`. `"...".format` can
-be `map()`'s function, but neither method is otherwise a value, and `fmt.format(value)` of another
-variable format string is rejected.
+be `map()`'s function, but neither method is otherwise a value.
+
+`fmt.format(...)` (and `str.format(fmt, ...)`) of a format string computed at run time is
+formatted by lib's `_pystachy_format`, a port of CPython's parser of format strings: the same
+fields, conversions, nested specs and errors, each field parsed and formatted in turn, so that a
+malformed later field raises after an earlier field's `__format__` has run. The receiver is
+evaluated first, then the arguments in order (a sole `*` pack once the keywords are evaluated);
+they are passed as [`object` values](typing.md#object-storage), which `format()`, `str()` and
+`repr()` format as their own types do, a class's own `__format__`, `__str__` and `__repr__`
+included. An argument that cannot be an `object` value (a typed list, dict or set held in a
+variable, `bytes`) is a compile-time error that names `str(x)` or `repr(x)` as the remedy. `**`
+takes a function's `**kwargs`, a dict display with string keys, or one `dict[str, T]` alone; a
+name given twice raises CPython's `TypeError`. Attribute and item fields raise
+`NotImplementedError` ([deviation](compatibility.md#formatting-limits)). `format_map()` of a
+computed format is rejected.
 
 ## Operators and containers
 

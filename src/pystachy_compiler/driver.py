@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, FORCEJSON, FORMATTED, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedFormats, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text, utf8len
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -236,6 +236,7 @@ def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str
         ld.ext = ext
         ld.keeps = facts.keeps
         ld.nokeep = facts.nokeep
+        ld.formats = FORMATTED[0]
         WRITES.clear()
         try:
             return ld.program(path, src)
@@ -1905,6 +1906,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     CHECKPAST.clear()
     FORCEDYN.clear()
     FORCEJSON.clear()
+    FORMATTED[0] = False
     JSONTYPED.clear()
     ITERFIELDS[0] = 0
     BAREANN[0] = 0
@@ -2041,6 +2043,22 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             else:
                 FORCEDYN[fell.file] = True
                 print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
+            second = facts.iterfields
+            third = facts.bareann
+            facts = Facts()
+            facts.iterfields = second
+            facts.bareann = third
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
+        except NeedFormats:
+            # (compiled again from the start, as after a Fallback, whose modules stay opted in, with
+            # lib's formatter of run-time formats loaded: no warning, as nothing the program says
+            # changes)
+            around = None
+            WRITES.clear()
+            FORMATTED[0] = True
             second = facts.iterfields
             third = facts.bareann
             facts = Facts()

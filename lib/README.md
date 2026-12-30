@@ -265,6 +265,11 @@ do not import it. See [range objects](../docs/language/semantics.md#range-object
 rows there are. The compiler loads it for a program that calls `zip()` with a starred argument;
 programs do not import it. See [variadic arguments](../docs/language/typing.md#variadic-arguments).
 
+`_pystachy_format.py` formats `str.format()` of a format string computed at run time, a port of
+CPython 3.13's parser of format strings over `object` values. The driver loads it once an attempt
+to compile a program reaches such a call; programs do not import it. See
+[formatting](../docs/language/semantics.md#literals-and-formatting).
+
 `_pystachy_object.py` holds the class of the objects that `object()` makes, sentinels. The compiler
 loads it for a program that may call `object()`; programs do not import it. See
 [sentinels](../docs/language/semantics.md#sentinels).

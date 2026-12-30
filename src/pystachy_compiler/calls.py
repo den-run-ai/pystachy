@@ -4,14 +4,14 @@ from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts
 from src.pystachy_compiler.builtin_bases import bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
-from src.pystachy_compiler.diagnostics import Rejoin, dynamic_program, shown, where
+from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -146,6 +146,8 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         fmt = self.const_str(args[0])
         if fmt.kind == "str":
             return self.str_format(fmt.s, f.s, args[1:])  # (str.format("...", args), also of a module's FMT)
+        if f.s == "format" and args[0].kind not in ["kw", "starred", "dstar"] and self.dry(args[0]) == "str":
+            return self.runtime_str_format(self.expr(args[0], "str"), args[1:], want)  # (str.format(fmt, ...) of a run-time fmt)
         if len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) > 0:
             self.err(runtime_format(f.s))
     if f.kind == "index" and f.kids[0].kind == "name" and f.kids[0].s in self.tparams and f.kids[0].s not in self.ltype:
@@ -339,7 +341,9 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
         receiver = self.expr(f.kids[0], "")
         if self.reference_union(receiver.t):
             self.err("reference union methods do not support unpacked arguments")
-        if receiver.t == "str" and (f.s == "format" or f.s == "format_map"):
+        if receiver.t == "str" and f.s == "format":
+            return self.runtime_str_format(receiver, args, want)  # (of a format computed at run time)
+        if receiver.t == "str" and f.s == "format_map":
             self.err(runtime_format(f.s))
         if unopt(receiver.t) in self.ifaces:
             self.iface_early(unopt(receiver.t), f.s)  # (read before the stars' iterables: interfaces.py)
@@ -973,6 +977,130 @@ def gen_zip_unzip(self, t0: Node, val: Node) -> None:
         made.append(Val(self.rt("pys_vtuple_new", "ptr", [f"ptr {column.v}"]), self.ctype("vtuple", [elem(column.t)])))
     for i in range(k):
         self.assign(t0.kids[i], made[i])
+
+
+def format_item_types(self, t: str) -> list[str]:
+    # the types of the items a star of a value of type t gives str.format() of a run-time format
+    if is_list(t) or is_vtuple(t):
+        return [targs(t)[0]]
+    if is_tuple(t):
+        return targs(t)
+    if t == "str":
+        return ["str"]
+    if t == RANGEC:
+        return ["int"]
+    if is_dict(t):
+        return [targs(t)[0]]
+    if is_set(t) or is_gen(t):
+        return [targs(t)[0]]
+    return [t]
+
+
+def format_boxable(self, t: str) -> bool:
+    # whether a value of type t can be an object value that lib's formatter of run-time formats
+    # takes (runtime_str_format); else a compile error that names the remedy
+    why = self.dyn_boxable(t)
+    if why != "":
+        self.err(f"str.format() of a format string computed at run time takes its arguments as object values, and {why}: pass str(x) or repr(x) of it, which the field formats as the value would be")
+    return True
+
+
+def format_boxable_value(self, v: Val, held: str) -> Val:
+    # v, an argument of str.format() of a run-time format, evaluated for an object value: as it
+    # is where it is one already (a display made so), else checked (format_boxable)
+    if v.t != held:
+        format_boxable(self, v.t)
+    return v
+
+
+def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
+    # fmt.format(*args, **kwargs) of a str fmt that only the run time knows, fmt evaluated already:
+    # lib's _pystachy_format formats it, with CPython's errors, each field parsed and formatted in
+    # turn. The arguments are evaluated here in order, the positional ones boxed as object values
+    # into a list (a sole star's items taken once the keywords are evaluated, as CPython takes
+    # them), the keyword ones (also of ** of a **kwargs record or a dict display with str keys)
+    # into a dict; a name given twice is CPython's TypeError once all are evaluated. An attribute
+    # or item field raises NotImplementedError where the formatter reaches it
+    # (tests/deviations/str_format_runtime_fields.py). An attempt that gets here before lib's
+    # module is loaded makes the driver compile the program again with it (NeedFormats), so that
+    # a program that never formats so loads nothing more
+    if FORMATS + "$format_string" not in self.funcs:
+        if not self.drying and not self.rtmode and self.libdir != "" and not lib_file(self.line, self.libdir) and not FORMATTED[0]:
+            raise NeedFormats()
+        self.err(runtime_format("format"))
+    fn = self.funcs[FORMATS + "$format_string"]
+    line = self.line
+    held = elem(fn.ptypes[1])  # (the object values the formatter takes)
+    given = [a for a in args if a.kind != "kw" and a.kind != "dstar"]
+    kws = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
+    sole = len(given) == 1 and given[0].kind == "starred" and len(kws) > 0
+    pos: list[Node] = []
+    for a in given:
+        if a.kind == "starred":
+            v = self.expr(a.kids[0], "")
+            for t in format_item_types(self, v.t):
+                format_boxable(self, t)
+            pos.append(mk("starred", "", a.line, [self.vnode(v)]))
+        else:
+            pos.append(self.vnode(format_boxable_value(self, self.expr(a, held), held)))
+    items = Val("", "")
+    if not sole:
+        items = self.expr(mk("list", "", line, pos), fn.ptypes[1])
+    groups: list[list[str]] = []
+    names: list[str] = []
+    values: list[Node] = []
+    for a in kws:
+        group: list[str] = []
+        if a.kind == "kw":
+            group.append(a.s)
+            values.append(self.vnode(format_boxable_value(self, self.expr(a.kids[0], held), held)))
+        elif a.kids[0].kind == "dict" and len([i for i in range(0, len(a.kids[0].kids), 2) if a.kids[0].kids[i].kind != "str"]) == 0:
+            d = a.kids[0]
+            for i in range(0, len(d.kids), 2):
+                vn = self.vnode(format_boxable_value(self, self.expr(d.kids[i + 1], held), held))
+                if d.kids[i].s in group:
+                    values[len(values) - len(group) + group.index(d.kids[i].s)] = vn  # (a display's later value of a key)
+                else:
+                    group.append(d.kids[i].s)
+                    values.append(vn)
+        else:
+            r = self.expr(a.kids[0], "")
+            if len(kws) == 1 and is_dict(unopt(r.t)) and targs(unopt(r.t))[0] == "str" and format_boxable(self, targs(unopt(r.t))[1]):
+                # (the one ** of a dict with str keys: a new dict of its items, which no other
+                # keyword argument can repeat, as CPython's call copies them)
+                r = self.unwrap(r, "TypeError: str.format() argument after ** must be a mapping, not NoneType")
+                pair = mk("tuple", "", line, [made_var("__pys_key", line), made_var("__pys_value", line)])
+                pair.made = True
+                table = self.expr(mk("dictcomp", "", line, [mk("listcomp", "", line, [mk("tuple", "", line, [mk("name", "__pys_key", line, []), mk("name", "__pys_value", line, [])]), pair, mk("call", "", line, [mk("attr", "items", line, [self.vnode(r)])])])]), fn.ptypes[2])
+                self.line = line
+                if sole:
+                    items = self.expr(mk("list", "", line, pos), fn.ptypes[1])
+                self.add(Ins("init", "", FORMATS))
+                return self.call_fn(fn, [], [self.vnode(fmt), self.vnode(items), self.vnode(table), mk("True", "", line, [])], "str")
+            if not is_kw(r.t):
+                self.err(f"** of a {typestr(r.t)} into str.format() is not supported: of a function's **kwargs, a dict display with str keys, or a dict with str keys alone, it is")
+            rn = kw_names(r.t)
+            for i in range(len(rn)):
+                group.append(rn[i])
+                values.append(self.vnode(format_boxable_value(self, self.tget(self.kw_tuple(r), i), held)))
+        groups.append(group)
+        names = names + group
+    self.line = line
+    if sole:
+        items = self.expr(mk("list", "", line, pos), fn.ptypes[1])
+    for i in range(len(names)):
+        if names[i] in names[:i]:
+            self.raise_("TypeError", self.sconst(f"str.format() got multiple values for keyword argument '{names[i]}'"))
+            self.place(self.label())
+            self.blk.dead = True
+            return Val(self.sconst(""), "str")
+    kids: list[Node] = []
+    for i in range(len(names)):
+        kids.append(mk("str", names[i], line, []))
+        kids.append(values[i])
+    table = self.expr(mk("dict", "", line, kids), fn.ptypes[2])
+    self.add(Ins("init", "", FORMATS))  # (its module's code, as an import runs it: nothing may import it)
+    return self.call_fn(fn, [], [self.vnode(fmt), self.vnode(items), self.vnode(table), mk("True", "", line, [])], "str")
 
 
 def gen_star_who(self, f: Node) -> str:

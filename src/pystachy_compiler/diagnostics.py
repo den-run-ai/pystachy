@@ -79,6 +79,9 @@ FORCEDYN: dict[str, bool] = {}
 # (Fallback.json). JSONTYPED holds the files of such modules in which an attempt of the compilation
 # compiled such a result as a JSONValue: only those may take the second level
 FORCEJSON: dict[str, bool] = {}
+# whether an attempt compiled a str's format() of a format computed at run time: lib's formatter is
+# loaded from the next attempt of the program on (NeedFormats, Loader.formats), not before
+FORMATTED: list[bool] = [False]
 JSONTYPED: dict[str, bool] = {}
 
 # A class body's field annotated Iterable[X] (span: Iterable[int], #1404). 0: the
@@ -646,6 +649,13 @@ class NeedSelectors(Rejoin):
     # its tests read may take literals (or one of them is forwarded to it by its caller's own
     # parameter): Gen.selectors names them, and the program is compiled again with an instance for
     # each call's literal arguments, whose tests of them are decided (templates.py's selectors)
+    pass
+
+
+class NeedFormats(Exception):
+    # A str's format() of a format string that only the run time knows, where lib's formatter is
+    # not loaded: the driver compiles the program again from the start with it (FORMATTED), so
+    # that a program that never needs it loads nothing more (calls.gen_runtime_str_format)
     pass
 
 
