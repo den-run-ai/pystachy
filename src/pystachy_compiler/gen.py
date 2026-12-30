@@ -836,8 +836,6 @@ from src.pystachy_compiler.declarations import (
     gen_field_root as declarations_field_root,
     gen_field_type as declarations_field_type,
     gen_none_field as declarations_none_field,
-    gen_none_narrowed as declarations_none_narrowed,
-    gen_none_retype as declarations_none_retype,
     gen_none_field_store as declarations_none_field_store,
     gen_deferred_field_store as declarations_deferred_field_store,
     gen_deferred_field as declarations_deferred_field,
@@ -1958,7 +1956,7 @@ class Gen:
         self.cmpnode = self.nokey  # the operand of x is None (is not None) being compiled (see none_field)
         self.fieldcmp = False  # the field read being compiled is that operand
         self.rolex = ""  # the object, typed as a secondary base, that the access being compiled knows to be of exactly that class (role_field)
-        self.nonereads: dict[str, str] = {}  # Class.field -> where it was read as None, the only value it gets (none_field); "narrowed Class.field" -> where code read it as None under a test (none_narrowed)
+        self.nonereads: dict[str, str] = {}  # Class.field -> where it was read as None, the only value it gets (none_field)
         self.fieldbusy: dict[str, bool] = {}  # Class.field whose type none_field is looking for
         self.attrvals: dict[str, list[Node]] = {}  # attribute name -> the values the program's code stores to it (attr_values)
         self.attrown: dict[str, list[Node]] = {}  # and the class statement whose method stores each to its self (or nokey)
@@ -4037,12 +4035,6 @@ class Gen:
 
     def none_field(self, cls: str, name: str, cmp: bool) -> str:
         return declarations_none_field(self, cls, name, cmp)
-
-    def none_narrowed(self, n: Node) -> None:
-        declarations_none_narrowed(self, n)
-
-    def none_retype(self, root: ClassInfo, name: str, t: str, at: str) -> None:
-        declarations_none_retype(self, root, name, t, at)
 
     def field_fill(self, root: ClassInfo, name: str) -> str:
         return declarations_field_fill(self, root, name)

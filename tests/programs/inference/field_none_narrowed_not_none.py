@@ -1,8 +1,8 @@
-# A method of a class template compiled while a field has been given only None, read under a test
-# (is not None) that narrows the field to None, reads it as None there; a store compiled later gives the field
-# a list, so that code is compiled again with the field's type, list[int] | None, as if
-# annotated (#2283). (The class is a template for its __init__'s unannotated parameter, and its
-# special method compiles is_active() before anything compiles prepare().)
+# A method of a class template, compiled while a field has been given only None, reads the field
+# in the branch of a test that it is not None; a store compiled later gives the field a list,
+# which that read then sees, as CPython's does (#2283). (The class is a template for its
+# __init__'s unannotated parameter, and its special method compiles is_active() before anything
+# compiles prepare(); none_field_template_*.py read the field after `if ... is None: raise`.)
 class TS:
     def __init__(self, graph=None):
         self._node2info = {}

@@ -996,8 +996,6 @@ def gen_path_value(self, n: Node, key: str) -> Val:
         return Val("", "")
     v = Val(ps[1], ps[2])
     self.path_read(n, v, born, ps[5])
-    if ps[0] == "None" and v.t == NONEVAR:
-        self.none_narrowed(n)  # (it reads a field given only None as None: refine_field)
     return self.narrow_val(v, ps[0])
 
 def gen_path_again(self, n: Node, key: str, v: Val) -> Val:
@@ -1011,8 +1009,6 @@ def gen_path_again(self, n: Node, key: str, v: Val) -> Val:
     if v.t != ps[2]:
         return v
     self.path_read(n, v, born, self.cur)
-    if nt == "None" and v.t == NONEVAR:
-        self.none_narrowed(n)  # (as path_value's)
     if v.idfrom != "" and v.t != BIGOPT and (is_opt(v.t) or is_union(v.t)):
         return self.dyn_unbox(Val(v.idfrom, "dyn"), nt).identity(v)  # (as a local's narrowed read: Gen.read)
     if v.t in self.classes:

@@ -4250,49 +4250,9 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
         # (code compiled before read the field provisionally, none_field: the next pass declares
         # it t from the start, as a join does, and compiles that code again; #2283)
         self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
-    at = self.nonereads.get("narrowed " + root.name + "." + name, "")
-    if at != "":
-        self.none_retype(root, name, t, at)  # (code compiled so far reads it as None: none_narrowed)
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
             self.set_ftype(c, name, t)
-
-def gen_none_retype(self, root: ClassInfo, name: str, t: str, at: str) -> None:
-    # field name of root, which code compiled under a test (at) read as None, holds a t: that
-    # code is stale, so the next pass gives the field this type where it is declared, as an
-    # annotation would (its join hint, read where __init__ sets it to None); the last pass
-    # rejects the program (#2283), unless the code is compiled speculatively (Gen.drying: no
-    # diagnostic of its)
-    if self.last_pass() or self.rtmode:
-        if not self.drying:
-            self.err(f"field '{name}' of {shown(root.name)} was read as None under the test at {at}, before it was given a value of another type; annotate it (self.{name}: T | None = None)")
-        return
-    self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
-
-def gen_none_narrowed(self, n: Node) -> None:
-    # attribute path n (o.name) is read here as None, as a test that read the field when it had
-    # been given only None (NONEVAR, which unopt reads as None) narrowed it: that code is stale
-    # where the program gives the field a value of another type, here already (none_retype) or
-    # later (refine_field), so the read is noted (Gen.nonereads, whose entries an attempt that
-    # is undone takes back)
-    b = n.kids[0]
-    ot = ""
-    if b.kind == "name":
-        ot = self.ltype.get(b.s, "")
-    else:
-        j = self.path_seen(b)
-        ot = self.path_type(self.path_key(b), {}, self.preadv[j].t) if j >= 0 else ""
-    c = unopt(ot)
-    if c not in self.classes or n.s not in self.classes[c].ftypes:
-        return
-    root = self.field_root(self.classes[c], n.s)
-    t = self.classes[c].ftypes[n.s]
-    if t == NONEVAR:
-        key = "narrowed " + root.name + "." + n.s
-        if key not in self.nonereads:
-            self.nonereads[key] = where(self.line)
-    elif is_opt(t) and unopt(t) != "None":
-        self.none_retype(root, n.s, t, where(self.line))  # (typed since the test, by code it called)
 
 def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
     # the type of field name of class cls, which only None has been given so far, read here:
