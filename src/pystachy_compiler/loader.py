@@ -2687,6 +2687,46 @@ def bytearray_import(n: Node) -> None:
     n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
 
 
+def imports_datetime(n: Node) -> bool:
+    # (strptime_import) does tree n import the datetime module anywhere (import datetime, import
+    # datetime as d, from datetime import datetime)?
+    if n.kind == "import":
+        for a in n.kids:
+            if a.kind == "alias" and len(a.kids) > 0 and ((n.s == "" and a.kids[0].s == "datetime") or (n.s == "from" and len(a.kids) == 2 and a.kids[1].s == "datetime")):
+                return True
+        return False
+    for k in n.kids:
+        if imports_datetime(k):
+            return True
+    return False
+
+
+def reads_strptime(n: Node) -> bool:
+    # (strptime_import) does tree n read an attribute named strptime (datetime.strptime, d.strptime)?
+    if n.kind == "attr" and n.s == "strptime":
+        return True
+    for k in n.kids:
+        if reads_strptime(k):
+            return True
+    return False
+
+
+def strptime_import(n: Node) -> None:
+    # module body n that imports datetime and reads an attribute named strptime: the module imports
+    # lib/_strptime.py, after its docstring and __future__ imports, under a name of the compiler's
+    # (_pys_strptime), so that the import of _strptime in lib/datetime.py's datetime.strptime(), a
+    # function's, finds the module loaded, as an import in a function must (CPython imports it at
+    # the first call, which runs no code of the program's: _strptime imports only library modules)
+    if not imports_datetime(n) or not reads_strptime(n):
+        return
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    line = n.kids[at].line if at < len(n.kids) else n.line
+    src = "import _strptime as _pys_strptime\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
+
+
 def import_family(n: Node, fam: dict[str, bool]) -> bool:
     # the names in code n that may name a subclass of ImportError (#1504), added to fam (which holds
     # ImportError, ModuleNotFoundError and the names found so far): a class one of whose bases is
@@ -2781,6 +2821,7 @@ class Loader:
         self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
+        self.libstrptime = False  # do datetime and _strptime name lib/'s modules (strptime_import)?
         self.mods: dict[str, Mod] = {}
         self.order: list[Mod] = []  # every module after those its top-level code imports
         # imports in the functions of imported modules, resolved once all module-level imports
@@ -2926,8 +2967,11 @@ class Loader:
         tb_import(m.body)
         tempfile_calls(m.body)
         binary_opens(m.body)
+        self.libstrptime = not self.rtmode and len(self.dirs) > 0 and self.lib_module("datetime") and self.lib_module("_strptime")
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(m.body)
+        if self.libstrptime:
+            strptime_import(m.body)
         import_module_calls(m.body, "")
         assumed = local_classes(m.body)
         nested_classes(m.body)
@@ -3317,6 +3361,14 @@ class Loader:
                 last = body[i + 1].line - 1 if i + 1 < len(body) else (st.line // LINES + 1) * LINES - 1
                 INTSPANS.append([st.line, last])
 
+    def lib_module(self, name: str) -> bool:
+        # does an import of name find lib/'s module: does no directory before lib/ (the last) hold
+        # NAME.py or NAME/__init__.py? (A namespace directory does not hide lib/'s module.)
+        for d in self.dirs[:-1]:
+            if program_cache.tracked_isfile(d + "/" + name + ".py") or program_cache.tracked_isfile(d + "/" + name + "/__init__.py"):
+                return False
+        return True
+
     def in_lib(self, path: str) -> bool:
         # a file of Pystachy's own lib/ (the last directory of the module path)
         lib = self.dirs[-1] if len(self.dirs) > 0 else ""
@@ -3351,6 +3403,8 @@ class Loader:
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
+        if self.libstrptime:
+            strptime_import(self.parsed[key])
         import_module_calls(self.parsed[key], pkg)
         nested_classes(self.parsed[key])
         cm_methods(self.parsed[key], cm_names(self.parsed[key]))

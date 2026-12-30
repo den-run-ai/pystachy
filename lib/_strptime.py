@@ -10,11 +10,16 @@ FUNCTIONS:
     strptime -- Calculates the time struct represented by the passed-in string
 
 """
-import os
+# Pystachy port of CPython 3.13.16's Lib/_strptime.py (lib/provenance.md), for the C locale, which
+# CPython's LC_TIME is unless a program calls locale.setlocale(): Pystachy has no locale module, so
+# LocaleTime holds the C locale's names and formats. %Z of the local time zone's names, where that
+# zone is not UTC, raises NotImplementedError: Pystachy has no time.tzname. There is no
+# time.strptime() (time.struct_time). The module's code prints nothing and raises nothing as it is
+# imported (loader.strptime_import imports it before a module's own code). The edits carry
+# "Pystachy port" comments; lib/compatibility.md lists the limits.
 import time
-import locale
-import calendar
 import re
+import warnings  # Pystachy port: (imported in TimeRE.pattern() in CPython)
 from re import compile as re_compile
 from re import sub as re_sub
 from re import IGNORECASE
@@ -23,12 +28,13 @@ from datetime import (date as datetime_date,
                       timedelta as datetime_timedelta,
                       timezone as datetime_timezone)
 from _thread import allocate_lock as _thread_allocate_lock
+from _pystachy_time import strftime_at  # Pystachy port: (for LocaleTime's time zone names)
 
 __all__ = []
 
 def _getlang():
     # Figure out what the current language is set to.
-    return locale.getlocale(locale.LC_TIME)
+    return (None, None)  # Pystachy port: (the C locale's, locale.getlocale(locale.LC_TIME))
 
 def _findall(haystack, needle):
     # Find all positions of needle in haystack.
@@ -84,263 +90,58 @@ class LocaleTime(object):
         lang -- Language used by instance (2-item tuple)
     """
 
+    # Pystachy port: the C locale's values, which CPython computes with the calendar module and
+    # time.strftime() in that locale (LC_date_time from the C library's '%a %b %e %H:%M:%S %Y', in
+    # __calc_date_time()); lang is the C locale's
     def __init__(self):
-        """Set all attributes.
-
-        Order of methods called matters for dependency reasons.
-
-        The locale language is set at the offset and then checked again before
-        exiting.  This is to make sure that the attributes were not set with a
-        mix of information from more than one locale.  This would most likely
-        happen when using threads where one thread calls a locale-dependent
-        function while another thread changes the locale while the function in
-        the other thread is still running.  Proper coding would call for
-        locks to prevent changing the locale while locale-dependent code is
-        running.  The check here is done in case someone does not think about
-        doing this.
-
-        Only other possible issue is if someone changed the timezone and did
-        not call tz.tzset .  That is an issue for the programmer, though,
-        since changing the timezone is worthless without that call.
-
-        """
+        """Set all attributes."""
         self.lang = _getlang()
-        self.__calc_weekday()
-        self.__calc_month()
-        self.__calc_am_pm()
-        self.__calc_alt_digits()
+        self.a_weekday = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+        self.f_weekday = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+        self.a_month = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+        self.f_month = ['', 'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+                        'september', 'october', 'november', 'december']
+        self.am_pm = ['am', 'pm']
+        self.LC_alt_digits: tuple[str, ...] = ()
+        self.LC_date_time = '%a %b %d %H:%M:%S %Y'
+        self.LC_date = '%m/%d/%y'
+        self.LC_time = '%H:%M:%S'
+        self.LC_time_ampm = '%I:%M:%S %p'
         self.__calc_timezone()
-        self.__calc_date_time()
-        if _getlang() != self.lang:
-            raise ValueError("locale changed during initialization")
-        if time.tzname != self.tzname or time.daylight != self.daylight:
-            raise ValueError("timezone changed during initialization")
-
-    def __calc_weekday(self):
-        # Set self.a_weekday and self.f_weekday using the calendar
-        # module.
-        a_weekday = [calendar.day_abbr[i].lower() for i in range(7)]
-        f_weekday = [calendar.day_name[i].lower() for i in range(7)]
-        self.a_weekday = a_weekday
-        self.f_weekday = f_weekday
-
-    def __calc_month(self):
-        # Set self.f_month and self.a_month using the calendar module.
-        a_month = [calendar.month_abbr[i].lower() for i in range(13)]
-        f_month = [calendar.month_name[i].lower() for i in range(13)]
-        self.a_month = a_month
-        self.f_month = f_month
-
-    def __calc_am_pm(self):
-        # Set self.am_pm by using time.strftime().
-
-        # The magic date (1999,3,17,hour,44,55,2,76,0) is not really that
-        # magical; just happened to have used it everywhere else where a
-        # static date was needed.
-        am_pm = []
-        for hour in (1, 22):
-            time_tuple = time.struct_time((1999,3,17,hour,44,55,2,76,0))
-            # br_FR has AM/PM info (' ',' ').
-            am_pm.append(time.strftime("%p", time_tuple).lower().strip())
-        self.am_pm = am_pm
-
-    def __calc_alt_digits(self):
-        # Set self.LC_alt_digits by using time.strftime().
-
-        # The magic data should contain all decimal digits.
-        time_tuple = time.struct_time((1998, 1, 27, 10, 43, 56, 1, 27, 0))
-        s = time.strftime("%x%X", time_tuple)
-        if s.isascii():
-            # Fast path -- all digits are ASCII.
-            self.LC_alt_digits = ()
-            return
-
-        digits = ''.join(sorted(set(re.findall(r'\d', s))))
-        if len(digits) == 10 and ord(digits[-1]) == ord(digits[0]) + 9:
-            # All 10 decimal digits from the same set.
-            if digits.isascii():
-                # All digits are ASCII.
-                self.LC_alt_digits = ()
-                return
-
-            self.LC_alt_digits = [a + b for a in digits for b in digits]
-            # Test whether the numbers contain leading zero.
-            time_tuple2 = time.struct_time((2000, 1, 1, 1, 1, 1, 5, 1, 0))
-            if self.LC_alt_digits[1] not in time.strftime("%x %X", time_tuple2):
-                self.LC_alt_digits[:10] = digits
-            return
-
-        # Either non-Gregorian calendar or non-decimal numbers.
-        if {'\u4e00', '\u4e03', '\u4e5d', '\u5341', '\u5eff'}.issubset(s):
-            # lzh_TW
-            self.LC_alt_digits = lzh_TW_alt_digits
-            return
-
-        self.LC_alt_digits = None
-
-    def __calc_date_time(self):
-        # Set self.LC_date_time, self.LC_date, self.LC_time and
-        # self.LC_time_ampm by using time.strftime().
-
-        # Use (1999,3,17,22,44,55,2,76,0) for magic date because the amount of
-        # overloaded numbers is minimized.  The order in which searches for
-        # values within the format string is very important; it eliminates
-        # possible ambiguity for what something represents.
-        time_tuple = time.struct_time((1999,3,17,22,44,55,2,76,0))
-        time_tuple2 = time.struct_time((1999,1,3,1,1,1,6,3,0))
-        replacement_pairs = []
-
-        # Non-ASCII digits
-        if self.LC_alt_digits or self.LC_alt_digits is None:
-            for n, d in [(19, '%OC'), (99, '%Oy'), (22, '%OH'),
-                         (44, '%OM'), (55, '%OS'), (17, '%Od'),
-                         (3, '%Om'), (2, '%Ow'), (10, '%OI')]:
-                if self.LC_alt_digits is None:
-                    s = chr(0x660 + n // 10) + chr(0x660 + n % 10)
-                    replacement_pairs.append((s, d))
-                    if n < 10:
-                        replacement_pairs.append((s[1], d))
-                elif len(self.LC_alt_digits) > n:
-                    replacement_pairs.append((self.LC_alt_digits[n], d))
-                else:
-                    replacement_pairs.append((time.strftime(d, time_tuple), d))
-        replacement_pairs += [
-            ('1999', '%Y'), ('99', '%y'), ('22', '%H'),
-            ('44', '%M'), ('55', '%S'), ('76', '%j'),
-            ('17', '%d'), ('03', '%m'), ('3', '%m'),
-            # '3' needed for when no leading zero.
-            ('2', '%w'), ('10', '%I'),
-        ]
-
-        date_time = []
-        for directive in ('%c', '%x', '%X', '%r'):
-            current_format = time.strftime(directive, time_tuple).lower()
-            current_format = current_format.replace('%', '%%')
-            # The month and the day of the week formats are treated specially
-            # because of a possible ambiguity in some locales where the full
-            # and abbreviated names are equal or names of different types
-            # are equal. See doc of __find_month_format for more details.
-            lst, fmt = self.__find_weekday_format(directive)
-            if lst:
-                current_format = current_format.replace(lst[2], fmt, 1)
-            lst, fmt = self.__find_month_format(directive)
-            if lst:
-                current_format = current_format.replace(lst[3], fmt, 1)
-            if self.am_pm[1]:
-                # Must deal with possible lack of locale info
-                # manifesting itself as the empty string (e.g., Swedish's
-                # lack of AM/PM info) or a platform returning a tuple of empty
-                # strings (e.g., MacOS 9 having timezone as ('','')).
-                current_format = current_format.replace(self.am_pm[1], '%p')
-            for tz_values in self.timezone:
-                for tz in tz_values:
-                    if tz:
-                        current_format = current_format.replace(tz, "%Z")
-            # Transform all non-ASCII digits to digits in range U+0660 to U+0669.
-            if not current_format.isascii() and self.LC_alt_digits is None:
-                current_format = re_sub(r'\d(?<![0-9])',
-                                        lambda m: chr(0x0660 + int(m[0])),
-                                        current_format)
-            for old, new in replacement_pairs:
-                current_format = current_format.replace(old, new)
-            # If %W is used, then Sunday, 2005-01-03 will fall on week 0 since
-            # 2005-01-03 occurs before the first Monday of the year.  Otherwise
-            # %U is used.
-            if '00' in time.strftime(directive, time_tuple2):
-                U_W = '%W'
-            else:
-                U_W = '%U'
-            current_format = current_format.replace('11', U_W)
-            date_time.append(current_format)
-        self.LC_date_time = date_time[0]
-        self.LC_date = date_time[1]
-        self.LC_time = date_time[2]
-        self.LC_time_ampm = date_time[3]
-
-    def __find_month_format(self, directive):
-        """Find the month format appropriate for the current locale.
-
-        In some locales (for example French and Hebrew), the default month
-        used in __calc_date_time has the same name in full and abbreviated
-        form.  Also, the month name can by accident match other part of the
-        representation: the day of the week name (for example in Morisyen)
-        or the month number (for example in Japanese).  Thus, cycle months
-        of the year and find all positions that match the month name for
-        each month,  If no common positions are found, the representation
-        does not use the month name.
-        """
-        full_indices = abbr_indices = None
-        for m in range(1, 13):
-            time_tuple = time.struct_time((1999, m, 17, 22, 44, 55, 2, 76, 0))
-            datetime = time.strftime(directive, time_tuple).lower()
-            indices = set(_findall(datetime, self.f_month[m]))
-            if full_indices is None:
-                full_indices = indices
-            else:
-                full_indices &= indices
-            indices = set(_findall(datetime, self.a_month[m]))
-            if abbr_indices is None:
-                abbr_indices = set(indices)
-            else:
-                abbr_indices &= indices
-            if not full_indices and not abbr_indices:
-                return None, None
-        if full_indices:
-            return self.f_month, '%B'
-        if abbr_indices:
-            return self.a_month, '%b'
-        return None, None
-
-    def __find_weekday_format(self, directive):
-        """Find the day of the week format appropriate for the current locale.
-
-        Similar to __find_month_format().
-        """
-        full_indices = abbr_indices = None
-        for wd in range(7):
-            time_tuple = time.struct_time((1999, 3, 17, 22, 44, 55, wd, 76, 0))
-            datetime = time.strftime(directive, time_tuple).lower()
-            indices = set(_findall(datetime, self.f_weekday[wd]))
-            if full_indices is None:
-                full_indices = indices
-            else:
-                full_indices &= indices
-            if self.f_weekday[wd] != self.a_weekday[wd]:
-                indices = set(_findall(datetime, self.a_weekday[wd]))
-            if abbr_indices is None:
-                abbr_indices = set(indices)
-            else:
-                abbr_indices &= indices
-            if not full_indices and not abbr_indices:
-                return None, None
-        if full_indices:
-            return self.f_weekday, '%A'
-        if abbr_indices:
-            return self.a_weekday, '%a'
-        return None, None
 
     def __calc_timezone(self):
-        # Set self.timezone by using time.tzname.
-        # Do not worry about possibility of time.tzname[0] == time.tzname[1]
-        # and time.daylight; handle that in strptime.
-        try:
-            time.tzset()
-        except AttributeError:
-            pass
-        self.tzname = time.tzname
-        self.daylight = time.daylight
-        no_saving = frozenset({"utc", "gmt", self.tzname[0].lower()})
-        if self.daylight:
-            has_saving = frozenset({self.tzname[1].lower()})
-        else:
-            has_saving = frozenset()
+        # Pystachy port: UTC's tzname and daylight, which are CPython's where the local time zone is
+        # UTC. local_zones holds the local zone's other names, now and in half a year, as the C
+        # library's localtime_r() and strftime() give them: CPython's time.tzname names that zone
+        # from tzset(), and _strptime() raises NotImplementedError for them (there is no time.tzname)
+        self.tzname = ('UTC', 'UTC')
+        self.daylight = 0
+        no_saving: frozenset[str] = frozenset({"utc", "gmt"})
+        has_saving: frozenset[str] = frozenset()
         self.timezone = (no_saving, has_saving)
+        names: set[str] = set()
+        try:
+            now = time.time()
+            names = {strftime_at('%Z', now).lower(), strftime_at('%Z', now + 15778800.0).lower()}
+        except (OSError, OverflowError, ValueError):
+            pass  # (a clock that localtime_r() cannot convert: UTC's names only; the import raises nothing)
+        self.local_zones: frozenset[str] = frozenset(name for name in names
+                                                     if name and name not in no_saving)
 
 
-class TimeRE(dict):
+class _BadDirective(Exception):
+    # Pystachy port: the KeyError that TimeRE's lookup of a directive raises, whose args[0] (the
+    # directive) _strptime() reads: Pystachy's exceptions have no args
+    def __init__(self, directive: str):
+        Exception.__init__(self, directive)
+        self.directive = directive
+
+
+# Pystachy port: TimeRE holds its mapping in a dict, where CPython's derives from dict
+class TimeRE:
     """Handle conversion from format directives to regexes."""
 
-    def __init__(self, locale_time=None):
+    def __init__(self, locale_time: LocaleTime | None = None):
         """Create keys/values.
 
         Order of execution is important for dependency reasons.
@@ -350,8 +151,7 @@ class TimeRE(dict):
             self.locale_time = locale_time
         else:
             self.locale_time = LocaleTime()
-        base = super()
-        mapping = {
+        mapping: dict[str, str] = {
             # The " [1-9]" part of the regex is to make %c from ANSI C work
             'd': r"(?P<d>3[0-1]|[1-2]\d|0[1-9]|[1-9]| [1-9])",
             'f': r"(?P<f>[0-9]{1,6})",
@@ -377,8 +177,9 @@ class TimeRE(dict):
             'B': self.__seqToRE(_fixmonths(self.locale_time.f_month[1:]), 'B'),
             'b': self.__seqToRE(_fixmonths(self.locale_time.a_month[1:]), 'b'),
             'p': self.__seqToRE(self.locale_time.am_pm, 'p'),
-            'Z': self.__seqToRE((tz for tz_names in self.locale_time.timezone
-                                        for tz in tz_names),
+            # Pystachy port: also the local time zone's names, which _strptime() rejects
+            'Z': self.__seqToRE([tz for tz_names in self.locale_time.timezone
+                                        for tz in tz_names] + list(self.locale_time.local_zones),
                                 'Z'),
             '%': '%'}
         if self.locale_time.LC_alt_digits is None:
@@ -415,13 +216,19 @@ class TimeRE(dict):
         })
         mapping['W'] = mapping['U'].replace('U', 'W')
 
-        base.__init__(mapping)
-        base.__setitem__('T', self.pattern('%H:%M:%S'))
-        base.__setitem__('R', self.pattern('%H:%M'))
-        base.__setitem__('r', self.pattern(self.locale_time.LC_time_ampm))
-        base.__setitem__('X', self.pattern(self.locale_time.LC_time))
-        base.__setitem__('x', self.pattern(self.locale_time.LC_date))
-        base.__setitem__('c', self.pattern(self.locale_time.LC_date_time))
+        self._mapping = mapping  # Pystachy port: (base.__init__(mapping))
+        self._mapping['T'] = self.pattern('%H:%M:%S')
+        self._mapping['R'] = self.pattern('%H:%M')
+        self._mapping['r'] = self.pattern(self.locale_time.LC_time_ampm)
+        self._mapping['X'] = self.pattern(self.locale_time.LC_time)
+        self._mapping['x'] = self.pattern(self.locale_time.LC_date)
+        self._mapping['c'] = self.pattern(self.locale_time.LC_date_time)
+
+    def __getitem__(self, directive: str) -> str:
+        # Pystachy port: (dict's, whose KeyError _strptime() reports as a bad directive)
+        if directive not in self._mapping:
+            raise _BadDirective(directive)
+        return self._mapping[directive]
 
     def __seqToRE(self, to_convert, directive, altregex=None):
         """Convert a list to a regex string for matching a directive.
@@ -432,13 +239,14 @@ class TimeRE(dict):
         matching when 'abcdef' should have been the match).
 
         """
-        to_convert = sorted(to_convert, key=len, reverse=True)
-        for value in to_convert:
+        # Pystachy port: the sorted values in a list of their own (to_convert may be a generator)
+        values = sorted(to_convert, key=len, reverse=True)
+        for value in values:
             if value != '':
                 break
         else:
             return ''
-        regex = '|'.join(re_escape(stuff) for stuff in to_convert)
+        regex = '|'.join(re_escape(stuff) for stuff in values)
         if altregex is not None:
             regex += '|' + altregex
         return '(?P<%s>%s)' % (directive, regex)
@@ -458,27 +266,31 @@ class TimeRE(dict):
         format = re_sub(r"'", "['\u02bc]", format)  # needed for br_FR
         year_in_format = False
         day_of_month_in_format = False
-        def repl(m):
-            format_char = m[1]
-            match format_char:
-                case 'Y' | 'y' | 'G':
-                    nonlocal year_in_format
-                    year_in_format = True
-                case 'd':
-                    nonlocal day_of_month_in_format
-                    day_of_month_in_format = True
-            return self[format_char]
-        format = re_sub(r'%[-_0^#]*[0-9]*([OE]?\\?.?)', repl, format)
+        # Pystachy port: the directives replaced in a loop over their matches, where CPython's
+        # re_sub() calls repl(), which sets the two flags as nonlocal names
+        pieces: list[str] = []
+        at = 0
+        for m in re.finditer(r'%[-_0^#]*[0-9]*([OE]?\\?.?)', format):
+            format_char = m[1] or ''  # (the group takes part in each match)
+            if format_char in ('Y', 'y', 'G'):
+                year_in_format = True
+            elif format_char == 'd':
+                day_of_month_in_format = True
+            pieces.append(format[at:m.start()])
+            pieces.append(self[format_char])
+            at = m.end()
+        pieces.append(format[at:])
+        format = ''.join(pieces)
         if day_of_month_in_format and not year_in_format:
-            import warnings
+            # Pystachy port: warnings imported by the module, and no skip_file_prefixes (os), as
+            # Pystachy's warnings report no caller's file
             warnings.warn("""\
 Parsing dates involving a day of month without a year specified is ambiguious
 and fails to parse leap day. The default behavior will change in Python 3.15
 to either always raise an exception or to use a different default year (TBD).
 To avoid trouble, add a specific year to the input & format.
 See https://github.com/python/cpython/issues/70647.""",
-                          DeprecationWarning,
-                          skip_file_prefixes=(os.path.dirname(__file__),))
+                          DeprecationWarning)
         return format
 
     def compile(self, format):
@@ -490,7 +302,12 @@ _cache_lock = _thread_allocate_lock()
 # first!
 _TimeRE_cache = TimeRE()
 _CACHE_MAX_SIZE = 5 # Max number of regexes stored in _regex_cache
-_regex_cache = {}
+_regex_cache: dict[str, re.Pattern[str]] = {}  # Pystachy port: (annotated)
+
+def _parse_int(s: str) -> int:
+    # Pystachy port: (_strptime()'s parse_int, int in the C locale)
+    return int(s)
+
 
 def _calc_julian_from_U_or_W(year, week_of_year, day_of_week, week_starts_Mon):
     """Calculate the Julian day based on the year, week of the year, and day of
@@ -525,13 +342,8 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
 
     global _TimeRE_cache, _regex_cache
     with _cache_lock:
+        # Pystachy port: the C locale's and UTC's values, which do not change (LocaleTime)
         locale_time = _TimeRE_cache.locale_time
-        if (_getlang() != locale_time.lang or
-            time.tzname != locale_time.tzname or
-            time.daylight != locale_time.daylight):
-            _TimeRE_cache = TimeRE()
-            _regex_cache.clear()
-            locale_time = _TimeRE_cache.locale_time
         if len(_regex_cache) > _CACHE_MAX_SIZE:
             _regex_cache.clear()
         format_regex = _regex_cache.get(format)
@@ -540,9 +352,9 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
                 format_regex = _TimeRE_cache.compile(format)
             # KeyError raised when a bad format is found; can be specified as
             # \\, in which case it was a stray % but with a space after it
-            except KeyError as err:
-                bad_directive = err.args[0]
-                del err
+            except _BadDirective as err:  # Pystachy port: (a KeyError, its args[0])
+                bad_directive = err.directive
+                # Pystachy port: (no del err, which drops CPython's traceback cycle)
                 bad_directive = bad_directive.replace('\\s', '')
                 if not bad_directive:
                     raise ValueError("stray %% in format '%s'" % format) from None
@@ -569,15 +381,10 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
     # weekday and julian defaulted to None so as to signal need to calculate
     # values
     weekday = julian = None
-    found_dict = found.groupdict()
-    if locale_time.LC_alt_digits:
-        def parse_int(s):
-            try:
-                return locale_time.LC_alt_digits.index(s)
-            except ValueError:
-                return int(s)
-    else:
-        parse_int = int
+    # Pystachy port: each group's text a str, as every directive's group takes part in a match,
+    # and parse_int() int(), as the C locale has no alternative digits
+    found_dict: dict[str, str] = {k: v or '' for k, v in found.groupdict().items()}
+    parse_int = _parse_int
 
     for group_key in found_dict.keys():
         # Directives not explicitly handled below:
@@ -676,7 +483,7 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
                         z = z[:5] + z[6:]
                 hours = int(z[1:3])
                 minutes = int(z[3:5])
-                seconds = int(z[5:7] or 0)
+                seconds = int(z[5:7] or '0')  # Pystachy port: ('0', a str as z[5:7] is)
                 gmtoff = (hours * 60 * 60) + (minutes * 60) + seconds
                 gmtoff_remainder = z[8:]
                 # Pad to always return microseconds.
@@ -689,13 +496,21 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
             # Since -1 is default value only need to worry about setting tz if
             # it can be something other than -1.
             found_zone = found_dict['Z'].lower()
+            if found_zone in locale_time.local_zones:
+                # Pystachy port: (CPython's time.tzname, whose names it parses)
+                raise NotImplementedError(
+                    "%%Z of the local time zone's name %r is not supported: Pystachy has no "
+                    "time.tzname; parse a UTC offset with %%z, or remove the name from the "
+                    "string" % found_dict['Z'])
             for value, tz_values in enumerate(locale_time.timezone):
                 if found_zone in tz_values:
                     # Deal with bad locale setup where timezone names are the
                     # same and yet time.daylight is true; too ambiguous to
                     # be able to tell what timezone has daylight savings
-                    if (time.tzname[0] == time.tzname[1] and
-                       time.daylight and found_zone not in ("utc", "gmt")):
+                    # Pystachy port: (locale_time's tzname and daylight, UTC's, where
+                    # CPython reads the time module's)
+                    if (locale_time.tzname[0] == locale_time.tzname[1] and
+                       locale_time.daylight and found_zone not in ("utc", "gmt")):
                         break
                     else:
                         tz = value
@@ -744,7 +559,8 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
             day = datetime_result.day
         if julian is not None and julian <= 0:
             year -= 1
-            yday = 366 if calendar.isleap(year) else 365
+            # Pystachy port: (calendar.isleap(year))
+            yday = 366 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 365
             julian += yday
 
     if julian is None:
@@ -777,24 +593,21 @@ def _strptime(data_string, format="%a %b %d %H:%M:%S %Y"):
             hour, minute, second,
             weekday, julian, tz, tzname, gmtoff), fraction, gmtoff_fraction
 
-def _strptime_time(data_string, format="%a %b %d %H:%M:%S %Y"):
-    """Return a time struct based on the input string and the
-    format string."""
-    tt = _strptime(data_string, format)[0]
-    return time.struct_time(tt[:time._STRUCT_TM_ITEMS])
+# Pystachy port: no _strptime_time(), for time.strptime(): Pystachy has no time.struct_time
 
 def _strptime_datetime(cls, data_string, format="%a %b %d %H:%M:%S %Y"):
     """Return a class cls instance based on the input string and the
     format string."""
     tt, fraction, gmtoff_fraction = _strptime(data_string, format)
     tzname, gmtoff = tt[-2:]
-    args = tt[:6] + (fraction,)
+    # Pystachy port: cls called with the fields, then the zone, where CPython unpacks a tuple of
+    # the first six and the fraction, and the zone
     if gmtoff is not None:
         tzdelta = datetime_timedelta(seconds=gmtoff, microseconds=gmtoff_fraction)
         if tzname:
             tz = datetime_timezone(tzdelta, tzname)
         else:
             tz = datetime_timezone(tzdelta)
-        args += (tz,)
+        return cls(tt[0], tt[1], tt[2], tt[3], tt[4], tt[5], fraction, tz)
 
-    return cls(*args)
+    return cls(tt[0], tt[1], tt[2], tt[3], tt[4], tt[5], fraction)

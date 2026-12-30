@@ -405,6 +405,14 @@ or generator/async initializers retain eager formatting
   modules have one, and neither has a namespace package, whose `__file__` is `None` in
   CPython: both are rejected
   ([error test](../../tests/errors/io/file_name.py)).
+- **`datetime.strptime()`** imports `_strptime` before the code of a module that imports
+  `datetime` and reads an attribute named `strptime`, where CPython imports it at the first
+  call; `_strptime`'s module code prints and raises nothing. Where the local time zone is not
+  UTC, a `%Z` of its names raises `NotImplementedError`
+  ([deviation](../../tests/deviations/lib_strptime_local_zone.py)), and the warning of a day
+  without a year shows at `<sys>`, line 0
+  ([deviation](../../tests/deviations/lib_strptime_warning.py)); see
+  [`datetime`](../../lib/compatibility.md#datetime).
 - **`mypy_extensions`:** Pystachy's own module makes the native integer names (`i64`,
   `u8`, ...) aliases of `int`, so `i64 is int` and `i64.__name__ == "int"`; the package's
   are classes whose calls return an `int`. Its `FlexibleAlias` is the generic class that

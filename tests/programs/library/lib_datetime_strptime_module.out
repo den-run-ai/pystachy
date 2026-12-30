@@ -1,0 +1,10 @@
+datetime.datetime(2024, 3, 4, 5, 6)
+Friday 31 December 1999
+2024-01-02 03:04:05.250000-01:30 UTC-01:30 2024-01-02 04:34:05.250000+00:00
+0 12
+datetime.datetime(1900, 1, 10, 0, 0)
+ValueError: day is out of range for month
+datetime.datetime(2024, 3, 4, 0, 0)
+DeprecationWarning Parsing dates involving a day of month without a year specified is ambiguious
+DeprecationWarning Parsing dates involving a day of month without a year specified is ambiguious
+[exit 0]

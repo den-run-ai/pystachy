@@ -113,7 +113,7 @@ their `_ns` forms and `sleep()`.
 
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
-| 🟡 `datetime` | Adapted CPython (`_pydatetime`, following `_datetime`) | `timedelta`, `date`, `time`, `datetime`, fixed-offset `timezone`, `tzinfo` subclasses, ISO 8601, `strftime()` | No local time zone; no `strptime()` or pickling |
+| 🟡 `datetime` | Adapted CPython (`_pydatetime`, following `_datetime`; `_strptime`) | `timedelta`, `date`, `time`, `datetime`, fixed-offset `timezone`, `tzinfo` subclasses, ISO 8601, `strftime()`, `strptime()` | No local time zone; `strptime()` in the C locale, without `%Z` of a local zone's names; no pickling; see [limits](compatibility.md#datetime) |
 | 🟡 `calendar` | Adapted CPython | The module's functions, `Month` and `Day`, the names of months and days, `Calendar`, `TextCalendar` and `HTMLCalendar` (also subclasses), `IllegalMonthError`, `IllegalWeekdayError` | No `LocaleTextCalendar`, `LocaleHTMLCalendar` (no `locale`) or `main()`; no slices of `month_name` and the other name sequences; see [limits](compatibility.md#calendar) |
 
 ### Files, OS and command line
@@ -249,7 +249,7 @@ imports its C modules.
 is never imported there. `_pystachy_bfile.py` holds the binary files that `open()` of a binary mode makes
 (the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`), and
 `_pystachy_tempfile.py` the builtin `tempfile`'s `TemporaryFile()`, `NamedTemporaryFile()` and
-`gettempdir()` (the compiler imports it where a module calls them: loader.py's `tempfile_calls`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
+`gettempdir()` (the compiler imports it where a module calls them: loader.py's `tempfile_calls`). `_strptime.py`, CPython's adapted, is what `datetime.strptime()` imports (the compiler imports it where a module that imports `datetime` reads an attribute named `strptime`: loader.py's `strptime_import`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
 from `_pystachy_mappingproxy.py` and CPython's other names of `types` from `_pystachy_typenames`, the
 compiler's, which only it may import. `_collections_abc` has no file here: it is the compiler's builtin
 `collections.abc`, as CPython's `collections` makes it `collections.abc`. `_pystachy_collections_abc.py`

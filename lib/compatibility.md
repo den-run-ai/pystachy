@@ -1806,8 +1806,23 @@ can use the inherited `fromutc()`.
   zone, `timestamp()` of a naive datetime, `astimezone()` of a naive datetime or without a
   time zone, `strftime("%s")`, and a `%Z` with flags or a width where `dst()` is not `None`,
   raise `NotImplementedError`.
-- `strptime()`, the deprecated `utcnow()` and `utcfromtimestamp()`, pickling and
-  `copy.replace()` are unsupported. `hash()` of these objects hashes the fields that
+- `datetime.strptime()` runs `lib/_strptime.py`, a port of CPython's for the C locale, which
+  CPython's `LC_TIME` is unless a program calls `locale.setlocale()` (Pystachy has no `locale`):
+  its directives, the C locale's `%c`, `%x`, `%X` and `%r`, `%z`, the ISO week directives, the
+  `DeprecationWarning` of a day of month without a year and CPython's `ValueError` messages
+  ([test](../tests/programs/library/lib_datetime_strptime.py)). A `%Z` of the local time zone's
+  names, where that zone is not UTC, raises `NotImplementedError`, as Pystachy has no
+  `time.tzname` ([deviation](../tests/deviations/lib_strptime_local_zone.py)): `UTC` and `GMT`
+  parse, and the names are the zone's as `_strptime` is imported. The warning shows at `<sys>`,
+  line 0 ([deviation](../tests/deviations/lib_strptime_warning.py)). A module that imports
+  `datetime` and reads an attribute named `strptime` imports `_strptime` before its own code
+  (loader.py's `strptime_import`), where CPython imports it at the first call; a program's own
+  `datetime` or `_strptime` module gets no such import. A subclass's `strptime()` is rejected:
+  the class method, which uses `cls`, is compiled only for `datetime`
+  ([error test](../tests/errors/library/lib_datetime_strptime_subclass.py)). There is no
+  `time.strptime()`.
+- The deprecated `utcnow()` and `utcfromtimestamp()`, pickling and `copy.replace()` are
+  unsupported. `hash()` of these objects hashes the fields that
   `_getstate()` packs into bytes upstream (Pystachy has none), so they are dict keys and set
   elements, equal objects hashing alike; the values differ from CPython's.
 - `timetuple()` returns a NamedTuple with `time.struct_time`'s nine fields and repr, without

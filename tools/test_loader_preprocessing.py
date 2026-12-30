@@ -98,6 +98,58 @@ class ImportFileKindTests(unittest.TestCase):
                         self.assertEqual(text in result.stdout, bool(suffix), text)
                     self.assertEqual(b"_pystachy_tempfile" in result.stdout, not suffix)
 
+    def test_strptime_import(self):
+        # A module that imports datetime and reads an attribute named strptime imports _strptime,
+        # after its docstring and __future__ imports, under the compiler's name (loader.strptime_import)
+        def first(source):
+            body = parsed(source)
+            loader.strptime_import(body)
+            return [(st.kind, st.s, [a.s for a in st.kids]) for st in body.kids]
+
+        injected = ("import", "", ["_pys_strptime"])
+        self.assertEqual(first('import datetime\ndatetime.datetime.strptime("1", "%d")\n')[0], injected)
+        self.assertEqual(first('from datetime import datetime as d\ndef f():\n    return d.strptime("1", "%d")\n')[0], injected)
+        self.assertEqual(first('def f():\n    import datetime\n    return datetime.datetime.strptime\n')[0], injected)
+        self.assertEqual(first('"""Doc."""\nfrom __future__ import annotations\nimport datetime\nx = datetime.datetime.strptime\n')[2], injected)
+        for source in ('import datetime\nprint(datetime.datetime.now)\n',
+                       'class T:\n    def strptime(self):\n        return 1\nprint(T().strptime())\n',
+                       'import time\nprint(time.strptime)\n'):
+            with self.subTest(source=source):
+                self.assertNotIn(injected, first(source))
+
+    def test_program_datetime_or_strptime_keeps_its_own(self):
+        # The import is lib's _strptime only where datetime and _strptime are lib's: a program's own
+        # datetime.py (whose strptime may be anything) gets none, nor does its own _strptime.py,
+        # whose import in datetime.strptime() stays rejected; its own time.py changes nothing, as
+        # CPython's time is a builtin module, as Pystachy's is. A helper module's strptime imports it
+        root = Path(__file__).resolve().parent.parent
+        main = 'import datetime\nprint(datetime.datetime.strptime("2024", "%Y"))\n'
+        own_datetime = 'class datetime:\n    @staticmethod\n    def strptime(s: str, f: str) -> str:\n        return "mine-datetime " + s\n'
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
+        environment["PYSTACHY_HOME"] = str(root)
+        for own, text in (("", ""), ("datetime.py", own_datetime), ("_strptime.py", 'print("own")\n'),
+                          ("time.py", 'print("mine-time")\n'), ("helper", "")):
+            with self.subTest(own=own), tempfile.TemporaryDirectory() as temporary:
+                work = Path(temporary)
+                source = work / "main.py"
+                if own == "helper":
+                    (work / "helper.py").write_text(main.replace("print(", "def parsed():\n    return ("))
+                    source.write_text("import datetime\nimport helper\nprint(helper.parsed())\n")
+                else:
+                    source.write_text(main)
+                    if own:
+                        (work / own).write_text(text)
+                result = subprocess.run([sys.executable, str(root / "pystachy.py"), "ir", str(source)],
+                                        env=environment, capture_output=True, timeout=120, cwd=root)
+                if own == "_strptime.py":
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(b"importing module '_strptime' in a function", result.stderr)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(b"@f._strptime$_strptime" in result.stdout, own != "datetime.py")
+                self.assertEqual(b"mine-datetime" in result.stdout, own == "datetime.py")
+                self.assertNotIn(b"mine-time", result.stdout)
+
 
 class BindingTargetTests(unittest.TestCase):
     @staticmethod
