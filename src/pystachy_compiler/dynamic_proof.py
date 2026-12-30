@@ -1,8 +1,15 @@
 """Builtin dynamic-payload guard proofs over the real typed-IR CFG.
 
 A dynamic box's tag is immutable: the address of its DynType, one of runtime.c's
-(BUILTIN_KINDS) or one the program emits (DynTypes). Only nonescaping private slots carry
-memory facts; a copied SSA box keeps its tag when the original binding is overwritten. A
+(BUILTIN_KINDS) or one the program emits (DynTypes). Nonescaping private slots carry memory
+facts; a copied SSA box keeps its tag when the original binding is overwritten. So does the
+cell of a variable that closures take (Gen.cells), keyed by the address a cast makes of the
+cell's word, so that a nested function's test of the variable proves its read of it (#2273).
+Code that the function does not show may write a cell, and another address may name it, so
+its facts last, as ClassProof's do, until a store through an address that is no private
+slot's, no field's and no slot's that only loads and stores name, a call that may write an
+object (its effects unknown or with wO: calls) and a generator op, where other code runs
+before the function goes on. A
 function's tag domain holds the DynTypes its tests and payload reads name, and an unknown
 member, which stands for every other DynType (a runtime iterator's, say). Tests compare a
 box's DynType with a DynType, call pys_dyn_isa or pys_dyn_role_isa (runtime.c), switch on
@@ -17,6 +24,7 @@ from __future__ import annotations
 
 from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, slot_register, tmpname
+from src.pystachy_compiler.specs import FXBIT
 from src.pystachy_compiler.union_proof import proof_number
 from src.pystachy_compiler.union_state import LiveAt, UnionState, pkey, union_join
 
@@ -49,6 +57,16 @@ BUILTIN_PAYLOADS: dict[str, list[str]] = {
 # runtime.c's constant boxes and their DynTypes
 BOX_TAGS: dict[str, str] = {"@pys_dyn_true_box": "@pys_dyntype_bool", "@pys_dyn_false_box": "@pys_dyntype_bool",
                             "@pys_dyn_none_box": "@pys_dyntype_none"}
+
+
+def env_word(defs: dict[str, Ins], v: str) -> bool:
+    # is v a word loaded from the function's environment: a machine load at an address that
+    # mach.addr makes in a value of type env (a closure's captured cells are such words)
+    d = defs[v] if v in defs else None
+    if d is None or d.op != "mach.load" or len(d.a) != 1 or d.a[0].v not in defs:
+        return False
+    e = defs[d.a[0].v]
+    return e.op == "mach.addr" and len(e.a) > 0 and e.a[0].v in defs and defs[e.a[0].v].t == "env"
 
 
 class DynTypes:
@@ -199,6 +217,60 @@ class DynamicProof:
                     v = i.a[j].v
                     if v in self.private and (j != 0 or (i.op != "mem.load" and i.op != "mem.store")):
                         del self.private[v]
+        # (each cell address, a cast of a machine word to the address of a dyn that only loads and
+        # stores use, or a store takes as its value, as the environment of a function nested
+        # deeper holds the cell's address; the addresses of fields, which are in objects, and the
+        # slots that only loads and stores name, which no other address names, store no cell; and
+        # calls: the effects of each call op, by its op, s and x, where they are known, which
+        # gen_verify gives where the function has a cell: ircheck.call_table)
+        # A cell's word is one loaded from the function's environment, and it goes nowhere else but
+        # into casts that are cells, into a store as its value and into a call of compiled code, as
+        # UnionProof takes them: another cast's address (a list's, say) may write the cell where
+        # its effects name no write of an object.
+        self.cells: dict[str, bool] = {}
+        self.fieldaddrs: dict[str, bool] = {}
+        self.direct: dict[str, bool] = {}
+        self.calls: dict[str, dict[str, dict[str, int]]] = {}
+        defs: dict[str, Ins] = {}
+        for b in fn.blocks:
+            for i in b.code:
+                for n in i.r:
+                    defs[tmpname(n)] = i
+        words: dict[str, bool] = {}
+        for b in fn.blocks:
+            for i in b.code:
+                if i.op == "cast" and i.s == "bits" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].t == "%ptr" and i.t == "&dyn" and env_word(defs, i.a[0].v):
+                    self.cells[tmpname(i.r[0])] = True
+                    words[i.a[0].v] = True
+        if len(self.cells) > 0:
+            for b in fn.blocks:
+                for i in b.code:
+                    for j in range(len(i.a)):
+                        v = i.a[j].v
+                        if v not in words:
+                            continue
+                        if i.op == "cast":
+                            if len(i.r) != 1 or tmpname(i.r[0]) not in self.cells:
+                                words[v] = False
+                        elif i.op != "call" and i.op != "icall" and i.op != "init" and (j == 0 or (i.op != "mem.store" and i.op != "mach.store")):
+                            words[v] = False
+            for v in list(self.cells):
+                if not words[defs[v].a[0].v]:
+                    del self.cells[v]
+        if len(self.cells) > 0:
+            for i in fn.slots:
+                if i.k != 2:
+                    self.direct[slot_register(i)] = True
+            for b in fn.blocks:
+                for i in b.code:
+                    if i.op == "field.addr" and len(i.r) == 1:
+                        self.fieldaddrs[tmpname(i.r[0])] = True
+                    for j in range(len(i.a)):
+                        v = i.a[j].v
+                        if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
+                            del self.cells[v]
+                        if v in self.direct and (j != 0 or (i.op != "mem.load" and i.op != "mem.store" and i.op != "mach.load" and i.op != "mach.store")):
+                            del self.direct[v]
         # (gen_verify gives each proof of a function the same liveness, #1644)
         self.livevalues: dict[str, LiveAt] = live_values(fn, self.blocks) if live is None else live
 
@@ -218,6 +290,20 @@ class DynamicProof:
     def forget_bool(self, s: UnionState, v: str) -> None:
         s.drop_bool(v)
 
+    def writes_cells(self, i: Ins) -> bool:
+        # may op i store a cell: a call, as a nested function or the variable's own function does,
+        # unless its effects are known and have no write of an object, wO; and a generator's own
+        # op, where it suspends, as the code that resumes it may store one meanwhile
+        if i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume":
+            effects = self.calls[i.op][i.s][i.x] if i.op in self.calls and i.s in self.calls[i.op] and i.x in self.calls[i.op][i.s] else -1
+            return effects < 0 or effects & FXBIT["wO"] != 0
+        return i.op.startswith("gen.")
+
+    def forget_cells(self, s: UnionState) -> None:
+        # forget what every cell holds: a write that the proof cannot place may have changed it
+        for a in self.cells:
+            s.forget("M:" + a)
+
     def compare(self, s: UnionState, result: str, value: str, member: str, equal: bool) -> None:
         yes = s.clone()
         no = s.clone()
@@ -236,6 +322,16 @@ class DynamicProof:
                 s.forget("A:" + v)
             if v in self.numbers:
                 s.forget("C:" + v)
+            if v in self.cells:
+                s.forget("M:" + v)
+        if len(self.cells) > 0 and self.writes_cells(i):
+            self.forget_cells(s)
+        if len(self.cells) > 0 and (i.op == "mem.store" or i.op == "mach.store") and len(i.a) == 2 and i.a[0].v not in self.private and i.a[0].v not in self.fieldaddrs and i.a[0].v not in self.direct:
+            # (any cell may be the one stored, as another address may name it; the cell stored
+            # holds the value it is given)
+            self.forget_cells(s)
+            if i.a[0].v in self.cells and i.op == "mem.store" and i.a[1].t == "dyn":
+                s.copy("M:" + i.a[0].v, self.key(s, i.a[1].v))
         if i.op == "dyn.type":
             s.copy(pkey("T:", r), self.key(s, i.a[0].v))
         elif i.op == "dyn.payload":
@@ -264,6 +360,8 @@ class DynamicProof:
             s.copy("A:" + r, self.key(s, i.a[0].v, True))
         elif i.op == "mach.load" and r in self.numbers:
             s.copy("C:" + r, "A:" + i.a[0].v)
+        elif i.op == "mem.load" and i.a[0].v in self.cells and r != "" and i.t == "dyn":
+            s.copy("D:" + r, "M:" + i.a[0].v)
         elif i.op == "mem.load" and i.a[0].v in self.private:
             addr = i.a[0].v
             typ = self.private[addr]
@@ -390,6 +488,14 @@ class DynamicProof:
         s.retain(self.livevalues[target])
         return s
 
+    def handler_facts(self, s: UnionState, i: Ins) -> UnionState:
+        # the facts on the edge from op i, which may raise, to its block's landing block: those
+        # before the op, s, but for the cells a call may have stored before it raised
+        ex = s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()
+        if len(self.cells) > 0 and self.writes_cells(i):
+            self.forget_cells(ex)
+        return ex
+
     def flow(self, b: Blk, s: UnionState, targets: list[str], edges: list[UnionState]) -> None:
         # one block for the worklist (dataflow.forward_fixpoint): s, the facts at the block's
         # start, goes through its ops, and each edge that leaves it joins targets and edges with
@@ -403,7 +509,7 @@ class DynamicProof:
             throwing = i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume" or i.op == "raise" or i.op == "throw" or i.op == "check"
             if b.handler != "" and throwing:
                 targets.append(b.handler)
-                edges.append(s.conditional(i.a[0].v, True) if i.op == "check" else s.clone())
+                edges.append(self.handler_facts(s, i))
             self.transfer(s, i, label, False)
         last = b.code[-1]
         if last.op == "cbr":
