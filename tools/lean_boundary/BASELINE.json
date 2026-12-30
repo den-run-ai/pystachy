@@ -147,7 +147,6 @@
   "tests/programs/inference/attr_narrow.py": {"union": [["@m.Holder.passes", "rejected"]]},
   "tests/programs/inference/attr_narrow_stale.py": {"union": [["@f.class_attribute", "rejected"]]},
   "tests/programs/inference/dynany_builtin_subclass_storage_slice.py": {"union": [["@f.keep", "unsupported"]]},
-  "tests/programs/inference/dynany_closure_captured_isinstance.py": {"payload": [["@c.0", "rejected"], ["@c.1", "rejected"], ["@c.2", "rejected"]]},
   "tests/programs/inference/dynany_cmp_missing_write_union.py": {"union": [["@m.A.__eq__", "rejected"], ["@m.C.__eq__", "rejected"]]},
   "tests/programs/inference/dynany_complex_union_identity.py": {"union": [["@f.check", "rejected"], ["@m._pystachy_complex$complex.__eq__", "rejected"]]},
   "tests/programs/inference/dynany_deep_mixed_displays.py": {"union": [["@f.built", "rejected"], ["@main.init", "unsupported"]]},
