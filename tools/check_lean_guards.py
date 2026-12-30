@@ -585,7 +585,10 @@ def builtin_bases(snapshot):
 
 def container_items(typ, builtins=None):
     """The item type variables a receiver of type typ binds (list[T], set[T], dict[K, V]; a class
-    whose objects are a builtin container binds that container's, builtin_bases)."""
+    whose objects are a builtin container binds that container's, builtin_bases; an optional
+    receiver binds its container's: null holds no items)."""
+    while typ.startswith("opt[") and typ.endswith("]"):
+        typ = typ[4:-1]
     typ = (builtins or {}).get(typ, typ)
     if typ.startswith(("list[", "set[", "frozenset[")) and typ.endswith("]") and len(targs(typ)) == 1:
         return {"T": targs(typ)[0]}

@@ -513,7 +513,9 @@ failed or its first join's edge is made true, the first branch or a `not`'s is s
 swapped. In another, a global's reload after its None test must be rejected when null is
 stored into it, or a call that writes it runs, between its load and the test, or the test's
 branches are swapped; and a tuple item read as `None` must not pass the null test of the union
-it joins.
+it joins. A word written through an optional receiver (a `dict.set` on an `opt[dict[...]]` local)
+is a word of its container's item type, as through any other receiver: the key's raw str word
+stored as a value of build's dict, whose values show reads as union boxes, must be rejected.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,

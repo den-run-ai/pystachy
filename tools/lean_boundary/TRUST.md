@@ -38,7 +38,10 @@ no control exercised. Lean accepted eleven of them although the mutated program 
 
 A later review of the field check found two more, at `673575cd`: a read of a field before its
 store through the field's address stored in a private slot and loaded back, or joined by a phi
-(the adapter dropped those uses, so the read was not followed).
+(the adapter dropped those uses, so the read was not followed). Tracing configparser's `read_dict`
+at `1b7365b0` found one in the closed-union check: a raw str word stored as a value of a dict
+written through an optional local, whose values another function reads as union boxes (an
+optional receiver bound no item type, so only the word's own type was taken).
 
 Each is now rejected, or unsupported where the adapter refuses the form, and each is a control in
 the suite named below. The fixes only add obligations, weaken assumptions or refuse forms; no

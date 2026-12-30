@@ -29,7 +29,8 @@ UNION = "union[int,str]"
 # definition flag guards (pick's v, pair's split optional value); boolean joins (both's chained
 # isinstance tests through a block that only passes its phi on, optional_member's not, refine's
 # or of a phi with a None test, inside's test under a with's handler); a global reloaded after its
-# None test (show) and a tuple's None item read at a variable index (item).
+# None test (show) and a tuple's None item read at a variable index (item); a dict written through
+# an optional local (build's current), whose values show reads.
 PROGRAMS = {
     "indirect": '''from typing import Callable
 
@@ -216,6 +217,29 @@ print(show())
 remember(B())
 print(show())
 print(item(0), item(1), item(2), item(3))
+''',
+    "optional_receiver": '''def build(keys: list[str]) -> dict[str, int | str]:
+    current: dict[str, int | str] | None = None
+    out: dict[str, int | str] = {}
+    for k in keys:
+        if current is None:
+            current = out
+        current[k] = len(k)
+        current[k + "!"] = k
+    return out
+
+
+def show(d: dict[str, int | str]) -> str:
+    text = ""
+    for v in d.values():
+        if isinstance(v, int):
+            text += str(v + 1)
+        else:
+            text += v
+    return text
+
+
+print(show(build(["ab", "c"])))
 ''',
     "locals": '''def pick(flag: bool, n: int) -> str:
     if flag:
@@ -640,6 +664,22 @@ class UnionMemoryTests(unittest.TestCase):
                 snapshot = copy.deepcopy(self.globals)
                 mutate(self.function(snapshot, symbol))
                 self.assertEqual(self.status(snapshot, symbol), "rejected")
+
+    def test_an_optional_receiver_binds_its_containers_items(self):
+        # (build writes out's values through current, an optional local: each word it stores is a
+        # value word of the dict's union, as show reads it. The key's raw str word stored as a value
+        # is no box of it: before an optional receiver bound its container's items, the write's own
+        # str type alone was taken and show's read of that word as a box was accepted)
+        for symbol in ("@f.build", "@f.show"):
+            self.assertEqual(self.status(copy.deepcopy(self.optional_receiver), symbol), "accepted")
+        snapshot = copy.deepcopy(self.optional_receiver)
+        store = next(op for _, _, op in self.operations(self.function(snapshot, "@f.build"))
+                     if op["op"] == "rt" and op["text"] == "dict.set")
+        receiver = next(op for _, _, op in self.operations(self.function(snapshot, "@f.build"))
+                        if op["results"] and f"%t{op['results'][0]}" == store["operands"][0]["value"])
+        self.assertTrue(receiver["type"].startswith("opt[dict["), receiver["type"])
+        store["operands"][2] = dict(store["operands"][1])
+        self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
 
 
 if __name__ == "__main__":
