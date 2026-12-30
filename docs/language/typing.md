@@ -25,6 +25,7 @@ unsupported forms, see [compatibility](compatibility.md).
 | `TextIO` | Text files |
 | `IO[str]` | Native text files and, when imported, the shipped `io.StringIO` |
 | `Generator[Y, S, R]`; `Iterator[T]` or `Iterable[T]` as a generator function's return | Generator objects that yield `Y` (any generator function's) and take `S` from `send()`; see [generators](semantics.md#generators). Elsewhere `Iterator[T]` and `Iterable[T]` type nothing ([iterators](semantics.md#iterators)), but in a protocol's methods and, for `Iterable[T]`, in a class body's field declarations ([stored interfaces](#protocols-and-stored-interfaces)) |
+| `Coroutine[Y, S, R]` | The coroutine objects of `async def`s that return `R`, with `None` or `Any` as `Y` and `S`; see [coroutines](semantics.md#coroutines) |
 | `typing.Protocol` classes | Objects of any class that defines the protocol's methods ([stored interfaces](#protocols-and-stored-interfaces)) |
 
 A `bytes` value comes from a literal (`b"\x00ab"`, `rb"..."`), `bytes()` (empty, `bytes(n)` zero
@@ -466,11 +467,23 @@ initially untyped empty bindings retain the existing inference machinery. A name
 that is deleted or may be read before assignment is not retyped. Python's scoping
 rules and the compiler's existing unbound-variable checks continue to apply.
 
-Empty `[]` and `{}` take their types from an annotated variable, parameter, field or return
-context. Otherwise their first useful operation determines the type: `append`, `insert`,
-`extend`, item or slice assignment, `+=`, `setdefault`, `get(key, default)`, or reassignment.
+Empty `[]` and `{}`, and `list()` and `dict()` without arguments, take their types from an
+annotated variable, parameter, field or return context. Otherwise their first useful operation
+determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=`, `setdefault`,
+`get(key, default)`, or reassignment.
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
-uses the same principle with `add`, `update`, or set operators.
+uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
+`evens, odds = [], []`, each name gets its own empty container, which its own first fill types
+([test](../../tests/programs/containers/empty_tuple_targets.py)).
+
+A dict whose first fill stores an empty container as an item, `d[k] = []` (also `{}`, `set()`,
+or `d.setdefault(k, [])` on its own), takes its type from the first later use that shows what
+such an item holds: a fill of an item, `d[k].append(v)`, `insert`, `extend`, `d[k] += xs`,
+`d[k][k2] = v`, a set's `add` and `update`, or a store of a value that is not empty. The idiom
+`if k not in d: d[k] = []` followed by `d[k].append(v)` gives `d` the type `dict[K, list[V]]`
+([test](../../tests/programs/containers/empty_item_list_fill.py),
+[rejection](../../tests/errors/containers/empty_item_unfilled.py)). The item's fill must read only
+variables whose types are known where the dict is first used; one level of items is inferred.
 
 A list display of `None` items (`[None, None]`, `[None] * n`) or a dict display whose values
 are all `None`, assigned to a variable without an annotation, works the same way: the first
@@ -486,7 +499,9 @@ If a local container is never filled, its use context may supply its type.
 A field of a class, of the main module or an imported one, works the same way when the class
 assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
 field that the program compiles (`append`, `insert`, `extend`, `add` or item assignment,
-through `self` or another object of the class) types it, also from a later method or function. A read that needs the
+through `self` or another object of the class, and a dict's `get(k, v)` and `setdefault(k, v)`
+whose default is neither `None` nor empty) types it, also from a later method or function
+([test](../../tests/programs/containers/empty_field_get_default.py)). A read that needs the
 type before any code fills the field, or a fill with an empty display, is rejected; annotate the
 field then (`self.items: list[int] = []`)
 ([test](../../tests/programs/classes/field_empty_list_fill.py),
@@ -497,7 +512,7 @@ it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These
 field yet, and need its annotation: a fill through an alias (`xs = self.xs`), a chained
 assignment, a nested function or a comprehension; `extend` of a tuple or generator; `.get()`,
 `.clear()` and other methods before the first fill; and an empty display stored in it
-(`self.by[k] = []`, as for a local). A field belongs to the class that assigns it, so subclasses
+(`self.by[k] = []`, which types a local's dict only through the fill of the item that follows). A field belongs to the class that assigns it, so subclasses
 that fill it with different types are rejected.
 
 A global container can be typed by a function's first use, including a function in another
@@ -527,6 +542,14 @@ another value reads as `None`. If a later compiled store reveals a global's type
 revisits its earlier reads and copies, including across calls to template setters. This
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:
 `last: str | None = None`, `self.next: Node | None = None`.
+
+An empty container that a local, global or field given `None` is given later (`acc = None`, then
+`if acc is None: acc = []`) takes its type from the first fill of the variable or field after
+it in the same function (`acc.append(i)`, `acc[k] = v`, `acc.add(v)`), as an empty container
+alone does, and the variable or field holds `list[int] | None` from then on, as if annotated so
+([test](../../tests/programs/optional/none_then_empty_local.py),
+[fields](../../tests/programs/optional/none_then_empty_field.py),
+[rejection](../../tests/errors/optional/none_then_empty_unfilled.py)).
 
 Class types already permit `None`: `C` and `C | None` use the same nullable type. Exceptions
 may be optional too, builtin ones such as `Exception | None` and `BaseException | None` as well
@@ -1368,7 +1391,7 @@ another module
 stored interface: the object stored, not a copy, whatever its type
 ([test](../../tests/programs/classes/class_iterable_field.py)). The `Iterable` parameters of
 that class's `__init__`, and of a subclass's, take the interface too, so the class is no
-[class template](#class-templates), annotations can name it and it keeps its base
+[class template](#class-templates-and-generic-classes), annotations can name it and it keeps its base
 ([inheritance](../../tests/programs/classes/class_iterable_field_inherit.py),
 [bases](../../tests/programs/classes/class_iterable_field_base.py),
 [secondary bases](../../tests/programs/classes/class_iterable_field_secondary.py),
@@ -1477,12 +1500,21 @@ types; the first value-returning statement determines an inferred return type. A
 ([iterators](semantics.md#iterators)).
 An ordinary function or method with fully annotated parameters, including one with no
 arguments, uses the same inference when it has no return annotation and returns a value.
-Its recursive calls can retain the existing `None` signature; value-returning recursion
-before a result type is known requires an explicit return annotation.
 This also applies to `-> Any`: it requests inference, not a dynamic return value (but in a
 module that opts in to [dynamic `Any`](../dynamic-any.md)).
-For example, `return 1 if n <= 1 else n * fact(n - 1)` needs `-> int`, or a
-separate base-case `return 1` before the recursive return.
+A function that calls itself before a return statement has decided what it returns takes
+the type of its returns that do not depend on the recursion: its base case, or the arm of a
+conditional expression that does not recurse (`return n if n < 2 else fib(n - 1) + fib(n - 2)`).
+Those values must have one type, read only variables whose types are known at the recursive
+call, and none may be `None`; the function must end in a return on every path. Through
+another function of its module (mutual recursion), only literal values count. The first
+return compiled keeps to that type, as for an annotation. A generator function that
+delegates to itself before its first yield takes its items' type from its other yields the
+same way ([tests](../../tests/programs/inference/recursion_base_after.py),
+[generator](../../tests/programs/generators/gen_recursive_first.py),
+[rejection](../../tests/errors/inference/recursion_none_base.py)). Otherwise its recursive
+calls can retain the existing `None` signature, and value-returning recursion before a result
+type is known requires an explicit return annotation.
 Unsupported code becomes an error when that specialization needs it; syntax errors are
 checked regardless of use.
 
@@ -2203,8 +2235,9 @@ such a method needs a return annotation
 [later return](../../tests/programs/classes/generic_self_typevar_later_return.py),
 [`bool`](../../tests/errors/classes/generic_self_typevar_bool.py),
 [`None`](../../tests/errors/classes/generic_self_typevar_none.py)). An object of the generic
-class itself binds nothing, so such a method needs a return statement before it calls itself
-([error test](../../tests/errors/classes/generic_self_typevar_unbound.py)).
+class itself binds nothing, so such a method's returns that do not depend on the recursion give
+what it returns, as for any function that calls itself before a return
+([test](../../tests/programs/classes/generic_self_typevar_unbound.py)).
 
 Function and class specializations share a limit of 4,096 per compilation. Additional
 nesting and size limits are listed in [compatibility](compatibility.md#templates-and-empty-containers).
@@ -2359,10 +2392,52 @@ assignments infer their type, except in dataclasses and NamedTuples, where annot
 required. For example, `EPS = sys.float_info.epsilon` infers `float` and
 `BITS = sys.float_info.mant_dig` infers `int`. Supported subclasses also inherit their
 base's fields and class attributes.
+
+An unannotated class attribute bound to `None` (`values = None`) takes `T | None` from the first
+other value the program gives it, as a field that `__init__` sets to `None` does: the body of a
+class deriving from its class that binds it again (`values = [1, 2]`), `self.values = v` or
+`cls.values = v` in a method of either, or `C.values = v` of either in a method, a function or
+module code ([subclasses](../../tests/programs/classes/class_attr_none_subclass.py),
+[stores](../../tests/programs/classes/class_attr_none_store.py),
+[class methods](../../tests/programs/classes/class_attr_none_classmethod.py)). Objects read their
+own class's value until they assign their own, as for an annotated attribute
+([`Any`](../../tests/programs/classes/class_attr_none_dynany.py)). A store through another object
+(`box.item = v`) types nothing
+([rejection](../../tests/errors/classes/class_attr_none_other_object.py)), and a class body that
+binds a value of another type is rejected
+([rejection](../../tests/errors/classes/class_attr_none_types.py)). Where no code gives it another
+value, it holds `None` ([test](../../tests/programs/classes/class_attr_none_only.py)). A special
+method's name bound to `None` (`__hash__ = None`), which CPython reads as the absence of the
+operation, and `None` that hides a method stay errors
+([rejection](../../tests/errors/classes/class_attr_none_hash.py),
+[rejection](../../tests/errors/classes/class_attr_none_hides.py)).
+
 In a module-level class without decorators or a `NamedTuple` base, a later class-body value
-or method default may read a name the body binds once to a constant (`op_str = {ADD: "+"}`),
-as CPython reads the class namespace; lambdas and comprehensions past their first iterable
-do not see it.
+or method default may read a name the body binds once before it, as CPython reads the class
+namespace: a constant is that constant (`op_str = {ADD: "+"}`), and another value is the class
+attribute it bound, the same object (`CASES = ROUNDTRIP + ("x",)`, `SAME = TAGS`;
+[test](../../tests/programs/classes/class_body_reads.py),
+[imported](../../tests/programs/imports/class_body_forms_import.py)). Lambdas and comprehensions
+past their first iterable do not see it, and a name the body binds twice is not read so
+([rejection](../../tests/errors/classes/class_body_reads_twice.py)).
+
+A class body's chained assignment of a constant or a name (`tol = rel = 0`,
+`__add__ = __radd__ = plus`) binds each name in turn, as CPython binds them all to the one value
+([test](../../tests/programs/classes/class_body_chained.py)); one of another value, which binds
+every name to one object (`a = b = []`), is rejected
+([rejection](../../tests/errors/classes/class_body_chained_display.py)). An augmented assignment
+right after the statement that binds its name to a `str`, `bytes`, `int` or `float`
+(`rawdata = b"..."`, then `rawdata += bytes(range(256))`) binds the name to the result where the
+other operand's builtin type keeps that type: these types have no in-place operation, so CPython
+computes the same value, in the same order
+([test](../../tests/programs/classes/class_body_augassign.py); in a module whose ints promote, an
+int's result is a promoting int:
+[test](../../tests/programs/classes/class_body_augassign_python_int.py)). Others, such as a list's, which
+extends it in place, and one after another statement are rejected
+([rejection](../../tests/errors/classes/class_body_augassign_list.py),
+[rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
+that holds one is left out, an error only where the program uses it
+([test](../../tests/programs/imports/class_body_leftout_import.py)).
 
 A class-body assignment of a method defined earlier in the same body (`__rmul__ = __mul__`,
 `grow = scale`) names that method twice: either name calls it, through the class, an object or
@@ -2528,7 +2603,10 @@ defines before. A class inside a function that may run more than once, which CPy
 each time ([test](../../tests/errors/classes/local_class_called_twice.py)), one whose methods
 read the function's variables ([test](../../tests/errors/classes/local_class_capture.py)), and
 one inside a loop, an `if` or a nested function stay errors, which name the reason. A program
-that names functions or attributes at run time (`getattr()`, `globals()`) keeps them all errors.
+that names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
+keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
+`getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
+([test](../../tests/programs/classes/local_class_literal_getattr.py)).
 
 ## Single inheritance
 

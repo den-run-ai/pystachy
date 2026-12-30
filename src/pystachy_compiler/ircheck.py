@@ -12,7 +12,7 @@ from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads
 from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -362,7 +362,7 @@ class OpTypes:
         if name == "dictset":
             return is_dict(t) or is_set(t)
         if name == "gen":
-            return is_gen(t)
+            return is_handle(t)  # (a generator, or a coroutine: coroutines.py)
         if name == "return":
             # (or, in a function that returns opt[T] of a reference T, a T, whose pointer is its
             # value as null is None; and an empty container's whose types are not known yet,

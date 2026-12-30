@@ -831,9 +831,9 @@ UNSUPPORTED: dict[str, str] = {
     "dictstar": "dict displays with ** are not supported",
     "dstar": "star arguments are not supported",
     "ellipsis": "Ellipsis (...) is not supported", "complex": "complex numbers are not supported",
-    "await": "'await' is not supported",
+    "await": "an await in a parameter's default value is not supported: await it before the def statement",
     "async": "'async' statements are not supported",
-    "asynccomp": "asynchronous comprehensions are not supported",
+    "asynccomp": "asynchronous generator expressions are not supported yet: use an asynchronous list comprehension, [... async for ...]",
     "sliceitem": "a slice inside a tuple subscript (x[a:b, c]) is not supported", "match": "'match' statements are not supported",
     "typealias": "'type' statements are only supported at a module's top level, for a name that no other statement binds",
 }
@@ -1047,7 +1047,7 @@ TYPE_CLASSES: dict[str, str] = {
     "velem": "a runtime-length tuple's element type",
     "item": "a list's item type: one type, no machine representation",
     "dictset": "a dict or a set",
-    "gen": "a generator",
+    "gen": "a generator or a coroutine",
     "return": "the function's return type, or T where it is opt[T] of a reference T",
 }
 

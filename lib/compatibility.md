@@ -238,6 +238,41 @@ Not supported, as compile-time errors:
 - A subclass of `PrettyPrinter`. Its `stream` takes its argument's type, which makes it a
   template class. `indent` and `width` are ints, and the flags are bools.
 
+### `reprlib`
+
+CPython's `reprlib`, with marked edits. `reprlib.repr()`, `aRepr` and `Repr` (`repr()` and
+`repr1()`, its size limits, `maxlevel`, `fillvalue` and `indent` as an int or a str, with its
+`ValueError`) write strs, ints, tuples, lists, sets, frozensets, dicts, deques and nested
+containers as CPython does, and every other value, numbers and objects of classes among them, by
+its `repr()` within `maxother` ([test](../tests/programs/library/lib_reprlib.py)). A subclass of
+`Repr` may override `repr_tuple()`, `repr_int()` and the other methods for those types.
+`recursive_repr()` wraps a function, which then returns the fill value where it would call itself
+for the same object, and copies its `__name__`.
+
+CPython finds the method that writes a value by the name of the value's type, with `getattr()`.
+Here the value's static type chooses it as the program compiles (as in [`pprint`](#pprint)),
+and the exact type as it runs, so typed containers need no `Any` storage:
+
+- A method that a subclass of `Repr` defines for the name of another type (`repr_C` for the
+  objects of a class `C`) is not looked for: such a value is written by `repr_instance()`
+  ([deviation](../tests/deviations/lib_reprlib_subclass_method.py)). So is an object of a class
+  that derives from `tuple`, `list`, `set`, `frozenset`, `dict` or `deque` (a NamedTuple, a
+  `collections` mapping), whose `__repr__()` exception then propagates where CPython writes
+  `<C instance at 0x...>`.
+- `array.array` values, which CPython writes with `repr_array()`, are written by
+  `repr_instance()`, as Pystachy ships no `array` module.
+- A tuple of more than nine items of different types, which has no `repr()` either, is rejected
+  at compile time.
+- `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
+  methods take only `@staticmethod`, `@classmethod`, `@property` and its setter and deleter. The
+  wrapper's `__module__`, `__qualname__`, `__doc__` and `__wrapped__` cannot be read.
+- An int whose decimal text has more than 4,300 digits, which only a module that opts in to
+  [promoting ints](../docs/python-int.md) holds, raises `OverflowError`: CPython writes
+  `<int instance with roughly N digits ...>` with `math.log10()`, which takes no such int
+  in Pystachy ([integer-taking `math` calls](../docs/python-int.md#calls-reads-and-conversions);
+  [deviation](../tests/deviations/lib_reprlib_big_int.py)). The limit is CPython's default; there
+  is no `sys.set_int_max_str_digits()`.
+
 ## Regular expressions
 
 ### `re`
@@ -1136,6 +1171,26 @@ iterator's `__next__` method, and a list's items share one type. Pass `file.read
 rather than an open file directly. Materialize a generator expression with a supported
 consumer before passing it to a top-k function.
 
+### `graphlib`
+
+CPython's `graphlib`, with marked edits, compiled with [dynamic `Any`](../docs/dynamic-any.md):
+`TopologicalSorter` of a graph given to the constructor (a dict whose values are sets, lists,
+tuples, dicts or generators of predecessors) or built with `add()`, `prepare()`, `get_ready()`,
+`done()`, `is_active()`, `bool()` and `static_order()`, and `CycleError` (a `ValueError`) give
+CPython's order, results and messages ([test](../tests/programs/library/lib_graphlib.py)). The
+nodes are `Any` values, of any hashable types; the tuples that `get_ready()` returns and the nodes
+that `static_order()` yields are `Any` values too, which typed code compares, sorts, prints and
+uses as keys.
+
+- `CycleError`'s cycle is the second item of its `args`, which Pystachy's exceptions do not have:
+  `str()` and `repr()` of the error show it.
+- A set, a list or a tuple of a length that only the run time knows is not unpacked into a call's
+  arguments, so `ts.add(node, *preds)` and `ts.done(*ts.get_ready())` of such values are rejected
+  at compile time: call `add()` and `done()` once for each node, or give the graph to the
+  constructor.
+- `TopologicalSorter[int]` names the class in annotations; as a value it is rejected at compile
+  time ([`types.GenericAlias`](#types)).
+
 ### `itertools`
 
 `itertools` is `_pystachy_itertools`, which Pystachy loads for `import itertools`, where CPython
@@ -1686,6 +1741,34 @@ can use the inherited `fromutc()`.
   arithmetic and `replace()` return objects of the base class.
 - Ordering a `date` with a `datetime` raises the `TypeError` of the reflected comparison.
 
+### `calendar`
+
+CPython's `calendar`, with marked edits. The module's functions (`isleap()`, `leapdays()`,
+`weekday()`, also of years outside 1 to 9999, `monthrange()`, `monthcalendar()`, `month()`,
+`calendar()`, `week()`, `weekheader()`, `prweek()`, `prmonth()`, `prcal()`, `setfirstweekday()`,
+`firstweekday()`, `timegm()`, `format()` and `formatstring()`), the `Month` and `Day` enums and
+their global names, `month_name`, `month_abbr`, `day_name` and `day_abbr` (`len()`, indexing and
+iteration), `Calendar` with its iterators and matrices, `TextCalendar` and `HTMLCalendar` (also
+subclasses that override their methods or CSS classes, and `formatyearpage()`), and
+`IllegalMonthError` (a `ValueError` and an `IndexError`) and `IllegalWeekdayError` give CPython's
+results and messages, with members of `Month` and `Day` as arguments too
+([test](../tests/programs/library/lib_calendar.py)).
+
+- `LocaleTextCalendar`, `LocaleHTMLCalendar` and `different_locale` need `locale`, which Pystachy
+  does not ship: a program that uses them is rejected at compile time. So is `main()`, the
+  command line, which imports `argparse` in the function.
+- `month_name[1:]` and other slices of the four name sequences are rejected at compile time, as
+  Pystachy has no slice objects for `__getitem__()` (`list(calendar.month_name)[1:]` works).
+- `setfirstweekday()`, `Calendar(firstweekday)` and the `firstweekday` property take ints and
+  members of `Day`; another type is rejected at compile time, where CPython raises `TypeError`.
+- `itermonthdays3()`, `itermonthdays4()`, `itermonthdates()` and `monthdatescalendar()` reject a
+  member of `Month` as the month at compile time: their tuples would hold it beside ints. Pass an
+  int (`calendar.FEBRUARY.value`).
+- `monthrange()` returns a member of `Day` and an int, as in CPython, but such a tuple compares
+  only with another of the same types: `monthrange(2004, 1) == (3, 31)` is rejected at compile time.
+- The deprecated module attributes `January` and `February` (the module's `__getattr__()`) are
+  not supported.
+
 ## Files, OS and command line
 
 ### `io`
@@ -1947,10 +2030,11 @@ directories its installer writes.
   `LIBDIR`, `projectbase`, `userbase` or `srcdir`, is not set: `get_config_var()` returns `None`
   for it, as CPython does for a variable its build does not define
   ([deviation](../tests/deviations/lib_sysconfig_vars.py)).
-- **A variable's type.** `get_config_var()` returns `int | str | None`. Convert the value with
-  `int()`, `str()` or `bool()`, or narrow it with `is None` and `isinstance()`, before using it
-  as one type ([test](../tests/programs/library/lib_sysconfig_mypyc.py),
-  [error test](../tests/errors/library/lib_sysconfig_var_unnarrowed.py)).
+- **A variable's type.** `get_config_var()` returns `int | str | None`. A method call on the
+  value acts on the member it holds and raises CPython's error for one without the method
+  ([test](../tests/programs/library/lib_sysconfig_var_unnarrowed.py)). To pass or store it as
+  one type, convert it with `int()`, `str()` or `bool()`, or narrow it with `is None` and
+  `isinstance()` ([test](../tests/programs/library/lib_sysconfig_mypyc.py)).
   `get_config_vars()` takes no names: with names, CPython's returns a list instead of the dict
   ([error test](../tests/errors/library/lib_sysconfig_config_vars_args.py)).
 - **One scheme.** `posix_prefix` is the layout of the Pystachy home: `stdlib` and `platstdlib`
@@ -2154,6 +2238,34 @@ thread's `Thread` object (`MainThread`) work as in CPython where no other thread
   an exception). `_dangling` tracks thread objects with typed weak references. Unreachable
   threads can clear at the next collection. `current_thread()` never makes a `_DummyThread`.
   There is no `register_at_fork()` (no `os.fork()`), and the module does not `del _thread` (#612).
+- A timeout of `Semaphore.acquire()` (and of `BoundedSemaphore`'s), `Condition.wait_for()` and
+  `Barrier.wait()` must be a float or `None`: an int is rejected at compile time, as those methods
+  give the parameter a float as they wait (`Lock.acquire()`, `Condition.wait()` and `Event.wait()`
+  take an int).
+
+### `queue`
+
+CPython's `queue`, with marked edits, compiled with [dynamic `Any`](../docs/dynamic-any.md), on the
+one-thread [`threading`](#threading): `Queue`, `LifoQueue`, `PriorityQueue` and `SimpleQueue`
+(`put()` and `get()`, also without blocking and with a timeout, `put_nowait()`, `get_nowait()`,
+`qsize()`, `empty()`, `full()`, `task_done()`, `join()` and `shutdown()`), `Empty`, `Full` and
+`ShutDown` give CPython's results and messages in the one thread a program runs
+([test](../tests/programs/library/lib_queue.py)). The items are `Any` values of whatever types the
+caller gives, which typed code reads back; `queue.Queue[int]` names the class in annotations.
+
+- A `get()` of an empty queue, a `put()` to a full one and a `join()` of a queue with unfinished
+  tasks, without a timeout, and `SimpleQueue.get()` of an empty queue raise threading's
+  `RuntimeError: deadlock: ...`, as a lock's wait does, where CPython waits for another thread
+  ([deviation](../tests/deviations/lib_queue_deadlock.py)). With a timeout the call waits that long
+  and raises `Empty` or `Full`, as in CPython; the queue stays as it was.
+- An item that cannot be an `Any` value is rejected at compile time: a dict or a set of typed
+  items, or a tuple of a length that only the run time knows. A list of typed items is the same
+  object when `get()` returns it.
+- `SimpleQueue` is the pure-Python `_PySimpleQueue` under the name of CPython's C class, and
+  `_PySimpleQueue` names the same class. `maxsize` is an int: a float is rejected at compile time.
+- A subclass whose `_init()` makes its own container stores one that the store types (a list
+  display or `deque[int]()`) and declares in its class body the fields that `_init()` assigns, as
+  `__init__()` does not assign them.
 
 ### `concurrent.futures`
 

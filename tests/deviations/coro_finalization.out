@@ -1,0 +1,6 @@
+acquire a
+after del
+acquire b
+release b
+end
+[exit 0]

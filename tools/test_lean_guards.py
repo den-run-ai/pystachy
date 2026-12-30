@@ -233,6 +233,24 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(boundary.Unsupported, "declared source domain"):
             guards.normalize(snap, fn)
 
+    def test_machine_read_of_any_type_stays_in_inventory(self):
+        # (the int branch reads the box's payload word as a str, which text.len would dereference:
+        # a machine read through a union-derived address is inventoried whatever type it reads, and
+        # only an int read of a box's tag word is recognized)
+        from test_lean_boundary import instruction
+        snap = self.sample()
+        fn = self.union(snap)
+        block, offset, op = next((b, n, op) for b in fn["blocks"] for n, op in enumerate(b["operations"])
+                                 if op["op"] == "union.payload" and op["text"] == "int")
+        source = op["operands"][0]["value"]
+        block["operations"][offset:offset] = [
+            instruction("mach.addr", "%ptr", "int", results=[100], operands=[(source, "%ptr"), ("1", "int")]),
+            instruction("mach.load", "str", results=[101], operands=[("%t100", "%ptr")]),
+            instruction("rt", "int", "text.len", results=[102], operands=[("%t101", "str")])]
+        self.assertEqual(len(guards.inventory(fn)), 4)
+        with self.assertRaisesRegex(boundary.Unsupported, "machine read of str"):
+            guards.normalize(snap, fn, immutable_boxes=True)
+
     def test_machine_slot_write_cannot_preserve_guard(self):
         from test_lean_boundary import instruction
         snap = self.sample()

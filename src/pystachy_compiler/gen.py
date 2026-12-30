@@ -844,6 +844,7 @@ from src.pystachy_compiler.declarations import (
     gen_field_lookahead as declarations_field_lookahead,
     gen_field_fills as declarations_field_fills,
     gen_set_fkk as declarations_set_fkk,
+    gen_field_default_typed as declarations_field_default_typed,
     gen_field_empty as declarations_field_empty,
     gen_refine_field_hole as declarations_refine_field_hole,
     gen_field_hole_fill as declarations_field_hole_fill,
@@ -1266,6 +1267,23 @@ from src.pystachy_compiler.flow import (
     gen_scc as flow_scc,
     gen_user_call as flow_user_call,
 )
+from src.pystachy_compiler.coroutines import (
+    gen_async_for as coroutines_async_for,
+    gen_async_with as coroutines_async_with,
+    gen_await_dead as coroutines_await_dead,
+    gen_await_handle as coroutines_await_handle,
+    gen_await_object as coroutines_await_object,
+    gen_await_value as coroutines_await_value,
+    gen_coro_declare as coroutines_coro_declare,
+    gen_coro_method as coroutines_coro_method,
+    gen_coro_returned as coroutines_coro_returned,
+    gen_coro_settle as coroutines_coro_settle,
+    gen_coro_stop as coroutines_coro_stop,
+    gen_coro_type as coroutines_coro_type,
+    gen_stop_keep as coroutines_stop_keep,
+    gen_stop_pattern as coroutines_stop_pattern,
+    gen_stop_read as coroutines_stop_read,
+)
 from src.pystachy_compiler.generators import (
     gen_exc_back as generators_exc_back,
     gen_exc_mark as generators_exc_mark,
@@ -1586,6 +1604,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
     gen_mapping_ann as templates_mapping_ann,
     gen_generic_hint as templates_generic_hint,
@@ -1649,6 +1668,8 @@ from src.pystachy_compiler.variables import (
     gen_stale_testable as variables_stale_testable,
     gen_early as variables_early,
     gen_empty as variables_empty,
+    gen_empty_default_typed as variables_empty_default_typed,
+    gen_empty_fill_type as variables_empty_fill_type,
     gen_empty_of as variables_empty_of,
     gen_fill as variables_fill,
     gen_fill_calls as variables_fill_calls,
@@ -1662,9 +1683,12 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_item_fill_calls as variables_item_fill_calls,
+    gen_item_fills as variables_item_fills,
     gen_live_blocks as variables_live_blocks,
     gen_load_name as variables_load_name,
     gen_lookahead as variables_lookahead,
+    gen_lookahead_items as variables_lookahead_items,
     gen_modchk as variables_modchk,
     gen_modframe as variables_modframe,
     gen_modtype as variables_modtype,
@@ -1672,6 +1696,7 @@ from src.pystachy_compiler.variables import (
     gen_new_global as variables_new_global,
     gen_no_type as variables_no_type,
     gen_none_ends as variables_none_ends,
+    gen_none_field_empty as variables_none_field_empty,
     gen_none_read as variables_none_read,
     gen_none_resolve as variables_none_resolve,
     gen_none_type as variables_none_type,
@@ -1697,6 +1722,7 @@ from src.pystachy_compiler.variables import (
     gen_static_whole as variables_static_whole,
     gen_store_name as variables_store_name,
     gen_target_type as variables_target_type,
+    gen_tuple_hole as variables_tuple_hole,
     gen_twin as variables_twin,
     gen_twins as variables_twins,
     gen_type_reads as variables_type_reads,
@@ -3823,8 +3849,8 @@ class Gen:
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)
 
-    def typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False) -> list[Node]:
-        return declarations_typing_forms(self, m, body, cls, attrs, top)
+    def typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False, cname: str = "") -> list[Node]:
+        return declarations_typing_forms(self, m, body, cls, attrs, top, cname)
 
     def stub(self, m: Mod, st: Node) -> bool:
         return declarations_stub(self, m, st)
@@ -4508,6 +4534,30 @@ class Gen:
     def fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         return variables_fill_calls(self, n, name, found)
 
+    def item_fills(self, body: list[Node], name: str, kind: str, found: list[Node]) -> bool:
+        return variables_item_fills(self, body, name, kind, found)
+
+    def item_fill_calls(self, n: Node, name: str, kind: str, found: list[Node]) -> None:
+        return variables_item_fill_calls(self, n, name, kind, found)
+
+    def lookahead_items(self, body: list[Node], names: list[str], key: Node, kind: str, ahead: bool) -> str:
+        return variables_lookahead_items(self, body, names, key, kind, ahead)
+
+    def tuple_hole(self, t0: Node, i: int, e: Node) -> bool:
+        return variables_tuple_hole(self, t0, i, e)
+
+    def empty_default_typed(self, f: Node, args: list[Node], want: str) -> bool:
+        return variables_empty_default_typed(self, f, args, want)
+
+    def empty_fill_type(self, name: str, kind: str) -> str:
+        return variables_empty_fill_type(self, name, kind)
+
+    def none_field_empty(self, x: Node, kind: str) -> str:
+        return variables_none_field_empty(self, x, kind)
+
+    def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
+        return declarations_field_default_typed(self, c, x, args)
+
     def typed_now(self, e: Node, own: str='') -> bool:
         return variables_typed_now(self, e, own)
 
@@ -4598,6 +4648,51 @@ class Gen:
 
     def gen_begin(self, f: FnInfo) -> None:
         return generators_gen_begin(self, f)
+
+    def async_for(self, n: Node, hide: list[str] | None = None) -> None:
+        return coroutines_async_for(self, n, hide)
+
+    def async_with(self, n: Node) -> None:
+        return coroutines_async_with(self, n)
+
+    def await_dead(self, want: str) -> Val:
+        return coroutines_await_dead(self, want)
+
+    def await_handle(self, h: Val, r: str, callee: FnInfo | None) -> Val:
+        return coroutines_await_handle(self, h, r, callee)
+
+    def await_object(self, v: Val, want: str, kind: str = "") -> Val:
+        return coroutines_await_object(self, v, want, kind)
+
+    def await_value(self, n: Node, want: str) -> Val:
+        return coroutines_await_value(self, n, want)
+
+    def coro_declare(self, f: FnInfo, d: Node) -> str:
+        return coroutines_coro_declare(self, f, d)
+
+    def coro_method(self, o: Val, m: str, args: list[Node]) -> Val:
+        return coroutines_coro_method(self, o, m, args)
+
+    def coro_returned(self, h: Val, r: str) -> Val:
+        return coroutines_coro_returned(self, h, r)
+
+    def coro_settle(self, f: FnInfo) -> None:
+        return coroutines_coro_settle(self, f)
+
+    def coro_stop(self, o: Val, r: str) -> None:
+        return coroutines_coro_stop(self, o, r)
+
+    def coro_type(self, r: str) -> str:
+        return coroutines_coro_type(self, r)
+
+    def stop_keep(self, v: Val) -> None:
+        return coroutines_stop_keep(self, v)
+
+    def stop_pattern(self, n: Node, hs: list[Node], vals: list[bool]) -> str:
+        return coroutines_stop_pattern(self, n, hs, vals)
+
+    def stop_read(self, n: Node) -> Val:
+        return coroutines_stop_read(self, n)
 
     def gen_cleanup(self) -> int:
         return generators_gen_cleanup(self)
@@ -4720,8 +4815,8 @@ class Gen:
     def gen_stop(self) -> None:
         return generators_gen_stop(self)
 
-    def gen_raised(self, e: Val) -> None:
-        return generators_gen_raised(self, e)
+    def gen_raised(self, e: Val, what: str = "generator") -> None:
+        return generators_gen_raised(self, e, what)
 
     def gen_close(self, h: Val, returned: bool = False) -> None:
         return generators_gen_close(self, h, returned)
@@ -4729,8 +4824,8 @@ class Gen:
     def exc_mark(self) -> str:
         return generators_exc_mark(self)
 
-    def pep479(self, e: Val) -> None:
-        return generators_pep479(self, e)
+    def pep479(self, e: Val, what: str = "generator") -> None:
+        return generators_pep479(self, e, what)
 
     def exc_back(self, old: str) -> None:
         return generators_exc_back(self, old)
@@ -6608,6 +6703,9 @@ class Gen:
 
     def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
         return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm)
+
+    def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_seed(self, f, g)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)

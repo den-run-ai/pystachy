@@ -67,25 +67,24 @@ Store a granular token with write access to `pystachy` as the `NPM_TOKEN` Action
 preferably on the GitHub environment named `npm`. Keep that environment's deployment
 restrictions. Only the job that submits the tarball reads the token.
 
-Run **Release** manually with a published tag, `pypi` set to `off` and `npm` set to `verify`.
-As on the PyPI path, the tag, `VERSION`, release commit and successful main CI must agree.
-The workflow downloads the package that CI built at that commit, checks its checksums and
-version against the tag, packs it, installs the tarball offline into an empty project and runs
-the package README's example and each export by name.
+Run **Release** manually from `main` with a published tag, `pypi` set to `off` and `npm` set
+to `publish`, `stage` or `verify`. As on the PyPI path, the tag, `VERSION`, release commit and
+successful main CI must agree. Every option first verifies: the workflow downloads the package
+that CI built at that commit, checks its checksums and version against the tag, packs it,
+installs the tarball offline into an empty project and runs the package README's example and
+each export by name. `verify` stops there; the other two check the tested tarball's hash and
+submit it with provenance.
 
-Run **Release** again with the same tag. Both options repeat verification, check the tested
-tarball's hash and submit it with provenance.
-
+- Use `npm=publish` to verify and publish in one run. The token needs **Bypass two-factor
+  authentication**; one without it fails here with `E403` and can still
+  [stage with write access](https://docs.npmjs.com/cli/v11/commands/npm-stage/#token-behavior).
+  The job checks the registry's tarball hash after publication, and waits up to ten
+  minutes for npm to serve the new version.
 - Use `npm=stage` for [staged publishing](https://docs.npmjs.com/staged-publishing/).
   A maintainer reviews the version, dist-tag and tarball in **Staged Packages** on npmjs.com,
   then approves with two-factor authentication. Until approval the version is unavailable.
   After approval compare `npm view pystachy@VERSION dist.integrity` with the hash in the
   staging job's summary. A pending version cannot be submitted twice.
-- Use `npm=publish` for immediate publication only if the token permits it. A token without
-  **Bypass two-factor authentication** fails here with `E403` and can still
-  [stage with write access](https://docs.npmjs.com/cli/v11/commands/npm-stage/#token-behavior).
-  The job checks the registry's tarball hash after direct publication, and waits up to ten
-  minutes for npm to serve the new version.
 
 A prerelease uses its stage's dist-tag (`alpha`, `beta`, `rc`) without advancing `latest`.
 Check `npm dist-tag ls pystachy` before installation. Use `pystachy@alpha` or an explicit

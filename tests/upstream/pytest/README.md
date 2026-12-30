@@ -47,12 +47,11 @@ their assertions but become ordinary statements after extraction, so a failed
 adapted subtest stops that method. Exact subtest IDs, failure aggregation,
 messages and traceback formatting are outside this contract.
 
-`TestFMean.test_weights` now runs with its original local exception-class alias
-(`StatisticsError = statistics.StatisticsError`) in an `except` clause, following
-support for validated exception class values. `TestLinearRegression.test_proportional`
-was another exclusion until the
-`linear_regression` port stopped rebinding its parameters to other types; it and
-`test_constant_input_error` now run with their original integer inputs. The original
+`TestFMean.test_weights` runs with its original local exception-class alias
+(`StatisticsError = statistics.StatisticsError`) in an `except` clause.
+`TestLinearRegression.test_proportional` and `test_constant_input_error` run with their
+original integer inputs, since the `linear_regression` port does not rebind its parameters
+to other types. The original
 source and full 401-case inventory remain pinned. Other unselected
 methods are explicitly listed in the report as outside this bounded
 qualification; this is not a claim that each one is unsupported.

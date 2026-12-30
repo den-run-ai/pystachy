@@ -58,6 +58,15 @@ class FnBuild:
         # container or None had given a type (gen_mem_load, gen_mem_store)
         self.closed: dict[str, bool] = {}
         self.reopened = False  # and once the program is built, as another function decided one (Gen.reopen)
+        # StopIteration.value, in a try statement whose shape lets it be read (coroutines.stop_pattern):
+        # while its body compiles, the coroutine variable whose send(None)s keep what the coroutine
+        # returns as it finishes, in a slot of this function (its register, "none" for None) of a
+        # type (stoptype, "?" where they differ); while its except clause compiles, the name that
+        # clause binds, whose .value reads the slot (Gen.stop_read)
+        self.stopname = ""
+        self.stopslot = ""
+        self.stoptype = ""
+        self.stopvar = ""
         # A closure's: the variables it takes whose narrowing its yield voids, and those whose
         # narrowing a call voids, as its Closure.rebound and resumed have them (specs.py's STALE).
         # Set where its body starts, from its record and syntax alone: dry() may retain them
@@ -200,6 +209,10 @@ class FnInfo:
         # a generator expression's (Gen.genexp_value) whose first iterable is a generator that only it
         # holds, which this function made: its loop over that iterable (.0) owns it
         self.gfirst: FnInfo | None = None
+        # an async def (gen too, since its code is a generator's): a call makes a coroutine object of
+        # type coro[None,None,R] (ret), R its return annotation or what its returns return (gret)
+        # (coroutines.py, docs/internals.md#coroutines)
+        self.aio = False
 
 
 class Closure:

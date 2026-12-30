@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BDEL, BFAMILY_OFF, BITEM, BITER, BSTORE, bborrow, bstorage_join
 from src.pystachy_compiler.utils import identity_default, is_union, typed_choice, umembers
 import os
+from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.analysis import (
     aliases,
     ann_target,
@@ -516,7 +517,8 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
     idx = len(self.closures)
     # declare_fn erases generic signature annotations. Each enclosing specialization
     # needs the original header, including the lexical TypeVars a later Callable asks for.
-    f = self.declare_fn(mk("def", d.s, d.line, [clone(d.kids[0]), clone(d.kids[1]), d.kids[2]]), "")  # (its decorators apply to the closure: decorate)
+    # (its decorators apply to the closure, decorate; an async def keeps the async keyword's node)
+    f = self.declare_fn(mk("def", d.s, d.line, [clone(d.kids[0]), clone(d.kids[1]), d.kids[2]] + ([d.kids[3]] if is_async(d) else [])), "")
     for sp in list(f.sentinels) if not self.modlevel else []:
         if not self.globread(f.sentinels[sp]):
             # its default reads a variable of the function around it (a parameter, a local or a
@@ -690,8 +692,9 @@ def gen_none_type(self, name: str) -> str:
     for st in self.nonesites[name] if name in self.nonesites else []:
         self.none_values(st, name, found)
     for e in found:
-        if e.kind != "None" and not empty_display(e) and self.typed_now(e) and not self.calls_open(e, {}):
-            # (typed as where it is assigned, under tests of the optional locals it reads)
+        if e.kind != "None" and self.empty_of(e) == "" and self.typed_now(e) and not self.calls_open(e, {}):
+            # (typed as where it is assigned, under tests of the optional locals it reads; an empty
+            # container, list() and set() as [], shows nothing: below)
             pre = self.narrowed
             self.narrowed = dict(pre)
             for nm in self.ltype:
@@ -704,6 +707,11 @@ def gen_none_type(self, name: str) -> str:
                 if t == "dyn":
                     self.dyn_none_first(name)  # (where it holds None as a null pointer: dynamic.py)
                 return self.optional(t)
+    for e in found:
+        # (x = None, then x = [] that the fill after it types, where no value of another type does)
+        et = self.empty_fill_type(name, self.empty_of(e)) if self.empty_of(e) != "" else ""
+        if et != "":
+            return self.optional(et)
     return ""
 
 def gen_none_global(self, name: str) -> str:
@@ -1348,7 +1356,7 @@ def gen_ahead(self, name: str) -> str:
     if st.kind == "annassign" and st.kids[0].kind == "name":
         self.new_global(name, self.mapping_ann(self.vtype(st.kids[1]), st.kids[2]) if len(st.kids) == 3 else self.vtype(st.kids[1]))
     elif st.kind == "assign" and assigns(st, name) and self.empty_of(e) != "":
-        self.new_global(name, "dict[?,?]" if e.kind == "dict" else f"{self.empty_of(e)}[?]")
+        self.new_global(name, "dict[?,?]" if self.empty_of(e) == "dict" else f"{self.empty_of(e)}[?]")
         self.lookahead(name, True)
     elif st.kind == "assign" and len(st.kids) == 2 and assigns(st, name) and e.kind == "name" and not self.copying and self.globread(e.s) and "?" in self.gtype(e.s):
         # X = Y of such a container (from m import Y): twins (see stmt), typed as above
@@ -1508,7 +1516,8 @@ def gen_unready(self, n: Node, mod: str, seen: dict[str, bool]) -> bool:
 def gen_decides(self, f: FnInfo, names: list[str]) -> bool:
     # does the first fill of the containers names in function f (see fills) show what they
     # hold, so that compiling f now can give them a type: not d[k] = [] or d.setdefault(k, {}),
-    # unless the type expected of the call types its empty default (return d.get(k, []))
+    # unless the type expected of the call types its empty default (return d.get(k, [])), or a
+    # later fill of d[k] shows what the items hold (item_fills)
     self.materialize(f)
     body = f.node.kids[2].kids
     fr = self.save()
@@ -1517,8 +1526,12 @@ def gen_decides(self, f: FnInfo, names: list[str]) -> bool:
     found: list[Node] = []
     for nm in names:
         self.fills(body, nm, found)
+    items: list[Node] = []
+    if len(found) > 1 and empty_display(found[-1]) and found[0].kind != "omit":
+        for nm in names:
+            self.item_fills(body, nm, found[-1].kind, items)
     self.restore(fr)
-    return len(found) == 0 or not empty_display(found[-1]) or typed_default(body, found[-1], is_list(f.ret) or is_dict(f.ret))
+    return len(found) == 0 or not empty_display(found[-1]) or typed_default(body, found[-1], is_list(f.ret) or is_dict(f.ret)) or len(items) > 0
 
 def gen_sets(self, f: FnInfo, names: list[str]) -> bool:
     # does function f assign one of the module globals names, or fill the container it holds
@@ -1624,11 +1637,11 @@ def gen_type_reads(self, n: Node) -> None:
 
 def gen_empty_of(self, e: Node) -> str:
     # the kind of empty container e makes without a type, "list", "dict" or "set" ([], {},
-    # set() of the builtin set), or ""
+    # set(), list() and dict() of the builtins), or ""
     if (e.kind == "list" or e.kind == "dict") and len(e.kids) == 0:
         return e.kind
-    if e.kind == "call" and len(e.kids) == 1 and e.kids[0].kind == "name" and e.kids[0].s == "set" and not self.bound("set"):
-        return "set"
+    if e.kind == "call" and len(e.kids) == 1 and e.kids[0].kind == "name" and e.kids[0].s in ["set", "list", "dict"] and not self.bound(e.kids[0].s):
+        return e.kids[0].s
     return ""
 
 def gen_empty(self, kind: str, name: str) -> Val:
@@ -1640,6 +1653,20 @@ def gen_empty(self, kind: str, name: str) -> Val:
     else:
         self.lkk[name] = self.lkk.get(name, "") + f" {i.k}"
     return Val(tmpname(i.r[0]), i.t)
+
+def gen_tuple_hole(self, t0: Node, i: int, e: Node) -> bool:
+    # in a, b = [], set() (targets t0), does e, the i-th item, make an empty container whose type
+    # a later use gives it (see empty), as a = [] does: for a variable without a type yet, which
+    # no other target names
+    x = t0.kids[i]
+    if x.kind != "name" or self.empty_of(e) == "" or x.s in self.curfn.rlocals:
+        return False
+    if len([y for y in t0.kids if y.kind == "name" and y.s == x.s]) != 1:
+        return False
+    if self.ltype.get(x.s, "") == NONEVAR and not self.is_global(x.s):
+        return False  # (None and then an empty container: an error where the item compiles)
+    t = self.target_type(x)
+    return t == "" or "?" in t
 
 def gen_none_extend(self, name: str) -> None:
     # name, a list of None so far, extended by the items of another list, which keeps them as
@@ -2003,7 +2030,8 @@ def gen_lookahead(self, name: str, ahead: bool = False) -> str:
     t = self.qtype(name)
     e = found[-1]
     if self.empty_of(e) != "":
-        return ""  # (d[k] = [] shows nothing of what d holds)
+        # (d[k] = [] shows nothing of what d holds, but a later fill of d[k] may: lookahead_items)
+        return self.lookahead_items(body, names, found[0], self.empty_of(e), ahead) if found[0].kind != "omit" and is_dict(t) and NONE_ITEM not in t else ""
     for x in found:
         if not self.typed_now(x) or (ahead and self.calls_open(x, {})):
             return ""
@@ -2275,6 +2303,205 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         # (not the operand of a conditional expression, and or or that the types leave out)
         if s < 0 or not ((n.kind == "ifexp" and i == (2 if s == 1 else 1)) or (n.kind == "boolop" and i == 1 and (s == 1) == (n.s == "or"))):
             self.fill_calls(n.kids[i], name, found)
+
+def item_of(e: Node, name: str) -> bool:
+    # is e an item of variable name, name[k]
+    return e.kind == "index" and e.kids[0].kind == "name" and e.kids[0].s == name
+
+def gen_item_fills(self, body: list[Node], name: str, kind: str, found: list[Node]) -> bool:
+    # fills for the items of dict name, whose first fill stores an empty container of kind
+    # ("list", "dict" or "set") in it (d[k] = []): the first statement in body, searched as
+    # fills searches, that shows what such an item holds, a fill of one (d[k].append(v),
+    # insert, extend, a set's add and update, d[k][k2] = v, d[k][a:b] = xs, d[k] += xs, d[k] |= s)
+    # or a store of a value that is not empty (d[k] = v). found gets [key or omit, item] as
+    # fills gives it, the omit "value" for such a store
+    for st in body:
+        if len(found) > 0:
+            return False
+        if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
+            continue
+        k = st.kind
+        s = self.static_whole(st.kids[0], st.line) if k == "if" or k == "while" else -1
+        if k == "return" or k == "raise" or k == "break" or k == "continue":
+            self.item_fill_calls(st, name, kind, found)
+            return True
+        t0 = st.kids[0] if k == "assign" or k == "augassign" else st
+        if k == "assign" and len(st.kids) == 2 and item_of(t0, name):
+            if self.empty_of(st.kids[1]) == "":
+                found.append(mk("omit", "value", st.line, []))
+                found.append(st.kids[1])
+        elif k == "assign" and len(st.kids) == 2 and t0.kind == "index" and kind == "dict" and item_of(t0.kids[0], name):
+            found.append(t0.kids[1])
+            found.append(st.kids[1])
+        elif k == "assign" and len(st.kids) == 2 and t0.kind == "slice" and kind == "list" and item_of(t0.kids[0], name):
+            found.append(mk("omit", "slice", st.line, []))
+            found.append(st.kids[1])
+        elif k == "augassign" and item_of(t0, name) and ((st.s == "+" and kind == "list") or (st.s == "|" and kind == "set")):
+            found.append(mk("omit", "", st.line, []))
+            found.append(st.kids[1])
+        elif k == "if" and s >= 0:
+            if self.item_fills(st.kids[1 if s == 1 else 2].kids, name, kind, found):
+                return True
+        elif (k == "if" or k == "while") and self.unsure and shows_items(st, name):
+            found.append(mk("lambda", "", st.line, []))  # (which no look-ahead compiles: see fills)
+        elif (k == "for" and self.live and st.kids[1].kind == "name" and self.qtype(st.kids[1].s) == "tuple[]") or (k == "while" and s == 0):
+            if st.kids[-1].s == "else":
+                self.item_fills(st.kids[-1].kids, name, kind, found)
+        else:
+            self.item_fill_calls(st, name, kind, found)
+            for kid in st.kids:
+                if kid.kind == "block":
+                    self.item_fills(kid.kids, name, kind, found)
+                elif kid.kind == "except":
+                    self.item_fills(kid.kids[1].kids, name, kind, found)
+    return False
+
+def gen_item_fill_calls(self, n: Node, name: str, kind: str, found: list[Node]) -> None:
+    # the calls in n that fill an item of dict name, of kind (see item_fills): name[k].append(v),
+    # insert(i, v) and extend(xs) of a list, add(v) and update(xs) of a set
+    if len(found) > 0 or n.kind == "block" or n.kind == "listcomp" or n.kind == "lambda":
+        return
+    if n.kind == "call" and n.kids[0].kind == "attr" and item_of(n.kids[0].kids[0], name):
+        m = n.kids[0].s
+        a = n.kids[1:]
+        if (kind == "list" and ((m == "append" and len(a) == 1) or (m == "insert" and len(a) == 2))) or (kind == "set" and m == "add" and len(a) == 1):
+            found.append(mk("int", "0", n.line, []))
+            found.append(a[-1])
+        elif (kind == "list" and m == "extend" and len(a) == 1) or (kind == "set" and m == "update" and len(a) == 1):
+            found.append(mk("omit", "", n.line, []))
+            found.append(a[0])
+        if len(found) > 0 and found[-1].kind == "kw":
+            found.pop()
+            found.pop()
+        return
+    s = self.static_whole(n.kids[0], n.line) if n.kind == "ifexp" or n.kind == "boolop" else -1
+    if s < 0 and (n.kind == "ifexp" or n.kind == "boolop") and self.unsure and shows_items(n, name):
+        found.append(mk("lambda", "", n.line, []))
+    for i in range(len(n.kids)):
+        if s < 0 or not ((n.kind == "ifexp" and i == (2 if s == 1 else 1)) or (n.kind == "boolop" and i == 1 and (s == 1) == (n.s == "or"))):
+            self.item_fill_calls(n.kids[i], name, kind, found)
+
+def gen_lookahead_items(self, body: list[Node], names: list[str], key: Node, kind: str, ahead: bool) -> str:
+    # lookahead() for dict names[0], whose first fill stores an empty container of kind under
+    # key (d[k] = [], or d.setdefault(k, [])): the first use that shows what the items hold
+    # (item_fills) types it, dict[K, list[T]] and the like, as lookahead does; "" if none does
+    found: list[Node] = []
+    for nm in names:
+        first: list[Node] = []
+        self.live = True
+        self.dead = False
+        self.item_fills(body, nm, kind, first)
+        self.live = False
+        if len(first) > 0 and (len(found) == 0 or first[0].line < found[0].line):
+            found = first
+    if len(found) == 0:
+        return ""
+    for x in [key] + found:
+        if not self.typed_now(x) or (ahead and self.calls_open(x, {})):
+            return ""
+    e = found[-1]
+    it = self.dry(e)
+    vt = ""
+    if found[0].kind == "omit" and found[0].s == "value":
+        vt = it  # (d[k] = v)
+    elif found[0].kind == "omit" and kind == "list":
+        vt = it if is_list(it) else ""  # (d[k].extend(xs), d[k] += xs, d[k][a:b] = xs of a list)
+    elif found[0].kind == "omit":
+        vt = self.ctype("set", [self.iter_elem(it)]) if self.iter_elem(it) != "" else ""  # (d[k].update(xs), d[k] |= s)
+    elif kind == "dict":
+        vt = self.ctype("dict", [self.dry(found[0]), it])
+    else:
+        vt = self.ctype(kind, [it])
+    if vt == "" or not vt.startswith(kind + "[") or "?" in vt or "None" in targs(vt):
+        return ""
+    r = self.ctype("dict", [self.dry(key), vt])
+    if "?" in r or "None" in targs(r):
+        return ""
+    here = self.line
+    self.line = e.line  # (a key type a dict cannot have is the fill's error)
+    self.refine(names[0], r)
+    self.line = here
+    return r
+
+def gen_empty_default_typed(self, f: Node, args: list[Node], want: str) -> bool:
+    # for d.setdefault(k, []) or d.get(k, []) (f its attribute, args its arguments, want its
+    # expected type), d a dict without a type yet: does a later fill of d[k] type d now
+    # (lookahead_items), so that the call compiles as the typed dict's, its default as an item
+    if (f.s != "setdefault" and f.s != "get") or len(args) != 2 or args[1].kind == "kw" or self.empty_of(args[1]) == "" or (want != "" and "?" not in want):
+        return False
+    return is_dict(self.rtype(f.kids[0].s)) and self.lookahead(f.kids[0].s) != ""
+
+def gen_empty_fill_type(self, name: str, kind: str) -> str:
+    # the type of the empty container of kind ("list", "dict" or "set") that variable name, which
+    # only None has held so far, is given (x = None, then x = []): what the first fill of name in
+    # this function's source shows (append, insert, add, x[k] = v, extend, x += xs, a dict's
+    # update), as lookahead finds it, where the code the fill reads has its types here; "" if
+    # there is none
+    body = self.curfn.node.kids[2].kids if self.curfn.node.kind == "def" else self.curfn.node.kids
+    found: list[Node] = []
+    self.live = True
+    self.dead = False
+    self.fills(body, name, found)
+    self.live = False
+    if len(found) < 2:
+        return ""
+    for x in found:
+        if not self.typed_now(x) or self.calls_open(x, {}):
+            return ""
+    e = found[-1]
+    if self.empty_of(e) != "" or e.kind == "None":
+        return ""
+    it = self.dry(e)
+    r = ""
+    if found[0].kind == "omit":
+        r = it if kind == "list" and is_list(it) else ""
+    elif kind == "dict":
+        r = self.ctype("dict", [self.dry(found[0]), it])
+    else:
+        r = self.ctype(kind, [it])
+    if r == "" or "?" in r or "None" in targs(r) or self.optional(r) == "":
+        return ""
+    return r
+
+def gen_none_field_empty(self, x: Node, kind: str) -> str:
+    # o.name = [] (an empty container of kind) on field name of o's class, which only None has
+    # held so far (self.items = None in __init__, then if self.items is None: self.items = [] and
+    # self.items.append(v)): what the first fill of o.name in this function's source shows, as
+    # field_lookahead finds it, where the code it reads has its types here; "" if there is none.
+    # The field then holds T | None, as for its annotation
+    o = x.kids[0]
+    if o.kind != "name" or self.curfn.node.kind != "def" or "?" in self.rtype(o.s) or self.rtype(o.s) == "":
+        return ""
+    c = unopt(self.rtype(o.s))
+    if c not in self.classes or self.classes[c].ftypes.get(x.s, "") != NONEVAR:
+        return ""
+    sites: list[Node] = []
+    self.field_fills(self.curfn.node.kids[2].kids, x.s, sites)
+    for i in range(0, len(sites), 2):
+        s = sites[i]
+        v = sites[i + 1]
+        f = s.kids[0] if s.kind == "index" else s.kids[0].kids[0]
+        if f.kids[0].kind != "name" or f.kids[0].s != o.s:
+            continue  # (a fill of another object's field)
+        if v.kind == "lambda" or v.kind == "None" or self.empty_of(v) != "" or not self.typed_now(v) or self.calls_open(v, {}):
+            return ""
+        if s.kind == "index" and (not self.typed_now(s.kids[1]) or self.calls_open(s.kids[1], {})):
+            return ""
+        m = "set" if s.kind == "index" else s.kids[0].s
+        vt = self.dry(v)
+        t = ""
+        if kind == "list" and (m == "append" or m == "insert"):
+            t = self.ctype("list", [vt])
+        elif kind == "list" and m == "extend" and is_list(vt):
+            t = vt
+        elif kind == "dict" and m == "set":
+            t = self.ctype("dict", [self.dry(s.kids[1]), vt])
+        elif kind == "set" and m == "add":
+            t = self.ctype("set", [vt])
+        if t == "" or "?" in t or "None" in targs(t) or self.optional(t) == "":
+            return ""
+        return t
+    return ""
 
 def gen_typed_now(self, e: Node, own: str = "") -> bool:
     # can e be compiled here: every variable it reads has its type already (but own, the

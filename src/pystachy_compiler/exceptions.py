@@ -131,7 +131,17 @@ def gen_try_(self, n: Node) -> None:
         self.exits.append(fx)
     self.handler = he if he != "" else hf
     self.place(tr.body)
+    # (StopIteration.value of a coroutine's send(None) in the body, read in the except clause:
+    # coroutines.stop_pattern)
+    sb = self.fn.build
+    stopped = [sb.stopname, sb.stopslot, sb.stoptype, sb.stopvar]
+    sb.stopname = self.stop_pattern(n, hs, vals)
+    pattern = sb.stopname != ""
+    if pattern:
+        sb.stopslot = ""
+        sb.stoptype = ""
     self.stmts(n.kids[0].kids)
+    sb.stopname = stopped[0]
     self.handler = hf if hasfin else outer
     if len(orelse) > 0 and not (self.term and self.curfn.inst):
         tr.orelse = self.label()
@@ -192,7 +202,10 @@ def gen_try_(self, n: Node) -> None:
                 self.place(self.label())
             self.exits.append(x)
             self.excs.append(e)
+            if pattern and not vals[j] and h.kids[0].kind == "name" and h.kids[0].s == "StopIteration":
+                sb.stopvar = h.s  # (the clause that names StopIteration: coroutines.stop_pattern)
             self.stmts(h.kids[1].kids)
+            sb.stopvar = stopped[3]
             self.excs.pop()
             self.exits.pop()
             if not self.term:
@@ -236,6 +249,8 @@ def gen_try_(self, n: Node) -> None:
             self.exits.pop()
             if not self.term:
                 self.throw(e)
+    sb.stopslot = stopped[1]
+    sb.stoptype = stopped[2]
     self.handler = outer
     self.branch -= 1
     if live and fx.entry != "":
@@ -781,7 +796,7 @@ def gen_raise_stmt(self, n: Node) -> None:
             self.exc_value_of(e, k)
         else:
             self.exc_vals(self.exc_args(e), k)
-        self.raise_("RuntimeError", self.sconst("generator raised StopIteration"))
+        self.raise_("RuntimeError", self.sconst(("coroutine" if self.curfn.aio else "generator") + " raised StopIteration"))
         return
     if k == "" or k in self.classes:
         # e's value and then the cause's, and only then are their classes called and checked, as
