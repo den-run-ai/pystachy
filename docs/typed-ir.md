@@ -754,7 +754,11 @@ or a call of a generator function whose `gret` it knows), its type to that resul
 (`ircheck.gen_value_error`;
 [`returned_values.tir`](../tools/fixtures/typed_ir/returned_values.tir)). That the generator has
 finished, as the test of its state before the read shows, is the op's contract, which no type
-states; the frontend reads the word in one place (`gen_returned`). It lowers to the load that the
+states; the frontend reads the word in one place (`gen_returned`). Its producer, `gen.ret`, is
+held to the function's result type, its header's `gret`: the value's slot is the `int` of an
+`int` result or the `slot.pack` `*R` of a value of R, so that the word holds only R
+(`ircheck.gen_ret_error`; [`returned_slots.tir`](../tools/fixtures/typed_ir/returned_slots.tir)).
+It lowers to the load that the
 `mach.load` it stands for printed, and the Lean checks read it as that load
 (`check_lean_boundary.as_promise_loads`). A read in an `except`
 clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs

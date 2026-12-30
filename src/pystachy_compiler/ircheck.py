@@ -10,7 +10,7 @@ from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.dataflow import live_values
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
 from src.pystachy_compiler.union_state import LiveAt
-from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, GENRET, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
+from src.pystachy_compiler.specs import BIG, BIGOPT, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, GENRET, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
 from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, cret, gelem, generator_identity, identity_abi, promise_identity, is_coro, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
@@ -794,6 +794,42 @@ def gen_value_error(self, i: Ins, defs: dict[str, Ins]) -> str:
     return ""
 
 
+def slot_of(self, t: str) -> str:
+    # the type of the packed slot that to_slot makes of a value of type t: a promoting int's, or a
+    # tuple's promoting ints', 64-bit ints (bigints: the same slot), and of t | None t's where None
+    # is null (none_null: the same pointer)
+    if t == BIG:
+        return "int"
+    if t == BIGOPT:
+        return "opt[int]"
+    if BIG in t and is_tuple(unopt(t)):
+        t = t.replace(BIG, "int")
+    if is_opt(t) and self.none_null(unopt(t)):
+        return unopt(t)
+    return t
+
+
+def gen_ret_error(self, fn: IFn, i: Ins, defs: dict[str, Ins]) -> str:
+    # Why gen.ret i returns no value of the result type of its function fn (FnInfo.gret, the
+    # header's gret), or "": its value's slot is the int of an int result (a promoting int's low
+    # word too) or the slot.pack *R of a value of the result type R, which a gen.value of a handle
+    # that fn makes reads as R (gen_value_error), so that the promise's word holds only R. A
+    # constant (an int, null) or a phi of slots is left to the types of its own definitions
+    r = fn.f.gret
+    if r == "" or len(i.a) == 0:
+        return ""
+    d = defs[i.a[0].v] if i.a[0].v in defs else None
+    if d is None:
+        return ""
+    if d.op == "slot.pack":
+        got = d.t[1:] if d.t.startswith("*") else d.t
+        if slot_of(self, got) != slot_of(self, r):
+            return f"gen.ret returns a slot of {got}, where {fn.f.ll} returns {r}"
+    elif d.t == "int" and r != "int" and r != BIG:
+        return f"gen.ret returns an int, where {fn.f.ll} returns {r}"
+    return ""
+
+
 def yield_word_error(fn: IFn, i: Ins, defs: dict[str, Ins]) -> str:
     # Why gen.yield i, in generator fn whose element type is a union (or an optional union), yields
     # a word that is no word of that union, or "": its consumer unpacks the word that the promise
@@ -1170,8 +1206,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     # yield_word_error)
     yields: dict[str, Ins] = {}
     union_gen = is_gen(fn.f.ret) and is_union(unopt(gelem(fn.f.ret)))
-    # (and of a function's values where it reads a generator's returned value: gen_value_error)
-    values = len([i for b in fn.blocks for i in b.code if i.op == "gen.value"]) > 0
+    # (and of a function's values where it reads a generator's returned value, gen_value_error,
+    # or returns one of its own, gen_ret_error)
+    values = len([i for b in fn.blocks for i in b.code if i.op == "gen.value" or (i.op == "gen.ret" and len(i.a) > 0)]) > 0
     if union_gen or values:
         for b in fn.blocks:
             for i in b.code:
@@ -1422,6 +1459,10 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                     self.bad_ir(fn, b, error)
             if i.op == "gen.value":
                 error = gen_value_error(self, i, yields)
+                if error != "":
+                    self.bad_ir(fn, b, error)
+            if i.op == "gen.ret":
+                error = gen_ret_error(self, fn, i, yields)
                 if error != "":
                     self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:

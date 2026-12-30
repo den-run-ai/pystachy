@@ -690,6 +690,7 @@ L1:
     CLASS_READS = FIXTURES / "class_reads.tir"
     CELL_READS = FIXTURES / "cell_reads.tir"
     RETURNED_VALUES = FIXTURES / "returned_values.tir"
+    RETURNED_SLOTS = FIXTURES / "returned_slots.tir"
     DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
     IDENTITY_BUFFER = FIXTURES / "identity_buffer.tir"
     SUSPENSIONS = FIXTURES / "suspensions.tir"
@@ -1155,6 +1156,23 @@ L4:
         self.assertEqual([p.split(":")[0] for p in text.verify_errors(loads)], ["@its_returned_int_boxed_in_a_union"])
         # (the rule taken away: each read it rejects is admitted)
         with patch.object(ircheck, "gen_value_error", lambda gen, i, defs: ""):
+            missed = [p.split(":")[0] for p in text.verify_errors(source)]
+        rejected = [r["symbol"] for r, e in zip(records, expected, strict=True) if e]
+        self.assertEqual(sorted(missed), sorted(rejected))
+
+    def test_a_generator_returns_only_its_result_type(self):
+        # gen.ret's slot is the int of an int result or a slot.pack of the result type R, which a
+        # gen.value of what the function makes reads as R (#2286): the promise's word holds only R
+        from src.pystachy_compiler import ircheck
+
+        source = self.RETURNED_SLOTS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (4, 3))
+        # (the rule taken away: each return it rejects is admitted)
+        with patch.object(ircheck, "gen_ret_error", lambda gen, fn, i, defs: ""):
             missed = [p.split(":")[0] for p in text.verify_errors(source)]
         rejected = [r["symbol"] for r, e in zip(records, expected, strict=True) if e]
         self.assertEqual(sorted(missed), sorted(rejected))
