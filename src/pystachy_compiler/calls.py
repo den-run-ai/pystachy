@@ -2185,6 +2185,23 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
 
 
+def takes_late(self, f: FnInfo, j: int, t: str) -> bool:
+    # (call_fn) does a value of type t for parameter j of f, a call's argument or default value
+    # (default_late), compile f for its own type, where the call does not go through a
+    # bound method's cache: ann_param's argument, of a function or an ordinary class's method
+    # (a hierarchy's too, but for a list/dict subclass or a tuple for a container parameter
+    # there), not a specialization's, a template's or a protocol's
+    return not self.rtmode and ann_param(self, f, j, t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, t) or seq_parameter(self, f, j, t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces))
+
+
+def gen_default_late(self, f: FnInfo, j: int, t: str) -> bool:
+    # does default value type t of parameter j of f, annotated float, int or str (ANNTYPES),
+    # stay as it is, as CPython keeps it: an int or a bool literal for a float, an enum member
+    # for an int or a str (ann_takes), where a call that leaves the argument out then compiles
+    # f for that type (takes_late), as it does a given one
+    return f.ptypes[j] in ANNTYPES and t != f.ptypes[j] and t != "" and ann_takes(self, f.ptypes[j], t) and takes_late(self, f, j, t)
+
+
 def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False, attribute: bool = False) -> Val:
     # f(pre + args); none: the error where pre[0], an object called (o(args)), is None; got: of
     # a comparison, which reads whether its method returned NotImplemented (concrete_cmp), and
@@ -2338,7 +2355,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             if pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
                 vals[j] = arg
                 storage_retry = True
-            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, arg.t) or seq_parameter(self, f, j, arg.t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces)):
+            elif cache is None and takes_late(self, f, j, arg.t):
                 # an int for a float parameter, or an enum member for an int or str one (PEP 484
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
                 # as a template's does (see instance). Not a protocol's method: its table's entries
@@ -2397,6 +2414,9 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                     vals[j].idfrom = self.mload('dyn', ba)
             elif df.dglob[j] != "":
                 t = t if t != "" else df.dtypes[j]
+                if cache is None and j < len(df.dtypes) and df.dtypes[j] != t and self.default_late(f, j, df.dtypes[j]):
+                    t = df.dtypes[j]  # (a default kept as it is, see default_late)
+                    late = True
                 t = inferred_container_default_type(self, df, j, t)
                 vals[j] = Val(self.mload(t, df.dglob[j]), t)
                 if self.fn_identity(df) and numeric_identity(t):
@@ -2404,7 +2424,12 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             else:
                 if lits is not None and f.params[j] in lits:
                     t = self.selector_type(t, lits[f.params[j]])
-                vals[j] = self.pcoerce(self.expr(f.defaults[j], t), t, f, j)
+                dv = self.expr(f.defaults[j], t)
+                if cache is None and t == f.ptypes[j] and dv.t != t and self.default_late(f, j, dv.t):
+                    vals[j] = dv  # (an int or a bool literal for a float, kept as it is: default_late)
+                    late = True
+                else:
+                    vals[j] = self.pcoerce(dv, t, f, j)
             if f.params[j] in f.sentinels and vals[j].t == "dyn" and not self.is_declined(sentinel_attempt(self, f)):
                 # (a sentinel parameter's default, of an Any annotation under dynamic Any: the
                 # sentinel itself, passed as an object as a given one is, see sent above)

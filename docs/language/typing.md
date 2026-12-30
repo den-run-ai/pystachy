@@ -871,8 +871,8 @@ an item of a `list[float]` or a `Callable[..., float]`'s result; its message nam
 program first gave an `int` to a field, global or return annotated `float`. `float(x)`
 there, or at the use, keeps a float. These keep the type `float` and reject an `int`: items
 of containers and tuples (`list[float]`, `tuple[float, float]`), `float | None`, a class
-attribute that only its value types (`scale = 1.5`), a parameter's default (`k: float = 2`)
-and a store to a parameter, a property setter's argument, a generator's yields, the result
+attribute that only its value types (`scale = 1.5`), a store to a parameter, a property
+setter's argument, a generator's yields, the result
 of a special method (`__float__`) and of a function that C or CPython calls, and the
 `__init__` parameters of a class template or an exception class. An `Any` value is checked
 against the location's type where it is unboxed, as [dynamic `Any`](../dynamic-any.md)
@@ -914,7 +914,9 @@ that is given a member becomes an `int | Color` (or a `str | Shade`), as an
 and passes. This holds for the same calls as for `float`, a hierarchy's methods and an
 exception class's constructor among them
 ([methods](../../tests/programs/classes/enum_int_hierarchy.py),
-[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)). Tests:
+[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)), and for a default value
+that is a member (`pri: int = Pri.LO`), which a call that leaves the argument out passes as it
+is ([test](../../tests/programs/classes/enum_int_default.py)). Tests:
 [parameters](../../tests/programs/library/lib_enum_int_param.py),
 [stores](../../tests/programs/library/lib_enum_int_store.py),
 [records](../../tests/programs/library/lib_enum_int_records.py) and
@@ -924,8 +926,8 @@ The member then supports what its class supports here (see the [enum limits](../
 a method of `int` or `str` it lacks is an error that names the call or the store, and so is a
 method call on the union, which needs narrowing first. Its `.value` there compiles the code as
 annotated. Items of containers (`list[int]`), a conditional expression of a member and an
-`int`, unions such as `int | None`, parameter defaults and the cases listed above for `float`
-still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
+`int`, unions such as `int | None` and the cases listed above for `float` still reject a
+member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
 `object` or `Any` location, whose value would lose that the member is an `int`
 ([test](../../tests/errors/library/lib_enum_intenum_object_list.py)), and so does
 an `int` location in a module that opts in to
@@ -1680,6 +1682,9 @@ This applies to direct calls of module-level functions, of ordinary methods and 
 hand-written constructors, an exception class's included, whose fields then hold the `int` too.
 A method of an inheritance hierarchy is compiled so for each override that the object's class
 selects, inherited or its own ([test](../../tests/programs/numbers/int_for_float_override.py)).
+A default value that is an `int` or a `bool` (`x: float = 1`, or a global's `int`) is kept so
+too, where a call leaves the argument out
+([test](../../tests/programs/numbers/int_for_float_default.py)).
 Other special methods, properties, static and class
 methods, closures, generators, cached functions, `*args`, methods and constructors of class
 templates, values called through a `Callable` and methods called through a

@@ -1,0 +1,4 @@
+a:1:True:Pri:2 b:2:False:Pri:3 c:3:False:int:4
+red RED Color True blue BLUE str False
+2 <Pri.HI: 2> <Perm.R: 4> 5 3 12 Pri
+[exit 0]

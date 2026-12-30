@@ -578,6 +578,7 @@ from src.pystachy_compiler.builtins import (
 )
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
+    gen_default_late as calls_default_late,
     gen_instance_callback as calls_instance_callback,
     gen_instance_bound as calls_instance_bound,
     gen_callback_dispatch as calls_callback_dispatch,
@@ -5204,6 +5205,9 @@ class Gen:
 
     def multirun_of(self, t: str) -> str:
         return program_multirun_of(self, t)
+
+    def default_late(self, f: FnInfo, j: int, t: str) -> bool:
+        return calls_default_late(self, f, j, t)
 
     def multirun_keep(self, a: str, b: str) -> None:
         return program_multirun_keep(self, a, b)
