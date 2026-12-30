@@ -101,7 +101,7 @@ from src.pystachy_compiler.specs import (
     is_excname,
     EXCBASES,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in
+from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in, put_kids
 from src.pystachy_compiler.utils import clone, int_fits, is_const, safepoint
 
 
@@ -652,11 +652,12 @@ def local_rename_ann(n: Node, names: dict[str, str]) -> None:
         local_rename_ann(k, names)
 
 
-def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str, bool], hoisted: dict[str, str], early: dict[str, bool]) -> str:
+def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str, bool], hoisted: dict[str, str], early: dict[str, bool], caps: dict[str, bool]) -> str:
     # (local_classes) why class statement st, statement j of the body of function d (whose names
     # flocals are), cannot be a class of the module, or "": what it does tells nothing of when it
     # runs (inert decorators, header and class body), its methods read none of the function's
-    # names but the classes it hoists (hoisted), and the function reads its name only after it
+    # names but the classes it hoists (hoisted) and those caps takes (capture_problem decides on
+    # them), and the function reads its name only after it
     c = st.kids[0] if st.kind == "subclass" else st
     if c.s.startswith("__"):
         return "a private name"
@@ -712,7 +713,9 @@ def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str
         mr: dict[str, bool] = {}
         local_reads(x, mr)
         for nm in mr:
-            if nm not in own:
+            if nm not in own and nm in flocals and nm not in hoisted and nm != c.s:
+                caps[nm] = True
+            elif nm not in own:
                 reads[nm] = True
         if has_kind(x, "nonlocal"):
             return f"{x.s}() declares a nonlocal name"
@@ -1044,6 +1047,234 @@ def has_bare_raise(n: Node) -> bool:
     return False
 
 
+# the hidden field of a class inside a function that may run more than once that holds one of the
+# function's names its methods read (capture_rewrite), and its __init__'s parameter that takes it
+CAPFIELD = " cap."
+CAPARG = "_pys_cap_"
+# the decorators of such a class whose methods read the function's names: they add no __init__
+CAPTURE_DECOS = "total_ordering functools.total_ordering final typing.final".split()
+
+
+def bad_class_use(n: Node, name: str) -> bool:
+    # (capture_problem) does code n use class name otherwise than as a call's callee (name(...)),
+    # the class of isinstance() or issubclass(), an attribute's object (name.x, but __init__,
+    # __new__ and __call__), an operand of is, is not, == or !=, or in an annotation: a use that
+    # could make an object of it without the names its __init__ takes (capture_rewrite)
+    k = n.kind
+    if k == "name":
+        return n.s == name
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return any(bad_class_use(a, name) for a in n.kids[1:])
+    if k == "call" and n.kids[0].kind == "name" and (n.kids[0].s == "isinstance" or n.kids[0].s == "issubclass") and len(n.kids) == 3:
+        t = n.kids[2]
+        named = (t.kind == "name" and t.s == name) or (t.kind == "tuple" and all(x.kind == "name" or not bad_class_use(x, name) for x in t.kids))
+        return bad_class_use(n.kids[1], name) or (not named and bad_class_use(t, name))
+    if k == "attr" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return n.s == "__init__" or n.s == "__new__" or n.s == "__call__"
+    if k == "cmp" and (n.s == "is" or n.s == "is not" or n.s == "==" or n.s == "!="):
+        return any(not (x.kind == "name" and x.s == name) and bad_class_use(x, name) for x in n.kids)
+    if k == "def":
+        # (its annotations name the class: no use of it)
+        for p in n.kids[0].kids:
+            if any(bad_class_use(x, name) for x in p.kids[1:]):
+                return True
+        return bad_class_use(n.kids[2], name) or any(bad_class_use(x, name) for x in n.kids[3:])
+    if k == "annassign":
+        return bad_class_use(n.kids[0], name) or any(bad_class_use(x, name) for x in n.kids[2:])
+    return any(bad_class_use(x, name) for x in n.kids)
+
+
+def names_bound(n: Node, name: str) -> bool:
+    # (capture_problem) does code n bind name anywhere, also in the functions, lambdas and
+    # comprehensions it holds, or declare it nonlocal or global, or delete it
+    k = n.kind
+    if (k == "nonlocal" or k == "global" or k == "del") and mentions(n, [name]):
+        return True
+    if (k == "def" or k == "class" or k == "subclass") and name in scope_names(n.kids[0] if k == "subclass" else n):
+        return True
+    if k == "lambda" and len([p for p in n.kids[0].kids if p.s == name]) > 0:
+        return True
+    if k == "listcomp" or k == "setcomp" or k == "dictcomp" or k == "asynccomp":
+        bound: list[str] = []
+        comp_names(n, bound)
+        if name in bound:
+            return True
+    return any(names_bound(x, name) for x in n.kids)
+
+
+def capture_problem(st: Node, j: int, body: list[Node], d: Node, caps: dict[str, bool]) -> str:
+    # (local_classes) why class statement st, statement j of the body of function d (that may run
+    # more than once), whose methods read d's names caps, cannot take them as hidden fields of
+    # its objects (capture_rewrite), or "". CPython's methods read each such name where they run,
+    # in the cell of the function's run that made their class: the same value as the one an
+    # object of the class took where it was made, if d binds the name once, as a parameter or by
+    # one assignment of its own before the class statement, and nothing binds it again. Only an
+    # instance method reads one (self is the object that holds it), not inside a function or
+    # lambda it holds; the class makes its objects by its name alone (C(...) in d after its
+    # statement, or in its own instance methods), has no base and no class derives from it
+    c = st.kids[0] if st.kind == "subclass" else st
+    params = [p.s for p in d.kids[0].kids]
+    for nm in sorted(caps):
+        if nm.startswith(CAPARG):
+            return f"it reads {nm}"
+        if nm in params:
+            if bind_count(body, nm) != 0 or any(names_bound(x, nm) for x in body):
+                return f"its methods read {nm}, which {d.s}() binds again"
+            continue
+        at = [i for i in range(len(body)) if ((body[i].kind == "assign" and len(body[i].kids) == 2) or (body[i].kind == "annassign" and len(body[i].kids) == 3)) and body[i].kids[0].kind == "name" and body[i].kids[0].s == nm]
+        if len(at) != 1 or at[0] > j or bind_count(body, nm) != (1 if body[at[0]].kind == "assign" else 2) or any(names_bound(x, nm) for x in body[:at[0]] + body[at[0] + 1 :]) or names_bound(body[at[0]].kids[-1], nm):
+            return f"its methods read {nm}, which {d.s}() does not bind once, unconditionally, before the class statement (they would read it where they run)"
+    for b in st.kids[1:] if st.kind == "subclass" else []:
+        if dotted(b) != "object":
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and it derives from {dotted(b)}"
+    for x in c.kids[1:]:
+        if x.s not in CAPTURE_DECOS:
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and it has decorator @{x.s}"
+    for x in body[j + 1 :]:
+        for b in x.kids[1:] if x.kind == "subclass" else []:
+            if dotted(b) == c.s:
+                return f"its methods read {', '.join(sorted(caps))}, names of the function, and class {x.kids[0].s} derives from it"
+    for x in c.kids[0].kids:
+        if x.kind != "def":
+            continue
+        reads: dict[str, bool] = {}
+        local_reads(x, reads)
+        own = scope_names(x)
+        read = [nm for nm in caps if nm in reads and nm not in own]
+        static = any(dd.s == "staticmethod" or dd.s == "classmethod" for dd in x.kids[3:])
+        if len(read) > 0 and (static or len(x.kids[0].kids) == 0 or x.kids[0].kids[0].kind != "param"):
+            return f"{x.s}() reads {read[0]}, a name of the function, but is no instance method, whose object would hold it"
+        for nm in read:
+            if names_bound(x.kids[2], nm) or nested_fn_reads(x.kids[2], nm):
+                return f"{x.s}() reads {nm}, a name of the function, inside a function or lambda, or where a comprehension binds it"
+        if (x.s == "__new__" or (x.s == "__init__" and len(x.kids) > 3)):
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and it defines {x.s}() otherwise than an undecorated __init__, which would take them too"
+        if constructs(x.kids[2], c.s) and (static or len(x.kids[0].kids) == 0):
+            return f"{x.s}() makes an object of it, but is no instance method, whose object would give it the function's names"
+        if len(x.kids[0].kids) > 0 and self_makes(x.kids[2], x.kids[0].kids[0].s):
+            return f"{x.s}() makes an object of its class through cls, type() or __class__, which would not give it the function's names"
+    for x in body[j + 1 :]:
+        for m in [y for y in (x.kids[0].kids[0].kids if x.kind == "subclass" else x.kids[0].kids if x.kind == "class" else []) if y.kind == "def"]:
+            if constructs(m, c.s):
+                return f"a method of class {x.s} makes an object of it, which would not take the function's names"
+    for x in body[j + 1 :] + [y for y in c.kids[0].kids if y.kind == "def"]:
+        if starred_make(x, c.s):
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and a call {c.s}(*...) or {c.s}(**...) makes an object of it"
+        if bad_class_use(x, c.s):
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and its class object is used as a value, which could make an object without them"
+    return ""
+
+
+def nested_fn_reads(n: Node, name: str) -> bool:
+    # (capture_problem) does code n hold a function or lambda that reads name
+    if n.kind == "def" or n.kind == "lambda":
+        return mentions(n, [name])
+    return any(nested_fn_reads(x, name) for x in n.kids)
+
+
+def constructs(n: Node, name: str) -> bool:
+    # (capture_problem) does code n call class name, name(...)
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return True
+    return any(constructs(x, name) for x in n.kids)
+
+
+def self_makes(n: Node, me: str) -> bool:
+    # (capture_problem) does code n call me (a class method's cls), type(...) or an __class__
+    f = n.kids[0] if n.kind == "call" else None
+    if f is not None and ((f.kind == "name" and f.s == me) or (f.kind == "call" and f.kids[0].kind == "name" and f.kids[0].s == "type") or (f.kind == "attr" and f.s == "__class__")):
+        return True
+    return any(self_makes(x, me) for x in n.kids)
+
+
+def starred_make(n: Node, name: str) -> bool:
+    # (capture_problem) does code n call class name with *args or **kwargs
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == name and any(a.kind == "starred" or a.kind == "dstarred" for a in n.kids[1:]):
+        return True
+    return any(starred_make(x, name) for x in n.kids)
+
+
+def cap_reads(n: Node, caps: dict[str, bool], me: str) -> None:
+    # (capture_rewrite) each read of one of caps in method code n as me's hidden field of it
+    # (not in annotations, which are never evaluated there)
+    k = n.kind
+    if k == "name" and n.s in caps:
+        n.kind = "attr"
+        n.s = CAPFIELD + n.s
+        put_kids(n, [mk("name", me, n.line, [])])
+        return
+    if k == "def":
+        for p in n.kids[0].kids:
+            for x in p.kids[1:]:
+                cap_reads(x, caps, me)
+        for x in n.kids[2:]:
+            cap_reads(x, caps, me)
+        return
+    if k == "annassign":
+        cap_reads(n.kids[0], caps, me)
+        for x in n.kids[2:]:
+            cap_reads(x, caps, me)
+        return
+    for x in n.kids:
+        cap_reads(x, caps, me)
+
+
+def cap_calls(n: Node, name: str, args: list[Node]) -> None:
+    # (capture_rewrite) each call name(...) in code n as name(args..., ...)
+    for x in n.kids:
+        cap_calls(x, name, args)
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        put_kids(n, n.kids[:1] + [clone(a) for a in args] + n.kids[1:])
+
+
+def capture_rewrite(st: Node, j: int, body: list[Node], d: Node, caps: dict[str, bool]) -> None:
+    # (local_classes) class statement st, statement j of the body of function d, whose methods
+    # read d's names caps (capture_problem): each object of it takes them as hidden fields
+    # (CAPFIELD), which its __init__ stores first from parameters of its own before any other
+    # (CAPARG: an __init__ of its own where it had none), from d's names where d makes it and
+    # from its own fields where its methods do; its methods read the fields. A mutable value is
+    # the same object, as CPython's cell holds it
+    c = st.kids[0] if st.kind == "subclass" else st
+    names = sorted(caps)
+    line = st.line
+    anns: dict[str, Node] = {}
+    for p in d.kids[0].kids:
+        if p.s in caps and p.kind == "param":
+            anns[p.s] = p.kids[0]
+    for x in body[:j]:
+        if x.kind == "annassign" and x.kids[0].kind == "name" and x.kids[0].s in caps:
+            anns[x.kids[0].s] = x.kids[1]
+    init: Node | None = None
+    for x in c.kids[0].kids:
+        if x.kind != "def":
+            continue
+        if x.s == "__init__":
+            init = x
+        if any(dd.s == "staticmethod" or dd.s == "classmethod" for dd in x.kids[3:]):
+            continue
+        me = x.kids[0].kids[0].s
+        cap_reads(x, caps, me)
+        cap_calls(x.kids[2], c.s, [mk("attr", CAPFIELD + nm, line, [mk("name", me, line, [])]) for nm in names])
+    if init is None:
+        noann = mk("noann", "", line, [])
+        init = mk("def", "__init__", line, [mk("params", "0,-1", line, [mk("param", "self", line, [noann, clone(noann)])]), mk("None", "", line, []), mk("block", "", line, [])])
+        put_kids(c.kids[0], c.kids[0].kids + [init])
+    ps = init.kids[0]
+    me = ps.kids[0].s
+    new = [mk("param", CAPARG + nm, line, [clone(anns[nm]) if nm in anns else mk("noann", "", line, []), mk("noann", "", line, [])]) for nm in names]
+    put_kids(ps, ps.kids[:1] + new + ps.kids[1:])
+    marks = ps.s.split(",")
+    posonly = int(marks[0])
+    kwonly = int(marks[1])
+    ps.s = f"{posonly + len(names) if posonly > 0 else 0},{kwonly + len(names) if kwonly >= 0 else -1}"
+    stores = [mk("assign", "", line, [mk("attr", CAPFIELD + nm, line, [mk("name", me, line, [])]), mk("name", CAPARG + nm, line, [])]) for nm in names]
+    blk = init.kids[2]
+    doc = 1 if len(blk.kids) > 0 and blk.kids[0].kind == "expr" and blk.kids[0].kids[0].kind == "str" else 0
+    put_kids(blk, blk.kids[:doc] + stores + blk.kids[doc:])
+    for x in body[j + 1 :]:
+        cap_calls(x, c.s, [mk("name", nm, line, []) for nm in names])
+
+
 def local_classes(n: Node) -> list[str]:
     # each class statement directly in the body of a main program's function that runs at most once
     # (once_functions), whose class statement then runs at most once too: a class of the module,
@@ -1110,6 +1341,7 @@ def local_classes(n: Node) -> list[str]:
         decl: dict[str, bool] = {}
         globals_in(body, decl)
         whys: dict[int, str] = {}
+        capsof: dict[int, dict[str, bool]] = {}  # (of a function that may run more than once: capture_rewrite)
         hoisted: dict[str, str] = {}
         excs: dict[str, dict[str, bool]] = {}  # (of a function that may run more than once: multi_raises)
         for j in range(len(body)):
@@ -1117,7 +1349,11 @@ def local_classes(n: Node) -> list[str]:
             if st.kind != "class" and st.kind != "subclass":
                 continue
             c = st.kids[0] if st.kind == "subclass" else st
-            why = local_problem(st, j, body, d, flocals, hoisted, early)
+            caps: dict[str, bool] = {}
+            why = local_problem(st, j, body, d, flocals, hoisted, early, caps)
+            if why == "" and len(caps) > 0:
+                why = capture_problem(st, j, body, d, caps)
+                capsof[st.line] = caps
             if why == "" and st.s in decl:
                 why = f"{key}() declares {st.s} global"
             if why == "" and multi:
@@ -1155,6 +1391,8 @@ def local_classes(n: Node) -> list[str]:
                 LOCALWHY[st.line] = whys[st.line]
             if (st.kind == "class" or st.kind == "subclass") and st.line not in whys and len(hoisted) > 0:
                 c = st.kids[0] if st.kind == "subclass" else st
+                if st.line in capsof:
+                    capture_rewrite(st, j, body, d, capsof[st.line])
                 name = key + LOCALS + c.s
                 hoisted2[c.s] = name
                 local_rename(st, hoisted2)  # (its own name, and its siblings' before it)

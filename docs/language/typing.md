@@ -2617,9 +2617,25 @@ base's name, or a builtin base's or bare `except` that binds no name, and does n
 ([test](../../tests/programs/classes/local_class_multirun_exc.py),
 [rejection](../../tests/errors/classes/local_class_multirun_except_saved.py)); a raise inside an
 except clause that caught one is safe while `__context__` is an error
-([rejection](../../tests/errors/classes/local_class_multirun_context.py)). Methods that read the
-function's variables ([test](../../tests/errors/classes/local_class_capture.py)) and a class
-inside a loop, an `if` or a nested function stay errors, which name the reason. A program that
+([rejection](../../tests/errors/classes/local_class_multirun_context.py)).
+
+The methods of a class inside a function, which runs at most once or more, may read the
+function's variables that it binds once before the class statement: a parameter, or one
+assignment directly in its body, which nothing binds again (no augmented assignment, loop, `del`,
+walrus, `global` or `nonlocal`: [rejection](../../tests/errors/classes/local_class_capture_rebound.py),
+[if](../../tests/errors/classes/local_class_capture_under_if.py)). Each object of the class takes
+their values as it is made, by the function or by the class's own instance methods, and its
+methods read them there, as CPython's cell holds them; a mutable value is the same object
+([test](../../tests/programs/classes/local_class_capture.py),
+[runs](../../tests/programs/classes/local_class_multirun_capture.py),
+[collection](../../tests/programs/classes/local_class_multirun_capture_gc.py)). Only instance
+methods read them, not inside a function or lambda they hold
+([rejection](../../tests/errors/classes/local_class_capture_nested_def.py)); the class has no base
+and no decorator but `total_ordering` or `final`, defines no `__new__`, no class derives from it,
+and only calls of its name make its objects, without `*args` or `**kwargs`
+([rejection](../../tests/errors/classes/local_class_capture_class_value.py)). A class attribute
+that reads one stays an error ([rejection](../../tests/errors/classes/local_class_capture_class_attr.py)),
+as do a class inside a loop, an `if` or a nested function, which name the reason. A program that
 names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
 keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
 `getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
