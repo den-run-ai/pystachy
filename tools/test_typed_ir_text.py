@@ -1211,13 +1211,14 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual(admitted, ["@a_yielded_float_or_bool_read_after_its_tag_test", "@a_yielded_int_or_str_read_after_its_tag_test"])
+        self.assertEqual(admitted, ["@a_yielded_float_or_bool_read_after_its_tag_test", "@a_yielded_int_or_str_read_after_its_tag_test",
+                                    "@a_word_unpacked_as_none_held_by_an_optional_union"])
         self.assertEqual([e["message"] for found in expected for e in found], ["union.payload needs tag float for %t3"] * 3 + ["union.payload needs tag int for %t3"] * 2)
         # (without its test, each read it admitted is an error)
         untested = re.sub(r"num\.cmp == \(int %t4, int (\d)\)", r"num.cmp == (int %t4, int %t4)", source)
         self.assertEqual(untested.count("(int %t4, int %t4)"), 4)
         problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
-        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(admitted))
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(admitted[:2]))
         # (the rule as it was, with no box in the promise's word: the float's read is an error, as
         # the default check warned of it)
         typebase = UnionProof.typebase

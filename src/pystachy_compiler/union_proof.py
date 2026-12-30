@@ -10,7 +10,7 @@ from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, slot_register, tm
 from src.pystachy_compiler.specs import BIG, FXBIT, RAWW, RUNTIME
 from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.union_state import LiveAt, UnionState, intersect_tags, pkey, union_join, union_tags
-from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_opt, is_set, is_union, is_vtuple, nullable_union_members, rt_generic, rtsig, targs, umembers
+from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_opt, is_set, is_union, is_vtuple, nullable_union_members, rt_generic, rtsig, targs, umembers, unopt
 
 
 def has_length_word(t: str) -> bool:
@@ -1388,7 +1388,9 @@ class UnionProof:
                 s.copy(pkey("T:", r), self.tag(s, a[0].v))
         elif op == "slot.unpack":
             if pkey("U:", r) in self.base:
-                if pkey("U:", a[0].v) in s.d:
+                # (a word's facts, but a machine word's, "%int", as a value of a type that is no
+                # union: that type's own domain, which its static type says of it)
+                if pkey("U:", a[0].v) in s.d and (is_union(unopt(i.t)) or "%int" not in s.dom(pkey("U:", a[0].v))):
                     s.copy(pkey("U:", r), pkey("U:", a[0].v))
                 else:
                     s.set(pkey("U:", r), self.base[pkey("U:", r)])
