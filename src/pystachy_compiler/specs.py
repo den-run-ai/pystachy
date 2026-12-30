@@ -168,6 +168,14 @@ NONE_ITEM = "opt[?]"  # the item type of a container that holds only None so far
 # goes where the name's own would: at its next store (store_name), in a loop or a try statement
 # that binds it (forget, unnarrowed), after a := that may not run (forget_walrus) and at del
 HELD = "~"
+# Before a captured variable's name, the key of Gen.narrowed's entry for the type a closure's test
+# narrowed it to, where code may have run since that lets the function that owns the variable bind
+# it again (a yield of the closure, or a call that may resume that function's generator:
+# FnBuild.cellyield and cellcall). The test may no longer hold: a read tests the value again and
+# keeps the narrowed type, or, where the variable's own type gives CPython's result of the same
+# type, takes that type (variables.py's cell_stale). The entry follows branches and joins
+# (utils.py's meet)
+STALE = "!"
 FIELDVAR = "?field"  # the type of a field whose value's syntax shows none: its first compiled store decides it (Gen.deferred_field_store)
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)
 JOINS = 8  # the passes after the first that a program's joins may take (driver.compile_program; Gen.join_spent names it)
@@ -830,9 +838,9 @@ UNSUPPORTED: dict[str, str] = {
     "dictstar": "dict displays with ** are not supported",
     "dstar": "star arguments are not supported",
     "ellipsis": "Ellipsis (...) is not supported", "complex": "complex numbers are not supported",
-    "await": "'await' is not supported",
+    "await": "an await in a parameter's default value is not supported: await it before the def statement",
     "async": "'async' statements are not supported",
-    "asynccomp": "asynchronous comprehensions are not supported",
+    "asynccomp": "asynchronous generator expressions are not supported yet: use an asynchronous list comprehension, [... async for ...]",
     "sliceitem": "a slice inside a tuple subscript (x[a:b, c]) is not supported", "match": "'match' statements are not supported",
     "typealias": "'type' statements are only supported at a module's top level, for a name that no other statement binds",
 }
@@ -1046,7 +1054,7 @@ TYPE_CLASSES: dict[str, str] = {
     "velem": "a runtime-length tuple's element type",
     "item": "a list's item type: one type, no machine representation",
     "dictset": "a dict or a set",
-    "gen": "a generator",
+    "gen": "a generator or a coroutine",
     "return": "the function's return type, or T where it is opt[T] of a reference T",
 }
 

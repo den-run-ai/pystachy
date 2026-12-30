@@ -464,6 +464,8 @@ def nested_classes(n: Node) -> None:
 # the names whose use reads a module's or an object's names at run time, as a string may name them:
 # a function or method that one may reach runs as often as the program decides (once_functions)
 ONCE_DYNAMIC = "getattr setattr hasattr delattr vars dir globals locals eval exec compile __import__ __dict__ attrgetter methodcaller getmembers".split()
+# those of them that name no attribute at run time where each call gives the name as a string literal
+LITERAL_REFLECTION = "getattr setattr hasattr delattr".split()
 # the decorators that a function's class statement may apply to a class that local_classes hoists,
 # and to its methods: what they do does not depend on when the class statement runs
 LOCAL_CLASS_DECOS = "dataclass dataclasses.dataclass total_ordering functools.total_ordering final typing.final unique enum.unique".split()
@@ -488,6 +490,26 @@ def once_walk(n: Node, scope: str, top: int, once: bool, call: bool, refs: dict[
         once = False
     for i in range(len(n.kids)):
         once_walk(n.kids[i], scope, top, once, k == "call" and i == 0, refs)
+
+
+def literal_reflections(n: Node, name: str) -> int:
+    # (once_functions) how many calls in n call builtin name (getattr, hasattr, setattr, delattr)
+    # with a string literal as the attribute's name, name(o, "x", ...)
+    k = 1 if n.kind == "call" and len(n.kids) >= 3 and n.kids[0].kind == "name" and n.kids[0].s == name and n.kids[2].kind == "str" and n.kids[1].kind != "starred" else 0
+    for x in n.kids:
+        k += literal_reflections(x, name)
+    return k
+
+
+def binds_name(n: Node, name: str) -> bool:
+    # (once_functions) does n bind name otherwise than by a name node (a def, class, parameter,
+    # import alias or except clause of its name), as once_walk's mentions would not show
+    if n.s == name and n.kind in ["def", "class", "subclass", "param", "starparam", "dstarparam", "alias", "except", "global", "nonlocal"]:
+        return True
+    for x in n.kids:
+        if binds_name(x, name):
+            return True
+    return False
 
 
 def once_functions(body: Node, fns: dict[str, Node], dyn: list[str]) -> dict[str, int]:
@@ -520,7 +542,10 @@ def once_functions(body: Node, fns: dict[str, Node], dyn: list[str]) -> dict[str
         else:
             once_walk(st, "", i, True, False, refs)
     for dn in ONCE_DYNAMIC:
-        if dn in refs:
+        # (getattr(o, "name") and the like name no function at run time: their string, a
+        # mention of the function it names, is in refs, which keeps that function from running
+        # once; what else mentions them, or binds their name, may)
+        if dn in refs and not (dn in LITERAL_REFLECTION and len(refs[dn]) == literal_reflections(body, dn) and not binds_name(body, dn)):
             dyn.append(dn)
     out: dict[str, int] = {}
     grew = True
@@ -719,7 +744,7 @@ def local_classes(n: Node) -> list[str]:
     for key in fns:
         for st in fns[key].kids[2].kids if key not in once and fns[key] is not n else []:
             if st.kind == "class" or st.kind == "subclass":
-                LOCALWHY[st.line] = f"{key}() is no function that runs at most once, whose one call (outside loops, comprehensions and lambdas) the module's code or such a function makes: each run of the class statement makes a new class"
+                LOCALWHY[st.line] = f"{key}() is no function that runs at most once, whose one call (outside loops, comprehensions and lambdas) the module's code or such a function makes: each run of the class statement makes a new class" + (f" (and the program's {dyn[0]} may reach a function by a name it computes, as getattr(o, name) does; getattr(o, 'x') with a string literal does not)" if len(dyn) > 0 else "")
     for key in once:
         d = fns[key]
         body = d.kids[2].kids

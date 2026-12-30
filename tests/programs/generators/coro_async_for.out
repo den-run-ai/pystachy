@@ -1,0 +1,15 @@
+total 6
+item 1
+item 3
+only 1
+else runs
+empty else runs
+1 a
+2 b
+[1, 2, 11, 12]
+returned 6 after 17 steps
+before 1
+the body's StopAsyncIteration goes on
+TypeError 'async for' received an invalid object from __anext__: int
+returned returned at 3 after 3 steps
+[exit 0]

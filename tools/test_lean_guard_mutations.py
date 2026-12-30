@@ -85,6 +85,20 @@ class UnionMutationTests(unittest.TestCase):
                 block["operations"][offset:offset] = prefix + [store]
                 self.refused(snapshot, function)
 
+    def test_box_reloaded_under_a_class_type_is_a_possible_box_write(self):
+        # (the slot that holds the union, loaded as a Box, transports the box's address: a store at
+        # a field address of it may write the box, as the same store through a cast of it does)
+        snapshot, function = self.sample()
+        slot = next(slot for slot in function["slots"] if slot["text"] == "value")
+        address = f"%value.{slot['results'][0]}"
+        block, offset, _ = self.int_read(function)
+        block["operations"][offset:offset] = [
+            op("mem.load", "Box", results=[100], operands=[(address, "&union[int,str]")]),
+            op("field.addr", "&int", results=[101], operands=[("%t100", "Box")]),
+            op("mem.store", operands=[("%t101", "&int"), (str(snapshot["union_tags"]["str"]), "int")])]
+        self.assertTrue(guards.box_writes(snapshot))
+        self.refused(snapshot, function)
+
     def test_independent_raw_pointer_can_alias_guarded_box(self):
         snapshot, function = self.sample()
         function["parameters"].append({"name": "alias", "type": "%ptr", "representation": "%ptr"})

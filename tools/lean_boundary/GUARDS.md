@@ -262,8 +262,10 @@ the function. [`examples/generators.py`](examples/generators.py) has a union loc
 before a suspension and read after it, a union global that a generator stores, then tests
 again after suspending, and a generator method that assigns a declared field.
 [`test_lean_generators.py`](../test_lean_generators.py) requires a rejection when the local's
-test is removed, when the global's test after the suspension is removed, and when a layout
-corrupted to read that field unflagged reads it right after the call. With the suspension
+test is removed, when the global's test after the suspension is removed, when a layout
+corrupted to read that field unflagged reads it right after the call, and when a generator of
+`int | str` (compiled in its temporary directory) yields a str's raw word or a literal word
+that its consumer unpacks as the union. With the suspension
 made a branch, the same global read is accepted.
 
 [`examples/field_init.py`](examples/field_init.py) has class attribute defaults, a field
@@ -314,7 +316,7 @@ rejection is an investigation target; it does not establish a compiler bug.
 ## Supported abstraction and boundaries
 
 The bounded CI selection exercises 61 inventoried union reads, 101 payload obligations, three
-proved union return domains, twenty-seven removed null checks, 151 field obligations and 136
+proved union return domains, twenty-seven removed null checks, 151 field obligations and 139
 collector-scanning obligations ([GC.md](GC.md)) in `examples/union_guards.py`,
 `examples/union_effects.py`, `examples/union_split.py`, `examples/union_memory.py`,
 `examples/union_defaults.py`, `examples/gc_arrays.py`, `examples/null_guards.py`,
@@ -358,15 +360,33 @@ here, so another use of such a phi tests it as an opaque condition.
 `proved_domains` types union memory by its declaration and proves it. Its keys are a field
 word (by `class_layouts`, whose structs are prefixes of their subclasses', so every view of
 one object's word shares it), a module global or class variable that compiled code loads and
-stores only whole, the words `slot.pack` makes of a union (every container item, tuple item
-and generic word: `slot.unpack` is how each comes back), each parameter and result of a
-union, and the union arguments of indirect calls. Each write of a key is a Lean obligation in
-its writer: a store, a pack, a call's argument (an indirect call's against its operand
-types; a parameter of type `None` takes no operand, so a direct call's operands are the other
+stores only whole, the words `slot.pack` makes of a union (every container item, tuple item,
+vtuple item and generic word: `slot.unpack` is how each comes back), each parameter and result
+of a union, and the union arguments of indirect calls. Each write of a key is a Lean obligation
+in its writer: a store, a pack, a `vtuple.make` operand, a call's argument (an indirect call's
+against the union its Callable's parameter declares at that position and its own annotation's;
+a parameter of type `None` takes no operand, so a direct call's operands are the other
 parameters' in order) and a return must be a member of the declared union, null only where the union has it.
+An indirect call that calls no Callable value (its code word a load of a `callable[R, P...]`
+value; its operands that code, the environment, one argument per `P`, then only identity
+companions) leaves no indirect key. Every other word written into storage that
+`slot.unpack` reads as a union `U` must be one of `U`'s words: a runtime function that stores a
+value word stores it as its annotation (`*X`) or its receiver's item type says (a builtin
+container subclass's by lowering's `builtin`); one that returns it where a key is missing (a
+default, which `dict.get` and its kin store nowhere) gives it the call's result type;
+`list.store` a list's item, `tuple.store` the item its text names, `gen.yield` its generator's
+item and a store at a promise's first word that generator's item; a runtime function that only
+compares or looks up its value words (`list.remove`, `set.has`, `repr`, ...) writes none, and
+any other runtime function's value words are of no known type. Each such word must be a `slot.pack` of a
+`U` value, null (or a word literal 0) where `U` has it, a phi or select of such words or a word read as `U` (a list,
+tuple or runtime read of `*U`, a `U` generator's promise, a private slot that holds only such
+words), else `U`'s key is none; a written word of no known type leaves no packed key.
 Each read assumes the key's domain: a load of the memory, an unpacked word, a parameter (of a
 function whose address code takes, only while indirect calls are proved) and a call's
-result. The keys start all assumed; a key a write of which Lean does not prove, or that a
+result. A function's address is taken where an operand names it, anywhere but as a direct
+call's callee, or the snapshot does outside function bodies (a constant's `refs`: a Callable
+constant `@cvo.N` names its code `@cv.N`; lowering's list of every function excepted).
+The keys start all assumed; a key a write of which Lean does not prove, or that a
 function this check does not support may write, is dropped and every function is checked
 again, a greatest fixed point. A word read under another view of its field, written through
 a raw access to its object, or whose address escapes is no key.
@@ -379,9 +399,12 @@ module global or class word is assigned where a passed check of an "is defined" 
 (`@g.NAME.def`, which the compiler tests to raise `NameError`) follows every store of true
 in it after the word's store (`def_flags`: dominance in the setting function, an exception
 handler's reach excluded): the check's edge sets a witness location, and Lean checks the
-word's loads where it is set. A word `@main.init` stores is assigned in each function that
-only runs after the store (`late_functions`: none that an operation not after the store may
-call, directly, through an `init` or as user code a runtime function or indirect call runs).
+word's loads where it is set. A flag whose address any operation uses but to load or store it
+whole (an address computation, a stored value, a call's operand) is none. A word `@main.init`
+stores is assigned in each function that only runs after the store (`late_functions`: none
+that an operation not after the store may call, directly, through an `init` or as user code a
+runtime function or indirect call runs: any function whose address is taken, any method and
+any generator body).
 Within a function, a global loaded and stored only directly is a location, which an
 operation that may write globals (`check_lean_effects`) may change to a value of its domain.
 
@@ -393,17 +416,26 @@ field checker's own trust and on the adapter's dominance and call-graph analyses
 [`examples/union_defaults.py`](examples/union_defaults.py) (a dynamic program, which stores
 union defaults once) read fields, globals, list and tuple items, parameters, defaults and
 chained conditions; [`test_lean_union_memory.py`](../test_lean_union_memory.py) corrupts them:
-a field store, pack or argument outside its union (also one after a `None` parameter), an
-uninitialized field, a default read before its class statement, and swapped branches of a
-chained join must each be rejected.
+a field store, pack or argument outside its union (also one after a `None` parameter), a
+list item that is a str's raw word rather than its box, an uninitialized field, a default read
+before its class statement, and swapped branches of a chained join must each be rejected. It
+also compiles five small programs into its temporary directory: an indirect call through a
+Callable constant that passes null, an unboxed int, or calls no Callable value; a function
+that runs only as a Callable, called before the global it reads is stored; the compiled form of
+that call inside a `try`, with its definition check removed; a definition flag set through
+a `mach.addr` of it before the global's store; and a `dict.get` whose null default is read as a
+plain union, without its None test. Lean must reject each.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,
 tuple storage and address transports. Unrecognized derived machine reads stay
 in the denominator and fail unsupported; they cannot disappear when their
-address loses its union annotation. What reads a box's words is no transport of
+address loses its union annotation, nor by the type they read: every machine read
+through a box pointer (a union value or a type pun of one, below) or an address made of one
+is inventoried, an `int` read of a box being its tag word and any other unsupported. A
+non-`int` read of a field of an object that merely holds union words is no read of a box. What reads a box's words is no transport of
 its address: a tag, payload bits (each a member's value, which payload checks
-oblige) and a word a machine read loads through a union-typed value. Memory that
+oblige) and a word an `int` machine read loads through a union-typed value. Memory that
 the IR types as a union is read as one, not tracked as raw memory: a field word
 some view of it types as a union (by `class_layouts`, whose structs are prefixes
 of their subclasses', so every view shares the word), a tuple item whose type is
@@ -425,7 +457,11 @@ generator operation on a value that is no generator.
 Addresses outside boxes are stack slots, module globals, the caller's identity-return
 slot, fields of classes of the classes table, closure cells an environment holds, a
 generator's promise, memory the function allocated itself (unless it is made into a
-union value) and words at offsets of these. Where it finds none, no execution changes a
+union value) and words at offsets of these, but none made of a type pun of a box pointer: a
+load, other than as a union, of a slot or word declared a union or of a slot or global a box is
+stored into, or a load as a class of a slot or word declared another type (but a related class),
+reads the box, and a field address of it lies in the box. An object that holds union words is
+no pun: a store at its field writes the object. Where it finds none, no execution changes a
 box's tag: pys_ubox and pys_ubox_opt alone make boxes (a fresh allocation with a fixed
 tag, running no user code: a trusted ABI contract), the compiler treats them as immutable
 values, and the runtime functions it passes them to read them or store them whole. Writes and calls then leave the finite-tag state alone but for escaped slots,
@@ -484,4 +520,5 @@ indirect address/cast/slot/big-word/tuple transport inventory, exception-before-
 aliasing, machine slot writes, direct and transported box writes, unknown aliases,
 calls between tag comparisons and branches, mutation/exception paths, downstream
 phi uses, ambiguous duplicate check removals, missing pass records and count
-mismatches. No malformed IR is executed.
+mismatches, a box written through its slot reloaded as a class, and a payload word
+read by a `str` machine load. No malformed IR is executed.
