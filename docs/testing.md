@@ -923,7 +923,11 @@ unsharded suite: the JIT and AOT shards as many as `tests/verify.sh` counts in t
 (each report's `sources.suite_checks`; opt-off's once per `PYSTACHY_OPT` setting), and the UBSan
 fifths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
 all three of their thirds, `python-free` rebuilds the compiler once and runs its four quarters,
-and `ubsan` builds the sanitized compiler once and runs its five fifths.
+and `ubsan` builds the sanitized compiler once and runs its five fifths. Each such build is one
+process at a time; in a group without `gc-self`, it starts as a background job right after the
+bootstrap, beside the group's earlier steps, and its first shard waits for it (in that step without
+`ps`). The shard's `seconds` then count the wait and its tests, and `rebuild_seconds` the build's
+own time.
 
 Every such suite is sharded by `tests/corpus.sh`'s `corpus_shard` (`tools/shard_cases.sh` for the
 coverage and variant workflows): the cases are taken heaviest first by their weight in
