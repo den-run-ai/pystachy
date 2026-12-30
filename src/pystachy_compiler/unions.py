@@ -1038,6 +1038,11 @@ def gen_narrows_path(self, n: Node, test: str, c: Node, truth: bool, out: dict[s
     if not self.path_live(key, born, session):
         return
     t = self.path_type(key, out, v.t)
+    if t == NONEVAR:
+        # (a field that only None has held so far, whose type is still unknown: if o.f is None:
+        # raise leaves it not None, which is no type yet. No test narrows it: a read after the
+        # test asks for its type, none_field, as one before it does; #2283)
+        return
     nt = ""
     if test == "" or test == "none":
         nt = unopt(t) if truth and is_opt(t) else ""

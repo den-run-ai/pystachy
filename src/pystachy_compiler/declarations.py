@@ -4177,6 +4177,10 @@ def gen_refine_field(self, ci: ClassInfo, name: str, t: str) -> None:
         # compiled so far, see a null pointer, dynamic.py)
         self.err(f"field '{name}' of {shown(ci.name)} holds None until it is given an Any value here; annotate it (self.{name}: Any = None)")
     root = self.field_root(ci, name)
+    if "pending " + root.name + "." + name in self.nonereads:
+        # (code compiled before read the field provisionally, none_field: the next pass declares
+        # it t from the start, as a join does, and compiles that code again; #2283)
+        self.newhints[f"field:{self.stable(root.name)}.{name}"] = t
     for c in self.classes.values():
         if c.ftypes.get(name, "") == NONEVAR and (c is root or self.derives(c.name, root.name)):
             self.set_ftype(c, name, t)
@@ -4213,6 +4217,14 @@ def gen_none_field(self, cls: str, name: str, cmp: bool) -> str:
         self.nonereads[key] = where(self.line)
         return "None"
     if cmp:
+        return NONEVAR
+    if not self.last_pass() and not self.rtmode and self.xtry == "" and not self.hint_has(f"none-field-strict:{self.stable(root.name)}.{name}"):
+        # a read whose type a store compiled later gives: provisional, as a global's is
+        # (none_global). That store asks for the next pass, which declares the field with its
+        # type from the start (none_field_store), as if annotated, so no code compiled before
+        # it reads the field as None (#2283). An error before that store asks for a pass in
+        # which this read is an error again (gen_err_retry: none-field-strict)
+        self.nonereads["pending " + key] = where(self.line)
         return NONEVAR
     self.err(f"cannot infer the type of field '{name}' from None here, before a value of another type is assigned to it; annotate it (self.{name}: T | None = None)")
     return ""
@@ -4794,7 +4806,8 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     if o.t not in self.classes or self.classes[o.t].ftypes.get(name, "") != NONEVAR or v.t == "None" or v.t == NONEVAR:
         return
     ci = self.classes[o.t]
-    key = self.field_root(ci, name).name + "." + name
+    root = self.field_root(ci, name)
+    key = root.name + "." + name
     if key in self.nonereads:
         self.err(f"field '{name}' of {shown(o.t)} was read as None at {self.nonereads[key]}, where nothing seemed to give it another value; annotate it (self.{name}: T | None = None)")
     if "?" in v.t:
@@ -4802,7 +4815,7 @@ def gen_none_field_store(self, o: Val, name: str, v: Val) -> None:
     t = self.optional(v.t)
     if t == "":
         self.err(f"field '{name}' is assigned None and {typestr(v.t)}, and None/Optional is only supported for {OPTTYPES}")
-    self.refine_field(ci, name, t)
+    self.refine_field(ci, name, t)  # (and a provisional read's hint: refine_field)
 
 def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
     if is_clsval(unopt(o.t)):
