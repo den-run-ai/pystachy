@@ -1151,8 +1151,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (promoting ints: bigints.py)
         if bv.t != "":
             return bv
-        if not ((name == "min" or name == "max") and (keyv.t != "" or BIGOPT in [v.t for v in vals])):
-            vals = [self.big_narrow(v) for v in vals]  # (keyed min/max and int | None compare their values as they are)
+        if not ((name == "min" or name == "max") and (keyv.t != "" or len([v for v in vals if v.t == BIGOPT or v.t == "opt[int]"]) > 0)):
+            # (keyed min/max, and an int | None, promoting or a container's 64-bit item, compare
+            # their values as they are: CPython's TypeError for None, else the int, exactly)
+            vals = [self.big_narrow(v) for v in vals]
     if (name == "sum" or name == "math.prod") and len(vals) == 2 and vals[1].t == "bool":
         self.err(f"{name}() with a bool start is not supported: it returns the bool for an empty iterable, else a number; use int(start) for a numeric result")
     if name == "sum" and len(kws) == 0 and 1 <= len(vals) <= 2 and self.sum_objects(gelem(vals[0].t) if is_gen(vals[0].t) else self.iter_elem(unopt(vals[0].t)), vals[1].t if len(vals) == 2 else ""):
@@ -1252,7 +1254,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         bv = self.big_builtin(name, vals) if len(kws) == 0 else Val("", "")  # (an int | None's promoting int, or a float, unwrapped: bigints.py)
         if bv.t != "":
             return bv
-        if not ((name == "min" or name == "max") and (keyv.t != "" or BIGOPT in [v.t for v in vals])):
+        if not ((name == "min" or name == "max") and (keyv.t != "" or len([v for v in vals if v.t == BIGOPT or v.t == "opt[int]"]) > 0)):
             vals = [self.big_narrow(v) for v in vals]
     if name not in ["str", "repr", "ascii", "hash", "bool", "min", "max"]:
         vals = [self.big_opt_narrow(v) for v in vals]  # (the others take an int | None's 64-bit int: bigints.py)
