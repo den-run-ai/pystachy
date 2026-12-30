@@ -12,6 +12,7 @@ from src.pystachy_compiler.analysis import (
     other_bindings,
     reads,
 )
+from src.pystachy_compiler.coroutines import suspends
 from src.pystachy_compiler.diagnostics import EXCARGS, LISTSTUBS, STUBS, NeedArgs, dynamic_program, shown, stub_key
 from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.ir import Data, Ins, Try, Val, tmpname
@@ -316,7 +317,7 @@ def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
         for b in bodies:
             collect(b, names)
             deleted(b, names, True)
-        yields = len(self.fn.build.cellyield) > 0 and len([st for b in bodies for st in b if has_kind(st, "yield") or has_kind(st, "await")]) > 0
+        yields = len(self.fn.build.cellyield) > 0 and len([st for b in bodies for st in b if has_kind(st, "yield") or suspends(st)]) > 0
         for nm in self.narrowed:
             if nm not in names and "." not in nm and not (nm.startswith(HELD) and nm[len(HELD) :] in names):
                 if nm in self.fn.build.cellcall or (yields and nm in self.fn.build.cellyield):
