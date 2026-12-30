@@ -1,0 +1,12 @@
+put 0
+put 1
+got 0
+got 1
+put 2
+put 3
+got 2
+got 3
+total 6
+squares [1, 4, 9]
+timed out
+[exit 0]
