@@ -255,8 +255,9 @@ imports its C modules.
 `_pystachy_abc.py` is `abc`, which CPython imports as it starts, so that a program's own `abc.py`
 is never imported there. `_pystachy_bfile.py` holds the binary files that `open()` of a binary mode makes
 (the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`), and
-`_pystachy_tempfile.py` the builtin `tempfile`'s `TemporaryFile()`, `NamedTemporaryFile()` and
-`gettempdir()` (the compiler imports it where a module calls them: loader.py's `tempfile_calls`). `_strptime.py`, CPython's adapted, is what `datetime.strptime()` imports (the compiler imports it where a module that imports `datetime` reads an attribute named `strptime`: loader.py's `strptime_import`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
+`_pystachy_tempfile.py` the builtin `tempfile`'s `TemporaryFile()`, `NamedTemporaryFile()`,
+`gettempdir()`, `mkstemp()` and `mkdtemp()` with arguments (the compiler imports it where a module
+calls them: loader.py's `tempfile_calls`). `_strptime.py`, CPython's adapted, is what `datetime.strptime()` imports (the compiler imports it where a module that imports `datetime` reads an attribute named `strptime`: loader.py's `strptime_import`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
 from `_pystachy_mappingproxy.py` and CPython's other names of `types` from `_pystachy_typenames`, the
 compiler's, which only it may import. `_collections_abc` has no file here: it is the compiler's builtin
 `collections.abc`, as CPython's `collections` makes it `collections.abc`. `_pystachy_collections_abc.py`

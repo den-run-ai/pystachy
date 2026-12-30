@@ -10,9 +10,13 @@ classes CPython's open() makes); TemporaryFile() deletes the name at once, as CP
 the system has no O_TMPFILE, and its name is the deleted file's, where CPython's is the descriptor.
 The compiler makes a call of tempfile.TemporaryFile() or tempfile.NamedTemporaryFile() whose mode
 is a literal, or which gives none, a call of temporary_binary(), temporary_text(), named_binary()
-or named_text() (loader.py's tempfile_calls), and a call of tempfile.gettempdir() one of
-gettempdir(); repr() names _TemporaryFileWrapper as tempfile's. The __pys_tempfile_* call is a
-compiler primitive, private to this module. The docstrings are CPython's.
+or named_text() (loader.py's tempfile_calls), a call of tempfile.gettempdir() one of
+gettempdir(), one of tempfile.mkstemp() one of mkstemp(), and one of tempfile.mkdtemp() with
+arguments one of mkdtemp() (without, it stays the builtin's); repr() names _TemporaryFileWrapper as
+tempfile's. mkstemp() and mkdtemp() are CPython's, for str arguments: their names come from
+os.urandom() (__pys_urandom), and mkstemp()'s file from runtime.c's pys_open_excl, the os.open()
+of _mkstemp_inner() (__pys_tempfile_open). The __pys_* calls are compiler primitives, private to
+this module. The docstrings are CPython's.
 """
 
 import os
@@ -305,3 +309,91 @@ def named_text(mode: str, buffering: int = -1, encoding: str | None = None,
         _remove(name)
         raise
     return _TemporaryFileWrapper(file, name, delete, delete_on_close)
+
+
+# (mkstemp() and mkdtemp() and their helper keep tempfile's TMP_MAX, 20, its characters and errno in
+# their own code, so that a program that calls neither gets nothing more of this module)
+
+
+def _candidate_name() -> str:
+    # (the next name of _RandomNameSequence, 8 of its characters, which CPython draws with a
+    # random.Random() seeded from os.urandom(): here each from a byte of os.urandom() below 222, the
+    # largest multiple of 37, so that each of the 37 is as likely)
+    characters = "abcdefghijklmnopqrstuvwxyz0123456789_"
+    name = ""
+    while len(name) < 8:
+        for b in __pys_urandom(8 - len(name)):
+            if b < 222:
+                name += characters[b % 37]
+    return name
+
+
+def mkstemp(suffix: str | None = None, prefix: str | None = None, dir: str | None = None,
+            text: bool = False) -> tuple[int, str]:
+    """User-callable function to create and return a unique temporary
+    file.  The return value is a pair (fd, name) where fd is the
+    file descriptor returned by os.open, and name is the filename.
+
+    If 'suffix' is not None, the file name will end with that suffix,
+    otherwise there will be no suffix.
+
+    If 'prefix' is not None, the file name will begin with that prefix,
+    otherwise a default prefix is used.
+
+    If 'dir' is not None, the file will be created in that directory,
+    otherwise a default directory is used.
+
+    If 'text' is specified and true, the file is opened in text
+    mode.  Else (the default) the file is opened in binary mode.
+
+    If any of 'suffix', 'prefix' and 'dir' are not None, they must be the
+    same type.  If they are bytes, the returned name will be bytes; str
+    otherwise.
+
+    The file is readable and writable only by the creating user ID.
+    If the operating system uses permission bits to indicate whether a
+    file is executable, the file is executable by no one. The file
+    descriptor is not inherited by children of this process.
+
+    Caller is responsible for deleting the file when done with it.
+    """
+    # (_sanitize_params() and _mkstemp_inner(), for str arguments; text changes no flag here, as
+    # O_BINARY is 0 on POSIX)
+    pre = "tmp" if prefix is None else prefix
+    suf = "" if suffix is None else suffix
+    import errno
+    where = os.path.abspath(gettempdir() if dir is None else dir)
+    for seq in range(20):  # (TMP_MAX)
+        file = os.path.join(where, pre + _candidate_name() + suf)
+        fd = __pys_tempfile_open(file)
+        if fd >= 0:
+            return fd, file
+    raise FileExistsError(errno.EEXIST, "No usable temporary file name found")
+
+
+def mkdtemp(suffix: str | None = None, prefix: str | None = None, dir: str | None = None) -> str:
+    """User-callable function to create and return a unique temporary
+    directory.  The return value is the pathname of the directory.
+
+    Arguments are as for mkstemp, except that the 'text' argument is
+    not accepted.
+
+    The directory is readable, writable, and searchable only by the
+    creating user.
+
+    Caller is responsible for deleting the directory when done with it.
+    """
+    # (_sanitize_params() for str arguments, and CPython's loop, but the PermissionError that it
+    # retries on Windows alone)
+    pre = "tmp" if prefix is None else prefix
+    suf = "" if suffix is None else suffix
+    import errno
+    where = gettempdir() if dir is None else dir
+    for seq in range(20):  # (TMP_MAX)
+        file = os.path.join(where, pre + _candidate_name() + suf)
+        try:
+            os.mkdir(file, 0o700)
+        except FileExistsError:
+            continue    # try again
+        return os.path.abspath(file)
+    raise FileExistsError(errno.EEXIST, "No usable temporary directory name found")
