@@ -33,7 +33,7 @@ __all__ = ['get_close_matches', 'ndiff', 'restore', 'SequenceMatcher',
 from heapq import nlargest as _nlargest
 # Pystachy port: Match is a typing.NamedTuple class, where CPython makes it with
 # collections.namedtuple() (Pystachy's collections has no namedtuple, nor types.GenericAlias)
-from typing import Callable, NamedTuple
+from typing import Callable, Iterator, NamedTuple  # Pystachy port: (Iterator, for _fancy_helper())
 
 class Match(NamedTuple):
     a: int
@@ -1008,17 +1008,17 @@ class Differ:
         # pump out diffs from after the synch point
         yield from self._fancy_helper(a, best_i+1, ahi, b, best_j+1, bhi)
 
-    def _fancy_helper(self, a, alo, ahi, b, blo, bhi):
-        g = []
+    # Pystachy port: the yield type annotated, as _fancy_helper() and _fancy_replace() call each
+    # other before either's first yield; and each branch yields from its generator, where CPython's
+    # g is that generator or an empty list
+    def _fancy_helper(self, a, alo, ahi, b, blo, bhi) -> Iterator[str]:
         if alo < ahi:
             if blo < bhi:
-                g = self._fancy_replace(a, alo, ahi, b, blo, bhi)
+                yield from self._fancy_replace(a, alo, ahi, b, blo, bhi)
             else:
-                g = self._dump('-', a, alo, ahi)
+                yield from self._dump('-', a, alo, ahi)
         elif blo < bhi:
-            g = self._dump('+', b, blo, bhi)
-
-        yield from g
+            yield from self._dump('+', b, blo, bhi)
 
     def _qformat(self, aline, bline, atags, btags):
         r"""

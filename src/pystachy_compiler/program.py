@@ -7,7 +7,7 @@ from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
-from src.pystachy_compiler.coroutines import has_async
+from src.pystachy_compiler.coroutines import has_async, is_async
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.module import Mod
@@ -31,6 +31,7 @@ from src.pystachy_compiler.specs import (
     LIBS,
     LINKDL,
     MODATTRS,
+    NONEVAR,
     OBJECTS,
     PURE,
     PYBUILTINS,
@@ -1889,7 +1890,9 @@ def gen_class_problem(self, m: Mod, st: Node, exc: bool) -> str:
     if len(st.kids) > 2 or (len(st.kids) > 1 and (dc_args(st.kids[1]).startswith("!") or self.imported(st.kids[1].s) != "dataclasses.dataclass")):
         return f"its decorator @{short(st.kids[1].s)} is not supported"
     props: dict[str, bool] = {}  # (its properties, and their setters and deleters: x.setter)
-    for b in st.kids[0].kids:
+    for b0 in st.kids[0].kids:
+        # (an async def's async marker, its first "decorator", is none: coroutines.is_async)
+        b = mk(b0.kind, b0.s, b0.line, b0.kids[:3] + b0.kids[4:]) if is_async(b0) else b0
         if b.kind == "def":
             ps = b.kids[0].kids
             deco = b.kids[3].s if len(b.kids) == 4 and len(b.kids[3].kids) == 0 else ""
@@ -2096,6 +2099,39 @@ def gen_plain(self, e: Node, local: dict[str, str]) -> str:
             return "int" if e.kids[1].kind == "str" and short_ascii(e.kids[1].s) else ""
         return elem(a) if is_list(a) and (elem(a) == "int" or elem(a) == "float" or elem(a) == "str") else ""
     return ""
+
+def nested_templates(self) -> None:
+    # Loader's hoist_nested binds each class nested in a class body as a class attribute of the
+    # outer class (Inner = Outer.Inner). A nested class template has no class object that is a
+    # value, so no class attribute can hold it: the binding is left out, and the outer class
+    # records it (ClassInfo.nested), so that Outer.Inner(...), self.Inner(...) and cls.Inner(...)
+    # make its objects as Inner(...) does at module level (nested_class)
+    for ci in self.classes.values():
+        keep: list[Node] = []
+        for st in ci.node.kids[0].kids:
+            v = st.kids[1] if st.kind == "assign" and len(st.kids) == 2 and st.kids[0].kind == "name" else None
+            if v is not None and v.kind == "name" and v.s.startswith(ci.name + ".") and "." not in v.s[len(ci.name) + 1 :] and v.s in self.tmpl:
+                ci.nested[st.kids[0].s] = v.s
+                continue
+            keep.append(st)
+        if len(keep) != len(ci.node.kids[0].kids):
+            put_kids(ci.node.kids[0], keep if len(keep) > 0 else [mk("pass", "", ci.node.line, [])])
+
+
+def gen_nested_class(self, c: str, m: str) -> str:
+    # the nested class template that class c reads as its attribute m (nested_templates): its own,
+    # or that of the class it inherits m from, where no class before it binds m otherwise; ""
+    # where none, or where a secondary base may bind m (its order is CPython's MRO's)
+    while c in self.classes:
+        ci = self.classes[c]
+        home = self.classes[ci.origin] if ci.origin in self.classes else ci
+        if m in home.nested:
+            return home.nested[m]
+        if m in ci.methods or m in ci.fdefault or len(ci.roles) > 0:
+            return ""
+        c = ci.base
+    return ""
+
 
 def gen_body_names(self, c: Node) -> dict[str, bool]:
     # the names class statement c's body binds, by assignment or def
@@ -3244,6 +3280,7 @@ def gen_prep_admit(self, mods: list[Mod], own: list[Mod]) -> None:
             if ci.name not in self.tmpl and ci.exc == "" and (self.init_template(ci.node, ci.name in fixedcls) or self.tmpl_member(ci)):
                 self.tmpl[ci.name] = True
                 grow = True
+    nested_templates(self)
     for ci in self.classes.values():
         ci.init_only = ci.exc == "" and ci.name not in self.tmpl and self.init_generic(ci.node)
         if ci.tag != 0 and ci.name in self.tmpl:
@@ -3612,6 +3649,16 @@ def gen_discover_code(self, prepared: PreparedProgram) -> None:
     # terminal). Finish these even if earlier fields used the ordinary join budget.
     if self.newlate:
         raise NeedHierarchy()  # (code made a specialization that the next pass makes first: late_sub)
+    for k in [k[8:] for k in self.nonereads if k.startswith("pending ")]:
+        # (a field read provisionally, declarations.none_field, whose type a store gave it since,
+        # by whatever path: the next pass declares it so, as refine_field asks, and compiles
+        # the read again. No provisional read stays where its field has a type; none is made
+        # on the last pass; #2283)
+        owner_cls = k[: k.rfind(".")]
+        fname = k[k.rfind(".") + 1 :]
+        ft = self.classes[owner_cls].ftypes.get(fname, "") if owner_cls in self.classes else ""
+        if ft != "" and ft != NONEVAR and f"field:{self.stable(owner_cls)}.{fname}" not in self.newhints:
+            self.newhints[f"field:{self.stable(owner_cls)}.{fname}"] = ft
     if len(self.newhints) > 0 and (not self.last_pass() or any(k.startswith("cmpfield:") or k.startswith("cmpwrite:") for k in self.newhints)):
         raise Rejoin()  # (joins found wider types: the next pass compiles them, see join_hint)
 

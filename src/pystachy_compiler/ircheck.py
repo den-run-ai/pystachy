@@ -12,7 +12,7 @@ from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads
 from src.pystachy_compiler.union_state import LiveAt
 from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
-from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
+from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, gelem, generator_identity, identity_abi, promise_identity, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
 class EffectSummaries:
     # One compilation's completed function contexts. FnInfo retains each context's parameter
@@ -61,7 +61,7 @@ class EffectSummaries:
         self.edge_visits = 0
         self.edge_bound = 0
         for j in affected:
-            self.fx[j] = direct[j] & FXALL
+            self.fx[j] = direct[j] & ~FXBIT["N"]  # (every letter but an op's own: wB too, which FXALL leaves to the raw writes)
             self.edge_bound += (len(FX) - 1) * len(callers[j])
         # Unchanged callees already have complete summaries. Dirty callees propagate below.
         pending: list[int] = []
@@ -531,10 +531,10 @@ def type_view(self, a: str, b: str, generic: bool, parent: str) -> str:
 
 def builtin_view(self, c: str, t: str, generic: bool, parent: str) -> bool:
     # is c a class deriving from a builtin container (builtin_bases.py) and t that container's type,
-    # list[T] or dict[K, V], as Gen.bview reads its objects: by its items' types too, once the
+    # list[T], dict[K, V], set[T] or frozenset[T] (either for a set's table), as Gen.bview reads its objects: by its items' types too, once the
     # frontend has decided them (Gen.bbase)
     k = self.bkind(c)
-    if not ((k == "list" and is_list(t)) or (k == "dict" and is_dict(t))):
+    if not ((k == "list" and is_list(t)) or (k == "dict" and is_dict(t)) or ((k == "set" or k == "frozenset") and is_set(t))):
         return False
     o = self.classes[c].origin if self.classes[c].origin != "" else c
     b = self.bsub[o] if o in self.bsub else ""
@@ -759,6 +759,73 @@ def call_error(i: Ins, c: IFn) -> str:
         return f"a call of {i.s} passes operand {k} as {i.a[k].t}, where it takes &dyn"
     if i.t != f.ret and not (("?" in f.ret or "?" in i.t) and same_kind(f.ret, i.t)):
         return f"a call of {i.s} has type {i.t}, where it returns {f.ret}"
+    return ""
+
+
+def union_word(t: str, e: str) -> bool:
+    # is a word packed from a value of type t a word of union e (or an optional union), which a
+    # consumer unpacks as e: t is e, or a union of fewer of e's members, which has the same box,
+    # optional only where e is
+    if t == e:
+        return True
+    u = unopt(t)
+    return is_union(u) and len([m for m in umembers(u) if m not in umembers(unopt(e))]) == 0 and (not is_opt(t) or is_opt(e))
+
+
+def yield_word_error(fn: IFn, i: Ins, defs: dict[str, Ins]) -> str:
+    # Why gen.yield i, in generator fn whose element type is a union (or an optional union), yields
+    # a word that is no word of that union, or "": its consumer unpacks the word that the promise
+    # holds as the union (gen_slots). Such a word is a slot.pack of a value of the union, or of a
+    # union of fewer of its members, null where the union has None, the first word of the promise
+    # of a generator whose element type is such a union (yield from), or a phi or select of such
+    # words. A word of a member's payload, or a literal, is no box of the union
+    e = gelem(fn.f.ret)
+    if len(i.a) == 0:
+        return ""
+    seen: dict[str, bool] = {}
+    work = [i.a[0].v]
+    while len(work) > 0:
+        v = work.pop()
+        if v in seen:
+            continue
+        seen[v] = True
+        d = defs[v] if v in defs else None
+        if v == "null" and is_opt(e):
+            continue
+        if d is not None and d.op == "slot.pack" and len(d.a) == 1 and union_word(d.a[0].t, e):
+            continue
+        if d is not None and d.op == "mach.load" and len(d.a) == 1 and d.a[0].v in defs:
+            p = defs[d.a[0].v]
+            if p.op == "gen.promise" and len(p.a) == 1 and is_gen(p.a[0].t) and union_word(gelem(p.a[0].t), e):
+                continue
+        if d is not None and d.op == "phi":
+            work.extend([a.v for a in d.a])
+            continue
+        if d is not None and d.op == "select" and len(d.a) == 3:
+            work.extend([d.a[1].v, d.a[2].v])
+            continue
+        return f"gen.yield yields {i.a[0].v}, which is no word of the generator's {e}"
+    return ""
+
+
+def own_slots(fn: IFn) -> dict[str, bool]:
+    # the registers of fn's slots, each its frame's own memory (not a stack tuple's, k 2: a value)
+    own: dict[str, bool] = {}
+    for i in fn.slots:
+        if i.k != 2:
+            own[slot_register(i)] = True
+    return own
+
+
+def identity_buffer_error(i: Ins, c: IFn, own: dict[str, bool]) -> str:
+    # Why call op i of c, a compiled function that stores its numeric result's identity box
+    # through %idret (gen_ret_), does not pass one of its caller's slots there (own: own_slots), or
+    # "": c's store then writes no memory but that slot, which the effect wB says (specs.FX), so
+    # that the proofs keep what they know of cells, fields and globals across the call
+    if not identity_abi(c.f) or not numeric_identity(c.f.ret) or len(i.a) == 0:
+        return ""
+    if i.a[-1].v not in own:
+        return f"a call of {i.s} passes {i.a[-1].v} as its result's identity buffer, which is no slot of the calling function (wB)"
     return ""
 
 
@@ -1075,6 +1142,16 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     temps: dict[str, str] = {}  # (each lowering temporary that an op defines, OP_TEMPS: its op)
     objects: dict[str, bool] = {}  # (the values of object casts, which few ops may read: cast_error)
     casts = False
+    own = own_slots(fn)  # (the identity buffer a call passes: identity_buffer_error)
+    # (the definitions of a union generator's values, whose yields yield words of its union:
+    # yield_word_error)
+    yields: dict[str, Ins] = {}
+    union_gen = is_gen(fn.f.ret) and is_union(unopt(gelem(fn.f.ret)))
+    if union_gen:
+        for b in fn.blocks:
+            for i in b.code:
+                for x in i.r:
+                    yields[tmpname(x)] = i
     for b in fn.blocks:
         if len(b.code) > 0 and b.code[0].op == "landing":
             lands[b.label] = True
@@ -1310,6 +1387,12 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 self.bad_ir(fn, b, f"a call of {i.s}, which is not compiled")
             if i.op == "call" and i.s in self.fll:
                 error = call_error(i, self.fns[self.fll[i.s]])
+                if error == "":
+                    error = identity_buffer_error(i, self.fns[self.fll[i.s]], own)
+                if error != "":
+                    self.bad_ir(fn, b, error)
+            if i.op == "gen.yield" and union_gen:
+                error = yield_word_error(fn, i, yields)
                 if error != "":
                     self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:
@@ -1413,8 +1496,8 @@ def gen_verify_gen(self, fn: IFn, b: Blk, i: Ins, j: int) -> None:
         self.bad_ir(fn, b, "gen.yield without a wide integer needs a null high placeholder")
     if i.op == "gen.yield" and (not pair if companion else len(i.a) != 1 and not hi):
         self.bad_ir(fn, b, "gen.yield needs the value's slot and the block where it resumes")
-    if i.op == "gen.ret" and len(i.a) > 1 and not hi:
-        self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any")
+    if i.op == "gen.ret" and len(i.a) > 1 and not hi and not (len(i.a) == 3 and promise_identity(fn.f, self.fn_identity(fn.f))):
+        self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any, and a number's identity box")
     if i.op == "gen.start" and j != len(b.code) - 1:
         self.bad_ir(fn, b, "gen.start before other ops")
 
@@ -1495,6 +1578,8 @@ def gen_opfx(self, i: Ins, fa: dict[str, bool]) -> int:
             return 0  # a local slot: no address escapes
         if a in fa:
             return FXBIT["wO"] if st else FXBIT["rO"]
+        if st and a == "%idret":
+            return FXBIT["wB"]  # (its caller's slot: identity_buffer_error)
         return RAWW if st else RAWR
     return self.opfxs[i.op]
 

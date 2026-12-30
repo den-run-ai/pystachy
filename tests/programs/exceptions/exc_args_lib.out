@@ -1,0 +1,5 @@
+[('a', 2)] RED P(x=3) 16 bb
+JSONDecodeError ('Expecting property name enclosed in double quotes: line 1 column 2 (char 1)',)
+('5 is not a valid Color',)
+key ('q',)
+[exit 0]

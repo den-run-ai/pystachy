@@ -1,0 +1,16 @@
+False False
+callback True False
+annotated callback True
+None True None
+None
+future raised KeyError('k') KeyError('k')
+True False True True
+result() of a cancelled future
+InvalidStateError Result is not set.
+InvalidStateError Exception is not set.
+InvalidStateError invalid state
+0 0
+True False
+annotated callback True
+42 True True False
+[exit 0]

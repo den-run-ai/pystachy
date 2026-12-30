@@ -1,0 +1,10 @@
+before it starts: no result of the coroutine is kept: it has not finished, or its result was read already
+False True
+['0', '1', '2'] ['0', '1', '2'] True
+['0', '1', '2']
+after result(): no result of the coroutine is kept: it has not finished, or its result was read already
+None None
+True False False False
+task 1 1
+True 1
+[exit 0]

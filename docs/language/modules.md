@@ -395,7 +395,7 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
   does: `None` defines `__repr__()`, `__str__()`, `__hash__()` and `__bool__()`, and
   `x.__len__()` raises `AttributeError`. Special methods called with arguments or read as
   values are rejected.
-- `str.format()` and `str.format_map()` of a string literal (see
+- `str.format()` of any str, and `str.format_map()` of a string literal (see
   [formatting](semantics.md#literals-and-formatting)).
 
 `a | b` of two dicts of one type is a new dict, and `a |= b` updates `a` as `a.update(b)` does.
@@ -406,6 +406,12 @@ only up to it) and none makes an empty dict, of the expected dict type or else `
 Where a dict type is expected, such tuples are a type error at compile time when `map()`,
 `filter()` or `reversed()` makes them, or a display, comprehension or generator expression whose
 items are not tuple displays.
+`dict(k=v, ...)` is the dict of those names and values, as the display `{"k": v, ...}` is, and
+`dict(source, k=v, ...)` a new dict of the source's items, then the keywords, a name already there
+keeping its place and taking the keyword's value. CPython's order holds: the source, then the
+keyword values, are evaluated before the source's items are taken; a lazy source (a generator
+expression, `zip()`, `map()`, ...) takes only constant keyword values, and the source's values
+and the keywords' must share one type. `collections.Counter(name=count, ...)` counts those names.
 
 `dict.fromkeys()` can omit `v`, or use `None`, when an annotation provides an optional value
 type. Its keys cannot be a generator expression, `zip()`, `enumerate()` or `reversed()`;
@@ -413,8 +419,8 @@ an empty `()` or `{}` takes the expected dict's key type.
 
 A dict display with `**` merges dicts of one type into a new dict, or `**kwargs` records
 (with string keys) into a record that prints as a dict and can be forwarded.
-Unsupported operations include `a | b` of dicts of different types and `dict()` with keyword
-arguments. Supported iteration contexts and other restrictions are in the
+Unsupported operations include `a | b` of dicts of different types and `dict()` of a `**`
+mapping other than a display or a `**kwargs` record. Supported iteration contexts and other restrictions are in the
 [language guide](../language.md#expressions).
 
 ## Builtin modules and files
@@ -428,7 +434,7 @@ arguments. Supported iteration contexts and other restrictions are in the
 | `os.environ` | `os.environ[name]` reads (`KeyError` for a name that is not set), assignments and `del`; `name in os.environ`; `get(name)` and `get(name, default)`; direct `__setitem__(name, value)` and `pop(name, default)` calls, with `str` arguments. They read and update the process environment and `os.getenv()` together; `pop` requires an explicit `str` default. The mapping itself (iteration, `items()`, a value passed on) and saved bound methods are unsupported. |
 | `os.path` | `exists`, `lexists`, `isdir`, `isfile`, `islink`, `samefile`, `realpath`, `join`, `normcase`, `getsize`, `getmtime`, `getctime`; of `str` paths, `basename`, `dirname`, `split`, `splitext`, `isabs`, `normpath`, `abspath`, `relpath`, `expanduser` and `splitdrive`; `commonprefix` and `commonpath` (of a `list[str]` or a tuple of `str`); `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `devnull`. |
 | `time` | `time`, `time_ns`, `monotonic`, `perf_counter`, `process_time`, their `_ns` forms, and `sleep`. |
-| `tempfile` | `mkdtemp`. |
+| `tempfile` | `mkdtemp`; `gettempdir`, `mkstemp`, `mkdtemp` with arguments, and `TemporaryFile` and `NamedTemporaryFile` called with a literal mode or none, which are [lib/_pystachy_tempfile.py](../../lib/compatibility.md#tempfile)'s. A program's own `tempfile.py` or `tempfile/__init__.py` in its directory or on `PYSTACHY_PATH` replaces the builtin module, as under CPython, which imports that file. |
 | `errno` | The errno constants. |
 | `select` | `select()` of `list[int]` file descriptors and an optional positional timeout; pass a file's `fileno()` rather than the file itself. No `poll`, `epoll`, `fileno()` objects or keyword arguments; see the [POSIX contract](../select.md). |
 | `math` | Functions and constants with CPython's domain and range errors; restrictions below. |

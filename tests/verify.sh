@@ -91,7 +91,9 @@
 #                  a pointer to a box's payload keeps it, one past its end does not, with GC stress too
 #   file-buffers   tools/fileprobe.c: writable files' malloc'd buffers count as heap bytes, so files
 #                  dropped without close() run collections; every close takes back exactly what was
-#                  counted, a standard stream's are never counted (deterministic counts, no RSS)
+#                  counted, a standard stream's are never counted (deterministic counts, no RSS);
+#                  tempfile's files (pys_mkstemp, and mkstemp()'s pys_open_excl) never take an
+#                  existing name and have mode 0600; pys_urandom reads 256 bytes at a time
 #   select-io      tools/selectprobe.c: real pipe readiness, duplicate descriptors, EOF and EINTR
 #                  timeout-deadline/blocking retries, normally and with GC stress
 #   dict-probes    tools/dictprobe.c: dict lookups visit few table slots for keys that defeat a weak
@@ -725,9 +727,10 @@ nopy() { env -i PATH="$NP" TMPDIR="${TMPDIR:-/tmp}" PYSTACHY_HOME="$V/home" ${PY
   ok=1
   for t in clang opt lli llvm-link llvm-as; do tool $t "$PYSTACHY_LLVM" || ok=0; done
   # clang's system linker; the driver's shell commands (pystachy run's rmdir too); tests/run.sh; the rm,
-  # mkfifo, sleep, ln (shutil's symbolic links) and uname (platform's oracle) test programs run; the
-  # native-agent example's permission preservation and bounded visible check use chmod and timeout.
-  for t in ld sh mkdir mktemp sed mv chmod timeout rm rmdir test cat cmp diff head tail grep dirname basename mkfifo sleep ln nproc stat cp ldd flock touch sha256sum uname; do tool $t || ok=0; done
+  # mkfifo, sleep, ln (shutil's symbolic links), ls (tempfile's file and directory modes) and uname
+  # (platform's oracle) test programs run; the native-agent example's permission preservation and
+  # bounded visible check use chmod and timeout.
+  for t in ld sh mkdir mktemp sed mv chmod timeout rm rmdir test cat cmp diff head tail grep dirname basename mkfifo sleep ln ls nproc stat cp ldd flock touch sha256sum uname; do tool $t || ok=0; done
   echo "PATH=$NP"; ls -l "$NP" | sed 1d
   if nopy sh -c 'command -v python3 || command -v python'; then ok=0; echo "python is reachable"
   else py=false; echo "python3, python: not found on PATH"; fi

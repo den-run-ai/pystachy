@@ -1,0 +1,10 @@
+4 ['a', 'cc', 'bbb']
+jj
+False True handled boom
+RuntimeError no result of the coroutine is kept: it has not finished, or its result was read already
+hh
+RuntimeError no result of the coroutine is kept: it has not finished, or its result was read already
+RuntimeError cannot reuse already awaited coroutine
+KeyError 'inside'
+OSError never started
+[exit 0]

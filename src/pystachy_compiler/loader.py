@@ -44,6 +44,7 @@ from src.pystachy_compiler.analysis import (
     own_specials,
     complex_values,
     object_values,
+    zip_packs,
     percent_values,
     range_values,
     read_names,
@@ -73,6 +74,7 @@ from src.pystachy_compiler.specs import (
     ABSTRACT_DECOS,
     ANNKINDS,
     BOPENS,
+    TEMPCALLS,
     CBUILTIN,
     CTYPES,
     GENERICS,
@@ -93,6 +95,8 @@ from src.pystachy_compiler.specs import (
     OBJECTS,
     BYTEARRAYS,
     RANGES,
+    ZIPS,
+    FORMATS,
     STANDINS,
     TYPESMOD,
     IOMOD,
@@ -2593,6 +2597,125 @@ def binary_opens(n: Node) -> None:
     n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
 
 
+def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
+    # (tempfile_calls) the TEMPCALLS name for call n of the builtin tempfile's TemporaryFile() or
+    # NamedTemporaryFile() through a name of mods (tempfile.TemporaryFile(...)) or funcs (bound by
+    # from tempfile import ...), whose mode is a literal or which gives none (a binary file's
+    # "w+b"), of gettempdir() without arguments, of mkstemp(), or of mkdtemp() with arguments (the
+    # builtin's takes none), without a star argument; else ""
+    if n.kind != "call" or len(n.kids) == 0:
+        return ""
+    f = n.kids[0]
+    what = ""
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in mods:
+        what = f.s
+    elif f.kind == "name" and f.s in funcs:
+        what = funcs[f.s]
+    if what == "gettempdir":
+        return "_pys_tempfile_gettempdir" if len(n.kids) == 1 else ""
+    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1):
+        return "" if any([a.kind == "starred" or a.kind == "dstar" for a in n.kids[1:]]) else "_pys_tempfile_" + what
+    if what != "TemporaryFile" and what != "NamedTemporaryFile":
+        return ""
+    mode = mk("str", "w+b", n.line, [])
+    pos = 0
+    for a in n.kids[1:]:
+        if a.kind == "starred" or a.kind == "dstar":
+            return ""
+        if a.kind == "kw" and a.s == "mode":
+            mode = a.kids[0]
+        elif a.kind != "kw":
+            pos += 1
+            mode = a if pos == 1 else mode
+    if mode.kind != "str":
+        return ""
+    kind = "binary" if mode.s.find("b") >= 0 else "text"
+    return "_pys_tempfile_" + ("named_" if what == "NamedTemporaryFile" else "temporary_") + kind
+
+
+def tempfile_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], sites: list[Node]) -> None:
+    # (tempfile_calls) the calls in tree n that tempfile_call() names
+    for k in n.kids:
+        tempfile_sites(k, mods, funcs, sites)
+    if tempfile_call(n, mods, funcs) != "":
+        sites.append(n)
+
+
+def name_reads(n: Node, name: str) -> int:
+    # (tempfile_calls) how many times tree n names name
+    c = 1 if n.kind == "name" and n.s == name else 0
+    for k in n.kids:
+        c += name_reads(k, name)
+    return c
+
+
+def bare_calls(n: Node, name: str) -> int:
+    # (tempfile_calls) how many calls in tree n call name without arguments
+    c = 1 if n.kind == "call" and len(n.kids) == 1 and n.kids[0].kind == "name" and n.kids[0].s == name else 0
+    for k in n.kids:
+        c += bare_calls(k, name)
+    return c
+
+
+def tempfile_calls(n: Node) -> None:
+    # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
+    # mode is a literal or which give none, of gettempdir() and mkstemp(), and of mkdtemp() with
+    # arguments (without, it is the builtin's, as the compiler's own call is), through a name that a top-level
+    # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
+    # tempfile import NamedTemporaryFile as N), where tempfile is the builtin module (no module of
+    # the program's own replaces it): each is made a call of the TEMPCALLS name for its
+    # function and mode, lib/_pystachy_tempfile.py's function, imported after the module's docstring
+    # and __future__ imports; a from import whose name is only called so drops it. Another call, a
+    # call with a star argument or a mode that is not a literal, stays tempfile's, which the
+    # compiler rejects, as it rejects the module's other names
+    if "tempfile" not in MODULES:
+        return  # (the program's own tempfile module replaces the builtin one: driver.prefer_program_modules)
+    mods: dict[str, bool] = {}
+    funcs: dict[str, str] = {}
+    for st in n.kids:
+        for a in st.kids if st.kind == "import" else NOKIDS:
+            if a.kind != "alias" or len(a.kids) == 0:
+                continue
+            mod = st.s == "" and a.kids[0].s == "tempfile"
+            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp"]
+            if (not mod and not fn) or bind_count(n.kids, a.s) != 2 or local_binds(n, a.s):
+                continue
+            if mod:
+                mods[a.s] = True
+            else:
+                funcs[a.s] = a.kids[0].s[len("tempfile."):]
+    if len(mods) == 0 and len(funcs) == 0:
+        return
+    sites: list[Node] = []
+    tempfile_sites(n, mods, funcs, sites)
+    bare: dict[str, int] = {}
+    for nm in list(funcs):
+        # (a from import of mkdtemp whose name is also called without arguments keeps the builtin
+        # for those calls, and stays bound)
+        bare[nm] = bare_calls(n, nm) if funcs[nm] == "mkdtemp" else 0
+        if name_reads(n, nm) != bare[nm] + len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]):
+            del funcs[nm]  # (named other than by a call that can be made: tempfile's name, rejected as before)
+    sites = [c for c in sites if c.kids[0].kind == "attr" or c.kids[0].s in funcs]
+    if len(sites) == 0:
+        return
+    used: dict[str, int] = {}
+    for c in sites:
+        name = tempfile_call(c, mods, funcs)
+        c.kids[0] = mk("name", name, c.kids[0].line, [])
+        if name not in used or c.line < used[name]:
+            used[name] = c.line
+    for st in n.kids:
+        if st.kind == "import" and st.s == "from":
+            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or bare[a.s] > 0 or len(a.kids) != 2 or a.kids[1].s != "tempfile"]
+    n.kids = [st for st in n.kids if st.kind != "import" or st.s != "from" or len(st.kids) > 0]
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    first = min([used[k] for k in used])
+    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in TEMPCALLS if k in used]) + "\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
+
+
 def bytearray_import(n: Node) -> None:
     # module body n whose code may read the builtin name bytearray (analysis.module_reads: nothing
     # at the module's top level binds it): the class is lib/_pystachy_bytearray.py's, which the
@@ -2605,6 +2728,46 @@ def bytearray_import(n: Node) -> None:
         at += 1
     line = n.kids[at].line if at < len(n.kids) else n.line
     src = "from " + BYTEARRAYS + " import bytearray\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
+
+
+def imports_datetime(n: Node) -> bool:
+    # (strptime_import) does tree n import the datetime module anywhere (import datetime, import
+    # datetime as d, from datetime import datetime)?
+    if n.kind == "import":
+        for a in n.kids:
+            if a.kind == "alias" and len(a.kids) > 0 and ((n.s == "" and a.kids[0].s == "datetime") or (n.s == "from" and len(a.kids) == 2 and a.kids[1].s == "datetime")):
+                return True
+        return False
+    for k in n.kids:
+        if imports_datetime(k):
+            return True
+    return False
+
+
+def reads_strptime(n: Node) -> bool:
+    # (strptime_import) does tree n read an attribute named strptime (datetime.strptime, d.strptime)?
+    if n.kind == "attr" and n.s == "strptime":
+        return True
+    for k in n.kids:
+        if reads_strptime(k):
+            return True
+    return False
+
+
+def strptime_import(n: Node) -> None:
+    # module body n that imports datetime and reads an attribute named strptime: the module imports
+    # lib/_strptime.py, after its docstring and __future__ imports, under a name of the compiler's
+    # (_pys_strptime), so that the import of _strptime in lib/datetime.py's datetime.strptime(), a
+    # function's, finds the module loaded, as an import in a function must (CPython imports it at
+    # the first call, which runs no code of the program's: _strptime imports only library modules)
+    if not imports_datetime(n) or not reads_strptime(n):
+        return
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    line = n.kids[at].line if at < len(n.kids) else n.line
+    src = "import _strptime as _pys_strptime\n"
     n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
 
 
@@ -2716,6 +2879,7 @@ class Loader:
         self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
+        self.libstrptime = False  # do datetime and _strptime name lib/'s modules (strptime_import)?
         self.mods: dict[str, Mod] = {}
         self.order: list[Mod] = []  # every module after those its top-level code imports
         # imports in the functions of imported modules, resolved once all module-level imports
@@ -2790,6 +2954,7 @@ class Loader:
         self.keeps: dict[str, int] = {}
         self.nokeep = False
         self.newkeeps: dict[str, int] = {}
+        self.formats = False  # (whether to load lib's formatter of run-time formats: Facts.formats)
         # what raises() found for a module, where that does not depend on the modules whose code was
         # running (rcyc: a result that did); the function fn_raises() found, "?" before it looks
         self.rmemo: dict[str, int] = {}
@@ -2864,9 +3029,13 @@ class Loader:
         FILES.append(path)
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
+        tempfile_calls(m.body)
         binary_opens(m.body)
+        self.libstrptime = not self.rtmode and len(self.dirs) > 0 and self.lib_module("datetime") and self.lib_module("_strptime")
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(m.body)
+        if self.libstrptime:
+            strptime_import(m.body)
         import_module_calls(m.body, "")
         assumed = local_classes(m.body)
         nested_classes(m.body)
@@ -2928,6 +3097,22 @@ class Loader:
             self.order = [self.order[-1]] + self.order[:-1]
             for x in users:
                 x.deps[RANGES] = True
+        if self.formats and not self.rtmode and len(self.dirs) > 0 and FORMATS not in self.mods:
+            # str.format() of a format computed at run time, which an attempt found (Facts.formats):
+            # lib's formatter, whose module nothing imports (as range's)
+            users = [x for x in self.order]
+            self.load(FORMATS, self.dirs[-1] + "/" + FORMATS + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[FORMATS] = True
+        users = [x for x in self.order if zip_packs(x.body) and module_reads(x.body, "zip")] if not self.rtmode and len(self.dirs) > 0 and ZIPS not in self.mods else []
+        if len(users) > 0:
+            # zip(*rows) of a run-time number of iterables is lib's generator, whose module nothing
+            # imports (as range's)
+            self.load(ZIPS, self.dirs[-1] + "/" + ZIPS + ".py", "")
+            self.order = [self.order[-1]] + self.order[:-1]
+            for x in users:
+                x.deps[ZIPS] = True
         users = [x for x in self.order if object_values(x.body) and module_reads(x.body, "object")] if not self.rtmode and len(self.dirs) > 0 and OBJECTS not in self.mods else []
         if len(users) > 0:
             # object() makes an object of lib's class, whose module nothing imports (as range's)
@@ -3145,8 +3330,8 @@ class Loader:
             return self.dirs[-1] + "/" + STANDINS[name] + ".py"  # (lib's stand-in for a C module)
         if name in CBUILTIN:
             return ""  # a module built into CPython: no file on the path replaces it (find())
-        if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY:
-            return ""  # (iter()'s classes, range's, object's, complex's and json's of Any values, which no program imports: see program)
+        if name == ITERS or name == RANGES or name == OBJECTS or name == COMPLEXS or name == JSONANY or name == ZIPS or name == FORMATS:
+            return ""  # (iter()'s classes, range's, object's, complex's, json's of Any values and zip(*rows)'s, which no program imports: see program)
         return self.filepath(name)
 
     def filepath(self, name: str) -> str:
@@ -3256,6 +3441,14 @@ class Loader:
                 last = body[i + 1].line - 1 if i + 1 < len(body) else (st.line // LINES + 1) * LINES - 1
                 INTSPANS.append([st.line, last])
 
+    def lib_module(self, name: str) -> bool:
+        # does an import of name find lib/'s module: does no directory before lib/ (the last) hold
+        # NAME.py or NAME/__init__.py? (A namespace directory does not hide lib/'s module.)
+        for d in self.dirs[:-1]:
+            if program_cache.tracked_isfile(d + "/" + name + ".py") or program_cache.tracked_isfile(d + "/" + name + "/__init__.py"):
+                return False
+        return True
+
     def in_lib(self, path: str) -> bool:
         # a file of Pystachy's own lib/ (the last directory of the module path)
         lib = self.dirs[-1] if len(self.dirs) > 0 else ""
@@ -3286,9 +3479,12 @@ class Loader:
                     cm_private_fields(st)
         tb_import(self.parsed[key])
         safepoint()
+        tempfile_calls(self.parsed[key])
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
+        if self.libstrptime:
+            strptime_import(self.parsed[key])
         import_module_calls(self.parsed[key], pkg)
         nested_classes(self.parsed[key])
         cm_methods(self.parsed[key], cm_names(self.parsed[key]))
@@ -4085,10 +4281,12 @@ class Loader:
             k = self.mods[b[2:]].kinds.get(x.s, "") if b.startswith("m:") and b[2:] in self.mods else ""
         return k == "b:" + TYPESMOD + ".GenericAlias"
 
-    def generic_class(self, b: Node) -> bool:
+    def generic_class(self, b: Node, galias: bool = False) -> bool:
         # is b (a name, an alias such as an imported class's, or a user module's attribute, that
         # names a class) a class whose one base is typing.Generic[...], or whose body binds
-        # __class_getitem__ = classmethod(GenericAlias), which makes its subscripts types too
+        # __class_getitem__ = classmethod(GenericAlias), which makes its subscripts types too, or
+        # whose one base is such a class of the idiom, which its body does not bind again
+        # (CPython finds the base's classmethod). galias: by the idiom alone, its own or a base's
         m = self.dm
         name = b.s
         k = self.kind_of(b)
@@ -4106,6 +4304,19 @@ class Loader:
         if name in m.cgetitem and self.galias_of(m, m.cgetitem[name]):
             return True  # (CPython's idiom for a generic class, __class_getitem__ = classmethod(GenericAlias))
         base = m.cbases.get(name, None)
+        if base is not None and (base.kind == "name" or base.kind == "attr") and m.q + name not in self.gvisit:
+            # (class S(C), whose body binds no __class_getitem__, of a class C of the idiom: not of a
+            # Generic[...] class, whose subclass without type parameters CPython does not subscript)
+            self.gvisit[m.q + name] = True
+            dm = self.dm
+            self.dm = m
+            inherited = self.generic_class(base, True)
+            self.dm = dm
+            del self.gvisit[m.q + name]
+            if inherited:
+                return True
+        if galias:
+            return False
         if base is not None and base.kind == "typeparams":
             return True  # (class C[T])
         if m.q + name in self.gvisit:

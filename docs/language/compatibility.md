@@ -125,6 +125,12 @@ applies. Bytes case methods remain ASCII-only.
   `ValueError: Too many decimal digits in format string`. CPython accepts widths
   and most precisions up to `2**63 - 1`, and float precision up to `2**31 - 1`;
   its overflow messages differ (`width too big` / `precision too big`).
+- `str.format()` of a format string computed at run time does not read an attribute or an
+  item of an argument: a field such as `{0.real}`, `{0[1]}` or `{cfg[host]}` raises
+  `NotImplementedError`, naming the field, where the formatter reaches it, after the fields
+  before it are formatted; CPython reads the attribute or item. A malformed field name still
+  raises CPython's `ValueError`
+  ([deviation](../../tests/deviations/str_format_runtime_fields.py)).
 
 ### Containers and evaluation order
 
@@ -295,9 +301,12 @@ applies. Bytes case methods remain ASCII-only.
   or `KeyboardInterrupt` remains an ordinary exception.
 - **A closure's stale test:** a closure tested a variable of the function around it, then
   yielded, or, in a generator function's closure, called code that may resume that generator,
-  and the function bound the variable again. Pystachy tests the value again where it is read and
+  and the function bound the variable again. So too where the function tested the variable
+  before a stored generator expression that reads it, and bound it again before the generator
+  read it. Pystachy tests the value again where it is read and
   raises `TypeError` if the test no longer holds; CPython passes the new value on, as to an
-  annotated parameter ([test](../../tests/deviations/closure_rebound_typed_sink.py)), and fails
+  annotated parameter ([test](../../tests/deviations/closure_rebound_typed_sink.py),
+  [generator expression](../../tests/deviations/gen_expression_narrowed_typed_sink.py)), and fails
   later or not at all. A read of an attribute only the narrowed class has raises CPython's
   `AttributeError`; a store to one raises `TypeError`, where CPython gives the object the
   attribute. Reads whose result does not depend on the test, such as a new test of the variable
@@ -340,6 +349,21 @@ argument `__str__`/`__repr__` failures replace the intended exception. Missing-k
 `KeyError` similarly calls the key's `__repr__` immediately. Single-argument
 `SyntaxError`, `IndentationError` and `TabError` also test the argument's truth
 immediately ([deviation](../../tests/deviations/exc_syntax_error_truth.py)).
+
+`e.args` holds object values ([semantics](semantics.md#exceptions)). A `UnicodeDecodeError`'s
+args hold the `bytes` it could not decode, which no object value holds: reading them raises
+`NotImplementedError`, though catching, `str(e)` and `repr(e)` are CPython's
+([deviation](../../tests/deviations/exc_args_decode_error.py)). So do the args of a `KeyError`
+the runtime raises for a key it cannot box as an object value (an object of the program's
+classes, a `bytes`, and a `str` in a program with a table of `bytes` keys, which the runtime
+holds as strs), those of lib's exceptions whose ports do not keep CPython's args (decimal's
+signals and the classes of configparser, smtplib, http.client and urllib.error, whose CPython
+`__init__` assigns `self.args`), and those of an exception lib's code makes of an argument that
+cannot be an object value (subprocess's `CalledProcessError` of its command list)
+([deviation](../../tests/deviations/exc_args_unknown.py)). A program that reads `args` is
+rejected where an exception's argument cannot be an object value, and where a name that can only
+hold such an exception (`except UnicodeDecodeError as e`, `except decimal.DivisionByZero as e`)
+has its `args` read.
 
 For user exceptions, redundant formatting is omitted when `__init__` is proven
 to replace it: its first initializer call must be `super().__init__(...)` or
@@ -427,6 +451,14 @@ or generator/async initializers retain eager formatting
   modules have one, and neither has a namespace package, whose `__file__` is `None` in
   CPython: both are rejected
   ([error test](../../tests/errors/io/file_name.py)).
+- **`datetime.strptime()`** imports `_strptime` before the code of a module that imports
+  `datetime` and reads an attribute named `strptime`, where CPython imports it at the first
+  call; `_strptime`'s module code prints and raises nothing. Where the local time zone is not
+  UTC, a `%Z` of its names raises `NotImplementedError`
+  ([deviation](../../tests/deviations/lib_strptime_local_zone.py)), and the warning of a day
+  without a year shows at `<sys>`, line 0
+  ([deviation](../../tests/deviations/lib_strptime_warning.py)); see
+  [`datetime`](../../lib/compatibility.md#datetime).
 - **`mypy_extensions`:** Pystachy's own module makes the native integer names (`i64`,
   `u8`, ...) aliases of `int`, so `i64 is int` and `i64.__name__ == "int"`; the package's
   are classes whose calls return an `int`. Its `FlexibleAlias` is the generic class that
@@ -604,10 +636,10 @@ See [generator semantics](semantics.md#generators).
   set or a dict, the size is taken when the generator first runs: a change in between raises
   nothing ([deviation](../../tests/deviations/genexp_first_view_size.py)).
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
-  of an outer function, or a local that may be unbound or rebound. These require late binding.
-  A parameter may be rebound once, outside a loop: where that is not before the expression,
-  the generator [reads the parameter when it runs](semantics.md#generators), except in the cases
-  listed there, where it silently reads the value from where the expression is written
+  of an outer function, or a local that may be unbound. A variable that the function may bind
+  again after the expression is [read when the generator runs](semantics.md#generators), from the
+  function's cell, except in the cases listed there: a local bound again is then rejected, and a
+  parameter bound once more silently gives the value from where the expression is written
   ([#2269](https://github.com/den-run-ai/pystachy/issues/2269)).
   A `:=` in one may bind a local that the function also reads only if the function assigns
   that local first.
@@ -617,8 +649,9 @@ See [generator semantics](semantics.md#generators).
 See [coroutine semantics](semantics.md#coroutines).
 
 - **Not yet:** async generators and asynchronous generator expressions; `@types.coroutine`;
-  `asyncio`; the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await`
-  in a parameter's default.
+  the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await` in a
+  parameter's default. `asyncio` is a [port](../../lib/compatibility.md#asyncio) of its event
+  loop, futures, tasks, runners and timeouts.
 - **Protocols:** an `async with` manager or `async for` iterable that is no object of the
   program's classes, or whose class lacks `__aenter__` and `__aexit__`, or `__aiter__` (whose
   result's class lacks `__anext__`): CPython raises `TypeError` as the program runs.
@@ -836,8 +869,8 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   in that body that reads a nested class; reading a nested enum class, or a class nested in a
   dataclass or `NamedTuple`, through an object or `getattr()`
   ([nested classes](typing.md#nested-classes)).
-- **Builtin bases:** a base other than `list`, `list[T]`, `dict` or `dict[K, V]` (`set`,
-  `str`, `int`, `tuple`, ...); for a [list or dict
+- **Builtin bases:** a base other than `list`, `list[T]`, `dict`, `dict[K, V]`, `set`,
+  `set[T]`, `frozenset` or `frozenset[T]` (`str`, `int`, `tuple`, ...); for a [list or dict
   subclass](typing.md#subclasses-of-list-and-dict), storing or passing its object where a
   dynamic `Any` value is expected, `copy.copy()` and
   `copy.deepcopy()` of it, a class deriving from it, multiple inheritance or a decorator with
@@ -846,7 +879,11 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   `super()`, a slice of an object whose class defines `__getitem__`, `C.fromkeys()`, `match`
   sequence patterns, a key that `__missing__` would see converted (a `bool` among `int` keys),
   and a bare base whose objects receive no item, or items of different types (name the types
-  in the base).
+  in the base). For a [set or frozenset subclass](typing.md#subclasses-of-set-and-frozenset),
+  the same storage, copy, inheritance and decorator limits, a function returning both its
+  specialized `set[T]` parameter and a plain set, class patterns in `match`, an in-place operator on a frozenset subclass's object,
+  `super().__init__(items)` in a frozenset subclass and a frozenset subclass whose `__init__`
+  has unannotated parameters.
 - **Inherited members:** outside the [template-class method support](typing.md#subclasses-of-class-templates),
   assigning inherited class attributes through subclasses without their own defaults, or
   inherited `cls`-using classmethods through base-typed objects, across modules or with
@@ -1031,7 +1068,7 @@ See [user exception classes](semantics.md#user-exception-classes) and
   `OSError.errno/strerror/filename/filename2`, `ImportError.msg`). Fields set by builtin
   initialization (`StopIteration.value`, `AttributeError.name/obj`, `NameError.name`,
   `ImportError.name/path/name_from`) must be assigned after it or given class-body defaults.
-- **Attributes:** exception metadata beyond `__cause__`; user-exception `__cause__` (catch as
+- **Attributes:** exception metadata beyond `args` and `__cause__`; user-exception `__cause__` (catch as
   a builtin exception); absent builtin fields; BaseException methods beyond `__str__` /
   `__repr__`; derived fields after `isinstance`, which does not narrow exception values.
 - **Initialization:** `x.__init__()` when a subclass overrides it; explicit calls naming

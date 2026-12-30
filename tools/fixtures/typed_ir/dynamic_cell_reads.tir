@@ -401,3 +401,53 @@ L21:
   %t15 = rt entry=text.len (str %t14) : int
   ret(int %t15)
 }
+
+; (a cell that only its owner stores, which does not run during a call this function makes,
+; ownedcells: a call of unknown effects keeps what a test showed of it, #2277; not where the
+; attribute names another word)
+function @an_owned_cell_read_after_a_call_of_unknown_effects(.env: env) -> int ownedcells=[0] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  call callee=@a_function_without_a_summary : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_call_where_another_word_is_owned(.env: env) -> int ownedcells=[1] {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  call callee=@a_function_without_a_summary : None
+  %t11 = mem.load(&dyn %t5) : dyn
+  ; expected-error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}}
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}

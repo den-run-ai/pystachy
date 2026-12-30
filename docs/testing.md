@@ -943,8 +943,11 @@ python3 tools/case_weights.py x86_64-verification-native-0/verify/tests-native-0
 ```
 
 Use the `aarch64-` artifact prefix for ARM64 timings. Keep architectures in separate
-timing series. The table comes from the native halves of CI run 40753601291
-(`--keep`; they timed every case), before architecture-prefixed artifact names.
+timing series. The table was refreshed from the x86-64 native thirds of
+[CI run 52763697135](https://github.com/den-run-ai/pystachy/actions/runs/52763697135)
+(`--keep`; they timed 7,138 cases), when the corpus outgrew the weighed half that
+`tools/test_verify_case_weights.py` requires. The table before it came from the native halves
+of CI run 40753601291 (`--keep`; they timed every case), before architecture-prefixed artifact names.
 It replaced a first table made from the 2-second file times of the promoting-int sweeps of runs
 40719438561 and 40731629369 and a one-core local run of the deviations and rejections. Judged by
 that run's opt-off halves and UBSan thirds, which it was not made from, the heaviest shard exceeds

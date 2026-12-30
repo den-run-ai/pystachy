@@ -40,7 +40,7 @@ described [below](#unchanged-cpython-files).
 | 🟢 `token` | Adapted CPython | Token constants, `tok_name`, `EXACT_TOKEN_TYPES`, `ISTERMINAL`, `ISNONTERMINAL`, `ISEOF` | `__all__` and `tok_name` written out, with CPython's values and order |
 | 🟢 `curses.ascii`, `this` | Unchanged CPython | ASCII character predicates and conversions; the Zen of Python | Subset string and type rules apply |
 | 🟡 `string` | Adapted CPython | Constants, `capwords`, `Template`, `Formatter` and its subclasses | No `Template` subclasses; `Formatter` arguments of one union, no attribute or item fields |
-| 🟡 `difflib` | Adapted CPython | `SequenceMatcher` (also the generator `get_grouped_opcodes()`), `unified_diff()`, `context_diff()`, `restore()`, `get_close_matches`, junk predicates and `Match` | String items; `ndiff()` and `Differ` need the yield type of a recursive generator, and `HtmlDiff` a field that `__init__` does not set |
+| 🟡 `difflib` | Adapted CPython | `SequenceMatcher` (also the generator `get_grouped_opcodes()`), `unified_diff()`, `context_diff()`, `ndiff()`, `Differ`, `restore()`, `get_close_matches`, junk predicates and `Match` | String items; `Differ` takes lists, not tuples; `HtmlDiff` needs a field that `__init__` does not set |
 | 🟡 `pprint` | Adapted CPython | `pformat`, `pprint`, `pp`, `saferepr`, `isreadable`, `isrecursive` and `PrettyPrinter`, with every option: dicts, lists, tuples, sets, frozensets, strs and bytes wrapped as CPython wraps them | A value's static type selects how it is written; objects of classes are written as their `repr()` on one line; a dict's keys that are objects need `__lt__()`; see [limits](compatibility.md#pprint) |
 | 🟡 `reprlib` | Adapted CPython | `repr()`, `aRepr`, `Repr` with every setting (sizes, `maxlevel`, `fillvalue`, `indent`) and subclasses that override its methods for builtin types, `recursive_repr()` of a function | A value's static type chooses its method: a subclass's method for another type's name is not looked for; `recursive_repr()` as a method decorator is rejected; see [limits](compatibility.md#reprlib) |
 | 🟡 `gettext` | Adapted CPython | `NullTranslations`, `textdomain`, `bindtextdomain` | Catalog lookups (`gettext()`, `translation()`, `install()`) do not compile: they import `locale` and key their cache by a class (#7); no subclass of `NullTranslations`; see [limits](compatibility.md#gettext) |
@@ -59,6 +59,7 @@ described [below](#unchanged-cpython-files).
 | 🧪 `json` | Native recursive-value prototype | `loads(str)`, `dumps(JSONValue)`, default `JSONDecoder.decode/raw_decode`, `JSONDecodeError`; Unicode, mixed arrays/objects, sorting, separators and `indent`; in modules that opt in to dynamic `Any`, `loads()` into `Any` storage with promoting integer tokens and `dumps()` of `Any` values (tuples, non-`str` keys, `skipkeys`, `check_circular`, `default`) | Typed `JSONValue` integers remain signed 64-bit; nesting within the recursion limit and 2,000 containers, string keys for `JSONValue`; no hooks or file APIs; see [scope](../docs/json.md) |
 | 🧪 `tomllib` | Adapted CPython: typed namespace state and [dynamic payloads/callbacks](../docs/dynamic-any.md#admission-and-containment) | `loads()` (also with `parse_float`) and `TOMLDecodeError`, with CPython's results and messages: tables, arrays, strings, numbers, booleans and datetimes, as dynamic values that a program narrows with `isinstance()` or annotations | No `load()`, which reads a binary file; see [limits](compatibility.md#tomllib) |
 | 🟡 `csv` | Subset implementation | Reader/writer, dict reader/writer, dialects and registry | Eager reading; reader fields are strings; no `Sniffer` |
+| 🟡 `configparser` | Adapted CPython, compiled with [dynamic `Any`](../docs/dynamic-any.md) in that module only (a program that imports it need not opt in) | `ConfigParser` and `RawConfigParser` reading strings, files and dicts, getters with fallbacks, section proxies, `write()`, the basic and extended interpolations, and the exceptions | No converters, `dict_type` or unnamed section; parsers are no `MutableMapping`; see [limits](compatibility.md#configparser) |
 | 🟢 `html`, `html.entities` | Adapted CPython | `escape`, `unescape`, HTML4 and HTML5 entity tables | No configurable integer digit limit |
 | 🟢 `html.parser` | Adapted CPython, with its base class from adapted `_markupbase` | Incremental HTMLParser with typed subclass callbacks | ASCII name case conversion; see [API scope](compatibility.md#html-and-htmlparser) |
 | 🟡 `urllib.parse` | Adapted CPython | String quoting, query parsing/encoding and cached URL parsing/joining | Three codecs; no bytes or result properties |
@@ -68,10 +69,12 @@ described [below](#unchanged-cpython-files).
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
 | 🟡 `struct` | Unchanged CPython on a subset port of the C module `_struct` (`_pystachy_struct`) | `pack`, `unpack`, `unpack_from`, `iter_unpack`, `calcsize` and `Struct` for every code of the native and standard tables, with CPython's bytes, values and errors | The format must be known as the program compiles (`calcsize()` takes any); `bytes` buffers; no `pack_into` |
+| 🟡 `array` | Subset port of CPython's C module (`_pystachy_array`) | `array` of the integer and floating-point type codes: construction, indexing, the list-like methods, `tolist()`, `fromlist()`, `tobytes()`, `frombytes()`, `byteswap()`, `+`, `*`, comparisons, `repr()`, copies; `typecodes`, `ArrayType` | Items are `int \| float` values to typed code; no `u` or `w` codes, slices, buffer protocol or files; see [limits](compatibility.md#array) |
 | 🟢 `binascii` | Subset port of CPython's C module (`_pystachy_binascii`) | Hex with separators, base64 with strict mode, uu, quoted-printable, `crc32`, `crc_hqx`, `Error` and `Incomplete` | Bytes and ASCII-str arguments only; Python functions, not builtins |
 | 🟡 `zlib` | Subset implementation of its checksum functions | `adler32(data[, value])` and `crc32(data[, value])` on bytes, including incremental checksums | Compression, decompression and other buffer types are unsupported |
 | 🟢 `base64` | Adapted CPython, on `binascii` | Base64 with `altchars` and `validate`, its standard and URL-safe functions, Base32 and Base32hex with `casefold` and `map01`, Base16, Ascii85, base85 and Z85, `encode()` and `decode()` of binary files, `encodebytes()` and `decodebytes()` | Bytes arguments, and ASCII-str ones for the decoders; no `main()` |
 | 🟡 `hashlib` | Subset implementation, from the algorithms' specifications | `md5`, `sha1`, `sha224`, `sha256` and `new()`: hash objects with `update()`, `digest()`, `hexdigest()`, `copy()`, `name`, `digest_size` and `block_size`, with CPython's digests | `bytes` data; no SHA-384, SHA-512, SHA-3 or BLAKE2, `file_digest()`, `pbkdf2_hmac()` or `scrypt()`; see [limits](compatibility.md#hashlib) |
+| 🟡 `secrets` | Adapted CPython, over `os.urandom()` (the system's `getentropy()`) | `token_bytes()`, `token_hex()`, `token_urlsafe()`, `randbelow()`, `randbits()`, `choice()`, `compare_digest()` and `DEFAULT_ENTROPY` | No `SystemRandom`; `randbits()` of more than 63 bits raises `OverflowError`; see [limits](compatibility.md#secrets) |
 | 🟡 `hmac` | Subset implementation over `hashlib`, from RFC 2104 | `new()`, `digest()`, `HMAC` objects with `update()`, `digest()`, `hexdigest()`, `copy()`, `name`, `digest_size` and `block_size`, and `compare_digest()`, with CPython's digests | `bytes` keys and messages; `hashlib`'s four algorithms, by name or by constructor; see [limits](compatibility.md#hmac) |
 | 🟡 `codecs` | Adapted CPython on a subset `_codecs` (`_pystachy_codecs`) | BOM constants, `encode`, `decode`, the UTF-8, Latin-1, ASCII and charmap codec functions, `lookup_error`, `register_error`, the incremental classes | No codec registry (`lookup()`); no UTF-16, UTF-32, UTF-7 or escape codecs |
 
@@ -83,7 +86,7 @@ described [below](#unchanged-cpython-files).
 | 🟡 `copy` | Subset implementation of CPython's module, by static type (`lib/copy.py`, with `_pystachy_copy` for the memo) | `copy()` and `deepcopy()` of numbers, strs, bytes, `None`, functions, ranges, lists, dicts, sets, frozensets, tuples and objects of the program's classes (field by field, or by their `__copy__()` and `__deepcopy__(memo)`), with CPython's memo: shared objects and cycles copy once; `Error` | An object in an `Any` value raises `TypeError`; exceptions, library classes, pickling methods and a deep copy of a `Callable` are compile-time errors; no `replace()`; see [limits](compatibility.md#copy) |
 | 🟡 `enum` | Subset implementation of CPython's module; the compiler makes enum classes from their class statements and module-level functional calls | `Enum`, `IntEnum`, `StrEnum`, `Flag`, `IntFlag`, classes of `str` or `int` and `Enum`, `auto`, `unique`, `_missing_()`: members and aliases, `name`/`value`, CPython's reprs, lookup by value and by name, flags' composite members, iteration, `len()`, `in`, `__members__`, methods and properties, `__init__` and `__new__` giving members attributes from their values, `_simple_enum`, `global_enum`, `verify` checks, `member()`/`nonmember()`, flags' `boundary=` (`STRICT`, `CONFORM`, `KEEP`), `FlagBoundary` and `EnumCheck`, the functional API at the top of a module, the class held by variables, instance fields and class attributes | Member values are literals of one type, or int and str expressions of them and of the module's constants; int- and str-like members are held as they are where `int` or `str` is annotated, but not as a container's items; no other mixin types, `boundary=EJECT`, `EnumDict`, functional API calls in functions or `type[C]` annotations; see [limits](compatibility.md#enum) |
 | 🟢 `graphlib` | Adapted CPython, compiled with [dynamic `Any`](../docs/dynamic-any.md) | `TopologicalSorter` (`add`, `prepare`, `get_ready`, `done`, `is_active`, `static_order`), `CycleError` | Nodes are `Any` values; `CycleError`'s cycle is in `args`, which Pystachy's exceptions lack (`str()` shows it); see [limits](compatibility.md#graphlib) |
-| 🟡 `heapq` | Adapted CPython | Heap operations, `nlargest`, `nsmallest`, `key=` | `merge` unavailable; non-list inputs are materialized |
+| 🟡 `heapq` | Adapted CPython | Heap operations, `nlargest`, `nsmallest`, `merge`, `key=` | `merge`'s inputs share one type; `nlargest` and `nsmallest` materialize non-list inputs |
 | 🟢 `bisect` | Unchanged CPython | Bisection and insertion, including `key=` | Subset string and type rules apply |
 | 🟢 `itertools` | Subset implementation of CPython's C module on generators (`_pystachy_itertools`), following the documented pure-Python equivalents | Every function: `count`, `cycle`, `repeat`, `accumulate`, `batched`, `chain` and `chain.from_iterable`, `compress`, `dropwhile`, `filterfalse`, `groupby`, `islice`, `pairwise`, `starmap`, `takewhile`, `tee`, `zip_longest`, `product`, `permutations`, `combinations` and `combinations_with_replacement`, lazy as in CPython, with the C module's argument checks and messages | Iterators are generators of one item type, though `type()` of one is CPython's class in a program that uses [dynamic `Any`](../docs/dynamic-any.md#supported-iterators-and-consumers); runtime-length tuples (`batched`, the combinatorics) of scalar items; `tee(it, n)` gives a list; an iterator an exception has left is finished |
 | 🟡 `functools` | Typed subset implementation | `cache`, `lru_cache`, statistics, clearing, `reduce`, `cmp_to_key`, `partial`, `wraps`, `update_wrapper`, `total_ordering`, `cached_property` | Typed callables and supported value/key types; the two decorators on class statements and annotated methods |
@@ -98,7 +101,7 @@ described [below](#unchanged-cpython-files).
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
 | 🟡 `random` | Adapted CPython on a subset `_random` (`_pyrandom`) | Seeded `Random` and module functions, integers, sequences, distributions, state | Int, bool and float seeds; 63-bit `getrandbits`; no subclasses |
-| 🟡 `statistics` | Adapted CPython | `fmean`, geometric mean, medians, quantiles, mode, `covariance`, `linear_regression`, `correlation` (of floats) | Selected numeric types and APIs; `kde` now passes its `match` dispatch but still needs heterogeneous function storage |
+| 🟡 `statistics` | Adapted CPython | `fmean`, geometric mean, medians, quantiles, mode, `covariance`, `linear_regression`, `correlation` (of floats) | Selected numeric types and APIs; no `mean` or variances, which sum exactly past 64 bits (use `fmean`); `kde` now passes its `match` dispatch but still needs heterogeneous function storage |
 | 🧪 `decimal` | Subset implementation on [promoting ints](../docs/python-int.md) (`lib/decimal.py`) | `Decimal` from text, ints, floats and Decimals; context-rounded arithmetic with Decimals and ints, `sum()`, comparison, hashing, `quantize()`, rounding in all eight modes, `sqrt()`, `exp()`, `ln()`, `log10()`, powers, the specification's other operations, formatting; `Context` and its operation methods, `getcontext()`, `localcontext()` | Fixed traps and no flags; a wide `int` passed in raises `OverflowError`; no subclasses or tuple constructor; see [limits](compatibility.md#decimal) |
 | 🟡 `fractions` | Adapted CPython on [promoting ints](../docs/python-int.md) | `Fraction` from ints, strings, floats, Decimals and Fractions; arithmetic, comparisons and hashing with ints, floats and complex numbers; rounding, formatting, `limit_denominator()` | No `numbers` base; an `int` operand of an operator is 64-bit; see [limits](compatibility.md#fractions) |
 | 🟢 `colorsys` | Unchanged CPython | All conversion functions | Subset string and type rules apply |
@@ -111,13 +114,14 @@ their `_ns` forms and `sleep()`.
 
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
-| 🟡 `datetime` | Adapted CPython (`_pydatetime`, following `_datetime`) | `timedelta`, `date`, `time`, `datetime`, fixed-offset `timezone`, `tzinfo` subclasses, ISO 8601, `strftime()` | No local time zone; no `strptime()` or pickling |
+| 🟡 `datetime` | Adapted CPython (`_pydatetime`, following `_datetime`; `_strptime`) | `timedelta`, `date`, `time`, `datetime`, fixed-offset `timezone`, `tzinfo` subclasses, ISO 8601, `strftime()`, `strptime()` | No local time zone; `strptime()` in the C locale, without `%Z` of a local zone's names; no pickling; see [limits](compatibility.md#datetime) |
 | 🟡 `calendar` | Adapted CPython | The module's functions, `Month` and `Day`, the names of months and days, `Calendar`, `TextCalendar` and `HTMLCalendar` (also subclasses), `IllegalMonthError`, `IllegalWeekdayError` | No `LocaleTextCalendar`, `LocaleHTMLCalendar` (no `locale`) or `main()`; no slices of `month_name` and the other name sequences; see [limits](compatibility.md#calendar) |
 
 ### Files, OS and command line
 
 `sys`, `os`, `os.path`, `tempfile`, `errno` and `select` are compiler builtins with
-[selected APIs](../docs/language/modules.md#builtin-modules-and-files). The
+[selected APIs](../docs/language/modules.md#builtin-modules-and-files); `tempfile`'s temporary files
+are [`_pystachy_tempfile`](compatibility.md#tempfile)'s. The
 [POSIX select guide](../docs/select.md) describes `select.select()` on integer descriptor lists,
 which a file's `fileno()` gives; other `select` APIs remain unsupported.
 
@@ -135,9 +139,9 @@ which a file's `fileno()` gives; other `select` APIs remain unsupported.
 
 ### Processes and threads
 
-`subprocess` starts and waits for child processes. `multiprocessing` and `asyncio` are not
-shipped; a program runs on one thread, which `threading` and `_thread` describe and on which
-`concurrent.futures` runs its calls and `queue` passes its items.
+`subprocess` starts and waits for child processes. `multiprocessing` is not shipped; a program
+runs on one thread, which `threading` and `_thread` describe, on which `concurrent.futures` runs
+its calls, `queue` passes its items and `asyncio` runs its event loop.
 
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
@@ -146,6 +150,7 @@ shipped; a program runs on one thread, which `threading` and `_thread` describe 
 | 🟡 `threading` | Adapted CPython on the one-thread `_thread`, compiled with [dynamic `Any`](../docs/dynamic-any.md) | Locks, reentrant locks, `Condition`, semaphores, `Event`, `Barrier`, `Timer`, `local`, `current_thread()`, `main_thread()`, `enumerate()` and `Thread` objects and subclasses, as in CPython where no other thread runs | `Thread.start()` raises `NotImplementedError`; see [limits](compatibility.md#threading) |
 | 🟡 `queue` | Adapted CPython on the one-thread `threading`, compiled with [dynamic `Any`](../docs/dynamic-any.md) | `Queue`, `LifoQueue`, `PriorityQueue` and `SimpleQueue` (blocking, non-blocking and timed `put()` and `get()`, `task_done()`, `join()`, `shutdown()`), `Empty`, `Full`, `ShutDown` | A wait that only another thread could end raises `RuntimeError`; items are `Any` values, so a dict or set of typed items is rejected; see [limits](compatibility.md#queue) |
 | 🟡 `concurrent.futures` | Adapted CPython (`concurrent/futures/_base.py` and `thread.py`), for the one thread | `ThreadPoolExecutor` (`submit`, `map`, `shutdown`, also in `with`), `Future` and its methods, `wait`, `as_completed`, `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED`, `CancelledError`, `TimeoutError`, `InvalidStateError`, `BrokenExecutor` | `submit()` runs the call before it returns; `Future` is generic in its result's type; no `ProcessPoolExecutor` or `initializer`; see [limits](compatibility.md#concurrentfutures) |
+| 🟡 `asyncio` | Adapted CPython (`futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `locks.py`, `queues.py`, `exceptions.py`) with subset implementations of `events.py`, `base_events.py` and `coroutines.py` | `run()`, `Runner`, `sleep()`, `create_task()`, `Task` (`cancel()`, `cancelling()`, `uncancel()`, `result()`, `exception()`), `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `ensure_future()`, `current_task()`, `all_tasks()`, `Future`, the event loop (`new_event_loop()`, `run_until_complete()`, `run_forever()`, `call_soon()`, `call_later()`, `call_at()`), `Lock`, `Event`, `Condition`, `Semaphore`, `BoundedSemaphore`, `Barrier`, `Queue`, `CancelledError`, `TimeoutError`, `InvalidStateError` | No I/O, `shield()`, `PriorityQueue` or `LifoQueue`; `gather()` takes awaitables of one type, as arguments or one starred list; `Queue` names its items' type; see [limits](compatibility.md#asyncio) |
 | 🟡 `atexit` | Subset port of CPython's C module (`_pystachy_atexit`) | `register` (also as a decorator, with arguments), callbacks run at the end of the program, also after `sys.exit()` or an uncaught exception; `_run_exitfuncs`, `_clear`, `_ncallbacks` | No `unregister`; a failing callback's report shows the exception's last line |
 
 ### Runtime services
@@ -167,7 +172,7 @@ see [`collections.abc`](compatibility.md#collectionsabc).
 | 🟡 `ast_serialize` | Subset implementation of ast-serialize 0.13.1 (mypy's native parser front end, a Rust extension; [provenance](provenance.md#subset-implementations)) | `parse()` and `parse_type_string()`: the tokenizer and parser of the Ruff crates it vendors, for current Python syntax, with their syntax errors and error recovery, and its serializer to mypy's binary AST format, with reachability, type comments, `# mypy:` options, function-body skipping and imports metadata, byte for byte as the extension | No IPython mode for `.ipynb` files; argument type errors differ; the last element's values have the union of their types, and an operation on one acts on the member it holds ([test](../tests/programs/library/lib_ast_serialize_data_union.py)); a call raises a lower recursion limit to 20,000 for its duration; about 2.4× slower than the extension compiled (AOT), 100× under CPython (mypy's sources) |
 | 🟡 `mypy_extensions` | Subset implementation of the package's API | `trait` and `mypyc_attr(...)` as identity class decorators ([typing](../docs/language/typing.md#single-inheritance)); `i64`, `i32`, `i16`, `i8`, `u64`, `u32`, `u16`, `u8` as `int`; `FlexibleAlias[T, X]` as a type alias's value, which stands for `X` ([typing](../docs/language/typing.md#type-aliases)) | No `TypedDict`, `Arg`-style callable constructors or `NoReturn`; the integer names are `int` itself, not classes, and `FlexibleAlias` is a generic class ([deviation](../docs/language/compatibility.md#modules-and-libraries)) |
 | 🟡 `traceback` | Subset implementation | `format_exception()`, `print_exception()`, `format_exc()`, `print_exc()`, `format_exception_only()` (also of the legacy `(type, value, tb)`), with causes; empty stacks | No tracebacks or frames: an exception formats as one whose `__traceback__` is `None`; see [limits](compatibility.md#traceback) |
-| 🟡 `types` | Subset implementation (`_pystachy_types`, `_pystachy_mappingproxy` and the compiler's `_pystachy_typenames`) | `TracebackType`, for `__exit__`'s annotation; `MappingProxyType`, a read-only live view of a dict (indexing, `in`, `len()`, iteration, `get`, `keys`, `values`, `items`, `copy`, `==`, `\|`, `repr()`); `GenericAlias`, for CPython's idiom for a generic class: `__class_getitem__ = classmethod(GenericAlias)` in a class body, whose subscripts in annotations name the class | Its other names import, but any use of one is a compile-time error; a generic-alias class's subscripts at run time are too; `MappingProxyType` takes a dict |
+| 🟡 `types` | Subset implementation (`_pystachy_types`, `_pystachy_mappingproxy` and the compiler's `_pystachy_typenames`) | `TracebackType`, for `__exit__`'s annotation; `MappingProxyType`, a read-only live view of a dict (indexing, `in`, `len()`, iteration, `get`, `keys`, `values`, `items`, `copy`, `==`, `\|`, `repr()`); `GenericAlias`, for CPython's idiom for a generic class: `__class_getitem__ = classmethod(GenericAlias)` in a class body, also inherited from a base, whose subscripts in annotations name the class | Its other names import, but any use of one is a compile-time error; a generic-alias class's subscripts at run time are too; `MappingProxyType` takes a dict |
 | 🟡 `warnings` | Adapted CPython | `warn`, `warn_explicit`, the filters (`simplefilter`, `filterwarnings`, `resetwarnings`, `sys.warnoptions`) and their actions, `catch_warnings` (also `record=True`), `formatwarning`, `showwarning`, with the registries of CPython's C module | `warn()` shows a warning at `<sys>:0`, with no source line; `showwarning` cannot be replaced; no `deprecated`; see [limits](compatibility.md#warnings) |
 | 🧪 `_weakref` | Experimental collector-backed subset (`_pystachy_weakref`) | `ref`/`ReferenceType` of ordinary class instances: call, `==`, `!=`, `hash()`, `repr()` and callbacks as CPython's, though referents die at collection rather than at the last reference, and callbacks run after it | No `__callback__`, proxies, reference counts or weak containers; see [contract](../docs/weakref.md) |
 | 🧪 `weakref` | Adapted CPython, on `_weakref` | `ref` and `ReferenceType`, also by from-imports and `import *` | `WeakSet`, `WeakValueDictionary`, `WeakKeyDictionary` and `WeakMethod` are compile-time errors where used; no `finalize`, proxies, `getweakrefcount()` or `getweakrefs()`; see [limits](compatibility.md#_weakref-prototype) |
@@ -233,17 +238,27 @@ to the compiled paths listed here and in the compatibility reference.
 `curses/__init__.py` is a Pystachy stand-in for the package that normally imports
 `_curses`; it does not provide terminal control.
 
+`_pystachy_coro.py` is Pystachy's own: the step of a coroutine (`step()`, `throw()`, `result()`,
+`peek()`), which tells whether the coroutine finished and keeps what it returned, where CPython's
+callers catch `StopIteration` for its value, and tests of a coroutine that its static type decides
+(`iscoroutine()`, `ensure()`), with which `asyncio`'s tasks run their coroutines
+([internals](../docs/internals.md#coroutines)).
+
 `_pystachy_binascii.py` is `binascii`, `_pystachy_codecs.py` is `_codecs`, `_pystachy_atexit.py` is
 `atexit`, `_pystachy_struct.py` is `_struct`, `_pystachy_thread.py` is `_thread`,
 `_pystachy_unicodedata.py` is `unicodedata`, `_pystachy_itertools.py` is `itertools`,
-`_pystachy__io.py` is `_io`, `_pystachy_gc.py` is `gc`, modules CPython builds into its interpreter: Pystachy loads those
-files for `import binascii`, `import _codecs`, `import atexit`, `import _struct`, `import _thread`,
-`import unicodedata`, `import itertools`, `import _io` and `import gc`, where CPython imports its C modules.
+`_pystachy__io.py` is `_io`, `_pystachy_gc.py` is `gc`, `_pystachy_array.py` is `array`, modules CPython builds into its
+interpreter: Pystachy loads those files for `import binascii`, `import _codecs`, `import atexit`, `import _struct`,
+`import _thread`, `import unicodedata`, `import itertools`, `import _io`, `import gc` and `import array`, where CPython
+imports its C modules.
 `tools/unicodedata_tables.py` writes the tables of `unicodedata`, `_pystachy_unicodedata_db.py` and
 `_pystachy_unicodedata_names.py`, from CPython's own module.
 `_pystachy_abc.py` is `abc`, which CPython imports as it starts, so that a program's own `abc.py`
 is never imported there. `_pystachy_bfile.py` holds the binary files that `open()` of a binary mode makes
-(the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
+(the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`), and
+`_pystachy_tempfile.py` the builtin `tempfile`'s `TemporaryFile()`, `NamedTemporaryFile()`,
+`gettempdir()`, `mkstemp()` and `mkdtemp()` with arguments (the compiler imports it where a module
+calls them: loader.py's `tempfile_calls`). `_strptime.py`, CPython's adapted, is what `datetime.strptime()` imports (the compiler imports it where a module that imports `datetime` reads an attribute named `strptime`: loader.py's `strptime_import`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
 from `_pystachy_mappingproxy.py` and CPython's other names of `types` from `_pystachy_typenames`, the
 compiler's, which only it may import. `_collections_abc` has no file here: it is the compiler's builtin
 `collections.abc`, as CPython's `collections` makes it `collections.abc`. `_pystachy_collections_abc.py`
@@ -264,6 +279,15 @@ container's ints as that module does (`specs.READ_HELPERS`).
 it for a program that may use one, a read of the builtin `range` other than a `range(...)` that a
 loop or a consumer steps through (its methods are compiled where a program calls them); programs
 do not import it. See [range objects](../docs/language/semantics.md#range-objects).
+
+`_pystachy_zip.py` holds the generator of `zip(*rows)` where only the run time knows how many
+rows there are. The compiler loads it for a program that calls `zip()` with a starred argument;
+programs do not import it. See [variadic arguments](../docs/language/typing.md#variadic-arguments).
+
+`_pystachy_format.py` formats `str.format()` of a format string computed at run time, a port of
+CPython 3.13's parser of format strings over `object` values. The driver loads it once an attempt
+to compile a program reaches such a call; programs do not import it. See
+[formatting](../docs/language/semantics.md#literals-and-formatting).
 
 `_pystachy_object.py` holds the class of the objects that `object()` makes, sentinels. The compiler
 loads it for a program that may call `object()`; programs do not import it. See

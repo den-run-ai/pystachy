@@ -1,4 +1,4 @@
-# error: expected int, got str
+# error: expected int, got str: 'self.items' holds int items; annotate it with their union (self.items: list[int | str] = ...) (compiling Fixed.__setitem__(int, str)
 from typing import Any
 
 

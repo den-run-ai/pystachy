@@ -52,6 +52,20 @@ def generator_identity(t: str, tracking: bool) -> bool:
     return tracking and t in ["int", "float", "opt[int]", "opt[float]"]
 
 
+def return_identity(t: str, tracking: bool) -> bool:
+    # A number that a generator or coroutine returns (its R; a promoting int's BIG as int) keeps
+    # its object's identity box in the same companion word, after the promise's words: gen.ret
+    # stores it once the frame is cleared, and the reader of the value (gen_returned) takes it
+    return generator_identity("int" if t == BIG else t, tracking)
+
+
+def promise_identity(f: FnInfo, tracking: bool) -> bool:
+    # does generator or coroutine function f's promise end with that word: it yields or returns
+    # a number. A consumer that knows only gen[Y] (no R) clears it where Y is a number
+    r = targs(f.ret)[2] if f.ret.startswith("coro[") else f.gret
+    return generator_identity(targs(f.ret)[0], tracking) or return_identity(r, tracking)
+
+
 def generator_slots(protocol: bool, promoting: bool, identity: bool) -> int:
     # The identity word follows the existing promise, so ordinary frames keep
     # their old extent. The whole frame comes from scanned coroutine storage.
@@ -797,6 +811,16 @@ def is_coro(t: str) -> bool:
     # and S what that sends, both None; R is what await gives once it returns. Unlike a
     # generator it is no iterator: no loop takes it
     return t.startswith("coro[")
+
+
+def coro_is(t: str) -> int:
+    # whether a value of static type t is a coroutine: 1 or 0 where t decides, -1 where the value
+    # does (Any, an optional coroutine or a union with one), as gen_static's tests answer
+    if t == "" or t == "dyn" or (is_opt(t) and is_coro(unopt(t))):
+        return -1
+    if is_union(t) and len([m for m in umembers(t) if is_coro(m) or m == "dyn"]) > 0:
+        return -1
+    return 1 if is_coro(t) else 0
 
 
 def is_handle(t: str) -> bool:
@@ -1661,10 +1685,10 @@ def template_ok(name: str) -> bool:
     # may a method of this name be a template, its unannotated parameters typed by each call (M2)?
     # Not __init__, whose parameters type the fields it assigns, nor a special method that CPython
     # calls implicitly, but an operator's (SPECIAL's of two parameters) and __call__, __getitem__,
-    # __setitem__, __delitem__, __contains__, __enter__ and __exit__, which a call compiles as
-    # any other (a with statement's too: its __exit__ is called with an exception, and with
-    # None for each argument), and __deepcopy__, which lib/copy.py calls so (the memo that
-    # copy.deepcopy() gives it is an object of its own class)
+    # __setitem__, __delitem__, __contains__, __enter__, __exit__ and __aexit__, which a call
+    # compiles as any other (a with statement's too: its __exit__ is called with an exception, and
+    # with None for each argument, as async with's __aexit__ is), and __deepcopy__, which
+    # lib/copy.py calls so (the memo that copy.deepcopy() gives it is an object of its own class)
     if not (name.startswith("__") and name.endswith("__")):
         return True
     # Power may also declare an optional modulus parameter: normal call binding checks
@@ -1676,7 +1700,7 @@ def template_ok(name: str) -> bool:
     if name in "__radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rmatmul__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __rpow__ __rdivmod__".split():
         return True
     # divmod(o, x) calls __divmod__ as written, as round() calls __round__
-    return name in "__call__ __getitem__ __setitem__ __delitem__ __contains__ __enter__ __exit__ __pow__ __ipow__ __deepcopy__ __round__ __divmod__".split() or (name in SPECIAL and SPECIAL[name].startswith("2:"))
+    return name in "__call__ __getitem__ __setitem__ __delitem__ __contains__ __enter__ __exit__ __aexit__ __pow__ __ipow__ __deepcopy__ __round__ __divmod__".split() or (name in SPECIAL and SPECIAL[name].startswith("2:"))
 
 
 def takes_self(f: FnInfo) -> bool:
