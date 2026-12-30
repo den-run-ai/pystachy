@@ -437,9 +437,9 @@ L6:
   ret(int 0)
 }
 
-; (a store to a slot of the function that only loads and stores name, as a loop's index is
-; stored, is no cell's: no other address names the slot. One whose address another op takes
-; may be named by an address that the proof cannot place)
+; (a store to a slot of the function, as a loop's index is stored, is no cell's: the slot is the
+; function's frame memory, whatever other op names it. A store through another address into the
+; slot may be through an address that the proof cannot place)
 function @a_cell_read_after_a_store_to_a_slot_of_the_function(p: %ptr) -> int {
   %h.10 = slot : int
 entry:
@@ -469,6 +469,25 @@ entry:
 L5:
   %t11 = mach.addr element=int inbounds=1 (%ptr %h.10, int 0) : %ptr
   mach.store(%ptr %h.10, int 0)
+  %t7 = mem.load(&Base %t1) : Base
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_cell_read_after_a_store_through_an_address_in_a_slot(p: %ptr) -> int {
+  %h.10 = slot : int
+entry:
+  %t1 = cast bits (%ptr %a0) : &Base
+  %t2 = mem.load(&Base %t1) : Base
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 3) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  %t11 = mach.addr element=int inbounds=1 (%ptr %h.10, int 0) : %ptr
+  mach.store(%ptr %t11, int 0)
   %t7 = mem.load(&Base %t1) : Base
   ; expected-error {{field.addr operand 0 reads %t7 as Leaf without a proof that its class derives from Leaf}}
   %t8 = field.addr index=2 (Leaf %t7) : &int

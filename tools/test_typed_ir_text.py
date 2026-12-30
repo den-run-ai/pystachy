@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -690,6 +690,7 @@ L1:
     CLASS_READS = FIXTURES / "class_reads.tir"
     CELL_READS = FIXTURES / "cell_reads.tir"
     DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
+    IDENTITY_BUFFER = FIXTURES / "identity_buffer.tir"
     PROMISE_VALUES = FIXTURES / "promise_values.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
@@ -914,7 +915,7 @@ entry:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (17, 15))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (18, 15))
         # (the two functions that the cases about calls call read no object at a narrower class)
         callees = ["@a_store_to_a_field", "@a_function_without_a_summary"]
         admitted = [a for a in admitted if a not in callees]
@@ -1085,7 +1086,7 @@ L4:
         expected = text.expectations(source)
         records = text.parse_functions(source)
         admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
-        self.assertEqual((len(admitted), len(expected) - len(admitted)), (8, 11))
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (9, 11))
         for found in expected:
             for e in found:
                 self.assertEqual(e["message"], "rt operand 0 reads %t10 as str without a proof that it is not None")
@@ -1099,8 +1100,8 @@ L4:
         # forgets what the test showed, as every call with a raw write did)
         with patch.object(UnionProof, "env_word", lambda proof, v: False):
             wider = text.verify_errors(source)
-        self.assertEqual(len(wider), 3)
-        for problem, name, block in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_whose_address_a_store_takes_as_its_value", "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list"), ("L8", "L8", "L21"), strict=True):
+        self.assertEqual(len(wider), 4)
+        for problem, name, block in zip(wider, ("a_cell_read_after_a_call_that_writes_a_list", "a_cell_read_after_a_store_to_a_slot_that_another_op_names", "a_cell_whose_address_a_store_takes_as_its_value", "a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list"), ("L8", "L8", "L8", "L21"), strict=True):
             self.assertEqual(problem, "@" + name + ": unexpected error in block " + block + ": rt operand 0 reads %t10 as str without a proof that it is not None")
         # (the landing block's edge as it was, which forgot every storage fact: the read in the
         # landing block after a call that writes a list is an error, #2277)
@@ -1149,6 +1150,40 @@ L4:
         self.assertEqual([p.split(":")[0] for p in missed], ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_may_write_an_object", "@a_cell_read_in_a_landing_block_after_a_call_of_unknown_effects"])
         for problem in missed:
             self.assertTrue(problem.endswith("expected error {{dyn.payload of str needs tag @pys_dyntype_str for %t11}} was not reported"), problem)
+
+    def test_a_results_identity_box_store_keeps_a_closures_cell(self):
+        # A closure that tests a variable of the function around it, calls a function that
+        # returns a number, and reads the variable, in a program with dynamic values (#2277): the
+        # callee stores its result's identity box through the slot its caller passes (wB), which
+        # the verifier holds each call to, and the caller's store of the slot's first value is a
+        # store to a slot of its own. Before, the store's effects were every raw write, and the
+        # default check warned of such a function.
+        from src.pystachy_compiler import ircheck
+
+        source = self.IDENTITY_BUFFER.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        callees = ["@a_number", "@a_number_after_a_store_to_a_field"]
+        reads = ["@an_optional_cell_read_after_a_call_that_returns_a_number", "@a_subclass_cell_read_after_a_call_that_returns_a_number",
+                 "@a_dynamic_cell_read_after_a_call_that_returns_a_number"]
+        self.assertEqual(admitted, callees + reads)
+        # (without its test, each read it admitted is an error)
+        untested = source.replace("(opt[str] %t6, None null)", "(opt[str] %t6, opt[str] %t6)").replace("(int %t3, int 2)", "(int %t3, int %t3)")
+        untested = untested.replace("dyntype @pys_dyntype_str)", "dyntype %t7)")
+        problems = [p for p in text.verify_errors(untested) if ": unexpected error" in p]
+        self.assertEqual(sorted(p.split(":")[0] for p in problems), sorted(reads))
+        # (the callee's effects as they were, every raw write: each read is an error)
+        wider = [p for p in text.verify_errors(source.replace("effects=wB", 'effects="wL wD wO"')) if ": unexpected error" in p]
+        self.assertEqual(sorted(p.split(":")[0] for p in wider), sorted(reads))
+        # (without the verifier's rule, a call that passes a cell as the buffer would leave the
+        # cell's test standing across the store that changes it)
+        with patch.object(ircheck, "identity_buffer_error", lambda i, c, own: ""):
+            missed = text.verify_errors(source)
+        message = "a call of @a_number passes %t16 as its result's identity buffer, which is no slot of the calling function (wB)"
+        line = 1 + source.split("\n").index("  ; expected-error {{" + message + "}}")
+        self.assertEqual(missed, [f"@a_call_that_passes_a_cell_as_the_identity_buffer: line {line}: expected error {{{{{message}}}}} was not reported"])
 
     def test_a_generators_yielded_union_has_its_yield_types_members(self):
         # A union read from the first word of a generator's promise, as a loop over the generator

@@ -1867,9 +1867,9 @@ def gen_str_append(self, t: Node, rhs: Node, shown: str) -> None:
 
 def gen_may_change(self, b0: Blk, x0: int, n0: int) -> bool:
     # may an op built since position x0 of block b0, or in a block placed after the first n0
-    # of the function, change a dict (wD) or run code of the program (U; every call, whose
-    # callee's effects are not known yet)
-    bad = FXBIT["wD"] | FXBIT["U"]
+    # of the function, change a dict (wD, or wB as specs.OPTW takes it) or run code of the program
+    # (U; every call, whose callee's effects are not known yet)
+    bad = FXBIT["wD"] | FXBIT["wB"] | FXBIT["U"]
     for i in b0.code[x0:]:
         if self.opfx(i, self.fn.fa) & bad != 0:
             return True

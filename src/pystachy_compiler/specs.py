@@ -1314,8 +1314,12 @@ DISPATCH_INLINE = 8
 # collection closes the open files nothing refers to any more (and reports a failed close on
 # stderr), which A stands for, not I, rF or wF: when a dropped file is closed is unspecified (README:
 # at a collection or at exit, not at once as in CPython), so moving an A op may change it, as any
-# change to the program's allocations does.
-FX: list[str] = "R N A U I rL wL rD wD rO wO rG wG rF wF".split()
+# change to the program's allocations does. wB writes the identity box of a numeric result
+# through %idret, which each call passes as a slot of its caller (ircheck.identity_buffer_error):
+# it changes that slot alone, so the proofs keep what they know of cells, fields and globals
+# across it; optimizations take it as a write of lists, dicts and objects, as before it had a
+# letter (RAWW).
+FX: list[str] = "R N A U I rL wL rD wD rO wO rG wG rF wF wB".split()
 FXBIT: dict[str, int] = {}
 for _j in range(len(FX)):
     FXBIT[FX[_j]] = 1 << _j
@@ -1700,12 +1704,17 @@ for _k in RUNTIME:
     RTSYM[_s if _s != "" else "pys_" + _k.replace(".", "_")] = _k
 
 
-FXALL = (1 << len(FX)) - 1 - FXBIT["N"]
+# every letter (U's, and an unknown callee's), but N, an op's own, and wB, which the raw writes
+# stand for: a store of a result's identity box writes no more than they do
+FXALL = (1 << len(FX)) - 1 - FXBIT["N"] - FXBIT["wB"]
 # what a memory op that loads or stores through an address other than a slot's, a global's or a
 # field's may read or write: a list's or a dict's header or items (or a tuple's items, which need
 # no letter); and an object's fields, for an address the IR does not show to be a field's
 RAWR = FXBIT["rL"] | FXBIT["rD"] | FXBIT["rO"]
 RAWW = FXBIT["wL"] | FXBIT["wD"] | FXBIT["wO"]
+# what optimizations take as a write of lists, dicts and objects: those, and the store of a
+# result's identity box (wB), whose letter only the proofs read
+OPTW = RAWW | FXBIT["wB"]
 
 
 SPECSHOW: dict[str, str] = {}

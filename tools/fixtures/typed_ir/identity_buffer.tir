@@ -1,0 +1,147 @@
+; The store of a numeric result's identity box through %idret, in a program with dynamic
+; values (Gen.identity_abi): each call passes one of its caller's slots there (calls.py's
+; idresult), which the verifier checks (ircheck.identity_buffer_error), so the store's effect,
+; wB, changes that slot alone and no cell, field or global. The proofs keep what a test of a
+; closure's cell showed across such a call, and across the caller's store of the slot's first
+; value, as a store to any slot of the function is no cell's. They forget it at a callee that
+; also writes an object (wO). A call that passes another address there, such as a cell's, is
+; rejected: the callee's store would write the cell, which wB does not say. Each function
+; without an expected error verifies; tools/test_typed_ir_text.py takes the tests away to see
+; the reads fail, and the rules to see what they admit.
+
+module version=4 dynamic {
+  class Node tag=1 fields=[" class":int name:opt[str]]
+  class Leaf base=Node tag=2 fields=[" class":int name:opt[str] v:int]
+}
+
+function @a_number() -> int effects=wB {
+entry:
+  mem.store(&dyn %idret, dyn null)
+  ret(int 1)
+}
+
+function @a_number_after_a_store_to_a_field(n: Node, s: opt[str]) -> int effects="wO wB" {
+entry:
+  %t1 = field.addr index=1 (Node %a0) : &opt[str]
+  mem.store(&opt[str] %t1, opt[str] %a1)
+  mem.store(&dyn %idret, dyn null)
+  ret(int 1)
+}
+
+function @an_optional_cell_read_after_a_call_that_returns_a_number(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+  %h.11 = slot : dyn
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  mem.store(&dyn %h.11, dyn null)
+  %t12 = call callee=@a_number (&dyn %h.11) : int
+  %t13 = mem.load(&dyn %h.11) : dyn
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t14 = rt entry=text.len (str %t10) : int
+  ret(int %t14)
+L9:
+  ret(int -1)
+}
+
+function @a_subclass_cell_read_after_a_call_that_returns_a_number(p: %ptr) -> int {
+  %h.11 = slot : dyn
+entry:
+  %t1 = cast bits (%ptr %a0) : &Node
+  %t2 = mem.load(&Node %t1) : Node
+  %t3 = mach.load(%ptr %t2) : int
+  %t4 = num.cmp == (int %t3, int 2) : bool
+  cbr(bool %t4) -> L5, L6
+L5:
+  mem.store(&dyn %h.11, dyn null)
+  %t12 = call callee=@a_number (&dyn %h.11) : int
+  %t7 = mem.load(&Node %t1) : Node
+  %t8 = field.addr index=2 (Leaf %t7) : &int
+  %t9 = mem.load(&int %t8) : int
+  ret(int %t9)
+L6:
+  ret(int 0)
+}
+
+function @a_dynamic_cell_read_after_a_call_that_returns_a_number(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+  %h.16 = slot : dyn
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  mem.store(&dyn %h.16, dyn null)
+  %t17 = call callee=@a_number (&dyn %h.16) : int
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}
+
+; (a callee that also writes an object may store the cell)
+function @an_optional_cell_read_after_a_call_that_writes_an_object_and_returns_a_number(.env: env, n: Node, s: opt[str]) -> int {
+  %.env.1 = slot name=.env : env
+  %h.11 = slot : dyn
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  mem.store(&dyn %h.11, dyn null)
+  %t12 = call callee=@a_number_after_a_store_to_a_field (Node %a1, opt[str] %a2, &dyn %h.11) : int
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
+  %t14 = rt entry=text.len (str %t10) : int
+  ret(int %t14)
+L9:
+  ret(int -1)
+}
+
+; (a call that passes another cast of the cell's word as the identity buffer: its callee's store
+; would write the cell)
+function @a_call_that_passes_a_cell_as_the_identity_buffer(.env: env) -> int {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &dyn
+  %t6 = mem.load(&dyn %t5) : dyn
+  %t7 = dyn.type(dyn %t6) : dyntype
+  %t8 = ptr.cmp == (dyntype %t7, dyntype @pys_dyntype_str) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  %t16 = cast bits (%ptr %t4) : &dyn
+  ; expected-error {{a call of @a_number passes %t16 as its result's identity buffer, which is no slot of the calling function (wB)}}
+  %t17 = call callee=@a_number (&dyn %t16) : int
+  %t11 = mem.load(&dyn %t5) : dyn
+  ~%t12 %t13 = dyn.payload type=str (dyn %t11) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+L10:
+  ret(int -1)
+}

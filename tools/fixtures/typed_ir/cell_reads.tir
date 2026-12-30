@@ -3,9 +3,10 @@
 ; function's environment. The closed-union proof (UnionProof.killmem) keeps what a test showed
 ; of it until a write that may store it: a store through another address, a call of unknown
 ; effects and one that may write an object, as a store of a cell has every raw write effect
-; (Gen.opfx). A call that writes a list alone and a store to a slot that only loads and stores
-; name leave it (a nested function that tests a captured variable, builds a list or runs a
-; loop, and reads the variable). Not in a generator, where no rule forgets a fact at a
+; (Gen.opfx). A call that writes a list alone and a store to a slot of the function, which is its
+; frame's memory and no cell, leave it (a nested function that tests a captured variable, builds
+; a list or runs a loop, and reads the variable); a store through another address into a slot
+; does not, as the proof does not place it. Not in a generator, where no rule forgets a fact at a
 ; suspension (#2276): there every such write still forgets it. A read in a landing block (an
 ; except clause) after a call that may raise keeps what the test showed, unless that call may
 ; store the cell (#2277). Each function without an expected error verifies;
@@ -111,6 +112,28 @@ entry:
 L8:
   %t14 = mach.addr element=int inbounds=1 (%ptr %h.12, int 0) : %ptr
   mach.store(%ptr %h.12, int 0)
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ret(int %t11)
+L9:
+  ret(int -1)
+}
+
+function @a_cell_read_after_a_store_through_an_address_in_a_slot(.env: env) -> int {
+  %h.12 = slot : int
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  %t14 = mach.addr element=int inbounds=1 (%ptr %h.12, int 0) : %ptr
+  mach.store(%ptr %t14, int 0)
   %t10 = mem.load(&opt[str] %t5) : opt[str]
   ; expected-error {{rt operand 0 reads %t10 as str without a proof that it is not None}}
   %t11 = rt entry=text.len (str %t10) : int

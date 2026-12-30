@@ -166,14 +166,15 @@ class ClassProof:
                     self.cells[tmpname(i.r[0])] = "C:" + tmpname(i.r[0])
                     self.base[self.cells[tmpname(i.r[0])]] = self.domain(i.t[1:])
         # (and the addresses of fields, field.addr's: each is in an object, which no cell is;
-        # and the slots that only loads and stores name, machine ones too, as a loop's index is
-        # read and stored: no other address names such a slot, so a store to it stores no cell)
+        # and the function's slots, escaped or not: each is its frame's memory, which no cell is,
+        # so a store to it stores no cell; a call it passes one to as its result's identity buffer
+        # stores there, wB: ircheck's identity_buffer_error)
         self.fieldaddrs: dict[str, bool] = {}
-        self.direct: dict[str, bool] = {}
+        self.slots: dict[str, bool] = {}
         if len(self.cells) > 0:
             for i in fn.slots:
                 if i.k != 2:
-                    self.direct[slot_register(i)] = True
+                    self.slots[slot_register(i)] = True
             for b in fn.blocks:
                 for i in b.code:
                     if i.op == "field.addr" and len(i.r) == 1:
@@ -182,8 +183,6 @@ class ClassProof:
                         v = i.a[j].v
                         if v in self.cells and (i.op != "mem.store" and (j != 0 or i.op != "mem.load") and (j == 0 or i.op != "mach.store")):
                             del self.cells[v]
-                        if v in self.direct and (j != 0 or (i.op != "mem.load" and i.op != "mem.store" and i.op != "mach.load" and i.op != "mach.store")):
-                            del self.direct[v]
         # (the blocks that a phi reads a value from at a class that needs a proof: check_phis)
         self.phisources: dict[str, bool] = {}
         # (the blocks that may reach a read that needs a proof: a block with one, a block whose
@@ -455,10 +454,9 @@ class ClassProof:
                 key = self.field_of(s, addr)
                 if key in self.base:
                     s.copy(key, self.key(v))
-            if len(self.cells) > 0 and addr not in self.private and addr not in self.fieldaddrs and addr not in self.direct:
+            if len(self.cells) > 0 and addr not in self.private and addr not in self.fieldaddrs and addr not in self.slots:
                 # (any cell may be the one stored, as another address may name it; but for a
-                # field's address, which is in an object, and a slot's that no other address
-                # names)
+                # field's address, which is in an object, and a slot's, in the function's frame)
                 self.forget_cells(s)
                 if addr in self.cells and i.op == "mem.store":
                     s.copy(self.cells[addr], self.key(v))
