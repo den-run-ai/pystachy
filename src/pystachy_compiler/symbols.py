@@ -58,6 +58,11 @@ class FnBuild:
         # container or None had given a type (gen_mem_load, gen_mem_store)
         self.closed: dict[str, bool] = {}
         self.reopened = False  # and once the program is built, as another function decided one (Gen.reopen)
+        # A closure's: the variables it takes whose narrowing its yield voids, and those whose
+        # narrowing a call voids, as its Closure.rebound and resumed have them (specs.py's STALE).
+        # Set where its body starts, from its record and syntax alone: dry() may retain them
+        self.cellyield: dict[str, bool] = {}
+        self.cellcall: dict[str, bool] = {}
 
 
 class FnInfo:
@@ -218,6 +223,12 @@ class Closure:
         # the variables it takes that a closure assigns (nonlocal), which a test does not narrow: a
         # call may change them
         self.nlw: dict[str, bool] = {}
+        # the variables it takes that the function owning them may bind again once it is made
+        # (analysis.py's rebound_after), and of those, the ones whose owner is a generator, which
+        # a call made in it may resume: what its test of one narrows does not outlast its yield,
+        # nor, for the second, its call (FnBuild.cellyield and cellcall, specs.py's STALE)
+        self.rebound: dict[str, bool] = {}
+        self.resumed: dict[str, bool] = {}
         # a stored generator expression's: the variables it takes that it reads once, as it
         # starts, into slots of its own (no code binds them again once it may run: genexp_value)
         self.once: dict[str, bool] = {}

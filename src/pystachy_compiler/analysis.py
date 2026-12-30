@@ -2294,6 +2294,83 @@ def comp_vars(n: Node, out: dict[str, bool]) -> None:
         comp_vars(c, out)
 
 
+def rebound_after(body: list[Node], d: Node, x: str) -> bool:
+    # may a function whose body is body bind its variable x again once def or lambda d, which
+    # takes x, has been made in it: by a binding that follows d in the code (or holds it), or one
+    # that a loop around both may run again, or by any := of x (one in a comprehension may run
+    # again). So too where d is not found in body. Its parameters are bound before any code runs;
+    # what the defs, lambdas and classes in it bind is theirs (but their names, which their
+    # statements bind)
+    for st in body:
+        if walrus_of(st, x):
+            return True
+    lines: list[int] = []
+    where: list[list[int]] = []
+    at: list[list[int]] = []
+    count: list[int] = [0]
+    for st in body:
+        bind_sites(st, x, d, [], count, lines, where, at)
+    if len(at) == 0:
+        return True
+    for j in range(len(lines)):
+        if lines[j] >= d.line or len([lp for lp in where[j] if lp in at[0]]) > 0:
+            return True
+    return False
+
+
+def walrus_of(n: Node, x: str) -> bool:
+    # does code n hold x := ..., anywhere (in the functions and lambdas it defines too)
+    if n.kind == "walrus" and n.s == x:
+        return True
+    for k in n.kids:
+        if walrus_of(k, x):
+            return True
+    return False
+
+
+def bind_sites(n: Node, x: str, d: Node, loops: list[int], count: list[int], lines: list[int], where: list[list[int]], at: list[list[int]]) -> None:
+    # rebound_after's walk of code n inside loops (their numbers, from count): each statement that
+    # binds x (its line, lines, and its loops, where), and where d is (its loops, at)
+    if n is d:
+        at.append(list(loops))
+        if n.kind == "def" and n.s == x:
+            lines.append(n.line)
+            where.append(list(loops))
+        return
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass":
+        if n.s == x:
+            lines.append(n.line)
+            where.append(list(loops))
+        return
+    if k == "lambda":
+        return
+    inner = loops
+    if k == "for" or k == "while" or k == "listcomp" or k == "asynccomp" or k == "setcomp" or k == "dictcomp":
+        count[0] += 1
+        inner = loops + [count[0]]
+    tg: list[Node] = []
+    if k == "assign":
+        tg = n.kids[:-1]
+    elif k == "annassign" or k == "augassign" or k == "for":
+        tg = [n.kids[0]]
+    elif k == "with":
+        tg = [it.kids[1] for it in n.kids[:-1] if len(it.kids) == 2]
+    elif k == "del":
+        tg = n.kids
+    names: list[str] = []
+    for t in tg:
+        names_in(t, names)
+    bound = x in names or (k == "except" and n.s == x) or (k == "import" and len([a for a in n.kids if a.s == x]) > 0)
+    found = len(at)
+    for kid in n.kids:
+        bind_sites(kid, x, d, inner, count, lines, where, at)
+    if bound:
+        # (a statement that holds d binds x after making it)
+        lines.append(d.line if len(at) > found else n.line)
+        where.append(list(inner))
+
+
 def binds_count(e: Node, v: str) -> int:
     # how many for clauses and := in code e bind v: a for statement's target, a comprehension's
     # or a compfor loop's, each of which may give the name another type

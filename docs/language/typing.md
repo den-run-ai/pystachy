@@ -651,6 +651,16 @@ that name on any object or to a global, at an assignment to the local, at the st
 end of a loop, and in an `except` or `finally` block. From there the attribute has its declared
 type again: test it again, or copy it to a local first.
 
+A closure's test of a variable of the function around it lasts until code may run that lets
+that function bind the variable again: a `yield` of the closure and, where the function is a
+generator, a call that may resume it (the calls listed above for attributes), also at the start
+of a loop whose body does either, and in an `except` block. This holds only where the function
+binds the variable after making the closure, or in a loop around it; a parameter it never
+assigns, or a local it assigns once before the `def`, keeps the narrowing. From there the read
+has the variable's declared type, as CPython's read finds the new value; where only the narrowed
+type compiles, the value is tested again
+([deviation](compatibility.md#errors-and-control-flow)).
+
 Globals, properties and cells assigned by a `nonlocal` closure are not narrowed. Copy their
 value to an ordinary local before testing it. The copy remains
 valid when the original storage is changed because the tagged box is immutable.

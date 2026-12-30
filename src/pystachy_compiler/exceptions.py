@@ -25,6 +25,7 @@ from src.pystachy_compiler.specs import (
     EXCKW,
     HELD,
     PYBUILTINS,
+    STALE,
     exc_base_of,
     exc_derives,
     is_excname,
@@ -285,16 +286,21 @@ def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
     # class statement binds its name): what holds wherever an exception may come from in them.
     # No attribute path's fact does (its key has a "."): what stored the attribute before the
     # raise may be in a branch that ends there, whose stores the code after that branch does not
-    # follow (unions.py's path_undo)
+    # follow (unions.py's path_undo). A closure's variable that its owner may bind again, where
+    # the code may call or yield (cell_void), has its stale type there (specs.py's STALE)
     out: dict[str, str] = {}
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         for b in bodies:
             collect(b, names)
             deleted(b, names, True)
+        yields = len(self.fn.build.cellyield) > 0 and len([st for b in bodies for st in b if has_kind(st, "yield") or has_kind(st, "await")]) > 0
         for nm in self.narrowed:
             if nm not in names and "." not in nm and not (nm.startswith(HELD) and nm[len(HELD) :] in names):
-                out[nm] = self.narrowed[nm]
+                if nm in self.fn.build.cellcall or (yields and nm in self.fn.build.cellyield):
+                    out[STALE + nm] = self.narrowed[nm]
+                else:
+                    out[nm] = self.narrowed[nm]
     return out
 
 def gen_clause_or(self, t: Node) -> Node:

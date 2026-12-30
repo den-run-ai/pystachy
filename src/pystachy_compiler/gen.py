@@ -382,6 +382,7 @@ from src.pystachy_compiler.unions import (
     gen_unarrowed as unions_unarrowed,
     gen_path_key as unions_path_key,
     gen_path_void as unions_path_void,
+    gen_cell_void as unions_cell_void,
     gen_path_stamp as unions_path_stamp,
     gen_path_event as unions_path_event,
     gen_path_live as unions_path_live,
@@ -1643,6 +1644,7 @@ from src.pystachy_compiler.variables import (
     gen_wrap_names as variables_wrap_names,
     gen_default_want as variables_default_want,
     gen_dry as variables_dry,
+    gen_cell_recheck as variables_cell_recheck,
     gen_early as variables_early,
     gen_empty as variables_empty,
     gen_empty_of as variables_empty_of,
@@ -4510,6 +4512,9 @@ class Gen:
     def dry(self, e: Node, want: str='') -> str:
         return variables_dry(self, e, want)
 
+    def cell_recheck(self, v: Val, attr: str = "") -> Val:
+        return variables_cell_recheck(self, v, attr)
+
     def fill(self, n: Node, m: str, args: list[Node], want: str='') -> Val:
         return variables_fill(self, n, m, args, want)
 
@@ -7130,6 +7135,9 @@ class Gen:
 
     def path_void(self) -> None:
         return unions_path_void(self)
+
+    def cell_void(self, names: dict[str, bool]) -> None:
+        return unions_cell_void(self, names)
 
     def path_stamp(self, key: str) -> None:
         return unions_path_stamp(self, key)

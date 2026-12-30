@@ -161,6 +161,13 @@ NONE_ITEM = "opt[?]"  # the item type of a container that holds only None so far
 # goes where the name's own would: at its next store (store_name), in a loop or a try statement
 # that binds it (forget, unnarrowed), after a := that may not run (forget_walrus) and at del
 HELD = "~"
+# Before a captured variable's name, the key of Gen.narrowed's entry for the type a closure's test
+# narrowed it to, where code may have run since that lets the function that owns the variable bind
+# it again (a yield of the closure, or a call that may resume that function's generator:
+# FnBuild.cellyield and cellcall). The test no longer holds: a read takes the variable's own type,
+# as CPython's operation does, and tests it again only where the narrowed type alone compiles
+# (variables.py's cell_recheck). The entry follows branches and joins (utils.py's meet)
+STALE = "!"
 FIELDVAR = "?field"  # the type of a field whose value's syntax shows none: its first compiled store decides it (Gen.deferred_field_store)
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)
 JOINS = 8  # the passes after the first that a program's joins may take (driver.compile_program; Gen.join_spent names it)

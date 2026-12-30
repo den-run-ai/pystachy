@@ -458,6 +458,16 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         for j in range(len(c.iflags)):
             a = self.maddr('int', env, f'{len(c.caps) + closure_default_slots(c) + j}', True)
             self.iflag[c.iflags[j]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&bool", "bits").v
+        for cv in c.rebound:
+            # (what a test of a variable its owner may bind again narrows holds until code may
+            # run that lets the owner do so: the closure's yield, or a call that may resume the
+            # owner's generator; not a stored generator expression's variable that it reads once,
+            # into a slot of its own, below)
+            if cv in self.lreg and cv not in c.once:
+                if f.gen:
+                    self.fn.build.cellyield[cv] = True
+                if cv in c.resumed:
+                    self.fn.build.cellcall[cv] = True
     self.none_ends()
     if f.gen:
         self.gen_begin(f)  # (a generator: a call makes it, and runs none of the code below)

@@ -18,6 +18,9 @@ class Val:
         self.idexact = False  # private call-result slot is null or this exact numeric object
         self.idfrom = ""  # the box of the Any value that an int or float was read from (dyn_box)
         self.held = ""  # the class, derived from t, of the object a local's read gives (held_class)
+        # a closure variable's read whose test is stale: the type it narrowed to, a tab and the
+        # variable's name (specs.py's STALE), which coerce() tests it as where only that type fits
+        self.stale = ""
 
     def identity(self, source: Val) -> Val:
         # A representation-only extraction keeps the binding that owns its number.

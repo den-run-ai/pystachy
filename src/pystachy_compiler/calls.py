@@ -1546,6 +1546,12 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         if m not in ci.methods and has_hook(self, o.t) and hook_missing(self, o.t, m):
             # (what its class's __getattr__ returns, called: found before the arguments are evaluated)
             return self.obj_call(hook_read(self, o, m), args, want, resultsoft)
+        if m not in ci.methods and o.stale != "" and o.stale.split("\t")[0] in self.classes and m in self.classes[o.stale.split("\t")[0]].methods:
+            # (a closure variable's read whose isinstance() test a yield or call made stale, of a
+            # method that only the class it narrowed to has: tested again, variables.py's cell_recheck)
+            rechecked = self.cell_recheck(o, m)
+            if rechecked.t != "":
+                return self.method(rechecked, m, args, want, resultsoft, quiet, special)
         if m not in ci.methods and not ((m == "_replace" or m == "_asdict" or m == "_make" or m == "index" or m == "count") and o.t in self.nts):
             self.err(f"'{shown(o.t)}' object has no method '{m}'" + self.tmpl_hint(o.t, m))  # (a specialization's is its class's)
         self.notnone(o, f"AttributeError: 'NoneType' object has no attribute '{m}'")

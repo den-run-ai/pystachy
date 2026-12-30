@@ -21,6 +21,7 @@ from src.pystachy_compiler.analysis import (
     none_display,
     none_sites,
     only_none,
+    rebound_after,
     scope_binds,
     shows_items,
     stmt_binds,
@@ -33,7 +34,7 @@ from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
-from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, LATECELL, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, UNSUPPORTED, is_excname
+from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, LATECELL, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, STALE, UNSUPPORTED, is_excname
 from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, made_var, mk, name_targets, starred_target
 from src.pystachy_compiler.unions import global_fact
 from src.pystachy_compiler.utils import (
@@ -598,6 +599,18 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
         c.ctypes.append(t)
         if x in self.nlw:
             c.nlw[x] = True
+        if x in mine:
+            # (a variable of a function further out: whether that one binds it again once the
+            # closure it is made in exists, and is a generator)
+            oc = self.closures[outer.clo]
+            if x in oc.rebound:
+                c.rebound[x] = True
+            if x in oc.resumed:
+                c.resumed[x] = True
+        elif outer.node.kind != "def" or rebound_after(outer.node.kids[2].kids, n, x):
+            c.rebound[x] = True
+            if outer.gen:
+                c.resumed[x] = True
     # the defaults that are no constants: the env holds their values, after the cells
     for j in range(1, len(f.params)):
         if not is_const(f.defaults[j]) or (identity_default(f.defaults[j]) and self.idhere()):
@@ -961,7 +974,51 @@ def gen_read(self, n: Node, want: str) -> Val:
         return val
     if name not in self.ltype and name not in self.gtypes and name not in self.funcs and name not in self.aliases and name in self.classes:
         self.class_ready(n)  # (a class value is unbound before its class statement runs)
+    if STALE + name in self.narrowed and name not in self.narrowed and name in self.ltype:
+        # (a closure's variable whose test is stale: of its own type, as CPython reads it, but
+        # carrying the narrowed type, which coerce() tests it as where only that type compiles:
+        # cell_recheck)
+        v = self.load_name(name)
+        v.stale = self.narrowed[STALE + name] + "\t" + name
+        return v
     return self.load_name(name)
+
+def gen_cell_recheck(self, v: Val, attr: str = "") -> Val:
+    # v, a closure variable's read whose test is stale (Val.stale), where only the type that test
+    # narrowed it to takes it (an argument, a return, a typed variable): the value is tested
+    # again, a TypeError where the function owning the variable bound it to another type since
+    # (docs/language/compatibility.md); Val("", "") where no test of v's type is made here. Where
+    # v's attribute attr is read, which only the narrowed class has, an object of another class
+    # is CPython's AttributeError
+    ps = v.stale.split("\t")
+    nt = ps[0]
+    t = v.t
+    if v.idfrom != "" and t != BIGOPT and (is_opt(t) or is_union(t)):
+        return self.dyn_unbox(Val(v.idfrom, "dyn"), nt).identity(v)  # (its box's test: as load_name's narrowed read)
+    if is_opt(t) and not is_union(unopt(t)) and nt == unopt(t):
+        ok = self.ptr_cmp("!=", v, Val("null", "None")).v
+    elif is_union(unopt(t)) and not is_opt(nt) and not is_union(nt) and nt in umembers(unopt(t)):
+        ok = self.utest(v, [nt], is_opt(t) or self.reference_union(t) or self.object_union(t))
+    elif t in self.classes and nt in self.classes and self.classes[t].tag > 0 and self.derives(nt, t):
+        tag = self.mload("int", v.v)
+        ok = "false"
+        for c in self.classes.values():
+            if c.tag > 0 and self.derives(c.name, nt):
+                hit = self.num_cmp("==", Val(tag, "int"), Val(str(c.tag), "int")).v
+                ok = hit if ok == "false" else self.scalar("or", [Val(ok, "bool"), Val(hit, "bool")])
+    else:
+        return Val("", "")
+    if attr != "":
+        good = self.label()
+        bad = self.label()
+        self.cbr(ok, good, bad)
+        self.place(bad)
+        cls = self.refl_type_attr(self.vnode(v), "__name__")
+        self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), cls, Val(self.sconst(f"' object has no attribute '{attr}'"), "str")]).v)
+        self.place(good)
+        return self.narrow_val(v, nt)
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(ps[1])}' is no {typestr(nt)} here: the function that owns it bound it again after this closure's test")
+    return self.narrow_val(v, nt)
 
 def gen_modchk(self, n: Node) -> None:
     # n reads an import binding, or a module's attribute through it
@@ -2100,7 +2157,19 @@ def gen_dry(self, e: Node, want: str = "") -> str:
     preads = len(self.preadn)
     self.pdry += 1
     self.psess.append(self.pdry)
+    # (nor have its yields and calls made a closure's tests stale: cell_void)
+    cells: dict[str, str] = {}
+    for nm in self.narrowed:
+        if nm in self.fn.build.cellyield or nm in self.fn.build.cellcall:
+            cells[nm] = self.narrowed[nm]
+    stale = [nm for nm in cells if STALE + nm in self.narrowed]
     t = self.expr(e, want).t
+    for nm in cells:
+        if nm not in self.narrowed:
+            self.narrowed = dict(self.narrowed)
+            self.narrowed[nm] = cells[nm]
+            if nm not in stale:
+                self.narrowed.pop(STALE + nm, "")
     self.psess.pop()
     self.path_undo(pmark, [], [])
     self.pcall = pcall

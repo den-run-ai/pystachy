@@ -321,6 +321,12 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         return self.tuple_([self.coerce(self.tget(v, i), targs(t)[i], what) for i in range(len(targs(t)))])
     if self.is_iface(t) and v.t != "None":
         return self.to_iface(v, t)  # (a value as one of an interface: its box, interfaces.py)
+    if v.stale != "":
+        # (a closure variable's read whose test a yield or call made stale, where only the type
+        # it narrowed to fits: tested again, so that the code compiles as before: variables.py)
+        rechecked = self.cell_recheck(v)
+        if rechecked.t != "":
+            return self.coerce(rechecked, t, what)
     if self.join_hint(t, v.t):
         return Val("undef", t)  # (a store a join drops: the next pass compiles it, see join_hint)
     if is_opt(v.t) and self.widens(unopt(v.t), t):
