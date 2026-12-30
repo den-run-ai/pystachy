@@ -77,6 +77,7 @@ where CPython returns a float.
 |---|---|
 | Integer literals and `int()` | Large literals in every supported base; text parsing with bases 0 and 2–36, underscores, signs, Unicode digits and whitespace; conversion from floats. |
 | `float()` and `math.isclose()` | Correctly rounded conversion; `OverflowError` outside the float range. `math.isclose()` compares the converted floats. |
+| `math.log()`, `math.log2()` and `math.log10()` | As CPython's: the logarithm of the converted float, or past the float range of the int's fraction plus its exponent's, also with a `base`; `ValueError` for an int that is not positive ([test](../tests/programs/numbers/python_int_math_log.py)). |
 | `str()`, `repr()`, `bin()`, `hex()`, `oct()` | Format large values. Decimal conversion retains the native 4,300-digit limit. |
 | F-strings, `format()` and `%` formatting | Integer format specifications accept large values; float specifications convert to a float, as CPython does. |
 | `hash()`, `bool()`, `bit_length()`, `bit_count()` | Accept large values; integer hashing matches CPython. |
