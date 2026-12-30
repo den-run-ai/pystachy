@@ -1457,8 +1457,10 @@ def gen_big_binop(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
     if a.t == "float" or b.t == "float":
         # (the int converted to float first, as CPython does; OverflowError past the float range)
         return self.arith(op, self.as_float(a), self.as_float(b), shown)
-    if a.t == BIGOPT or b.t == BIGOPT:
-        return Val("", "")  # (an int | None's TypeError for None, or its promoting int: Gen.arith)
+    if a.t == BIGOPT or b.t == BIGOPT or is_opt(a.t) or is_opt(b.t):
+        # (an operand that may be None, as a list's int | None item, a 64-bit one: its TypeError for
+        # None, else its value, which Gen.arith passes back here, before any narrowing, #2234)
+        return Val("", "")
     # (another operand: a sequence's repetition count, or an object's operator method, take a 64-bit int)
     return self.arith(op, self.big_narrow(a), self.big_narrow(b), shown)
 

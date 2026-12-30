@@ -53,6 +53,9 @@ from src.pystachy_compiler.utils import (
     literal_format,
     nonetest,
     pure_arg,
+    still_arg,
+    int_arg,
+    walrus_args,
     runtime_format,
     takes_self,
     targs,
@@ -2682,6 +2685,38 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
 
 
+def int_args_first(self, f: FnInfo, npre: int, args: list[Node]) -> list[Node]:
+    # (call_fn) the arguments of f, compiled in order to their values (vnode) for their parameters'
+    # types, where one before the last may be a promoting int for a parameter that takes a 64-bit int
+    # (an int annotation in a module without the opt-in), which the call narrows (OverflowError past
+    # 64 bits), and one after it may run code: CPython evaluates every argument before the call
+    # (#2236). The promoting ones stay promoting, narrowed where the call binds them; other
+    # arguments that run nothing (still_arg), and displays, stay as they are. The arguments as they
+    # are where nothing need change, or one goes to *args or **kwargs
+    if len(args) < 2 or not self.int_policy(self.line) or any([a.kind == "starred" or a.kind == "dstar" for a in args]):
+        return args
+    vs = [a.kids[0] if a.kind == "kw" else a for a in args]
+    last = max([i if still_arg(vs[i]) == 0 else 0 for i in range(len(vs))])  # (the last that may run code)
+    if last == 0 or walrus_args(vs):
+        return args
+    ts: list[str] = []
+    for i in range(len(args)):
+        j = f.params.index(args[i].s) if args[i].kind == "kw" and args[i].s in f.params else npre + i if args[i].kind != "kw" else -1
+        if j < 0 or j >= len(f.ptypes) or j == f.vararg or j == f.kwarg or (f.vararg >= 0 and args[i].kind != "kw" and j >= f.vararg):
+            return args
+        ts.append(f.ptypes[j])
+    bigs = [i < last and ts[i] == "int" and int_arg(vs[i], self.funcs) and self.dry(vs[i]) == BIG for i in range(len(vs))]
+    if True not in bigs:
+        return args
+    out: list[Node] = []
+    for i in range(len(args)):
+        v = vs[i]
+        if bigs[i] or still_arg(v) == 0:
+            v = self.vnode(self.expr(v, "" if bigs[i] else ts[i]))
+        out.append(mk("kw", args[i].s, args[i].line, [v]) if args[i].kind == "kw" else v)
+    return out
+
+
 def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "", none: str = "", cache: Val | None = None, direct: bool = False, resultsoft: bool = False, typeargs: str = "", unbound: bool = False, got: list[FnInfo] | None = None, quietret: bool = False, attribute: bool = False) -> Val:
     # f(pre + args); none: the error where pre[0], an object called (o(args)), is None; got: of
     # a comparison, which reads whether its method returned NotImplemented (concrete_cmp), and
@@ -2736,6 +2771,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         scalar_types = self.scalar_call_types(f, args)
         if len(scalar_types) > 0:
             f = self.instance(f, scalar_types, [])
+    args = int_args_first(self, f, len(pre), args)
     line = self.line
     np = len(f.params)
     vals: list[Val] = []

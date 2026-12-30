@@ -2764,6 +2764,16 @@ def ucode(s: str, i: int) -> int:
     return uchar(s, i, len(s)) >> 3
 
 
+def spec_digit(s: str, i: int, n: int) -> int:
+    # the value of the character at byte i of format spec s (of n bytes) as a decimal digit of a
+    # width or precision, or -1: an ASCII digit or another Unicode decimal digit, as CPython's
+    # get_integer reads them (Py_UNICODE_TODECIMAL, #514)
+    c = _rt.byte(s, i)
+    if c < 128:
+        return c - 48 if digit(c) else -1
+    return decimal_value(uchar(s, i, n) >> 3)
+
+
 def tych(c: int) -> str:
     # a presentation type in a message, as CPython writes it: '\\x%x' outside 33..127
     if c > 32 and c < 128:
@@ -2856,9 +2866,9 @@ def fmt(kind: int, iv: int, fv: float, sv: str, spec: str) -> str:
                 align = 61
         p += 1
     width = 0
-    while p < n and digit(_rt.byte(spec, p)):
-        width = width * 10 + _rt.byte(spec, p) - 48
-        p += 1
+    while p < n and spec_digit(spec, p, n) >= 0:
+        width = width * 10 + spec_digit(spec, p, n)
+        p += 1 if _rt.byte(spec, p) < 128 else uchar(spec, p, n) & 7
         if width > 100000000:
             raise ValueError("Too many decimal digits in format string")
     sep = 0  # ',' then '_', as CPython reads them: a second ',' or '_' is the type, which it rejects below
@@ -2875,12 +2885,12 @@ def fmt(kind: int, iv: int, fv: float, sv: str, spec: str) -> str:
     prec = -1
     if p < n and _rt.byte(spec, p) == 46:
         p += 1
-        if p >= n or not digit(_rt.byte(spec, p)):
+        if p >= n or spec_digit(spec, p, n) < 0:
             raise ValueError("Format specifier missing precision")
         prec = 0
-        while p < n and digit(_rt.byte(spec, p)):
-            prec = prec * 10 + _rt.byte(spec, p) - 48
-            p += 1
+        while p < n and spec_digit(spec, p, n) >= 0:
+            prec = prec * 10 + spec_digit(spec, p, n)
+            p += 1 if _rt.byte(spec, p) < 128 else uchar(spec, p, n) & 7
             if prec > 100000000:
                 raise ValueError("Too many decimal digits in format string")
     if n - p > 1 and ulen(spec[p:]) > 1:

@@ -1,0 +1,14 @@
+    7|
+1.50
+     3.142|
+         5|          5|
+ab  |       ff| abc
+   42| 00042| 00042|
+    12,345| 1.250000000000e+00 **-3***
+   2.5|    2.5|   2.5|
+ValueError Format specifier missing precision
+ValueError Unknown format code '\xe9' for object of type 'float'
+ValueError Unknown format code '\xb2' for object of type 'float'
+ValueError Format specifier missing precision
+ValueError Unknown format code '\xb2' for object of type 'float'
+[exit 0]

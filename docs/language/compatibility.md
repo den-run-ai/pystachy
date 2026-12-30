@@ -125,8 +125,6 @@ applies. Bytes case methods remain ASCII-only.
   `ValueError: Too many decimal digits in format string`. CPython accepts widths
   and most precisions up to `2**63 - 1`, and float precision up to `2**31 - 1`;
   its overflow messages differ (`width too big` / `precision too big`).
-- Non-ASCII decimal digits in a format specification, such as `f"{x:٣}"`, raise
-  `ValueError`; CPython reads them as numbers.
 - `str.format()` of a format string computed at run time does not read an attribute or an
   item of an argument: a field such as `{0.real}`, `{0[1]}` or `{cfg[host]}` raises
   `NotImplementedError`, naming the field, where the formatter reaches it, after the fields
@@ -385,6 +383,11 @@ or generator/async initializers retain eager formatting
   statements after resolved imports raise it but cannot keep the `except` clauses, as where a
   `def` follows a statement that may raise ([test](../../tests/deviations/optional_subclass_def_after.py)).
   See [optional imports](modules.md#optional-imports).
+- **Classes of a rerun module:** where a failed import's module runs its code again at the next
+  import, CPython's class statements make new classes, and objects made during the failed run
+  keep the old ones; Pystachy keeps one class per class statement, so `isinstance()`,
+  `issubclass()`, `type(x) is C` and `except` clauses take such an object for an instance of the
+  rerun's class ([test](../../tests/deviations/rerun_module_class.py)).
 - **Unbound globals** read as `m.x` raise `AttributeError` without CPython's
   circular-import/renaming hints. `from m import x` raises `ImportError`, using the
   file path from compilation rather than a runtime installation; a function's from-import of a

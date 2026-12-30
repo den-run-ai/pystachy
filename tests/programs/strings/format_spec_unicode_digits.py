@@ -1,5 +1,5 @@
-# Documented deviation: a format spec's width or precision written in non-ASCII decimal digits
-# is not read as a number, where CPython reads it as one ("٣" is 3 there): the spec is invalid
+# A format spec's width or precision written in non-ASCII decimal digits is read as a number, as
+# CPython reads it ("٣" is 3), in format(), f-strings and str.format() (#514)
 x = 12
 for spec in ["٣", ".٢f"]:
     try:
