@@ -944,9 +944,13 @@ python3 tools/case_weights.py x86_64-verification-native-0/verify/tests-native-0
 
 Use the `aarch64-` artifact prefix for ARM64 timings. Keep architectures in separate
 timing series. The table was refreshed from the x86-64 native thirds of
+[CI run 52829965937](https://github.com/den-run-ai/pystachy/actions/runs/52829965937)
+(they timed all 7,403 cases), when about 230 new library-heavy cases without a weight left the
+PR's AOT quarters at 829 to 1,404 s of case time (PR run 52829965355); the refreshed table puts
+those quarters' times at 1,104 to 1,140 s. The table before it, from the native thirds of
 [CI run 52763697135](https://github.com/den-run-ai/pystachy/actions/runs/52763697135)
-(`--keep`; they timed 7,138 cases), when the corpus outgrew the weighed half that
-`tools/test_verify_case_weights.py` requires. The table before it came from the native halves
+(`--keep`; they timed 7,138 cases), came when the corpus outgrew the weighed half that
+`tools/test_verify_case_weights.py` requires. The table before that came from the native halves
 of CI run 40753601291 (`--keep`; they timed every case), before architecture-prefixed artifact names.
 It replaced a first table made from the 2-second file times of the promoting-int sweeps of runs
 40719438561 and 40731629369 and a one-core local run of the deviations and rejections. Judged by
