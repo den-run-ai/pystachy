@@ -729,8 +729,16 @@ address, or a call that may write an object, which a store of a cell is. A call 
 list alone or a result's identity box (`wB`), and a store to a slot of the function (a loop's
 index, the buffer of a result's identity box), which is its frame's memory, leave it;
 so does a store of the address itself, which the environment of a function nested deeper takes.
-In a generator each of them still forgets it: no rule forgets a fact where the generator
-suspends ([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). A read in an `except`
+In a generator each of them still forgets it. Where a generator suspends (`gen.yield`,
+`gen.start`) or drops another (`gen.drop`, whose `finally` code may run), the proofs forget what
+they knew of globals, fields and memory an escaped slot's address went to, but not of its own
+private slots or its closure's cells: the frontend tests a captured variable again after a yield
+where its function may bind it meanwhile
+([#2276](https://github.com/den-run-ai/pystachy/issues/2276)). A generator of a union yields only
+words of it, which its consumer unpacks as the union: a `slot.pack` of a value of the union or of
+a union of fewer of its members, null where it has `None`, the first promise word of a generator
+it delegates to, or a phi or select of such words (`ircheck.yield_word_error`;
+[`suspensions.tir`](../tools/fixtures/typed_ir/suspensions.tir)). A read in an `except`
 clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs
 the general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads

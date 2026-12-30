@@ -1,0 +1,300 @@
+; What a generator knows of memory across its own suspension, and what it may yield. Where a
+; generator suspends (gen.yield), other code runs before it goes on and may store any global,
+; field or cell, and the memory a slot's address went to: the proofs forget what they knew of
+; such memory there, and keep what they knew of the generator's own private slots, which only it
+; writes (tools/lean_boundary/examples/generators.py's bump tests a union global again after it
+; suspends). And a generator of a union yields words of that union, which its consumer unpacks as
+; the union from the generator's promise: a slot.pack of a value of the union, or of a union of
+; fewer members, null where the union has None, the first word of the promise of a generator it
+; delegates to of such a union, or a phi or select of such words. Each function without an
+; expected error verifies; tools/test_typed_ir_text.py takes the tests away to see the reads
+; fail.
+
+module version=4 unions=[int:1 str:2] globaltypes=[state:union[int,str]] {
+  class Holder tag=1 fields=[" class":int u:union[int,str]]
+  class Base tag=2 fields=[" class":int n:int]
+  class Leaf base=Base tag=3 fields=[" class":int n:int m:int]
+  class Ref fields=[node:Base]
+  global @g.state type=union[int,str]
+  const @s.3 kind=string text=x
+}
+
+function @a_union_global_read_after_a_suspension_and_a_test() -> gen[int] coroutine {
+  %current.7 = slot name=current : union[int,str]
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = rt entry=ubox (int 1, *T 5) : union[int,str]
+  mem.store(&union[int,str] @g.state, union[int,str] %t2)
+  ~%t4 ~%t5 = gen.yield(%slot 0) -> L3
+L3:
+  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]
+  %t9 = union.tag(union[int,str] %t6) : int
+  %t10 = num.cmp == (int %t9, int 1) : bool
+  cbr(bool %t10) -> L11, L12
+L11:
+  ~%t15 %t16 = union.payload member=int (union[int,str] %t6) : *int
+  ~%t23 ~%t24 = gen.yield(%slot %t16) -> L12
+L12:
+  ~%t25 ~%t26 = gen.ret
+}
+
+function @a_union_global_read_after_its_store() -> gen[int] coroutine {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = rt entry=ubox (int 1, *T 5) : union[int,str]
+  mem.store(&union[int,str] @g.state, union[int,str] %t2)
+  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]
+  ~%t15 %t16 = union.payload member=int (union[int,str] %t6) : *int
+  ~%t23 ~%t24 = gen.yield(%slot %t16) -> L12
+L12:
+  ~%t25 ~%t26 = gen.ret
+}
+
+function @a_union_global_read_after_a_suspension() -> gen[int] coroutine {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = rt entry=ubox (int 1, *T 5) : union[int,str]
+  mem.store(&union[int,str] @g.state, union[int,str] %t2)
+  ~%t4 ~%t5 = gen.yield(%slot 0) -> L3
+L3:
+  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]
+  ; expected-error {{union.payload needs tag int for %t6}}
+  ~%t15 %t16 = union.payload member=int (union[int,str] %t6) : *int
+  ~%t23 ~%t24 = gen.yield(%slot %t16) -> L12
+L12:
+  ~%t25 ~%t26 = gen.ret
+}
+
+function @a_union_field_read_after_a_suspension(h: Holder) -> gen[int] coroutine {
+  %h.1 = slot name=h : Holder
+entry:
+  mem.store(&Holder %h.1, Holder %a0)
+  gen.start(str null) -> L1
+L1:
+  %t2 = rt entry=ubox (int 1, *T 5) : union[int,str]
+  %t3 = mem.load(&Holder %h.1) : Holder
+  %t4 = field.addr index=1 (Holder %t3) : &union[int,str]
+  mem.store(&union[int,str] %t4, union[int,str] %t2)
+  ~%t5 ~%t6 = gen.yield(%slot 0) -> L7
+L7:
+  %t8 = mem.load(&Holder %h.1) : Holder
+  %t9 = field.addr index=1 (Holder %t8) : &union[int,str]
+  %t10 = mem.load(&union[int,str] %t9) : union[int,str]
+  ; expected-error {{union.payload needs tag int for %t10}}
+  ~%t15 %t16 = union.payload member=int (union[int,str] %t10) : *int
+  ~%t23 ~%t24 = gen.yield(%slot %t16) -> L12
+L12:
+  ~%t25 ~%t26 = gen.ret
+}
+
+function @a_private_slot_read_after_a_suspension() -> gen[int] coroutine {
+  %u.1 = slot name=u : union[int,str]
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = rt entry=ubox (int 1, *T 5) : union[int,str]
+  mem.store(&union[int,str] %u.1, union[int,str] %t2)
+  ~%t4 ~%t5 = gen.yield(%slot 0) -> L3
+L3:
+  %t6 = mem.load(&union[int,str] %u.1) : union[int,str]
+  ~%t15 %t16 = union.payload member=int (union[int,str] %t6) : *int
+  ~%t23 ~%t24 = gen.yield(%slot %t16) -> L12
+L12:
+  ~%t25 ~%t26 = gen.ret
+}
+
+; (what a generator of a union yields)
+function @a_generator_that_yields_its_unions_boxes(n: int) -> gen[union[int,str]] coroutine {
+entry:
+  gen.start(str null) -> L2
+L2:
+  %t4 = rt entry=ubox (int 1, *int %a0) : union[int,str]
+  %t5 = slot.pack(union[int,str] %t4) : *union[int,str]
+  ~%t7 ~%t8 = gen.yield(%slot %t5) -> L6
+L6:
+  ~%t17 ~%t18 = gen.ret
+}
+
+function @a_generator_that_yields_null_of_an_optional_union() -> gen[opt[union[int,str]]] coroutine {
+entry:
+  gen.start(str null) -> L2
+L2:
+  %t3 = slot.pack(opt[union[int,str]] null) : *opt[union[int,str]]
+  ~%t5 ~%t6 = gen.yield(%slot %t3) -> L4
+L4:
+  ~%t21 ~%t22 = gen.ret
+}
+
+function @a_generator_that_yields_what_it_delegates_to_yields(g: gen[union[int,str]]) -> gen[union[int,str]] coroutine {
+entry:
+  gen.start(str null) -> L5
+L5:
+  %t7 = gen.promise(gen[union[int,str]] %a0) : %ptr
+  %t22 = mach.load(%ptr %t7) : int
+  ~%t24 ~%t25 = gen.yield(%slot %t22) -> L23
+L23:
+  ~%t26 ~%t27 = gen.ret
+}
+
+function @a_generator_that_yields_a_strs_word(n: int) -> gen[union[int,str]] coroutine {
+entry:
+  gen.start(str null) -> L2
+L2:
+  %t10 = rt entry=str.mul (S @s.3, int %a0) : str
+  %t11 = slot.pack(str %t10) : %slot
+  ; expected-error {{gen.yield yields %t11, which is no word of the generator's union[int,str]}}
+  ~%t15 ~%t16 = gen.yield(%slot %t11) -> L14
+L14:
+  ~%t17 ~%t18 = gen.ret
+}
+
+function @a_generator_that_yields_a_literal_word() -> gen[union[int,str]] coroutine {
+entry:
+  gen.start(str null) -> L2
+L2:
+  ; expected-error {{gen.yield yields 0, which is no word of the generator's union[int,str]}}
+  ~%t15 ~%t16 = gen.yield(%slot 0) -> L14
+L14:
+  ~%t17 ~%t18 = gen.ret
+}
+
+; (and a field that a test of its object's class word narrowed, which other code may store while
+; the generator is suspended)
+function @a_field_read_at_a_narrower_class_after_a_suspension(x: Ref) -> gen[int] coroutine {
+  %x.1 = slot name=x : Ref
+entry:
+  mem.store(&Ref %x.1, Ref %a0)
+  gen.start(str null) -> L1
+L1:
+  %t2 = mem.load(&Ref %x.1) : Ref
+  %t3 = field.addr(Ref %t2) : &Base
+  %t4 = mem.load(&Base %t3) : Base
+  %t5 = mach.load(%ptr %t4) : int
+  %t6 = num.cmp == (int %t5, int 3) : bool
+  cbr(bool %t6) -> L7, L8
+L7:
+  ~%t20 ~%t21 = gen.yield(%slot 0) -> L22
+L22:
+  %t9 = mem.load(&Ref %x.1) : Ref
+  %t10 = field.addr(Ref %t9) : &Base
+  %t11 = mem.load(&Base %t10) : Base
+  ; expected-error {{field.addr operand 0 reads %t11 as Leaf without a proof that its class derives from Leaf}}
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ~%t23 ~%t24 = gen.yield(%slot %t13) -> L8
+L8:
+  ~%t25 ~%t26 = gen.ret
+}
+
+function @a_field_read_at_a_narrower_class_before_a_suspension(x: Ref) -> gen[int] coroutine {
+  %x.1 = slot name=x : Ref
+entry:
+  mem.store(&Ref %x.1, Ref %a0)
+  gen.start(str null) -> L1
+L1:
+  %t2 = mem.load(&Ref %x.1) : Ref
+  %t3 = field.addr(Ref %t2) : &Base
+  %t4 = mem.load(&Base %t3) : Base
+  %t5 = mach.load(%ptr %t4) : int
+  %t6 = num.cmp == (int %t5, int 3) : bool
+  cbr(bool %t6) -> L7, L8
+L7:
+  %t9 = mem.load(&Ref %x.1) : Ref
+  %t10 = field.addr(Ref %t9) : &Base
+  %t11 = mem.load(&Base %t10) : Base
+  %t12 = field.addr index=2 (Leaf %t11) : &int
+  %t13 = mem.load(&int %t12) : int
+  ~%t23 ~%t24 = gen.yield(%slot %t13) -> L8
+L8:
+  ~%t25 ~%t26 = gen.ret
+}
+
+; (an op that may raise reaches its landing block with the facts after it, which its effects have
+; thinned: an init of a module whose code may store the global leaves no fact of it there, and one
+; whose code stores no global leaves the fact of the store before it)
+function @init.writer() -> None effects="R wG" {
+entry:
+  %t1 = rt entry=ubox (int 1, *T 5) : union[int,str]
+  mem.store(&union[int,str] @g.state, union[int,str] %t1)
+  ret
+}
+
+function @init.quiet() -> None effects=R {
+entry:
+  ret
+}
+
+function @a_union_global_read_in_a_handler_after_an_init_that_may_store_it() -> int {
+  %h.20 = slot : exc
+entry:
+  %t1 = slot.pack(str @s.3) : %slot
+  %t2 = rt entry=ubox (int 2, %slot %t1) : union[int,str]
+  mem.store(&union[int,str] @g.state, union[int,str] %t2)
+  br -> L5
+L5: handler=L18
+  init module=writer
+  br -> L6
+L6:
+  ret(int 0)
+L18:
+  ~%t21 ~%t22 = landing(%addr %h.20) -> L19 : exc
+L19:
+  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]
+  ; expected-error {{union.payload needs tag str for %t6}}
+  ~%t7 %t8 = union.payload member=str (union[int,str] %t6) : *str
+  %t9 = slot.unpack(*str %t8) : str
+  %t10 = rt entry=text.len (str %t9) : int
+  ret(int %t10)
+}
+
+function @a_union_global_read_in_a_handler_after_an_init_that_stores_no_global() -> int {
+  %h.20 = slot : exc
+entry:
+  %t1 = slot.pack(str @s.3) : %slot
+  %t2 = rt entry=ubox (int 2, %slot %t1) : union[int,str]
+  mem.store(&union[int,str] @g.state, union[int,str] %t2)
+  br -> L5
+L5: handler=L18
+  init module=quiet
+  br -> L6
+L6:
+  ret(int 0)
+L18:
+  ~%t21 ~%t22 = landing(%addr %h.20) -> L19 : exc
+L19:
+  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]
+  ~%t7 %t8 = union.payload member=str (union[int,str] %t6) : *str
+  %t9 = slot.unpack(*str %t8) : str
+  %t10 = rt entry=text.len (str %t9) : int
+  ret(int %t10)
+}
+
+; (a closure's cell keeps what a test of it showed across the suspension, as before: the frontend
+; tests the variable again after a yield where the function that owns it may bind it again
+; meanwhile, specs.py's STALE, as tests/programs/language/closure_rebound_kept.py's bound_once
+; does not need)
+function @a_closures_cell_read_after_a_suspension(.env: env) -> gen[int] coroutine {
+  %.env.1 = slot name=.env : env
+entry:
+  mem.store(&env %.env.1, env %a0)
+  gen.start(str null) -> L1
+L1:
+  %t2 = mem.load(&env %.env.1) : env
+  %t3 = mach.addr element=int inbounds=1 (%ptr %t2, int 0) : %ptr
+  %t4 = mach.load(%ptr %t3) : %ptr
+  %t5 = cast bits (%ptr %t4) : &opt[str]
+  %t6 = mem.load(&opt[str] %t5) : opt[str]
+  %t7 = ptr.cmp != (opt[str] %t6, None null) : bool
+  cbr(bool %t7) -> L8, L9
+L8:
+  ~%t20 ~%t21 = gen.yield(%slot 0) -> L22
+L22:
+  %t10 = mem.load(&opt[str] %t5) : opt[str]
+  %t11 = rt entry=text.len (str %t10) : int
+  ~%t23 ~%t24 = gen.yield(%slot %t11) -> L9
+L9:
+  ~%t25 ~%t26 = gen.ret
+}

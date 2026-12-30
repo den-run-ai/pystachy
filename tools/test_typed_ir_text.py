@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -691,6 +691,7 @@ L1:
     CELL_READS = FIXTURES / "cell_reads.tir"
     DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
     IDENTITY_BUFFER = FIXTURES / "identity_buffer.tir"
+    SUSPENSIONS = FIXTURES / "suspensions.tir"
     PROMISE_VALUES = FIXTURES / "promise_values.tir"
     CALLS = FIXTURES / "calls.tir"
     DEFINITIONS = FIXTURES / "definitions.tir"
@@ -1184,7 +1185,7 @@ L4:
         callees = ["@a_number", "@a_number_after_a_store_to_a_field"]
         reads = ["@an_optional_cell_read_after_a_call_that_returns_a_number", "@a_subclass_cell_read_after_a_call_that_returns_a_number",
                  "@a_dynamic_cell_read_after_a_call_that_returns_a_number"]
-        self.assertEqual(admitted, callees + reads)
+        self.assertEqual(admitted, callees + reads + ["@a_raising_number"])
         # (without its test, each read it admitted is an error)
         untested = source.replace("(opt[str] %t6, None null)", "(opt[str] %t6, opt[str] %t6)").replace("(int %t3, int 2)", "(int %t3, int %t3)")
         untested = untested.replace("dyntype @pys_dyntype_str)", "dyntype %t7)")
@@ -1200,6 +1201,64 @@ L4:
         message = "a call of @a_number passes %t16 as its result's identity buffer, which is no slot of the calling function (wB)"
         line = 1 + source.split("\n").index("  ; expected-error {{" + message + "}}")
         self.assertEqual(missed, [f"@a_call_that_passes_a_cell_as_the_identity_buffer: line {line}: expected error {{{{{message}}}}} was not reported"])
+
+    def test_a_generator_forgets_memory_where_it_suspends_and_yields_its_unions_words(self):
+        # Where a generator suspends, other code may store a global, a field or a cell, and a
+        # consumer unpacks what a generator of a union yields as that union. The union proof kept
+        # a union global's tag across a yield, the class proof a field's class, and the verifier let
+        # a union generator yield a member's payload word or a literal (found by the Lean checks'
+        # differential tests). An init's or a call's edge into a landing block keeps no fact that
+        # what it may store would change.
+        from src.pystachy_compiler import ircheck
+        from src.pystachy_compiler.class_proof import ClassProof
+        from src.pystachy_compiler.union_proof import UnionProof
+
+        source = self.SUSPENSIONS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (11, 6))
+        # (with the suspension a branch, the global's read after it is admitted, as the Lean
+        # checks' test of tools/lean_boundary/examples/generators.py finds)
+        branched = source.replace("  ~%t4 ~%t5 = gen.yield(%slot 0) -> L3\nL3:\n  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]\n  ; expected-error {{union.payload needs tag int for %t6}}\n",
+                                  "  br -> L3\nL3:\n  %t6 = mem.load(&union[int,str] @g.state) : union[int,str]\n")
+        self.assertNotEqual(branched, source)
+        self.assertEqual(text.verify_errors(branched), [])
+        # (the rules taken away: each admits what it rejects)
+        gens = ("gen.yield", "gen.start", "gen.drop")
+        transfer, killmem, forget = UnionProof.transfer, UnionProof.killmem, ClassProof.forget_fields
+        current = [""]
+
+        def tracked(original):
+            def run(proof, s, i, *rest):
+                current[0] = i.op
+                try:
+                    return original(proof, s, i, *rest)
+                finally:
+                    current[0] = ""
+            return run
+
+        def kept(proof, s, address="", effects=-1):
+            if current[0] not in gens:
+                killmem(proof, s, address, effects)
+
+        with patch.object(UnionProof, "transfer", tracked(transfer)), patch.object(UnionProof, "killmem", kept):
+            union = text.verify_errors(source)
+        self.assertEqual([p.split(":")[0] for p in union], ["@a_union_global_read_after_a_suspension"])
+
+        def fields(proof, s, index, obj):
+            if current[0] not in gens:
+                forget(proof, s, index, obj)
+
+        with patch.object(ClassProof, "call_writes", tracked(ClassProof.call_writes)), patch.object(ClassProof, "forget_fields", fields):
+            classes = text.verify_errors(source)
+        self.assertEqual([p.split(":")[0] for p in classes], ["@a_field_read_at_a_narrower_class_after_a_suspension"])
+        with patch.object(ircheck, "yield_word_error", lambda fn, i, defs: ""):
+            words = text.verify_errors(source)
+        self.assertEqual([p.split(":")[0] for p in words], ["@a_generator_that_yields_a_strs_word", "@a_generator_that_yields_a_literal_word"])
+        for problem in union + classes + words:
+            self.assertTrue(problem.endswith("was not reported"), problem)
 
     def test_a_generators_yielded_union_has_its_yield_types_members(self):
         # A union read from the first word of a generator's promise, as a loop over the generator
