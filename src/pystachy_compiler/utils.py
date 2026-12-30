@@ -37,6 +37,7 @@ from src.pystachy_compiler.specs import (
     SETMETHODS,
     SPECIAL,
     SPECSHOW,
+    STALE,
     RTPTR,
     RTRECORDS,
     RTSYM,
@@ -950,7 +951,24 @@ def meet(states: list[dict[str, str]]) -> dict[str, str]:
             ok = ok and nm in st and st[nm] == states[0][nm]
         if ok:
             r[nm] = states[0][nm]
+    stale_meet(states, r)
     return r
+
+
+def stale_meet(states: list[dict[str, str]], r: dict[str, str]) -> None:
+    # r, the facts that hold where states join, takes a captured variable's stale type (STALE)
+    # where some states have that fact and each of the others narrows the variable to that type:
+    # a closure's test that a yield on one way here may have voided (unions.py's cell_void)
+    for st in states:
+        for k in st:
+            if not k.startswith(STALE) or k in r:
+                continue
+            nm = k[len(STALE) :]
+            ok = True
+            for other in states:
+                ok = ok and (other.get(k, "") == st[k] or other.get(nm, "") == st[k])
+            if ok:
+                r[k] = st[k]
 
 
 def meet_copies(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
@@ -970,6 +988,7 @@ def meet_copies(a: dict[str, str], b: dict[str, str]) -> dict[str, str]:
             if pa[0] == pb[0] and pa[2] == pb[2] and pa[4] == pb[4] and pa[6] == pb[6]:
                 pb[5] = ""
                 r[k] = "\t".join(pb)
+    stale_meet([a, b], r)
     return r
 
 
@@ -1085,6 +1104,15 @@ def identity_abi(f: FnInfo) -> bool:
     # Internal Python calls in a graph with dynamic values carry numeric provenance.
     # Foreign/runtime entry points and compiler-written dispatcher signatures keep their ABI.
     return dynamic_program() and not f.extern and not f.export and not f.pyexport and f.node.kind == "def"
+
+
+def cell_boxes() -> bool:
+    # Does a cell (Gen.cells) hold, beside the value of the variable it keeps, the box of a numeric
+    # binding's object, which the closures that take the cell and their nonlocal writers share: in
+    # a program with dynamic values, whatever the calling convention of the function that owns the
+    # cell (identity_abi: an exported function's passes no boxes, but its closures read the box
+    # beside the cell all the same, #2279)
+    return dynamic_program()
 
 
 def numeric_identity(t: str) -> bool:

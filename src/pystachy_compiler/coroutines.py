@@ -178,7 +178,7 @@ def gen_await_object(self, v: Val, want: str, kind: str = "") -> Val:
             self.err(f"await of a {short(t)} object, whose __await__ yields {typestr(gelem(it.t))}, is not supported: Pystachy's coroutines yield None to the code that runs them (a bare yield); keep the value elsewhere")
         r = own.gret if own.gret != "" else "None"
         return self.await_handle(it, r, own)
-    if it.t in ["int", "float", "bool", "str", "bytes", "None"] or it.t in self.classes and not self.is_iterator(it.t):
+    if it.t in ["int", BIG, "float", "bool", "str", "bytes", "None"] or it.t in self.classes and not self.is_iterator(it.t):
         self.raise_("TypeError", self.sconst(f"__await__() returned non-iterator of type '{tname(it.t)}'"))
         return self.await_dead(want)
     self.err(f"await of a {short(t)} object is supported where its __await__ is a generator method (one that yields), not where it returns {typestr(it.t)}")

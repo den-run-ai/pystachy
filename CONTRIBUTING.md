@@ -46,8 +46,8 @@ it after correction; it also flags hard-wrapped paragraphs and tool footers. A s
 PR workflow uses a read-only token and reports a `Submission format` check, rerun on edits
 and pushes without rerunning compiler tests. Maintainers must require that check in
 branch protection/rulesets to block merges. Issues cannot be blocked at creation;
-API-created issues use the same check as the web templates. Issue labeling starts after
-its workflow lands on the default branch; it does not audit untouched older items.
+API-created issues use the same check as the web templates. The issue workflow runs when an
+issue is opened, edited or reopened; it does not audit untouched older items.
 
 ## Repository contents
 

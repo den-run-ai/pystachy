@@ -32,6 +32,7 @@ from src.pystachy_compiler.utils import (
     is_tuple,
     is_union,
     kw_types,
+    literal,
     nones,
     selem,
     takes_self,
@@ -1315,11 +1316,20 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # These signatures previously returned None. Keep recursive void
                 # programs valid, but fix their consumed ABI before emitting a call.
                 # The first-return path refuses any later non-None inference.
-                g.ret = "None"
+                # (Where its returns that do not depend on the recursion return a value of
+                # one type, that type instead, as below: such a program was rejected. A
+                # coroutine function takes no seed and keeps None, as before the seed)
+                seed = self.recursion_seed(f, g) if not f.aio else ""
+                g.ret = seed if seed != "" else "None"
             elif f.aio:
                 self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type (async def {short(f.name)}(...) -> T)")
             elif f.gen:
-                self.err(f"cannot infer what {short(f.name)}() yields: it calls itself before its first yield; annotate its return type (-> Iterator[T])")
+                # (what its yields that do not depend on the recursion yield: def walk(n): if n > 0:
+                # yield from walk(n - 1), then yield n. Each later yield keeps to it)
+                y = self.recursion_seed(f, g)
+                if y == "":
+                    self.err(f"cannot infer what {short(f.name)}() yields: it calls itself before its first yield; annotate its return type (-> Iterator[T])")
+                g.ret = self.gen_type(y, g.gsend)
             elif f.ret != "":
                 g.ret = f.ret  # (an int for a float parameter, see below: the annotation, -> float; recursed)
             elif self.may_decline(f):
@@ -1333,7 +1343,13 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # binds it to, class V(Query[int]). Its first return keeps to it: recursed)
                 g.ret = self.tv_self(f, ts)
             else:
-                self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type")
+                # (what its returns that do not depend on the recursion return, its base case
+                # after the recursive one: if n > 0: return f(n - 1) + 1, then return 0. Its first
+                # return keeps to it, or the next pass compiles it with what that returns: recursed)
+                seed = self.recursion_seed(f, g)
+                if seed == "":
+                    self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type")
+                g.ret = seed
         if g.ll in self.building:
             self.retseen[g.ll] = True  # (a return of None can no longer make it T | None)
             if g.ll != self.curfn.ll:
@@ -1943,3 +1959,105 @@ def gen_const_fields(self, s: ClassInfo, init: FnInfo) -> None:
             v = self.const_of(st.kids[1], s.lits, False)
             if v is not None:
                 s.fconst[st.kids[0].s] = v
+
+
+
+def return_arms(body: list[Node], out: list[Node]) -> None:
+    # the values that the return statements of body return, outside the functions and classes it
+    # defines: each arm of a conditional expression on its own (n if n < 2 else fib(n - 1)), and
+    # None for a return without a value
+    for st in body:
+        if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
+            continue
+        if st.kind == "return":
+            arms_of(st.kids[0] if len(st.kids) > 0 else mk("None", "", st.line, []), out)
+            continue
+        for kid in st.kids:
+            if kid.kind == "block":
+                return_arms(kid.kids, out)
+            elif kid.kind == "except":
+                return_arms(kid.kids[1].kids, out)
+
+
+def always_ends(body: list[Node]) -> bool:
+    # does code body always end in a return or raise: its last statement is one, or an if whose
+    # branches both always end
+    if len(body) == 0:
+        return False
+    st = body[-1]
+    if st.kind == "return" or st.kind == "raise":
+        return True
+    return st.kind == "if" and len(st.kids) == 3 and always_ends(st.kids[1].kids) and always_ends(st.kids[2].kids)
+
+
+def arms_of(e: Node, out: list[Node]) -> None:
+    # e, or the arms of conditional expression e, each on its own
+    if e.kind == "ifexp":
+        arms_of(e.kids[1], out)
+        arms_of(e.kids[2], out)
+    else:
+        out.append(e)
+
+
+def yield_values(n: Node, out: list[Node]) -> None:
+    # the values that the yields in n yield (not yield from), outside the functions, classes,
+    # lambdas and comprehensions it defines: None for a yield without a value
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda" or n.kind == "listcomp":
+        return
+    if n.kind == "yield" and n.s != "from":
+        out.append(n.kids[0] if len(n.kids) > 0 else mk("None", "", n.line, []))
+    for k in n.kids:
+        yield_values(k, out)
+
+
+def names_own(e: Node, name: str) -> bool:
+    # does e name name, as a variable or an attribute (a call of the function, of a method or a
+    # property's read: o.name)
+    if (e.kind == "attr" or e.kind == "name") and e.s == name:
+        return True
+    for k in e.kids:
+        if names_own(k, name):
+            return True
+    return False
+
+
+def gen_recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
+    # what instance g of function f returns, where it calls itself (or calls a function of its
+    # module that calls it) before a return statement has decided that: the type of the values of
+    # its returns that do not depend on the recursion, where they all have that one type and none
+    # returns None, which would make it T | None (n if n < 2 else fib(n - 1) + fib(n - 2): n's
+    # type); for a generator function, of its yields' values, the type of its items. Where g is
+    # the function being compiled, those values may read its variables that have their types here
+    # (typed_now); through another function, only literals count. "" if there is no such value
+    if f.node.kind != "def" or g.ll not in self.building:
+        return ""
+    direct = g.ll == self.curfn.ll
+    if not direct and f.mod != self.curfn.mod:
+        return ""
+    own = short(f.name)
+    own = own[own.rfind(".") + 1 :]
+    vals: list[Node] = []
+    if f.gen:
+        for st in f.node.kids[2].kids:
+            yield_values(st, vals)  # (for a generator function: what it yields, as its items' type)
+    elif not always_ends(f.node.kids[2].kids):
+        return ""  # (one that may end without a return returns None there too: T | None)
+    else:
+        return_arms(f.node.kids[2].kids, vals)
+    t = ""
+    for e in vals:
+        if e.kind == "None":
+            return ""
+        if names_own(e, own) or self.calls_open(e, {}):
+            continue  # (it depends on the recursion)
+        if direct and not self.typed_now(e):
+            continue
+        if not direct and (not literal(e) or e.kind == "None"):
+            continue
+        et = self.dry(e)
+        if et == "" or et == "None" or "?" in et:
+            return ""
+        if t != "" and et != t:
+            return ""  # (of two types: their join is not decided here)
+        t = et
+    return t

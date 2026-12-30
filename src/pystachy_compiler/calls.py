@@ -269,7 +269,7 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
             return self.super_call(f.kids[0], f.s, args)
         if f.kids[0].kind == "name" and f.kids[0].s == "dict" and f.s == "fromkeys" and not self.bound("dict"):
             return self.fromkeys(args, want, resultsoft)
-        if f.kids[0].kind == "name" and "?" in self.rtype(f.kids[0].s):
+        if f.kids[0].kind == "name" and "?" in self.rtype(f.kids[0].s) and not self.empty_default_typed(f, args, want):
             return self.fill(f.kids[0], f.s, args, want)
         hc = self.hole_field(f.kids[0]) if f.kids[0].kind == "attr" else ""
         if hc != "" and f.s not in HOLE_FILLS:

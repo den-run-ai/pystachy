@@ -382,6 +382,7 @@ from src.pystachy_compiler.unions import (
     gen_unarrowed as unions_unarrowed,
     gen_path_key as unions_path_key,
     gen_path_void as unions_path_void,
+    gen_cell_void as unions_cell_void,
     gen_path_stamp as unions_path_stamp,
     gen_path_event as unions_path_event,
     gen_path_live as unions_path_live,
@@ -843,6 +844,7 @@ from src.pystachy_compiler.declarations import (
     gen_field_lookahead as declarations_field_lookahead,
     gen_field_fills as declarations_field_fills,
     gen_set_fkk as declarations_set_fkk,
+    gen_field_default_typed as declarations_field_default_typed,
     gen_field_empty as declarations_field_empty,
     gen_refine_field_hole as declarations_refine_field_hole,
     gen_field_hole_fill as declarations_field_hole_fill,
@@ -1603,6 +1605,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
     gen_mapping_ann as templates_mapping_ann,
     gen_generic_hint as templates_generic_hint,
@@ -1661,8 +1664,12 @@ from src.pystachy_compiler.variables import (
     gen_wrap_names as variables_wrap_names,
     gen_default_want as variables_default_want,
     gen_dry as variables_dry,
+    gen_cell_recheck as variables_cell_recheck,
+    gen_cell_stale as variables_cell_stale,
     gen_early as variables_early,
     gen_empty as variables_empty,
+    gen_empty_default_typed as variables_empty_default_typed,
+    gen_empty_fill_type as variables_empty_fill_type,
     gen_empty_of as variables_empty_of,
     gen_fill as variables_fill,
     gen_fill_calls as variables_fill_calls,
@@ -1676,9 +1683,12 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_item_fill_calls as variables_item_fill_calls,
+    gen_item_fills as variables_item_fills,
     gen_live_blocks as variables_live_blocks,
     gen_load_name as variables_load_name,
     gen_lookahead as variables_lookahead,
+    gen_lookahead_items as variables_lookahead_items,
     gen_modchk as variables_modchk,
     gen_modframe as variables_modframe,
     gen_modtype as variables_modtype,
@@ -1686,6 +1696,7 @@ from src.pystachy_compiler.variables import (
     gen_new_global as variables_new_global,
     gen_no_type as variables_no_type,
     gen_none_ends as variables_none_ends,
+    gen_none_field_empty as variables_none_field_empty,
     gen_none_read as variables_none_read,
     gen_none_resolve as variables_none_resolve,
     gen_none_type as variables_none_type,
@@ -1711,6 +1722,7 @@ from src.pystachy_compiler.variables import (
     gen_static_whole as variables_static_whole,
     gen_store_name as variables_store_name,
     gen_target_type as variables_target_type,
+    gen_tuple_hole as variables_tuple_hole,
     gen_twin as variables_twin,
     gen_twins as variables_twins,
     gen_type_reads as variables_type_reads,
@@ -3837,8 +3849,8 @@ class Gen:
     def seq_default(self, p: Node, d: Node) -> bool:
         return declarations_seq_default(self, p, d)
 
-    def typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False) -> list[Node]:
-        return declarations_typing_forms(self, m, body, cls, attrs, top)
+    def typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = False, top: bool = False, cname: str = "") -> list[Node]:
+        return declarations_typing_forms(self, m, body, cls, attrs, top, cname)
 
     def stub(self, m: Mod, st: Node) -> bool:
         return declarations_stub(self, m, st)
@@ -4522,11 +4534,41 @@ class Gen:
     def fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         return variables_fill_calls(self, n, name, found)
 
+    def item_fills(self, body: list[Node], name: str, kind: str, found: list[Node]) -> bool:
+        return variables_item_fills(self, body, name, kind, found)
+
+    def item_fill_calls(self, n: Node, name: str, kind: str, found: list[Node]) -> None:
+        return variables_item_fill_calls(self, n, name, kind, found)
+
+    def lookahead_items(self, body: list[Node], names: list[str], key: Node, kind: str, ahead: bool) -> str:
+        return variables_lookahead_items(self, body, names, key, kind, ahead)
+
+    def tuple_hole(self, t0: Node, i: int, e: Node) -> bool:
+        return variables_tuple_hole(self, t0, i, e)
+
+    def empty_default_typed(self, f: Node, args: list[Node], want: str) -> bool:
+        return variables_empty_default_typed(self, f, args, want)
+
+    def empty_fill_type(self, name: str, kind: str) -> str:
+        return variables_empty_fill_type(self, name, kind)
+
+    def none_field_empty(self, x: Node, kind: str) -> str:
+        return variables_none_field_empty(self, x, kind)
+
+    def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
+        return declarations_field_default_typed(self, c, x, args)
+
     def typed_now(self, e: Node, own: str='') -> bool:
         return variables_typed_now(self, e, own)
 
     def dry(self, e: Node, want: str='') -> str:
         return variables_dry(self, e, want)
+
+    def cell_recheck(self, v: Val, nt: str, name: str, attr: str) -> Val:
+        return variables_cell_recheck(self, v, nt, name, attr)
+
+    def cell_stale(self, n: Node, name: str) -> Val:
+        return variables_cell_stale(self, n, name)
 
     def fill(self, n: Node, m: str, args: list[Node], want: str='') -> Val:
         return variables_fill(self, n, m, args, want)
@@ -6662,6 +6704,9 @@ class Gen:
     def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
         return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm)
 
+    def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_seed(self, f, g)
+
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)
 
@@ -7196,6 +7241,9 @@ class Gen:
 
     def path_void(self) -> None:
         return unions_path_void(self)
+
+    def cell_void(self, names: dict[str, bool]) -> None:
+        return unions_cell_void(self, names)
 
     def path_stamp(self, key: str) -> None:
         return unions_path_stamp(self, key)

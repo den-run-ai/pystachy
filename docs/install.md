@@ -1,10 +1,12 @@
 # Installation
 
-Choose a native release package, the Docker image, a GitHub source install with
-pip or uv, or a manual source build. The compiler uses **LLVM 18 on Linux /
+Choose a native release package, the Docker image, the PyPI package (or a GitHub source
+install) with pip or uv, or a manual source build. The compiler uses **LLVM 18 on Linux /
 LLVM 20 on macOS** ([other releases](#other-llvm-releases)). Docker includes LLVM,
-and GitHub source installs can fetch it on first use. The native release package and
-Docker image run the compiler without Python.
+and pip and uv installs can fetch it on first use. The native release package and
+Docker image run the compiler without Python. [Code mode](../wasm/package/README.md), the
+compiler as WebAssembly for Node and browsers, installs from npm with `npm install pystachy`
+and needs no LLVM.
 
 ## Native release packages
 
@@ -75,11 +77,11 @@ The image includes LLVM 18, the native compiler and its libraries; runtime cache
 to `/tmp` unless `PYSTACHY_CACHE` is overridden. Release tags identify a tested source
 commit. `latest` advances only for stable releases; prereleases use explicit version tags.
 
-## Install from GitHub with pip or uv
+## Install with pip or uv
 
-Installing from GitHub requires Git and Python 3.11+. The installed command runs
-the compiler under Python. On Ubuntu 24.04 x86-64/ARM64 and macOS 15+
-Apple Silicon, the first compile downloads and verifies a pinned LLVM toolchain
+The [PyPI package](https://pypi.org/project/pystachy/) needs Python 3.11+; installing from
+GitHub also needs Git. The installed command runs the compiler under Python. On Ubuntu 24.04
+x86-64/ARM64 and macOS 15+ Apple Silicon, the first compile downloads and verifies a pinned LLVM toolchain
 without administrator access. Ubuntu uses LLVM 18.1.3 from the Ubuntu
 snapshot archive (about 70 MB), falling back to Ubuntu's architecture-specific
 archive on a transient network failure. Both endpoints must match the same pinned
@@ -96,38 +98,40 @@ use a host toolchain or work offline. Other platforms use the usual
 [LLVM discovery](#check-or-prepare-dependencies). Ordinary AOT executables run
 without Python or LLVM.
 
-Choose a GitHub tag or a full commit SHA that includes the source package.
-The GitHub URL is the package source for both commands.
-
-```sh
-PYSTACHY_REF=TAG_OR_COMMIT
-PYSTACHY_SOURCE="pystachy @ git+https://github.com/den-run-ai/pystachy.git@${PYSTACHY_REF}"
-```
-
-With pip, use a virtual environment. On Ubuntu, install `python3-venv` if the
-`venv` module is unavailable.
+With pip, install the latest release into a virtual environment. On Ubuntu, install
+`python3-venv` if the `venv` module is unavailable.
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install "$PYSTACHY_SOURCE"
+python -m pip install pystachy
 pystachy --version
 ```
 
 With uv, install the command into an isolated tool environment.
 
 ```sh
-uv tool install "$PYSTACHY_SOURCE"
+uv tool install pystachy
 pystachy --version
+```
+
+To install another revision from GitHub, choose a tag or a full commit SHA that includes
+the source package, and give `"$PYSTACHY_SOURCE"` to either command in place of `pystachy`.
+
+```sh
+PYSTACHY_REF=TAG_OR_COMMIT
+PYSTACHY_SOURCE="pystachy @ git+https://github.com/den-run-ai/pystachy.git@${PYSTACHY_REF}"
+python -m pip install "$PYSTACHY_SOURCE"   # or: uv tool install "$PYSTACHY_SOURCE"
 ```
 
 A pip or uv installation carries no Git metadata, so `pystachy --version` reports its
 version with `commit unknown`; native archives and Docker images report the release commit.
 
 If uv's command directory is missing from `PATH`, run `uv tool update-shell`
-and open a new shell. To change the installed revision, rerun the first block
-with the new tag or commit. Repeat the install command with `--force-reinstall`
-for pip or `--reinstall` for uv. Remove the command with
+and open a new shell. To change a GitHub installation's revision, set `PYSTACHY_REF` and
+`PYSTACHY_SOURCE` again and repeat the install command with `--force-reinstall` for pip or
+`--reinstall` for uv; `pip install --upgrade pystachy` or `uv tool upgrade pystachy` moves a
+PyPI installation to the latest release. Remove the command with
 `python -m pip uninstall pystachy` in the pip environment or `uv tool uninstall pystachy`.
 
 ## Build from source

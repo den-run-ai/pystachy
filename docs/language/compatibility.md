@@ -295,6 +295,16 @@ applies. Bytes case methods remain ASCII-only.
 - **Process failures:** out-of-memory, Ctrl-C and unguarded stack exhaustion end
   execution without `except`/`finally` cleanup. Explicitly raised `MemoryError`
   or `KeyboardInterrupt` remains an ordinary exception.
+- **A closure's stale test:** a closure tested a variable of the function around it, then
+  yielded, or, in a generator function's closure, called code that may resume that generator,
+  and the function bound the variable again. Pystachy tests the value again where it is read and
+  raises `TypeError` if the test no longer holds; CPython passes the new value on, as to an
+  annotated parameter ([test](../../tests/deviations/closure_rebound_typed_sink.py)), and fails
+  later or not at all. A read of an attribute only the narrowed class has raises CPython's
+  `AttributeError`; a store to one raises `TypeError`, where CPython gives the object the
+  attribute. Reads whose result does not depend on the test, such as a new test of the variable
+  or `str()`, take the variable's own type, as CPython does
+  ([narrowing](typing.md#optional-values-and-narrowing)).
 
 #### Recursion
 
@@ -626,8 +636,11 @@ See [context-manager semantics](semantics.md#context-managers) and
   variable from-imports, immediate `C = C()` rebinding and module-level definitions replacing
   imports under the [module-scope rules](modules.md#module-scope).
 - **Class scope:** defaults referring to earlier class attributes, even builtin-like names or
-  `__name__`, except constants an ordinary class binds once; class-body `__doc__`; `:=`,
-  including in a lambda default evaluated there.
+  `__name__`, except those a module-level class without decorators binds once
+  ([class scope](typing.md#fields-dataclasses-and-namedtuples)); class-body `__doc__`; `:=`,
+  including in a lambda default evaluated there; class-body statements other than fields,
+  methods, a docstring and `pass`, but for a chained assignment of a constant or a name and an
+  augmented assignment of a `str`, `bytes`, `int` or `float` right after its name's binding.
 - **Local scope:** reads textually before the first assignment, or where only discarded code
   binds the local. `del`, `def`, `class`, `:=`, match captures and `type` also establish locals.
   Declare the type before an early read: `x: int`.
@@ -699,7 +712,8 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 
 Other rejections:
 
-- **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
+- **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`) where no later fill of
+  that item shows what it holds; unresolved empty
   literals; an empty field read before code that fills it; empty template returns whose
   default `list[int]` / `dict[int, int]` type does not fit and whose context supplies none. See
   [inference](typing.md#variables-and-empty-containers) and
@@ -710,7 +724,8 @@ Other rejections:
   literal argument chooses between compile once per literal instead
   ([results chosen by literal arguments](typing.md#results-chosen-by-literal-arguments)).
   Recursive calls must follow the returns establishing the complete return type, including
-  optionality.
+  optionality, unless the returns that do not depend on the recursion all have one type that
+  is not `None` ([inference](typing.md#function-and-method-templates)).
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).
 - **`None` specialization:** unsupported operations such as `p.upper()` or `p[0]`, even
@@ -833,7 +848,10 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
 - **Properties and attributes:** getter decorators, duplicate/misnamed setters or deleters,
   `property()` calls, assigning `super().x`, deleting nonproperty attributes; unannotated
   dataclass/NamedTuple class attributes, writes to them through their classes or to other class
-  attributes lacking a class-body binding; reading a Python-function class attribute through an instance.
+  attributes lacking a class-body binding; reading a Python-function class attribute through an instance;
+  an unannotated class attribute bound to `None` that no other value types, a special method's
+  name bound to `None` (`__hash__ = None`) and `None` that hides a method
+  ([`None` class attributes](typing.md#fields-dataclasses-and-namedtuples)).
 - **Dataclass options:** `slots=True`, `weakref_slot`, nonliteral boolean options,
   `field(metadata=...)`, `InitVar`, factories beyond functions/classes/zero-argument lambdas;
   `fields()` outside loop iteration; custom factories or incompatible field joins in
@@ -868,7 +886,8 @@ See [optional operations and narrowing](typing.md#optional-values-and-narrowing)
 - Reads needing the type of a local/global/field assigned only `None` when neither later
   assignments nor context can supply it yet, including assignments in uncompiled templates
   or later module code. Annotate the optional type.
-- Unannotated empty containers assigned after `None`; all-`None` displays without context or
+- Unannotated empty containers assigned after `None` that no fill after them in the same
+  function types; all-`None` displays without context or
   a typed fill before use; filling such lists with scalar `extend` / `+=`; first filling an
   empty list with `append(None)`. Annotate the container.
 

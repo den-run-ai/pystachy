@@ -56,7 +56,7 @@ from src.pystachy_compiler.specs import (
     UNSUPPORTED,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, comp_names, made_var, mk, names_in
+from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, mk, names_in
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
@@ -336,8 +336,12 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
     # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
     # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...),
-    # but for x := x, which leaves x the value it was (walrus_changes)
+    # but for x := x, which leaves x the value it was (walrus_changes). So does a yield in it, of
+    # a closure's variable that its owner may bind again (cell_void; and path_void, of one that a
+    # call may let it bind again)
     self.path_void()
+    if len(self.fn.build.cellyield) > 0 and len([st for st in body if has_kind(st, "yield") or has_kind(st, "await")]) > 0:
+        self.cell_void(self.fn.build.cellyield)
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         collect(body, names)
@@ -2173,7 +2177,9 @@ def gen_class_ready(self, cn: Node) -> ClassInfo:
     if ci.bad != "":
         self.err(ci.bad)
     self.modchk(cn)
-    if (cn.chk or self.foreign(c)) and c in self.gflag:
+    if (cn.chk or self.foreign(c)) and c in self.gflag and not cn.made:
+        # (not C of the reads of C.x that typing_forms makes of a class body's names, which
+        # read the namespace of the class statement that runs: class_consts)
         self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{c}.def'), 'bool'), Val('true', 'bool')]), self.unbound(c))
     return ci
 
