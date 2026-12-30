@@ -261,6 +261,12 @@ and the exact type as it runs, so typed containers need no `Any` storage:
   writes `<C instance at 0x...>`.
 - A tuple of more than nine items of different types, which has no `repr()` either, is rejected
   at compile time.
+- An exception, a function or a bound method is rejected at compile time
+  ([error test](../tests/errors/library/lib_reprlib_exception.py)): `repr_instance()` takes the
+  `id()` of an exception for CPython's text of a failing `repr()`, which Pystachy does not give
+  an exception, and a function has no `repr()` here (`print()` of one is rejected too). Bytes,
+  classes, exception classes and objects of the program's classes are written as CPython writes
+  them ([test](../tests/programs/library/lib_reprlib_builtins.py)).
 - `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
   methods take only `@staticmethod`, `@classmethod`, `@property` and its setter and deleter. The
   wrapper's `__module__`, `__qualname__`, `__doc__` and `__wrapped__` cannot be read.
