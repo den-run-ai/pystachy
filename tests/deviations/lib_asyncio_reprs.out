@@ -1,0 +1,4 @@
+<Future pending>
+<Task finished name='Task-2' result=42>
+<BaseEventLoop running=True closed=False debug=False>
+[exit 0]

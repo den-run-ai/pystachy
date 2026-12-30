@@ -52,6 +52,15 @@ observable contract.
 | `graphlib` | `Lib/graphlib.py` | `2a29e0adee584dc76251afef1236d7bedf250aca27911f91a4d442133ce81117` |
 | `reprlib` | `Lib/reprlib.py` | `76003eea30d186a99d125decc9def6ae32c7b389d3db00f91aaf02229bf2714f` |
 | `queue` | `Lib/queue.py` | `5a368568f849096d4b619503389e3832a1a0b9a8c053f87e29da7f47db753a23` |
+| `asyncio` | `Lib/asyncio/__init__.py` | `61102f2b5f8fb832f0558cb66391f227970b3dd34ea2a621455587b4295e89a1` |
+| `asyncio.exceptions` | `Lib/asyncio/exceptions.py` | `a5971f88be14cd1417d59adf539ae48c5d818f95362a4e0eb00017e3690ab37b` |
+| `asyncio.futures` | `Lib/asyncio/futures.py` | `9ff946bcd5e008d89efca2140a400edc5ca808f7f4b89430e8222157e0118412` |
+| `asyncio.tasks` | `Lib/asyncio/tasks.py` | `a3d11a934e769de1156d65bb84fc08d2b3113c7632a010b4c7db4bbdd32c65b6` |
+| `asyncio.runners` | `Lib/asyncio/runners.py` | `6b95ce20871b9e39c260c95d51a5f21153bbf8ca8cfe2b53156b6261620652da` |
+| `asyncio.timeouts` | `Lib/asyncio/timeouts.py` | `2ae184db5190da7a7dee453557f71a8d3eb3dc2b9f3b2fb57ee658216c3fe6e2` |
+| `asyncio.locks` | `Lib/asyncio/locks.py` | `c26af87d900bf8e7f8ac686a65cc547f205c2a8cc6ff895150f56b213059f420` |
+| `asyncio.queues` | `Lib/asyncio/queues.py` | `9ce87bf63f113509d479ea25fecd25a705766d750c304a180d1bff02a0fe6f6a` |
+| `asyncio.mixins` | `Lib/asyncio/mixins.py` | `8f4a3e16eca845ebfba422550cbcee7340ec8166d2bff6b750a8ed0de6b9ae3c` |
 
 `heapq` adapts its top-k routines, and its heap functions to those of `Modules/_heapqmodule.c`
 (SHA-256 `5072eb373c4963e8a19040010a86f341243708d0696907b0984b4a73db3d6bf1`), which CPython
@@ -84,6 +93,12 @@ the package file `Lib/concurrent/__init__.py`, which stays unchanged (lib/README
 later commits to them are the port's edits. The edits take out the worker threads, their queue,
 the waiters and the locks, run a submitted call in `submit()` and make `Future` a generic class
 of its result's type; `Lib/concurrent/futures/process.py` is not taken.
+`asyncio`'s nine adapted modules were committed unchanged from the `Python-3.13.16` release first;
+the later commits to them are the port's edits. Where CPython imports its C accelerator over them
+(`Modules/_asynciomodule.c`, SHA-256
+`94c18f5ef8464044709f2d6623cb145dd88b618cc87a660c0a1f4b90f34e0cd1`), the edits take its
+messages. Its other modules are subset implementations (below), and `lib/_pystachy_coro.py`, which
+a task runs its coroutine with, is Pystachy's own.
 `datetime` is `_pydatetime`, which CPython's `Lib/datetime.py` re-exports when its C
 accelerator is missing. Where CPython's accelerator behaves differently, the edits follow
 `Modules/_datetimemodule.c` (SHA-256
@@ -109,6 +124,9 @@ CPython runs the source.
 | `io` | `Modules/_io/stringio.c`, `Modules/_io/bytesio.c`, `Modules/_io/textio.c`, `Modules/_io/_iomodule.c` | Typed `StringIO` and `BytesIO`, with append chunks joined when read; `TextIOWrapper`, generic over its buffer's class, with the C type's chunks, decoders and messages; `IncrementalNewlineDecoder` without a decoder and `text_encoding()` |
 | `_pystachy_bfile` | `Modules/_io/_iomodule.c`, `Modules/_io/fileio.c`, `Modules/_io/bufferedio.c` | The binary files of `open()`: `FileIO`, `BufferedReader`, `BufferedWriter` and `BufferedRandom` over the runtime's files (runtime.c's `pys_bopen`), with `open()`'s argument checks and each class's messages and reprs |
 | `types` (`_pystachy_types`, `_pystachy_mappingproxy`) | `Lib/types.py` (SHA-256 `3a289bc5366e96d01017038870b5b8861b87305d351b99c688bcc681d908fa7d`), `Objects/descrobject.c` | The module's docstring and its names: `TracebackType`, as `from types import TracebackType` imports it for `__exit__`'s annotation, `MappingProxyType`, the C type `mappingproxy` of a dict, with its docstrings and messages, and the others, of which the compiler supports `GenericAlias` in `__class_getitem__ = classmethod(GenericAlias)` |
+| `asyncio.events` | `Lib/asyncio/events.py` (SHA-256 `c017571fec58a3f291da00ad160cd015612f90b1bc76407ed7ac1e36dc7a3110`) | `Handle`, `TimerHandle`, `AbstractEventLoop` without its methods, `get_running_loop()`, `_get_running_loop()`, `_set_running_loop()`, `get_event_loop()`, `set_event_loop()` and `new_event_loop()`, with their docstrings and messages, for one thread and one event loop class; no policies, child watchers, contexts or callback sources in reprs |
+| `asyncio.base_events` | `Lib/asyncio/base_events.py` (SHA-256 `8bde9b41993d4d903675fd6b74593568aa0e0d695c62138ce26fe4a2fa32234e`) | `BaseEventLoop`'s scheduling and running (`create_future()`, `create_task()`, `run_forever()`, `run_until_complete()`, `stop()`, `close()`, `time()`, `call_soon()`, `call_later()`, `call_at()`, `_run_once()`), the default exception handler and the shutdown coroutines, with their docstrings and messages; a sleep until the first timer where CPython's selector waits; no I/O, executors, signal handlers or task factories |
+| `asyncio.coroutines` | `Lib/asyncio/coroutines.py` (SHA-256 `2feec17557c230a80cc2a6391bbb1c44b9f3341820b05667e36a4eb12b749436`) | `iscoroutine()`, which the static type of its argument decides |
 | `inspect` | `Lib/inspect.py` (SHA-256 `b56e92a94bd48d89e44b8a4cdaa3a16f4d69df06c8500fce737c7cc879b0c982`) | The module's docstring, `cleandoc()`, `formatannotation()`'s branches for a class and for another value, `_ParameterKind` and the classes `Parameter` and `Signature` (their constructors' checks, properties, `replace()`, `__str__()`, `format()`, `__repr__()`, `__eq__()` and `__hash__()`) with their docstrings and comments; the markers `_empty` and `_void` are objects, and what reads live objects is left out |
 | `csv` | `Modules/_csv.c`, `Lib/csv.py` | Reader state machine, writer and dialect APIs |
 | `decimal` | `Lib/_pydecimal.py`, `Modules/_decimal/libmpdec/mpdecimal.c` | `Decimal` on integer coefficients with the Python module's rounding, arithmetic, text and hashing, its integer algorithms for `exp()`, `ln()` and `log10()` (`_ilog`, `_iexp`, `_dlog`, `_dlog10`, `_dexp`), the C library's power and the C module's messages; contexts without flags or configurable traps |

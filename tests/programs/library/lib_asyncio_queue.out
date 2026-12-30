@@ -1,0 +1,17 @@
+True False 2
+put 0 1
+put 1 2
+got 0
+got 1
+put 2 1
+put 3 2
+got 2
+got 3
+6
+a True
+empty
+full
+shut down
+1
+<Queue maxsize=1 tasks=1 shutdown>
+[exit 0]

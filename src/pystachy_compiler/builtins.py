@@ -419,6 +419,8 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.err(f"name '{name}' is not defined")
     if name.startswith("__pys_range_"):
         return self.range_prim(name, args)
+    if name.startswith("__pys_coro_"):
+        return self.coro_prim(name, args)  # (lib/_pystachy_coro.py's: coroutines.py)
     if name.startswith("__pys_ba_"):
         return self.ba_prim(name, args)
     if name.startswith("__pys_bfile_"):

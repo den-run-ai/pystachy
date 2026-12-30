@@ -601,8 +601,9 @@ See [generator semantics](semantics.md#generators).
 See [coroutine semantics](semantics.md#coroutines).
 
 - **Not yet:** async generators and asynchronous generator expressions; `@types.coroutine`;
-  `asyncio`; the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await`
-  in a parameter's default.
+  the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await` in a
+  parameter's default. `asyncio` is a [port](../../lib/compatibility.md#asyncio) of its event
+  loop, futures, tasks, runners and timeouts.
 - **Protocols:** an `async with` manager or `async for` iterable that is no object of the
   program's classes, or whose class lacks `__aenter__` and `__aexit__`, or `__aiter__` (whose
   result's class lacks `__anext__`): CPython raises `TypeError` as the program runs.

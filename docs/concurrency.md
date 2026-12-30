@@ -48,10 +48,11 @@ to check that the probes exist and that their test suites execute them.
 | `async def` and `await`: coroutine objects that `send(None)`, `throw()` and `close()` run through each await, and objects whose `__await__` is a generator method, whose suspended frames the collector scans | native | `tests/programs/generators/coro_basic.py`, `tests/programs/generators/coro_protocol.py`, `tests/programs/generators/coro_gc.py`, run under GC stress |
 | `async with`, `async for` and asynchronous comprehensions | native | `tests/programs/generators/coro_async_with.py`, `tests/programs/generators/coro_async_for.py`, `tests/programs/generators/coro_async_comp.py` |
 | Async generators and asynchronous generator expressions | refused at compile time | `tests/errors/generators/gen_async.py`, `tests/errors/generators/coro_async_genexp.py` |
+| `asyncio`'s event loop, tasks, `gather()`, `wait_for()`, `timeout()`, cancellation, locks, events, conditions, semaphores, barriers and `Queue`, on the program's one thread, without I/O; [differences](../lib/compatibility.md#asyncio): `gather()` of one type of awaitable, a `Future` a program makes holds `None` (await one from `loop.create_future()`), `Queue[T]` names its items' type, no `PriorityQueue` or `wait()`, no reports of objects freed, reprs without frames, a loop with nothing to wait for raises `RuntimeError` | native | `tests/programs/library/lib_asyncio_run.py`, `tests/programs/library/lib_asyncio_cancel.py`, `tests/programs/library/lib_asyncio_timeouts.py`, `tests/deviations/lib_asyncio_not_supported.py` |
 
 
-A compiled program cannot import `asyncio`,
-`multiprocessing`, `contextvars`, `selectors`, `socket` or `signal`;
+A compiled program cannot import
+`multiprocessing`, `contextvars`, `selectors`, `socket` or `signal`, nor use `asyncio`'s I/O;
 use the hosted interfaces for those operations. Native process control provides
 [`subprocess`](../lib/compatibility.md#subprocess), `os.system()` and `os.execv()`, with no
 `os.fork()` or `os.pipe()`. `_thread`,
@@ -65,7 +66,7 @@ IPv4 TCP, local socket pairs and epoll/kqueue readiness through a separate C
 bridge. It runs under CPython and Pystachy with explicit resource ownership and
 compares its bounded API with the real stdlib. Its pipe consumer drains inherited
 worker output with deadlines; the launcher owns worker processes. This does not
-enable native stdlib `socket`, `selectors` or `asyncio` imports.
+enable native stdlib `socket` or `selectors` imports, or `asyncio`'s I/O.
 
 An `abi3t` extension refuses import under `PYTHON_GIL=0` or `-X gil=0`. The daily
 [Python versions workflow](../.github/workflows/python-versions.yml) checks that with a

@@ -1,0 +1,14 @@
+created False False
+a 0
+b 0
+a 1
+b 1
+a 2
+results 3 1 True 1
+[1, 4, 9] 14
+again [3, 1]
+['x', 'y']
+4
+c 0
+0
+[exit 0]
