@@ -164,9 +164,10 @@ HELD = "~"
 # Before a captured variable's name, the key of Gen.narrowed's entry for the type a closure's test
 # narrowed it to, where code may have run since that lets the function that owns the variable bind
 # it again (a yield of the closure, or a call that may resume that function's generator:
-# FnBuild.cellyield and cellcall). The test no longer holds: a read takes the variable's own type,
-# as CPython's operation does, and tests it again only where the narrowed type alone compiles
-# (variables.py's cell_recheck). The entry follows branches and joins (utils.py's meet)
+# FnBuild.cellyield and cellcall). The test may no longer hold: a read tests the value again and
+# keeps the narrowed type, or, where the variable's own type gives CPython's result of the same
+# type, takes that type (variables.py's cell_stale). The entry follows branches and joins
+# (utils.py's meet)
 STALE = "!"
 FIELDVAR = "?field"  # the type of a field whose value's syntax shows none: its first compiled store decides it (Gen.deferred_field_store)
 HOLE_FILLS = ["append", "insert", "extend", "add"]  # the methods whose items decide a field's empty container (Gen.field_hole_fill)

@@ -4663,13 +4663,6 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
         self.err(f"property '{name}' of '{short(o.t)}' is read-only")
     if store and ci.slotlimit and name not in ci.slots:
         self.err(f"field '{name}' is outside __slots__ of '{short(ci.name)}'")
-    if name not in ci.ftypes and o.stale != "" and o.stale.split("\t")[0] in self.classes and name in self.classes[o.stale.split("\t")[0]].ftypes:
-        # (a closure variable's read whose isinstance() test a yield or call made stale, of a
-        # field that only the class it narrowed to has: tested again, variables.py's cell_recheck;
-        # a store to another class's object, which CPython would give the attribute, is a TypeError)
-        rechecked = self.cell_recheck(o, "" if store else name)
-        if rechecked.t != "":
-            return self.field(rechecked, name, store)
     if name not in ci.ftypes or (name == " enum int" and self.enum_intlike(o.t)) or (name == " enum str" and self.derives(o.t, "enum$StrEnum")):
         if name in ci.methods:
             self.err(f"{shown(o.t)}.{name} is a method: call it, {name}(...) (methods are not values)")

@@ -2,9 +2,9 @@
 # makes stale, as that function binds the variable again (#2276): a union's member, and an
 # object of a class narrowed to a subclass, read for a method, a field, a method only the
 # subclass has, and a field store. Pystachy read the object as the class tested, a field at the
-# wrong class's layout; the read is now of the variable's own type, and a field or method that
-# only the subclass has is read after a test of the object's class, which raises CPython's
-# AttributeError for another class's object.
+# wrong class's layout; the read is now tested again: a field or method that only the subclass
+# has raises CPython's AttributeError for another class's object, and a method both classes
+# define with one return type is called on the object as it is.
 from typing import Iterator
 
 

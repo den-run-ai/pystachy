@@ -297,13 +297,14 @@ applies. Bytes case methods remain ASCII-only.
   or `KeyboardInterrupt` remains an ordinary exception.
 - **A closure's stale test:** a closure tested a variable of the function around it, then
   yielded, or, in a generator function's closure, called code that may resume that generator,
-  and the function bound the variable again. The read has the variable's own type, as in
-  CPython ([narrowing](typing.md#optional-values-and-narrowing)). Where only the narrowed type
-  compiles (an argument of an annotated parameter, a return, a typed variable), Pystachy tests
-  the value again and raises `TypeError` if it no longer has that type; CPython passes it on
-  ([test](../../tests/deviations/closure_rebound_typed_sink.py)). A store to a field that only
-  the narrowed class has, on an object of another class, also raises `TypeError`, where CPython
-  gives the object the attribute.
+  and the function bound the variable again. Pystachy tests the value again where it is read and
+  raises `TypeError` if the test no longer holds; CPython passes the new value on, as to an
+  annotated parameter ([test](../../tests/deviations/closure_rebound_typed_sink.py)), and fails
+  later or not at all. A read of an attribute only the narrowed class has raises CPython's
+  `AttributeError`; a store to one raises `TypeError`, where CPython gives the object the
+  attribute. Reads whose result does not depend on the test, such as a new test of the variable
+  or `str()`, take the variable's own type, as CPython does
+  ([narrowing](typing.md#optional-values-and-narrowing)).
 
 #### Recursion
 

@@ -63,6 +63,10 @@ class FnBuild:
         # Set where its body starts, from its record and syntax alone: dry() may retain them
         self.cellyield: dict[str, bool] = {}
         self.cellcall: dict[str, bool] = {}
+        # and the reads of those variables in its body with what reads each (analysis.py's
+        # stale_contexts), which decides how a read whose test is stale goes: from its syntax alone
+        self.stalenodes: list[Node] = []
+        self.stalemodes: list[str] = []
 
 
 class FnInfo:

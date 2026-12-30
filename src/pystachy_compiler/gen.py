@@ -1645,6 +1645,7 @@ from src.pystachy_compiler.variables import (
     gen_default_want as variables_default_want,
     gen_dry as variables_dry,
     gen_cell_recheck as variables_cell_recheck,
+    gen_cell_stale as variables_cell_stale,
     gen_early as variables_early,
     gen_empty as variables_empty,
     gen_empty_of as variables_empty_of,
@@ -4512,8 +4513,11 @@ class Gen:
     def dry(self, e: Node, want: str='') -> str:
         return variables_dry(self, e, want)
 
-    def cell_recheck(self, v: Val, attr: str = "") -> Val:
-        return variables_cell_recheck(self, v, attr)
+    def cell_recheck(self, v: Val, nt: str, name: str, attr: str) -> Val:
+        return variables_cell_recheck(self, v, nt, name, attr)
+
+    def cell_stale(self, n: Node, name: str) -> Val:
+        return variables_cell_stale(self, n, name)
 
     def fill(self, n: Node, m: str, args: list[Node], want: str='') -> Val:
         return variables_fill(self, n, m, args, want)

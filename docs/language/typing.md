@@ -656,10 +656,13 @@ that function bind the variable again: a `yield` of the closure and, where the f
 generator, a call that may resume it (the calls listed above for attributes), also at the start
 of a loop whose body does either, and in an `except` block. This holds only where the function
 binds the variable after making the closure, or in a loop around it; a parameter it never
-assigns, or a local it assigns once before the `def`, keeps the narrowing. From there the read
-has the variable's declared type, as CPython's read finds the new value; where only the narrowed
-type compiles, the value is tested again
-([deviation](compatibility.md#errors-and-control-flow)).
+assigns, or a local it assigns once before the `def`, keeps the narrowing. From there each read
+tests the value again and keeps the narrowed type, raising `TypeError` where the function bound a
+value the test excludes ([deviation](compatibility.md#errors-and-control-flow)). Where the
+declared type gives CPython's result, of the same type, the read takes the declared type: a
+truth test, `str()`, `repr()`, `print()`, an f-string field, `isinstance()`, a comparison for
+equality or identity, and, for an `X | None` tested against `None`, its arithmetic, ordering,
+subscripts, iteration, `len()` and attributes, which raise CPython's error for `None`.
 
 Globals, properties and cells assigned by a `nonlocal` closure are not narrowed. Copy their
 value to an ordinary local before testing it. The copy remains

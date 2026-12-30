@@ -179,6 +179,7 @@
   "tests/programs/inference/union_value_methods.py": {"union": [["@f.call", "rejected"], ["@f.main", "unsupported"]]},
   "tests/programs/language/closure_narrowed_then_loop.py": {"union": [["@c.13", "rejected"]]},
   "tests/programs/language/closure_rebound_isinstance.py": {"union": [["@c.0", "rejected"], ["@f.member", "unsupported"]]},
+  "tests/programs/language/closure_stale_retest_unions.py": {"union": [["@c.2", "rejected"], ["@c.3", "rejected"], ["@c.4", "rejected"], ["@c.5", "rejected"], ["@c.6", "rejected"], ["@f.show", "rejected"], ["@f.t2_annotated", "unsupported"], ["@f.t2_shown", "unsupported"]]},
   "tests/programs/language/flow_locals_deferred_read.py": {"union": [["@f.f", "rejected"]]},
   "tests/programs/language/match_protocol_class.py": {"null": [["@f.select", "rejected"]]},
   "tests/programs/language/match_protocol_narrow_inferred.py": {"null": [["@f.label", "rejected"]]},

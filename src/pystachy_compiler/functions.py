@@ -1,6 +1,6 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, str_appends, targets
+from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, stale_contexts, str_appends, targets
 from src.pystachy_compiler.diagnostics import NORETURNS, STRICT, Rejoin, int_program, stub_key
 from src.pystachy_compiler.ir import IFn, Ins, Try, Val, share_operands
 from src.pystachy_compiler.symbols import FnInfo
@@ -472,6 +472,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
                     self.fn.build.cellyield[cv] = True
                 if cv in c.resumed:
                     self.fn.build.cellcall[cv] = True
+        if len(self.fn.build.cellyield) > 0 or len(self.fn.build.cellcall) > 0:
+            voidable: dict[str, bool] = {}
+            for cv in self.fn.build.cellyield:
+                voidable[cv] = True
+            for cv in self.fn.build.cellcall:
+                voidable[cv] = True
+            stale_contexts(body, voidable, self.fn.build.stalenodes, self.fn.build.stalemodes)
     self.none_ends()
     if f.gen:
         self.gen_begin(f)  # (a generator: a call makes it, and runs none of the code below)

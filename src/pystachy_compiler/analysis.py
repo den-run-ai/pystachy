@@ -2371,6 +2371,85 @@ def bind_sites(n: Node, x: str, d: Node, loops: list[int], count: list[int], lin
         where.append(list(inner))
 
 
+# the builtins whose call of a variable's value gives what CPython's gives of the variable's own
+# type, of a type that does not depend on what a test narrowed it to (stale_contexts): a test
+# of it, its text, its length; and the calls an f-string's !r, !s and !a fields make
+STALE_CALLS: list[str] = ["isinstance", "callable", "len", "str", "repr", "print", "bool", "__pys_repr", "__pys_str", "__pys_ascii"]
+STALE_ARITH: list[str] = ["+", "-", "*", "/", "//", "%", "**"]
+
+
+def stale_contexts(body: list[Node], names: dict[str, bool], nodes: list[Node], modes: list[str]) -> None:
+    # the reads of names (a closure's variables whose test a yield or call may make stale) in
+    # code body, but in the functions, lambdas and classes it defines, with what reads each
+    # (nodes, modes): "test" a truth test of it, "cmp:OPS" a comparison, "call:F" builtin F's
+    # positional argument, "fstr" an f-string's field, "arith" an operand of arithmetic, "index"
+    # a subscript's object, "iter" what a loop iterates, "attr:A" the object of attribute A that
+    # is read, "meth:A" that is called, "store:A" that is assigned, "istore" a subscript's object that is assigned or
+    # deleted (a read's first entry is its mode). Where one gives what CPython gives of the
+    # variable's own type, of the same type as the narrowed read's, a stale read is of that own
+    # type; elsewhere it is tested again (variables.py's cell_stale)
+    for st in body:
+        stale_walk(st, names, nodes, modes)
+
+
+def stale_mark(e: Node, mode: str, names: dict[str, bool], nodes: list[Node], modes: list[str]) -> None:
+    if e.kind == "name" and e.s in names:
+        nodes.append(e)
+        modes.append(mode)
+
+
+def stale_test(e: Node, names: dict[str, bool], nodes: list[Node], modes: list[str]) -> None:
+    # e, a truth test: a name, or not, and and or of such tests
+    if e.kind == "unary" and e.s == "not":
+        stale_test(e.kids[0], names, nodes, modes)
+    elif e.kind == "boolop":
+        for x in e.kids:
+            stale_test(x, names, nodes, modes)
+    else:
+        stale_mark(e, "test", names, nodes, modes)
+
+
+def stale_walk(n: Node, names: dict[str, bool], nodes: list[Node], modes: list[str]) -> None:
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return
+    if k == "assign" or k == "annassign" or k == "augassign" or k == "del":
+        for x in n.kids[:-1] if k == "assign" else n.kids if k == "del" else n.kids[:1]:
+            if x.kind == "attr" and len(x.kids) == 1:
+                stale_mark(x.kids[0], ("attr:" if k == "augassign" else "store:") + x.s, names, nodes, modes)
+            elif x.kind == "index" or x.kind == "slice":
+                stale_mark(x.kids[0], "istore", names, nodes, modes)
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "attr" and len(n.kids[0].kids) == 1:
+        stale_mark(n.kids[0].kids[0], "meth:" + n.kids[0].s, names, nodes, modes)
+    if (k == "if" or k == "while" or k == "assert" or k == "compif" or k == "ifexp") and len(n.kids) > 0:
+        stale_test(n.kids[0], names, nodes, modes)
+    elif k == "unary" and n.s == "not":
+        stale_test(n.kids[0], names, nodes, modes)
+    elif k == "cmp":
+        for x in n.kids:
+            stale_mark(x, "cmp:" + n.s, names, nodes, modes)
+    elif k == "call" and len(n.kids) > 1 and n.kids[0].kind == "name" and n.kids[0].s in STALE_CALLS:
+        for x in n.kids[1:2] if n.kids[0].s == "isinstance" or n.kids[0].s == "callable" else n.kids[1:]:
+            stale_mark(x, "call:" + n.kids[0].s, names, nodes, modes)
+    elif k == "fmt" and len(n.kids) == 2 and n.kids[1].kind == "str" and n.kids[1].s == "":
+        stale_mark(n.kids[0], "fstr", names, nodes, modes)
+    elif (k == "binop" and n.s in STALE_ARITH) or (k == "unary" and (n.s == "-" or n.s == "+")):
+        for x in n.kids:
+            stale_mark(x, "arith", names, nodes, modes)
+    elif k == "index" and len(n.kids) > 0:
+        stale_mark(n.kids[0], "index", names, nodes, modes)
+    elif k == "for" and len(n.kids) > 1:
+        stale_mark(n.kids[1], "iter", names, nodes, modes)
+    elif (k == "listcomp" or k == "asynccomp") and len(n.kids) > 2:
+        stale_mark(n.kids[2], "iter", names, nodes, modes)
+    elif k == "compfor" and len(n.kids) > 1:
+        stale_mark(n.kids[1], "iter", names, nodes, modes)
+    elif k == "attr" and len(n.kids) == 1:
+        stale_mark(n.kids[0], "attr:" + n.s, names, nodes, modes)
+    for x in n.kids:
+        stale_walk(x, names, nodes, modes)
+
+
 def binds_count(e: Node, v: str) -> int:
     # how many for clauses and := in code e bind v: a for statement's target, a comprehension's
     # or a compfor loop's, each of which may give the name another type

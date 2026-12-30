@@ -29,7 +29,7 @@ from src.pystachy_compiler.analysis import (
     walrus_values,
 )
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
-from src.pystachy_compiler.dynamic import DYN, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
+from src.pystachy_compiler.dynamic import DYN, DYNINT, DYNTESTED, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
@@ -975,39 +975,118 @@ def gen_read(self, n: Node, want: str) -> Val:
     if name not in self.ltype and name not in self.gtypes and name not in self.funcs and name not in self.aliases and name in self.classes:
         self.class_ready(n)  # (a class value is unbound before its class statement runs)
     if STALE + name in self.narrowed and name not in self.narrowed and name in self.ltype:
-        # (a closure's variable whose test is stale: of its own type, as CPython reads it, but
-        # carrying the narrowed type, which coerce() tests it as where only that type compiles:
-        # cell_recheck)
-        v = self.load_name(name)
-        v.stale = self.narrowed[STALE + name] + "\t" + name
-        return v
+        return self.cell_stale(n, name)  # (a closure's variable whose test is stale: specs.py's STALE)
     return self.load_name(name)
 
-def gen_cell_recheck(self, v: Val, attr: str = "") -> Val:
-    # v, a closure variable's read whose test is stale (Val.stale), where only the type that test
-    # narrowed it to takes it (an argument, a return, a typed variable): the value is tested
-    # again, a TypeError where the function owning the variable bound it to another type since
-    # (docs/language/compatibility.md); Val("", "") where no test of v's type is made here. Where
-    # v's attribute attr is read, which only the narrowed class has, an object of another class
-    # is CPython's AttributeError
-    ps = v.stale.split("\t")
-    nt = ps[0]
+def gen_cell_stale(self, n: Node, name: str) -> Val:
+    # read n of a closure's variable whose test is stale (specs.py's STALE): the function that owns
+    # it may have bound it again. Where what reads it (analysis.py's stale_contexts) gives, of the
+    # variable's own type, what CPython gives, of the type the narrowed read's would have (a test
+    # of it, its text, an optional's operation, which raises CPython's TypeError for None), the read
+    # is of that own type; elsewhere it is tested again (cell_recheck), and of the narrowed type
+    v = self.load_name(name)
+    nt = self.narrowed[STALE + name]
+    mode = ""
+    nodes = self.fn.build.stalenodes
+    for i in range(len(nodes)):
+        if mode == "" and nodes[i] is n:
+            mode = self.fn.build.stalemodes[i]
+    if stale_declared(self, mode, v.t, nt):
+        return v
+    rechecked = self.cell_recheck(v, nt, name, mode[5:] if mode.startswith("attr:") or mode.startswith("meth:") else "")
+    return rechecked if rechecked.t != "" else v
+
+
+def stale_declared(self, mode: str, t: str, nt: str) -> bool:
+    # does a stale read of a variable of type t that a test narrowed to nt give, read in context
+    # mode (analysis.py's stale_contexts) at type t, what CPython gives, of the type a read at nt
+    # would give: a truth test, its text, a comparison for equality or identity, isinstance(); an
+    # optional's arithmetic, ordering, subscript, iteration and attributes, whose operation raises
+    # CPython's TypeError or AttributeError for None; and a member that a class and its subclass
+    # nt have of one type. Not a dynamic value's in a program that opts in to Any nowhere, which
+    # only the narrowed read's operations take
+    if mode == "":
+        return False
+    p = mode.find(":")
+    kind = mode if p < 0 else mode[:p]
+    arg = "" if p < 0 else mode[p + 1 :]
+    if t == DYN:
+        if not dynamic_program() or nt == DYNTESTED:
+            return False
+        return kind == "test" or kind == "fstr" or (kind == "call" and not self.bound(arg))
+    if kind == "test" or kind == "fstr":
+        return True
+    plain = is_opt(t) and not is_union(unopt(t)) and nt == unopt(t)  # (an optional, narrowed by a None test)
+    scalar = nt == "int" or nt == BIG or nt == "float" or nt == "str"
+    if kind == "call":
+        return not self.bound(arg) and (arg != "len" or plain)
+    if kind == "cmp":
+        ops = arg.split(",")
+        if len([o for o in ops if o != "is" and o != "is not" and o != "==" and o != "!="]) == 0:
+            return True
+        return plain and scalar and len([o for o in ops if o not in ["<", "<=", ">", ">=", "==", "!=", "is", "is not"]]) == 0
+    if kind == "arith":
+        return plain and scalar
+    if kind == "index":
+        return plain and (is_list(nt) or is_dict(nt) or is_tuple(nt) or nt == "str")
+    if kind == "iter":
+        return plain and (is_list(nt) or is_dict(nt) or is_tuple(nt) or is_set(nt) or nt == "str")
+    if kind == "attr" or kind == "meth" or kind == "store":
+        c = unopt(t)
+        if plain and (nt in self.classes or kind != "store"):
+            return True
+        if c in self.classes and nt in self.classes and c != nt and self.derives(nt, c) and not is_union(c):
+            return same_member(self, c, nt, arg, kind)
+    return False
+
+
+def same_member(self, c: str, nt: str, a: str, kind: str) -> bool:
+    # does attribute a of an object of class c, which kind ("attr" a read, "meth" a call, "store"
+    # an assignment) uses, give what it gives of the object as one of subclass nt, of one type: a
+    # field of the same type in both; the same method, or a method nt overrides whose call
+    # returns the type both annotate
+    ci = self.classes[c]
+    ni = self.classes[nt]
+    if a in ci.ftypes and a in ni.ftypes:
+        return ci.ftypes[a] == ni.ftypes[a]
+    if kind == "store" or a not in ci.methods or a not in ni.methods:
+        return False
+    f = ci.methods[a]
+    g = ni.methods[a]
+    if f is g:
+        return True
+    same = kind == "meth" or (f.prop and g.prop)
+    return same and f.deco == g.deco and not f.infer and not g.infer and f.node.kids[1].kind != "noann" and g.node.kids[1].kind != "noann" and f.ret == g.ret
+
+
+def gen_cell_recheck(self, v: Val, nt: str, name: str, attr: str) -> Val:
+    # v, a read of closure variable name whose test, which narrowed it to nt, is stale (specs.py's
+    # STALE), as of type nt: tested again, a TypeError where the function owning the variable bound
+    # it to a value of another type since (docs/language/compatibility.md); where it is the object
+    # of attribute attr, CPython's AttributeError for an object without it. Val("", "") where no
+    # test of v's type is made here
     t = v.t
+    if nt == t:
+        return v
     if v.idfrom != "" and t != BIGOPT and (is_opt(t) or is_union(t)):
-        return self.dyn_unbox(Val(v.idfrom, "dyn"), nt).identity(v)  # (its box's test: as load_name's narrowed read)
-    if is_opt(t) and not is_union(unopt(t)) and nt == unopt(t):
-        ok = self.ptr_cmp("!=", v, Val("null", "None")).v
-    elif is_union(unopt(t)) and not is_opt(nt) and not is_union(nt) and nt in umembers(unopt(t)):
-        ok = self.utest(v, [nt], is_opt(t) or self.reference_union(t) or self.object_union(t))
-    elif t in self.classes and nt in self.classes and self.classes[t].tag > 0 and self.derives(nt, t):
-        tag = self.mload("int", v.v)
-        ok = "false"
-        for c in self.classes.values():
-            if c.tag > 0 and self.derives(c.name, nt):
-                hit = self.num_cmp("==", Val(tag, "int"), Val(str(c.tag), "int")).v
-                ok = hit if ok == "false" else self.scalar("or", [Val(ok, "bool"), Val(hit, "bool")])
-    else:
+        # (its box's test, as load_name's narrowed read's)
+        box = Val(v.idfrom, "dyn")
+        ms = umembers(unopt(nt)) if is_union(unopt(nt)) else [unopt(nt)]
+        if is_opt(nt):
+            ms.append("None")
+        stale_raise(self, self.dyn_test(box, ms), v, nt, name, attr)
+        return self.dyn_unbox(box, nt).identity(v)
+    ok = stale_test(self, v, nt)
+    if ok == "":
         return Val("", "")
+    stale_raise(self, ok, v, nt, name, attr)
+    return self.narrow_val(v, nt)
+
+
+def stale_raise(self, ok: str, v: Val, nt: str, name: str, attr: str) -> None:
+    # raise where test ok fails, of a stale read v of variable name (cell_recheck)
+    if ok == "true":
+        return
     if attr != "":
         good = self.label()
         bad = self.label()
@@ -1016,9 +1095,69 @@ def gen_cell_recheck(self, v: Val, attr: str = "") -> Val:
         cls = self.refl_type_attr(self.vnode(v), "__name__")
         self.raise_("AttributeError", self.concat([Val(self.sconst("'"), "str"), cls, Val(self.sconst(f"' object has no attribute '{attr}'"), "str")]).v)
         self.place(good)
-        return self.narrow_val(v, nt)
-    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(ps[1])}' is no {typestr(nt)} here: the function that owns it bound it again after this closure's test")
-    return self.narrow_val(v, nt)
+        return
+    shown = "int" if nt == DYNINT else typestr(nt)
+    self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), f"TypeError: '{short(name)}' is no {shown} here: the function that owns it bound it again after this closure's test")
+
+
+def stale_test(self, v: Val, nt: str) -> str:
+    # i1: does v, a value of a variable's own type, hold one of the type nt a test narrowed it to
+    # (narrow_val's cases), or "" where no test of its type is made here
+    t = v.t
+    m = unopt(t)
+    null = Val("null", "None")
+    if t == DYN:
+        if nt == DYNTESTED:
+            return "true"  # (dynamic operations on its box, whatever it holds: dyn_narrowed)
+        return self.dyn_test(v, ["int", "bool"] if nt == DYNINT else [nt])
+    if nt == "None" and is_opt(t):
+        return self.ptr_cmp("==", v, null).v
+    if is_opt(t) and not is_union(m):
+        ok = self.ptr_cmp("!=", v, null).v
+        if nt == m:
+            return ok
+        if m in self.classes and nt in self.classes and self.classes[m].tag > 0 and self.derives(nt, m):
+            l0 = self.cur
+            lobj = self.label()
+            lend = self.label()
+            self.cbr(ok, lobj, lend)
+            self.place(lobj)
+            hit = class_tag_test(self, v, [nt])
+            l1 = self.cur
+            self.br(lend)
+            self.place(lend)
+            ph = Ins("phi", "bool", "")
+            self.incoming(ph, "false", l0)
+            self.incoming(ph, hit, l1)
+            return self.phi(ph)
+        return ""
+    if is_union(m):
+        nm = unopt(nt)
+        ms = umembers(nm) if is_union(nm) else [nm]
+        if len([x for x in ms if x not in umembers(m)]) > 0:
+            return ""
+        if is_opt(t) and nm == m:
+            return self.ptr_cmp("!=", v, null).v  # (an optional union, narrowed by a None test)
+        ok = self.utest(v, ms, is_opt(t) or self.reference_union(t) or self.object_union(t))
+        if is_opt(nt) and is_opt(t):
+            ok = self.scalar("or", [Val(ok, "bool"), Val(self.ptr_cmp("==", v, null).v, "bool")])
+        return ok
+    if t in self.classes and self.classes[t].tag > 0:
+        ms = umembers(nt) if is_union(nt) else [nt]
+        if len([x for x in ms if x not in self.classes or not (self.derives(x, t) or x in self.classes[t].overlaps)]) == 0:
+            return class_tag_test(self, v, ms)
+    return ""
+
+
+def class_tag_test(self, v: Val, ms: list[str]) -> str:
+    # i1: is v's object (not None) of a class that derives from one of classes ms, by its tag
+    tag = self.mload("int", v.v)
+    ok = "false"
+    for c in self.classes.values():
+        if c.tag > 0 and len([m for m in ms if self.derives(c.name, m)]) > 0:
+            hit = self.num_cmp("==", Val(tag, "int"), Val(str(c.tag), "int")).v
+            ok = hit if ok == "false" else self.scalar("or", [Val(ok, "bool"), Val(hit, "bool")])
+    return ok
 
 def gen_modchk(self, n: Node) -> None:
     # n reads an import binding, or a module's attribute through it

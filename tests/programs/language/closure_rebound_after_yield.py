@@ -1,9 +1,9 @@
 # A generator closure that tests a variable of the function around it, yields, and reads the
 # variable again (#2276): the function binds the variable again while the generator is
 # suspended, and CPython's read finds the new value. Pystachy kept the narrowed type of the
-# test and read None as an int: a segmentation fault in v0.13.0 and v0.14.0. The yield voids
-# the narrowing of a variable that its owner may bind again (specs.py's STALE), so the read is
-# of the variable's own type and its operation raises CPython's TypeError. A loop with a yield
+# test and read None as an int: a segmentation fault in v0.13.0 and v0.14.0. The yield makes
+# the test of a variable that its owner may bind again stale (specs.py's STALE); arithmetic,
+# str() and f-strings read it at its own type, and their operation raises CPython's TypeError. A loop with a yield
 # in its body, a yield in one branch, an except handler, str() and f-strings, and a generator
 # nested two deep, in a closure of the function, take that path.
 from typing import Callable, Iterator

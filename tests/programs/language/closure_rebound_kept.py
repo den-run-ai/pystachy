@@ -1,9 +1,8 @@
 # What a closure's test narrows of a variable of the function around it holds across a yield
 # where that function never binds the variable again once the closure exists (#2276): a
 # parameter, and a local bound once before the def. Where it does bind it again, a read after
-# the yield is of the variable's own type: it still compiles where only the narrowed type fits
-# (an argument of a str parameter, which is tested again), where a test made after the yield
-# narrows it again, and where a local copies it. A closure nested two deep reads the new value
+# the yield is tested again and keeps the narrowed type: an argument of a str parameter, a local
+# that copies it, and a test made after the yield, which narrows it again. A closure nested two deep reads the new value
 # of the outermost function's variable. (No try statement here: in a program with one, the
 # typed-IR check loses the test of a variable kept across a yield, #2277.)
 from typing import Callable, Iterator
