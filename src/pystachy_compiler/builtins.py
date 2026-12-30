@@ -4163,7 +4163,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
             if key == "dict.setdefault" and i == 0 and held(K) != K:
                 v = self.list_hold(v, K)  # (the key it stores, a tuple of ints as the dict holds it: bigints.py)
             if (key == "list.append" or key == "list.insert") and p == "*T" and mc is not None and mc.kids[0].kind == "attr" and mc.kids[0].s == m:
-                self.items_remedy(mc.kids[0].kids[0], o.t, v.t)  # (xs.append(2.5) of a list of ints: the union to annotate xs with)
+                if self.items_remedy(mc.kids[0].kids[0], o.t, v.t):  # (xs.append(2.5) of a list of ints: the union to annotate xs with)
+                    v = Val("undef", pt)  # (or a store a join drops: the next pass compiles it, as coerce's join_hint)
             v = self.coerce(v, pt, f"argument {i + 1} of {tname(o.t)}.{m}()" if is_opt(v.t) else "")
             if self.list_id_kind(o.t) != 0 and p == "*T":
                 idstore = v

@@ -2873,6 +2873,19 @@ def fresh_container(v: Node) -> bool:
     return v.kind == "call" and len(v.kids) == 1 and v.kids[0].kind == "name" and v.kids[0].s in ["list", "dict", "set"]
 
 
+def gives_back(n: Node, name: str) -> bool:
+    # does a return or yield in n (not of a function, class or lambda that n defines) give back
+    # a value that reads variable name: what code outside the function would then take
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return False
+    if n.kind == "return" or n.kind == "yield":
+        return mentions(n, [name])
+    for k in n.kids:
+        if gives_back(k, name):
+            return True
+    return False
+
+
 def own_container(body: list[Node], name: str) -> bool:
     # does each statement of body (into its blocks) that binds variable name assign it, alone, a
     # new container (fresh_container), and none give it away (aliases) or read it in a function,

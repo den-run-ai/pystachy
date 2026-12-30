@@ -279,7 +279,7 @@ the annotation that fixes it; the error itself usually names the annotation:
 
 | Error begins with | Typical cause | Annotate |
 |---|---|---|
-| `expected int, got float: 'xs' holds int items` | a list or dict given a scalar of another type after its first items | the container with the union the error names: `laps: list[int \| float] = []` |
+| `expected int, got str: 'xs' holds int items` | a list or dict given a scalar of another type after its first items (ints and floats join by themselves in a variable's own container) | the container with the union the error names: `names: list[int \| str] = []` |
 | `cannot infer the type of an empty list` | `[]` passed to a function (`total([])`), returned inside a display, or a branch's default | the parameter: `def total(xs: list[float]):` |
 | `expected int, got float`, at a display inside another | displays in one container whose lists hold different types (`{"a": [1, 2], "b": [0.5]}`) | the outer container: `groups: dict[str, list[int \| float]] = {...}` |
 | `cannot infer the type of field` | a field set to `None`, `[]` or `{}` in `__init__` and read before the method that fills it | the field where `__init__` sets it: `self.best: str \| None = None` |
@@ -834,13 +834,20 @@ makes a `list[tuple[str, tuple[int, ...]]]` (each a new tuple, as
 [conversions](compatibility.md#deviations-from-cpython) make; `(1,)` and `("a", "b")` do not join). A display whose items no inferred union holds, such as a
 list or an object among scalars, is an error that names the two remedies: an annotation with
 a [union that holds them](#mixed-scalar-and-container-unions), or the module's
-[dynamic `Any`](../dynamic-any.md) opt-in. A list's or dict's items are not joined after the
-fact: one whose items have a type already, from its display or its first fill, given a scalar of
-another type later (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`) is an error
-that names the union to annotate it with (`xs: list[int | float] = ...`;
-[rejection](../../tests/errors/containers/items_union_append.py)), where the variable or field
-holds a container of its own, one that a display or comprehension of its binding made and that
-nothing else is given ([rejection](../../tests/errors/containers/items_union_alias.py)).
+[dynamic `Any`](../dynamic-any.md) opt-in. A list or dict whose items have a type already, from
+its display or its first fill, joins a scalar of another type given later only for ints and
+floats, in a local or module variable that holds a container of its own: one that a display or
+comprehension of its binding made, that nothing else is given, and that no return or yield gives
+back. Given a float where it holds ints (`xs.append(2.5)` after `xs.append(1)`,
+`d[k] = d.get(k, 0) + 1.5`), or the reverse, it holds `int | float` items, as if annotated so
+([test](../../tests/programs/containers/items_join_int_float.py)). Where the program does not
+compile that way, as where a later `range(xs[0])` takes no float, for a str beside numbers or a
+field's container, and in a program where a module opts in to [promoting ints](../python-int.md)
+(whose lists of ints hold them whole), the store is an error that names the union to annotate
+the container with (`names: list[int | str] = ...`;
+[rejection](../../tests/errors/containers/items_union_str.py),
+[declined](../../tests/errors/containers/items_join_declined.py)), where the variable or field
+holds a container of its own ([rejection](../../tests/errors/containers/items_union_alias.py)).
 A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a

@@ -1699,6 +1699,8 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_items_join as variables_items_join,
+    gen_items_kept as variables_items_kept,
     gen_items_remedy as variables_items_remedy,
     gen_item_fill_calls as variables_item_fill_calls,
     gen_item_fills as variables_item_fills,
@@ -4584,11 +4586,17 @@ class Gen:
     def none_field_empty(self, x: Node, kind: str) -> str:
         return variables_none_field_empty(self, x, kind)
 
-    def items_remedy(self, target: Node, container: str, vt: str) -> None:
+    def items_remedy(self, target: Node, container: str, vt: str) -> bool:
         return variables_items_remedy(self, target, container, vt)
 
     def own_binding(self, name: str) -> bool:
         return variables_own_binding(self, name)
+
+    def items_kept(self, name: str) -> bool:
+        return variables_items_kept(self, name)
+
+    def items_join(self, n: Node) -> str:
+        return variables_items_join(self, n)
 
     def own_field_stores(self, field: str) -> bool:
         return variables_own_field_stores(self, field)

@@ -891,7 +891,10 @@ def gen_stmt_main(self, n: Node) -> None:
             net = self.none_field_empty(t0, ekind)
         if nonempty and net == "" and not self.is_global(t0.s):
             self.err(f"cannot infer the type of '{t0.s}' from None and an empty {ekind}; annotate it ({t0.s}: {ekind}[{'K, V' if ekind == 'dict' else 'T'}] | None = None)")
-        if net != "":
+        ij = self.items_join(n)
+        if ij != "":
+            self.assign(t0, self.expr(val, ij))  # (a container an earlier pass gave ints and floats: of their union, items_join)
+        elif net != "":
             # (x = None, then x = [], o.name = [] of a field given None: what the fill after it
             # shows types the container, which the variable or field holds as T | None from here
             # on, as if annotated so)
