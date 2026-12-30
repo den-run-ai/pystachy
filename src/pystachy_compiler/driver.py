@@ -2905,11 +2905,16 @@ def program_dirs(path: str, home: str) -> list[str]:
     return dirs
 
 
-def prefer_program_ffi(dirs: list[str]) -> None:
-    for d in dirs[:-1]:
-        if program_cache.tracked_isfile(d + "/ffi.py") or program_cache.tracked_isfile(d + "/ffi/__init__.py"):
-            del MODULES["ffi"]  # (the program's own ffi module comes first, as under CPython: Pystachy's is not imported then)
-            break
+def prefer_program_modules(dirs: list[str]) -> None:
+    # the builtin modules that a module of the program's own of the same name, on the module path
+    # ahead of lib/, replaces, as CPython imports that file first: ffi, and tempfile, a Python file
+    # in CPython (whose TemporaryFile() and NamedTemporaryFile() lib/_pystachy_tempfile.py then
+    # does not give the program: loader.py's tempfile_calls). Pystachy's is not imported then
+    for name in ("ffi", "tempfile"):
+        for d in dirs[:-1]:
+            if program_cache.tracked_isfile(d + "/" + name + ".py") or program_cache.tracked_isfile(d + "/" + name + "/__init__.py"):
+                del MODULES[name]
+                break
 
 
 def main() -> None:
@@ -3096,7 +3101,7 @@ def main() -> None:
     if pcexe != "":
         timing_end("driver.prepare_run", total)
         cached_run.execute(pcexe, diagnostics.SRC, argv[3:])
-    prefer_program_ffi(dirs)
+    prefer_program_modules(dirs)
     f = open(diagnostics.SRC, "r", encoding=RAW)
     ext = diagnostics.SRC[diagnostics.SRC.rfind("/") + 1 : -3] if cmd == "ext" and diagnostics.SRC.endswith(".py") else ""
     if pcroot != "":

@@ -68,6 +68,36 @@ class ImportFileKindTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr.decode())
                     self.assertIn(b"define i32 @main(", result.stdout)
 
+    def test_program_tempfile_replaces_the_builtin(self):
+        # A program's own tempfile.py comes first, as under CPython (driver.prefer_program_modules):
+        # its functions, never lib/_pystachy_tempfile.py's (loader.tempfile_calls), nor the builtin
+        # mkdtemp(); without one, the calls are lib's. Not a corpus case: tests/ shadows no stdlib name
+        root = Path(__file__).resolve().parent.parent
+        mains = {"import": 'import tempfile\nprint(tempfile.gettempdir())\n'
+                           'print(tempfile.NamedTemporaryFile("w"))\nprint(tempfile.mkdtemp())\n',
+                 "from": 'from tempfile import NamedTemporaryFile, gettempdir, mkdtemp\n'
+                         'print(gettempdir(), NamedTemporaryFile("w"), mkdtemp())\n'}
+        own = ('def gettempdir():\n    return "own gettempdir"\n'
+               'def NamedTemporaryFile(mode):\n    return "own named " + mode\n'
+               'def mkdtemp():\n    return "own mkdtemp"\n')
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
+        environment["PYSTACHY_HOME"] = str(root)
+        for form, main in mains.items():
+            for suffix in ("tempfile.py", "tempfile/__init__.py", ""):
+                with self.subTest(form=form, own=suffix), tempfile.TemporaryDirectory() as temporary:
+                    work = Path(temporary)
+                    source = work / "main.py"
+                    source.write_text(main)
+                    if suffix:
+                        (work / suffix).parent.mkdir(parents=True, exist_ok=True)
+                        (work / suffix).write_text(own)
+                    result = subprocess.run([sys.executable, str(root / "pystachy.py"), "ir", str(source)],
+                                            env=environment, capture_output=True, timeout=60, cwd=root)
+                    self.assertEqual(result.returncode, 0, result.stderr.decode())
+                    for text in (b"own gettempdir", b"own named ", b"own mkdtemp"):
+                        self.assertEqual(text in result.stdout, bool(suffix), text)
+                    self.assertEqual(b"_pystachy_tempfile" in result.stdout, not suffix)
+
 
 class BindingTargetTests(unittest.TestCase):
     @staticmethod

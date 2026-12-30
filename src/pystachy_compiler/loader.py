@@ -2650,11 +2650,14 @@ def tempfile_calls(n: Node) -> None:
     # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
     # mode is a literal or which give none, and of gettempdir(), through a name that a top-level
     # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
-    # tempfile import NamedTemporaryFile as N): each is made a call of the TEMPCALLS name for its
+    # tempfile import NamedTemporaryFile as N), where tempfile is the builtin module (no module of
+    # the program's own replaces it): each is made a call of the TEMPCALLS name for its
     # function and mode, lib/_pystachy_tempfile.py's function, imported after the module's docstring
     # and __future__ imports; a from import whose name is only called so drops it. Another call, a
     # call with a star argument or a mode that is not a literal, stays tempfile's, which the
     # compiler rejects, as it rejects the module's other names
+    if "tempfile" not in MODULES:
+        return  # (the program's own tempfile module replaces the builtin one: driver.prefer_program_modules)
     mods: dict[str, bool] = {}
     funcs: dict[str, str] = {}
     for st in n.kids:

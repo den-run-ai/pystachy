@@ -1250,9 +1250,13 @@ changed size during iteration`. An empty heap raises `IndexError: index out of
 range`, and `heapify()` of more than 2,500 items compares in the C module's
 cache-friendly order.
 
-`merge` does not compile: its heap entries are lists that mix an item, an int and the
-iterator's `__next__` method, and a list's items share one type. Pass `file.readlines()`
-rather than an open file directly. Materialize a generator expression with a supported
+`merge` merges lazily, breaks ties by the order of its inputs and reads them in CPython's
+order, also with `key=` and `reverse=` ([test](../tests/programs/library/lib_heapq_merge.py)).
+Its heap holds tuples of an item (or its key) and the input's order, with the iterators beside
+it, where CPython's holds lists that mix an item, an int and the iterator's `__next__` method.
+Its inputs share one type: inputs of different types (a list and a tuple), and no input at all,
+are compile-time errors ([error test](../tests/errors/library/lib_heapq_merge_mixed.py)). Pass
+`file.readlines()` rather than an open file directly. Materialize a generator expression with a supported
 consumer before passing it to a top-k function.
 
 ### `graphlib`
@@ -1620,9 +1624,13 @@ Supported APIs are `fmean` (including weights), `geometric_mean`, `median`,
 CPython's `math.sumprod` algorithm; unsupported iterators are materialized first.
 
 - `median` of ints or bools returns their union with `float`, as CPython returns the middle
-  item of an odd number of them and the mean of the two middle ones otherwise. `quantiles`
-  requires floats: of ints CPython returns `n - 1` copies of a single data point, ints, and
-  floats otherwise ([error test](../tests/errors/library/lib_statistics_quantiles_int.py)).
+  item of an odd number of them and the mean of the two middle ones otherwise. `quantiles` of
+  ints returns a list of that union too: CPython returns `n - 1` copies of a single data point,
+  ints, and floats otherwise; of floats it returns a `list[float]`
+  ([test](../tests/programs/library/lib_statistics_quantiles_int.py)). In a module that opts in
+  to [promoting ints](../docs/python-int.md), arithmetic of such an item with an int is rejected
+  at compile time (a promoting int is no member of a closed union with a float): convert the item
+  first.
   `median_low` and `median_high` retain the item type. `median` of strings is unsupported.
 - `mode` and `multimode` cannot use float keys. String inputs iterate code points.
 - `Decimal` data is not accepted: natively the module does not load `decimal`, so a program
@@ -2033,7 +2041,9 @@ include `abspath`, `relpath`, `expanduser` and `commonprefix`.
 
 ### `tempfile`
 
-`tempfile` is a compiler builtin, whose `mkdtemp()` the runtime makes. A call of
+`tempfile` is a compiler builtin, whose `mkdtemp()` the runtime makes; a program's own
+`tempfile.py` or `tempfile/__init__.py` in its directory or on `PYSTACHY_PATH` replaces it, as
+under CPython, which imports that file (`tools/test_loader_preprocessing.py`). A call of
 `tempfile.TemporaryFile()` or `tempfile.NamedTemporaryFile()` whose mode is a literal (or which gives
 none, `"w+b"`), and of `tempfile.gettempdir()`, through a name that the module's top-level
 `import tempfile` (with `as` or without) or `from tempfile import ...` binds and nothing else in it

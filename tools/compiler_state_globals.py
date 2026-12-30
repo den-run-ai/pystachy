@@ -210,7 +210,7 @@ WRITERS = {
     "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.rewind_globals", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec", "interfaces.gen_iface_of"},
-    "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_ffi"},
+    "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_modules"},
     "source_lines.PROGRAM": {"driver.main"},
     "ir.TMPNAMES": {"ir.tmpname"},
     "ir.LABELNAMES": {"ir.labelname"},
