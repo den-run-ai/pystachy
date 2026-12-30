@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -493,6 +493,12 @@ def gen_gen_ret(self, v: Val) -> None:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
     elif v.t != "None":
         i.a = [Val(self.to_slot(v), "%slot")]
+    if v.t != "None" and return_identity(v.t, self.idhere()):
+        # a number's identity box, as a call's %idret gives it (null for a new number), which the
+        # reader of the value takes (gen_returned); a fresh optional's box is only its
+        # representation, as gen_slots passes a yield's
+        fresh = v.t in ["opt[int]", "opt[float]"] and v.idfrom == "" and v.idslot == ""
+        i.a = i.a + ([] if len(i.a) == 2 else [Val("null", "%ptr")]) + [Val("null", "dyn") if fresh else self.dyn_id_arg(v)]
     self.put(i, 2)
     self.term = True
 
@@ -908,19 +914,31 @@ def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
         v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
     else:
         v = self.from_word(s, r)
+    # (and a number's identity box, which gen.ret kept: utils.return_identity)
+    ia = self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False))) if return_identity(r, self.idhere()) else ""
+    identity = self.mload("dyn", ia) if ia != "" else ""
     if not keep:
-        self.gen_forget(pr)
-    return v
+        self.gen_forget(pr, identity != "")
+    elif identity != "":
+        # read again (a task's result()): a new number gets its box at the first read, which the
+        # promise keeps, so that every read gives that object, as CPython's task its one result
+        box = self.dyn_id_box(yield_snapshot(self, v, identity))
+        self.mstore("dyn", box.v, ia)
+        identity = box.v
+    return yield_snapshot(self, v, identity)
 
 
-def gen_gen_forget(self, p: str) -> None:
+def gen_gen_forget(self, p: str, identity: bool = False) -> None:
     # the value that the generator whose promise is at p returned (GENRET, and a promoting int's
     # pointer in GENRETP), once the step that finished it has given it to its consumer or to no
     # one: forgotten, as CPython's generator keeps no reference to it, only the StopIteration of
-    # that step does (#2174)
+    # that step does (#2174); with its identity box, where the reader knows its promise has one
+    # (a consumer that knows no return type leaves the box to the frame, a number's object only)
     self.mstore("int", "0", self.maddr("int", p, str(GENRET)))
     if int_program():
         self.mstore("int", "0", self.maddr("int", p, str(GENRETP)))
+    if identity:
+        self.mstore("dyn", "null", self.maddr("int", p, str(generator_slots(self.gproto, int_program(), False))))
 
 
 def gen_yield_from_iter(self, what: str) -> None:

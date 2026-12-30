@@ -13,13 +13,13 @@ None (a bare yield in __await__), and send() sends None. See docs/internals.md#c
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import int_program, shown
 from src.pystachy_compiler.frames import Exit
-from src.pystachy_compiler.generators import binds
+from src.pystachy_compiler.generators import binds, yield_snapshot
 from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE, GENVAL
 from src.pystachy_compiler.syntax import Node, has_kind, mk
-from src.pystachy_compiler.utils import coro_is, cret, fbits, is_const, lib_source, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, tname, typestr, unopt
+from src.pystachy_compiler.utils import coro_is, cret, fbits, is_const, lib_source, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, return_identity, tname, typestr, unopt
 
 # CPython 3.13's messages
 REUSED = "cannot reuse already awaited coroutine"
@@ -432,11 +432,14 @@ def gen_stop_keep(self, v: Val) -> None:
     if b.stoptype == "":
         b.stoptype = v.t
         b.stopslot = "none" if v.t == "None" else self.alloca(v.t, "")
+        b.stopid = self.alloca("dyn", "") if return_identity(v.t, self.idhere()) else ""
     elif b.stoptype != v.t:
         b.stoptype = "?"  # (sends of coroutines that return different types: not read)
         return
     if v.t != "None":
         self.mstore(v.t, v.v, b.stopslot)
+    if b.stopid != "":
+        self.mem_store(Val(b.stopid, "&dyn"), self.dyn_id_arg(v))  # (its identity box: gen_returned)
 
 
 def gen_stop_read(self, n: Node) -> Val:
@@ -448,7 +451,8 @@ def gen_stop_read(self, n: Node) -> Val:
         return Val("", "")
     if b.stoptype == "None":
         return Val("null", "None")
-    return Val(self.mload(b.stoptype, b.stopslot), b.stoptype)
+    v = Val(self.mload(b.stoptype, b.stopslot), b.stoptype)
+    return yield_snapshot(self, v, self.mem_load(Val(b.stopid, "&dyn")).v) if b.stopid != "" else v
 
 
 def not_awaitable(kind: str, t: str) -> str:

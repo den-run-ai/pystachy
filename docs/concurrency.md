@@ -73,6 +73,60 @@ An `abi3t` extension refuses import under `PYTHON_GIL=0` or `-X gil=0`. The dail
 free-threaded CPython 3.15 ([other CPython versions](testing.md#other-cpython-versions)). See the
 [extension threading and host-lifetime contract](ffi.md#threading-and-host-lifetime).
 
+## Tasks on one thread
+
+A compiled program runs `asyncio` tasks on its one thread. This program, kept as
+`tests/programs/library/lib_asyncio_example.py`, prints the same lines under CPython and
+Pystachy:
+
+```python
+import asyncio
+
+
+async def produce(queue: asyncio.Queue[int], count: int) -> None:
+    for item in range(count):
+        await queue.put(item)  # waits while the queue holds two items
+        print("put", item)
+    await queue.put(-1)  # tells the consumer to stop
+
+
+async def consume(queue: asyncio.Queue[int]) -> int:
+    total = 0
+    while True:
+        item = await queue.get()
+        if item < 0:
+            return total
+        print("got", item)
+        total += item
+
+
+async def square(n: int) -> int:
+    await asyncio.sleep(0)  # lets the other tasks run
+    return n * n
+
+
+async def main() -> None:
+    queue: asyncio.Queue[int] = asyncio.Queue(maxsize=2)
+    producer = asyncio.create_task(produce(queue, 4))
+    total = await consume(queue)  # put 0, put 1, got 0, got 1, put 2, put 3, got 2, got 3
+    await producer
+    print("total", total)  # total 6
+    squares = await asyncio.gather(square(1), square(2), square(3))
+    print("squares", squares)  # squares [1, 4, 9]
+    try:
+        async with asyncio.timeout(0.01):
+            await asyncio.sleep(10)
+    except TimeoutError:
+        print("timed out")  # timed out
+
+
+asyncio.run(main())
+```
+
+Not there: I/O (streams, sockets, subprocesses), threads and executors (`to_thread()`,
+`run_in_executor()`), `gather(return_exceptions=True)` and `contextvars`. The
+[compatibility notes](../lib/compatibility.md#asyncio) list the other differences.
+
 ## Process pools today
 
 Create `work.py` with an exported function:

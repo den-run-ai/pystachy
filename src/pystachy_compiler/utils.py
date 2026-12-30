@@ -52,6 +52,20 @@ def generator_identity(t: str, tracking: bool) -> bool:
     return tracking and t in ["int", "float", "opt[int]", "opt[float]"]
 
 
+def return_identity(t: str, tracking: bool) -> bool:
+    # A number that a generator or coroutine returns (its R; a promoting int's BIG as int) keeps
+    # its object's identity box in the same companion word, after the promise's words: gen.ret
+    # stores it once the frame is cleared, and the reader of the value (gen_returned) takes it
+    return generator_identity("int" if t == BIG else t, tracking)
+
+
+def promise_identity(f: FnInfo, tracking: bool) -> bool:
+    # does generator or coroutine function f's promise end with that word: it yields or returns
+    # a number. A consumer that knows only gen[Y] (no R) clears it where Y is a number
+    r = targs(f.ret)[2] if f.ret.startswith("coro[") else f.gret
+    return generator_identity(targs(f.ret)[0], tracking) or return_identity(r, tracking)
+
+
 def generator_slots(protocol: bool, promoting: bool, identity: bool) -> int:
     # The identity word follows the existing promise, so ordinary frames keep
     # their old extent. The whole frame comes from scanned coroutine storage.

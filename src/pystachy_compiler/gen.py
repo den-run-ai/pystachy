@@ -4823,8 +4823,8 @@ class Gen:
     def gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
         return generators_gen_returned(self, h, r, keep)
 
-    def gen_forget(self, p: str) -> None:
-        return generators_gen_forget(self, p)
+    def gen_forget(self, p: str, identity: bool = False) -> None:
+        return generators_gen_forget(self, p, identity)
 
     def gen_stop(self) -> None:
         return generators_gen_stop(self)
