@@ -367,6 +367,11 @@ or generator/async initializers retain eager formatting
   statements after resolved imports raise it but cannot keep the `except` clauses, as where a
   `def` follows a statement that may raise ([test](../../tests/deviations/optional_subclass_def_after.py)).
   See [optional imports](modules.md#optional-imports).
+- **Classes of a rerun module:** where a failed import's module runs its code again at the next
+  import, CPython's class statements make new classes, and objects made during the failed run
+  keep the old ones; Pystachy keeps one class per class statement, so `isinstance()`,
+  `issubclass()`, `type(x) is C` and `except` clauses take such an object for an instance of the
+  rerun's class ([test](../../tests/deviations/rerun_module_class.py)).
 - **Unbound globals** read as `m.x` raise `AttributeError` without CPython's
   circular-import/renaming hints. `from m import x` raises `ImportError`, using the
   file path from compilation rather than a runtime installation; a function's from-import of a

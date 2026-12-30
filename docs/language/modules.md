@@ -48,7 +48,8 @@ CPython bytecode execution; see [library scope](../stdlib.md#library-scope).
 Packages, namespace packages, submodules, relative imports, `import a.b as x`,
 `from ... import`, `from m import *` and circular imports are supported. A Python module's
 top-level code runs once, when its first import executes; after a failed import, a later
-import runs that code again.
+import runs that code again. Its class statements still make the classes of the first run, which
+CPython makes anew ([deviation](../../tests/deviations/rerun_module_class.py)).
 
 `__name__` and `m.__name__` are the module's name, and `__debug__` is `True`.
 `__doc__`, `m.__doc__` and `from m import __doc__` give the module's docstring, cleaned as
