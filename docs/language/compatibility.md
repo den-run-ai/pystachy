@@ -668,7 +668,8 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 
 Other rejections:
 
-- **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
+- **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`) where no later fill of
+  that item shows what it holds; unresolved empty
   literals; an empty field read before code that fills it; empty template returns whose
   default `list[int]` / `dict[int, int]` type does not fit and whose context supplies none. See
   [inference](typing.md#variables-and-empty-containers) and

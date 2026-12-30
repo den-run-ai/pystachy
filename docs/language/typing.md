@@ -466,11 +466,23 @@ initially untyped empty bindings retain the existing inference machinery. A name
 that is deleted or may be read before assignment is not retyped. Python's scoping
 rules and the compiler's existing unbound-variable checks continue to apply.
 
-Empty `[]` and `{}` take their types from an annotated variable, parameter, field or return
-context. Otherwise their first useful operation determines the type: `append`, `insert`,
-`extend`, item or slice assignment, `+=`, `setdefault`, `get(key, default)`, or reassignment.
+Empty `[]` and `{}`, and `list()` and `dict()` without arguments, take their types from an
+annotated variable, parameter, field or return context. Otherwise their first useful operation
+determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=` (also
+`xs = xs + ys`), `setdefault`, `get(key, default)`, a dict's `update(mapping)`, or reassignment.
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
-uses the same principle with `add`, `update`, or set operators.
+uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
+`evens, odds = [], []`, each name gets its own empty container, which its own first fill types
+([test](../../tests/programs/containers/empty_tuple_targets.py)).
+
+A dict whose first fill stores an empty container as an item, `d[k] = []` (also `{}`, `set()`,
+or `d.setdefault(k, [])` on its own), takes its type from the first later use that shows what
+such an item holds: a fill of an item, `d[k].append(v)`, `insert`, `extend`, `d[k] += xs`,
+`d[k][k2] = v`, a set's `add` and `update`, or a store of a value that is not empty. The idiom
+`if k not in d: d[k] = []` followed by `d[k].append(v)` gives `d` the type `dict[K, list[V]]`
+([test](../../tests/programs/containers/empty_item_list_fill.py),
+[rejection](../../tests/errors/containers/empty_item_unfilled.py)). The item's fill must read only
+variables whose types are known where the dict is first used; one level of items is inferred.
 
 A list display of `None` items (`[None, None]`, `[None] * n`) or a dict display whose values
 are all `None`, assigned to a variable without an annotation, works the same way: the first
@@ -486,7 +498,9 @@ If a local container is never filled, its use context may supply its type.
 A field of a class, of the main module or an imported one, works the same way when the class
 assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
 field that the program compiles (`append`, `insert`, `extend`, `add` or item assignment,
-through `self` or another object of the class) types it, also from a later method or function. A read that needs the
+through `self` or another object of the class, and a dict's `get(k, v)` and `setdefault(k, v)`
+whose default is neither `None` nor empty) types it, also from a later method or function
+([test](../../tests/programs/containers/empty_field_get_default.py)). A read that needs the
 type before any code fills the field, or a fill with an empty display, is rejected; annotate the
 field then (`self.items: list[int] = []`)
 ([test](../../tests/programs/classes/field_empty_list_fill.py),
@@ -497,7 +511,7 @@ it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These
 field yet, and need its annotation: a fill through an alias (`xs = self.xs`), a chained
 assignment, a nested function or a comprehension; `extend` of a tuple or generator; `.get()`,
 `.clear()` and other methods before the first fill; and an empty display stored in it
-(`self.by[k] = []`, as for a local). A field belongs to the class that assigns it, so subclasses
+(`self.by[k] = []`, which types a local's dict only through the fill of the item that follows). A field belongs to the class that assigns it, so subclasses
 that fill it with different types are rejected.
 
 A global container can be typed by a function's first use, including a function in another

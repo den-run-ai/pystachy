@@ -843,6 +843,7 @@ from src.pystachy_compiler.declarations import (
     gen_field_lookahead as declarations_field_lookahead,
     gen_field_fills as declarations_field_fills,
     gen_set_fkk as declarations_set_fkk,
+    gen_field_default_typed as declarations_field_default_typed,
     gen_field_empty as declarations_field_empty,
     gen_refine_field_hole as declarations_refine_field_hole,
     gen_field_hole_fill as declarations_field_hole_fill,
@@ -1645,6 +1646,7 @@ from src.pystachy_compiler.variables import (
     gen_dry as variables_dry,
     gen_early as variables_early,
     gen_empty as variables_empty,
+    gen_empty_default_typed as variables_empty_default_typed,
     gen_empty_of as variables_empty_of,
     gen_fill as variables_fill,
     gen_fill_calls as variables_fill_calls,
@@ -1658,9 +1660,12 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_item_fill_calls as variables_item_fill_calls,
+    gen_item_fills as variables_item_fills,
     gen_live_blocks as variables_live_blocks,
     gen_load_name as variables_load_name,
     gen_lookahead as variables_lookahead,
+    gen_lookahead_items as variables_lookahead_items,
     gen_modchk as variables_modchk,
     gen_modframe as variables_modframe,
     gen_modtype as variables_modtype,
@@ -1693,6 +1698,7 @@ from src.pystachy_compiler.variables import (
     gen_static_whole as variables_static_whole,
     gen_store_name as variables_store_name,
     gen_target_type as variables_target_type,
+    gen_tuple_hole as variables_tuple_hole,
     gen_twin as variables_twin,
     gen_twins as variables_twins,
     gen_type_reads as variables_type_reads,
@@ -4503,6 +4509,24 @@ class Gen:
 
     def fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         return variables_fill_calls(self, n, name, found)
+
+    def item_fills(self, body: list[Node], name: str, kind: str, found: list[Node]) -> bool:
+        return variables_item_fills(self, body, name, kind, found)
+
+    def item_fill_calls(self, n: Node, name: str, kind: str, found: list[Node]) -> None:
+        return variables_item_fill_calls(self, n, name, kind, found)
+
+    def lookahead_items(self, body: list[Node], names: list[str], key: Node, kind: str, ahead: bool) -> str:
+        return variables_lookahead_items(self, body, names, key, kind, ahead)
+
+    def tuple_hole(self, t0: Node, i: int, e: Node) -> bool:
+        return variables_tuple_hole(self, t0, i, e)
+
+    def empty_default_typed(self, f: Node, args: list[Node], want: str) -> bool:
+        return variables_empty_default_typed(self, f, args, want)
+
+    def field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
+        return declarations_field_default_typed(self, c, x, args)
 
     def typed_now(self, e: Node, own: str='') -> bool:
         return variables_typed_now(self, e, own)

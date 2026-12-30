@@ -1,6 +1,6 @@
 # d.setdefault(k, []).append(v) and d.setdefault(k, {})[k2] = v show what an empty d holds,
-# also to a read before them; and a function whose first fill of an empty global shows nothing
-# (REG[k] = []) is not what types it, when another function's fill does.
+# also to a read before them; and of two functions that fill an empty global read before both,
+# one that stores an empty list in it (REG[k] = []) and appends to it can type it too.
 def group(xs: list[int]) -> None:
     d = {}
     for x in xs:
