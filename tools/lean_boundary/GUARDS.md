@@ -362,8 +362,8 @@ collector-scanning obligations ([GC.md](GC.md)) in `examples/union_guards.py`,
 `examples/union_defaults.py`, `examples/gc_arrays.py`, `examples/null_guards.py`,
 `examples/null_reloads.py` and `examples/field_init.py`.
 This small gate does not claim complete-corpus acceptance. Programs whose union values
-come from closure cells or from library initializers' defaults remain investigation targets
-(Typed union memory, below, covers fields, globals, containers and callees).
+come from library initializers' defaults remain investigation targets (Typed union memory,
+below, covers fields, globals, containers, closure cells and callees).
 [`test_lean_union_effects.py`](../test_lean_union_effects.py) corrupts
 `union_effects.py`: each kind of possible box write, placed in the callee `bump`,
 restores the conservative rules; a return outside its declared
@@ -460,6 +460,29 @@ operation that may write globals (`check_lean_effects`) may change to a value of
 A load of it is paired with it, as a private slot's load is, until it is stored or such an
 operation runs: a test of the loaded value narrows the global, so a reload after a None test
 is not None (`vars()` of a module global in a loop).
+
+A closure cell of a union `T` is typed union memory too, a key `("cell", T)` (`closure_cells`).
+A closure's object is the `rt alloc` that a value of type `fn[c:K:name]` is of, or that a direct
+call of `@c.K.n` is given as its environment (a generator expression's). Its construction
+stores into word k (`mach.store` at `mach.addr(object, k)`) a cell's pointer: a cell the
+constructing function allocates, or the pointer it loads from word j of its own environment, which
+is what each construction of its own kind stores at j. A word is a cell of `T` where every
+construction stores there a cell that is only loaded and stored whole at addresses of type `&T`,
+or passed to a construction. Any other address of type `&T` stored through, or a cell pointer
+used otherwise, leaves `T` no key. Each store into a cell, by its owner or by a closure
+(`nonlocal`), is a write of the key. Within a function a cell is a location, as a tracked
+global is. A closure's cell holds a member of its domain when the closure runs, or null unless
+every path from each allocated cell's allocation to each construction that stores it stores into
+it (a path that allocates it again starts a new cell's). A cell the function
+allocates is null until stored. A store through another address than a slot, field or global,
+and code that may write objects, may change a cell to a value of its domain. A call,
+initializer, indirect call, runtime function or generator resumption changes none of the
+function's own environment's words that `ownedcells` names, which only their owner stores.
+Its own suspension may change any. In `closure_call_narrowed.py`, `union_isinstance`'s `g`
+tests its owner's `int | str` cell, calls `cb`, and reads the cell again as the str its test
+found. Lean rejects `g` where it loads the cell from the word of `cb`'s cell, where the owner
+stores null or a raw word into the cell, where the owner stores it only after `g` has run, and
+where `ownedcells` does not name the cell.
 
 A word read as `None` (`slot.unpack` of a tuple's `None` item, at a variable index) is null:
 the IR's operand and container item types are trusted, as for every other packed word.

@@ -706,6 +706,44 @@ class UnionMemoryTests(unittest.TestCase):
                 store["operands"][2] = dict(store["operands"][1])
                 self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
 
+    def test_a_closures_union_cell_is_read_in_its_domain(self):
+        # (tests/programs/language/closure_call_narrowed.py: union_isinstance's g tests its owner's
+        # int | str cell, calls cb, and reads the cell again as the str its test found. Each store
+        # into the cell is proved in its union, the owner stores it before it makes g, and only the
+        # owner stores it (ownedcells). Corruptions: g loading the cell's pointer from the word of
+        # cb's cell, the owner storing null or a raw word into the cell, the owner storing it only
+        # after g has run, and a cell ownedcells does not name)
+        snapshot = inspect(ROOT / "tests/programs/language/closure_call_narrowed.py", Path(self.temp.name) / "narrowed")
+        self.assertEqual(self.status(copy.deepcopy(snapshot), "@c.4.1"), "accepted")
+        def found(mutated, symbol, predicate):
+            return next(op for _, _, op in self.operations(self.function(mutated, symbol)) if predicate(op))
+        def cell_store(op):
+            return op["op"] == "mem.store" and op["operands"][0]["type"] == "&" + UNION
+        with self.subTest(case="another word"):
+            mutated = copy.deepcopy(snapshot)
+            found(mutated, "@c.4.1", lambda op: op["op"] == "mach.addr" and op["operands"][1]["value"] == "0")[
+                "operands"][1]["value"] = "1"
+            self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+        for value in ("null", "5"):
+            with self.subTest(case="stored", value=value):
+                mutated = copy.deepcopy(snapshot)
+                found(mutated, "@f.union_isinstance", cell_store)["operands"][1] = {"value": value, "type": UNION}
+                self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+        with self.subTest(case="read before the store"):
+            mutated = copy.deepcopy(snapshot)
+            entry = self.function(mutated, "@f.union_isinstance")["blocks"][0]["operations"]
+            store = next(op for op in entry if cell_store(op))
+            entry.remove(store)
+            call = next(op for op in entry if op["op"] == "call" and op["text"] == "@c.4.1")
+            entry.insert(entry.index(call) + 1, store)
+            self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+        with self.subTest(case="not owned"):
+            # (were the cell also stored by a nested function, cb's call might store a member
+            # other than the str g's test found)
+            mutated = copy.deepcopy(snapshot)
+            mutated["lowering"]["functions"]["@c.4.1"]["ownedcells"] = []
+            self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+
     def test_a_generators_returned_word_is_a_word_of_what_it_returns(self):
         # (tests/programs/generators/gen_value_returned.py: sub_union, a Generator[int, None,
         # int | str], returns boxes of its union, which delegate reads through gen.value and tests;
