@@ -38,7 +38,9 @@ from src.pystachy_compiler.specs import IROPS, RUNTIME  # noqa: E402
 DEFAULT_CHECKER = ROOT / "tools/lean_boundary/.lake/build/bin/pystachy-access"
 MAX_INSTRUCTIONS = 16384
 MAX_NODES = 65536
-MAX_FACTS_AT = 4096
+# (facts inferred at one point: a wide object's field cells grow quadratically, and its 130 fields
+# need 65,536; the certificate's own bounds, MAX_FACTS and the checker's, still apply)
+MAX_FACTS_AT = 65536
 MAX_FACTS = 1048576
 MAX_CANDIDATE_BYTES = 64 * 1024 * 1024
 MIN_I64 = -(2 ** 63)
