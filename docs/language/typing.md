@@ -539,7 +539,14 @@ that assigns it, unless it is a template (a parameter without an annotation), is
 first; `self.x = v` in a method of an unrelated class assigns that class's own field, not this
 one. A comparison with `None` by `is` needs no type. A global or field that no code gives
 another value reads as `None`. If a later compiled store reveals a global's type, inference
-revisits its earlier reads and copies, including across calls to template setters. This
+revisits its earlier reads and copies, including across calls to template setters. A field's
+code compiled under such a comparison, where the field read as `None` (`if self.x is None:
+raise ...` before `return len(self.x)`), is compiled again once a later store gives the field
+a type, with the field typed `T | None` from `__init__` on, as if annotated
+([#2283](https://github.com/den-run-ai/pystachy/issues/2283),
+[test](../../tests/programs/inference/field_none_narrowed.py)); where that code cannot be
+compiled while the field reads as `None` (`list(self.x)`), the program is rejected
+([rejection](../../tests/errors/inference/field_none_narrowed_list.py)). This
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:
 `last: str | None = None`, `self.next: Node | None = None`.
 
