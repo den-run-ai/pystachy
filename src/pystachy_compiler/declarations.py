@@ -1266,6 +1266,23 @@ def class_binds(body: list[Node]) -> dict[str, int]:
     return n
 
 
+def split_chains(body: list[Node]) -> list[Node]:
+    # class body body, where a chained assignment of a constant or a name to names (tol = rel = 0,
+    # __add__ = __radd__ = plus) is an assignment for each name, in order: CPython binds each to
+    # the one value, which the constant, or the name read again, is (a name that a target binds
+    # holds that value by then). Not one of another value, which binds every name to one object
+    # (a = b = []), nor one to other targets
+    out: list[Node] = []
+    for st in body:
+        v = st.kids[-1] if st.kind == "assign" and len(st.kids) > 2 else None
+        if v is None or not (is_const(v) or v.kind == "name") or v.kind == "noann" or len([t for t in st.kids[:-1] if t.kind != "name"]) > 0:
+            out.append(st)
+            continue
+        for i in range(len(st.kids) - 1):
+            out.append(mk("assign", st.s, st.line, [st.kids[i], v if i == 0 else clone(v)]))
+    return out if len(out) > len(body) else body
+
+
 def class_consts(e: Node, consts: dict[str, Node]) -> Node:
     # class-body expression e, where each name it reads in the class scope that names one of the
     # body's constants bound before it (consts) is that constant, as CPython reads it from the
@@ -1296,9 +1313,11 @@ def gen_typing_forms(self, m: Mod, body: list[Node], cls: bool, attrs: bool = Fa
     # class has __annotations__: refl_annotated); x: Final[T] is x: T, x: ClassVar[T] = v is
     # x: T = v where attrs (a dataclass's is no field), and x: Final alone does nothing. Where
     # attrs, a name that the body binds once, to a constant, is that constant where the class
-    # scope reads it further on (class_consts)
+    # scope reads it further on (class_consts). A class body's chained assignment of a constant
+    # or a name is one assignment for each name (split_chains)
     out: list[Node] = []
     defs: dict[str, bool] = {}
+    body = split_chains(body) if cls else body
     binds = class_binds(body) if attrs else {}
     consts: dict[str, Node] = {}
     for i in range(len(body)):
