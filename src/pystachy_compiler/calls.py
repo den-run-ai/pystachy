@@ -629,16 +629,17 @@ def pack_list(self, v: Val, fresh: bool) -> Val:
     return self.as_list(v, "unpack")
 
 
-def packed_target(self, f: Node, receiver: Val, npre: list[int]) -> FnInfo | None:
+def packed_target(self, f: Node, receiver: Val, npre: list[int], why: list[str]) -> FnInfo | None:
     # the function that call f(..., *xs, ...) binds its arguments to where xs's length only the
     # run time knows (packed_call), with in npre[0] the number of values passed before the
     # arguments (a method's object, a closure's env, the object an __init__ initializes): a def of
     # the program or of lib, a closure or lambda, a bound method, an ordinary object's method, or
     # an ordinary class's __init__. None for any other callee (a builtin, a decorated def, a
-    # property, an exception, NamedTuple, enum, protocol or builtin container class), whose call
-    # stays rejected
+    # property, an exception, NamedTuple, enum, protocol or builtin container class, a method that
+    # a derived class overrides: why[0] says so), whose call stays rejected
     fi: FnInfo | None = None
     npre[0] = 0
+    held = ""  # (the class of the object whose method is called)
     if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs and f.s not in self.classes and f.s not in self.aliases:
         fi = self.funcs[f.s]
     elif f.kind == "name" and f.s not in self.ltype and f.s in self.classes:
@@ -660,16 +661,32 @@ def packed_target(self, f: Node, receiver: Val, npre: list[int]) -> FnInfo | Non
             if cn in self.classes and cn not in self.nts and m in self.classes[cn].methods:
                 fi = self.classes[cn].methods[m]
                 npre[0] = 1
+                held = cn
     elif f.kind == "attr" and f.kids[0].kind == "val" and receiver.v != "" and receiver.t in self.classes and receiver.t not in self.nts and receiver.t not in self.ifaces and self.classes[receiver.t].exc == "":
         rc = self.classes[receiver.t]
         if f.s in rc.methods and f.s not in rc.ftypes:
             fi = rc.methods[f.s]
             npre[0] = 1
+            held = receiver.t
     if fi is None or fi.prop or fi.deco != "" or fi.vartup != "" or fi.pyexport or fi.extern or fi.bad != "":
         return None
     if len([k for k in fi.node.kids if k.kind == "deco"]) > 0:
         return None
+    if held != "" and packed_overridden(self, held, fi):
+        why[0] = f": a class deriving from {short(held)} defines its own {fi.name}(), whose parameters may differ; pass the arguments one by one"
+        return None
     return fi
+
+
+def packed_overridden(self, held: str, fi: FnInfo) -> bool:
+    # does a class deriving from class held define its own method of fi's name, fi being held's:
+    # an object of that class, where the call's object is typed held, runs that one, whose
+    # parameters (and the name CPython's arity errors give) may differ from fi's, by which
+    # packed_call binds the arguments
+    for c in self.classes.values():
+        if c.name != held and self.derives(c.name, held) and fi.name in c.methods and c.methods[fi.name] is not fi:
+            return True
+    return False
 
 
 def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: list[Node], sole: bool, want: str, resultsoft: bool, typeargs: str) -> Val:
@@ -695,9 +712,11 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
     if f.kind == "name" and f.s == "zip" and not self.bound("zip"):
         self.err(f"zip(*{typestr(first.t)}) is only supported in a for loop, after 'in', or as the argument of list(), sorted(), sum(), min(), max(), any(), all(), math.fsum(), math.prod() or str.join()")
     npre: list[int] = [0]
-    found = packed_target(self, f, receiver, npre)
+    why: list[str] = [""]
+    found = packed_target(self, f, receiver, npre, why)
     if found is None:
-        self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
+        reason = why[0] if why[0] != "" else " (a tuple's items are)"
+        self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported{reason}")
         return Val("", "")
     fi = found
     np = len(fi.params)
