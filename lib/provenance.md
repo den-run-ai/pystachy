@@ -51,6 +51,7 @@ observable contract.
 | `calendar` | `Lib/calendar.py` | `519c59b7a52e45f9c8056ed8cc8cede5be4bfa16d2179c1db1b01688ac1935b3` |
 | `graphlib` | `Lib/graphlib.py` | `2a29e0adee584dc76251afef1236d7bedf250aca27911f91a4d442133ce81117` |
 | `reprlib` | `Lib/reprlib.py` | `76003eea30d186a99d125decc9def6ae32c7b389d3db00f91aaf02229bf2714f` |
+| `queue` | `Lib/queue.py` | `5a368568f849096d4b619503389e3832a1a0b9a8c053f87e29da7f47db753a23` |
 
 `heapq` adapts its top-k routines, and its heap functions to those of `Modules/_heapqmodule.c`
 (SHA-256 `5072eb373c4963e8a19040010a86f341243708d0696907b0984b4a73db3d6bf1`), which CPython
@@ -75,8 +76,9 @@ test data of `tests/programs/upstream/upstream_tomllib_data.py` were taken from 
 `threading` and `logging` were committed unchanged from the `Python-3.13.16` release first, so the
 diff of the next commit to each is its port's edits; both opt in to dynamic `Any` and carry the
 edits lib/compatibility.md lists.
-`calendar`, `graphlib` and `reprlib` were committed unchanged from that release first as well, so
-the later commits to each are its port's edits; `graphlib` and `reprlib` opt in to dynamic `Any`.
+`calendar`, `graphlib`, `reprlib` and `queue` were committed unchanged from that release first as
+well, so the later commits to each are its port's edits; `graphlib`, `reprlib` and `queue` opt in to
+dynamic `Any`.
 `concurrent.futures`' three modules were committed unchanged from that release first too, with
 the package file `Lib/concurrent/__init__.py`, which stays unchanged (lib/README.md); the
 later commits to them are the port's edits. The edits take out the worker threads, their queue,

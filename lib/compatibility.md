@@ -2237,6 +2237,34 @@ thread's `Thread` object (`MainThread`) work as in CPython where no other thread
   an exception). `_dangling` tracks thread objects with typed weak references. Unreachable
   threads can clear at the next collection. `current_thread()` never makes a `_DummyThread`.
   There is no `register_at_fork()` (no `os.fork()`), and the module does not `del _thread` (#612).
+- A timeout of `Semaphore.acquire()` (and of `BoundedSemaphore`'s), `Condition.wait_for()` and
+  `Barrier.wait()` must be a float or `None`: an int is rejected at compile time, as those methods
+  give the parameter a float as they wait (`Lock.acquire()`, `Condition.wait()` and `Event.wait()`
+  take an int).
+
+### `queue`
+
+CPython's `queue`, with marked edits, compiled with [dynamic `Any`](../docs/dynamic-any.md), on the
+one-thread [`threading`](#threading): `Queue`, `LifoQueue`, `PriorityQueue` and `SimpleQueue`
+(`put()` and `get()`, also without blocking and with a timeout, `put_nowait()`, `get_nowait()`,
+`qsize()`, `empty()`, `full()`, `task_done()`, `join()` and `shutdown()`), `Empty`, `Full` and
+`ShutDown` give CPython's results and messages in the one thread a program runs
+([test](../tests/programs/library/lib_queue.py)). The items are `Any` values of whatever types the
+caller gives, which typed code reads back; `queue.Queue[int]` names the class in annotations.
+
+- A `get()` of an empty queue, a `put()` to a full one and a `join()` of a queue with unfinished
+  tasks, without a timeout, and `SimpleQueue.get()` of an empty queue raise threading's
+  `RuntimeError: deadlock: ...`, as a lock's wait does, where CPython waits for another thread
+  ([deviation](../tests/deviations/lib_queue_deadlock.py)). With a timeout the call waits that long
+  and raises `Empty` or `Full`, as in CPython; the queue stays as it was.
+- An item that cannot be an `Any` value is rejected at compile time: a dict or a set of typed
+  items, or a tuple of a length that only the run time knows. A list of typed items is the same
+  object when `get()` returns it.
+- `SimpleQueue` is the pure-Python `_PySimpleQueue` under the name of CPython's C class, and
+  `_PySimpleQueue` names the same class. `maxsize` is an int: a float is rejected at compile time.
+- A subclass whose `_init()` makes its own container stores one that the store types (a list
+  display or `deque[int]()`) and declares in its class body the fields that `_init()` assigns, as
+  `__init__()` does not assign them.
 
 ### `concurrent.futures`
 

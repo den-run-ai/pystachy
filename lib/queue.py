@@ -1,14 +1,18 @@
+# pystachy: dynamic-any
 '''A multi-producer, multi-consumer queue.'''
+# Pystachy port of CPython 3.13.16's Lib/queue.py (lib/provenance.md), on the one-thread threading
+# (lib/threading.py): a get(), put() or join() that only another thread could end raises
+# threading's RuntimeError, as a lock's wait does (docs/concurrency.md). The module opts in to
+# dynamic Any (comment above) for the items, of whatever types its caller gives. Each change is
+# marked "Pystachy port".
 
 import threading
 import types
 from collections import deque
 from heapq import heappush, heappop
 from time import monotonic as time
-try:
-    from _queue import SimpleQueue
-except ImportError:
-    SimpleQueue = None
+from typing import Any  # Pystachy port: (annotations)
+# Pystachy port: there is no _queue, whose SimpleQueue the class of that name below stands for
 
 __all__ = [
     'Empty',
@@ -21,12 +25,10 @@ __all__ = [
 ]
 
 
-try:
-    from _queue import Empty
-except ImportError:
-    class Empty(Exception):
-        'Exception raised by Queue.get(block=0)/get_nowait().'
-        pass
+# Pystachy port: (the class _queue would give, as in CPython where it is missing)
+class Empty(Exception):
+    'Exception raised by Queue.get(block=0)/get_nowait().'
+    pass
 
 class Full(Exception):
     'Exception raised by Queue.put(block=0)/put_nowait().'
@@ -43,7 +45,11 @@ class Queue:
     If maxsize is <= 0, the queue size is infinite.
     '''
 
-    def __init__(self, maxsize=0):
+    # Pystachy port: the items' container, a deque here and a list in PriorityQueue and LifoQueue,
+    # which only an Any field holds both of
+    queue: Any
+
+    def __init__(self, maxsize: int = 0):  # Pystachy port: (annotated: the class is a value too)
         self.maxsize = maxsize
         self._init(maxsize)
 
@@ -295,6 +301,9 @@ class PriorityQueue(Queue):
     def _get(self):
         return heappop(self.queue)
 
+    # Pystachy port: (Queue's, which a subscript in an annotation reads only in the class's own body)
+    __class_getitem__ = classmethod(types.GenericAlias)
+
 
 class LifoQueue(Queue):
     '''Variant of Queue that retrieves most recently added entries first.'''
@@ -311,8 +320,11 @@ class LifoQueue(Queue):
     def _get(self):
         return self.queue.pop()
 
+    # Pystachy port: (Queue's, which a subscript in an annotation reads only in the class's own body)
+    __class_getitem__ = classmethod(types.GenericAlias)
 
-class _PySimpleQueue:
+
+class SimpleQueue:  # Pystachy port: _PySimpleQueue's code, under _queue.SimpleQueue's name
     '''Simple, unbounded FIFO queue.
 
     This pure Python implementation is not reentrant.
@@ -323,7 +335,7 @@ class _PySimpleQueue:
     # This allows the C version to use a different implementation.
 
     def __init__(self):
-        self._queue = deque()
+        self._queue: deque[Any] = deque()  # Pystachy port: (annotated: the class is a value too)
         self._count = threading.Semaphore(0)
 
     def put(self, item, block=True, timeout=None):
@@ -346,11 +358,18 @@ class _PySimpleQueue:
         available, else raise the Empty exception ('timeout' is ignored
         in that case).
         '''
-        if not block:
-            timeout = None
-        elif timeout is not None and timeout < 0:
+        # Pystachy port: acquire() takes None itself where the call does not block, as a parameter
+        # that holds a number is not given None, and a timeout as a float, as Semaphore.acquire()
+        # takes no int (lib/compatibility.md#threading)
+        if timeout is None:
+            acquired = self._count.acquire(block, None)
+        elif not block:
+            acquired = self._count.acquire(block, None)
+        elif timeout < 0:
             raise ValueError("'timeout' must be a non-negative number")
-        if not self._count.acquire(block, timeout):
+        else:
+            acquired = self._count.acquire(block, timeout + 0.0)
+        if not acquired:
             raise Empty
         return self._queue.popleft()
 
@@ -381,5 +400,5 @@ class _PySimpleQueue:
     __class_getitem__ = classmethod(types.GenericAlias)
 
 
-if SimpleQueue is None:
-    SimpleQueue = _PySimpleQueue
+# Pystachy port: the pure-Python class of CPython's own name
+_PySimpleQueue = SimpleQueue
