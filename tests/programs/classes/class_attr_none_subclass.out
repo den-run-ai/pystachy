@@ -1,0 +1,8 @@
+Base None None -1 False
+Ints [1, 2, 3] ints 6 True
+More [10, 20] ints 30 True
+Reset None ints -1 True
+None [1, 2, 3] [10, 20] None ints
+[1, 2, 3, 4] [1, 2, 3, 4] [10, 20]
+[7] [1, 2, 3, 4] 7 10
+[exit 0]

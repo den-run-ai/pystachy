@@ -24,8 +24,8 @@ data repair.
   on Linux x86-64.
 - Source stays ordinary Python that CPython also runs, with dataclasses, generators,
   closures, generics and [much of the standard library](https://github.com/den-run-ai/pystachy/blob/main/docs/stdlib.md#library-support-at-a-glance).
-- More than 3,300 test programs must match CPython 3.13's output in both JIT and AOT
-  modes, and more than 2,300 others must be rejected with the expected diagnostic
+- More than 4,100 test programs must match CPython 3.13's output in both JIT and AOT
+  modes, and more than 2,600 others must be rejected with the expected diagnostic
   ([testing](https://github.com/den-run-ai/pystachy/blob/main/docs/testing.md)).
 - The compiler is written in the subset it compiles. Each build checks that
   successive self-compilations emit [identical LLVM IR](https://github.com/den-run-ai/pystachy/blob/main/docs/internals.md#bootstrap-validation).
@@ -126,16 +126,6 @@ has the full table, startup and memory costs, and reproduction commands.
 
 ## How it works
 
-The [WebAssembly backend](wasm/README.md) compiles supported typed Python
-snippets, and modules that opt in to dynamic `Any`, directly from typed IR for Node,
-browsers and Wasmtime. Its [code mode package](wasm/README.md#deploying-code-mode) compiles
-and runs snippets with host tools from its own files, without a native compiler or LLVM.
-A snippet that typed compilation rejects is compiled again with dynamic `Any`.
-Typed containers can call a
-class's comparison, hash and representation methods. The same function table handles
-typed callbacks, closures, bound methods and plain generator resumes. Python
-handlers can catch exceptions across these calls.
-
 Pystachy compiles the whole program before it runs, including the library modules
 it imports; there is no interpreter fallback. The frontend checks and infers types,
 specializes functions and builds a [typed IR](https://github.com/den-run-ai/pystachy/blob/main/docs/typed-ir.md), where Pystachy's own
@@ -155,6 +145,12 @@ flowchart LR
     classDef output fill:#dcfce7,stroke:#16a34a,color:#14532d
 ```
 
+The [WebAssembly backend](https://github.com/den-run-ai/pystachy/blob/main/wasm/README.md)
+compiles typed snippets, and modules that opt in to dynamic `Any`, directly from typed IR for
+Node, browsers and Wasmtime. Its [code mode package](https://github.com/den-run-ai/pystachy/blob/main/wasm/package/README.md),
+`npm install pystachy`, compiles and runs snippets with host tools without a native compiler
+or LLVM, and compiles a snippet that typed compilation rejects again with dynamic `Any`.
+
 ## Compatibility
 
 Pystachy is experimental and compiles a subset of Python. It rejects most
@@ -164,7 +160,7 @@ behavioral differences are listed as [deviations from CPython](https://github.co
 | Area | Supported | Not supported |
 |---|---|---|
 | Values | `int`, `float`, `complex`, `bool`, `str`, `bytes`, `list`, `dict`, `set`, `frozenset`, `tuple`, `bytearray` | `memoryview` |
-| Functions | Closures, lambdas, decorators, `*args` and `**kwargs`, generators | `async` and `await` |
+| Functions | Closures, lambdas, decorators, `*args` and `**kwargs`, generators, `async def`, `await`, `async with` and `async for` | Async generators |
 | Classes | Single inheritance, dataclasses, `NamedTuple`, enum class attributes, properties, operator methods, `list` and `dict` as a base | General multiple inheritance, metaclasses, subclasses of other builtin types |
 | Typing | Inferred locals and returns, generics, closed unions, `T \| None` narrowing | General object unions |
 | Syntax | Comprehensions, f-strings, `with`, `try`/`except`/`finally`, `:=`, bounded `match` | Mapping patterns of subjects other than dicts and class patterns of class hierarchies; `except*` |

@@ -1248,8 +1248,8 @@ def function_box_writes(fn, classes, defined):
                 reason = f"call of {op['text']}, which the snapshot does not define"
             elif kind == "init" and "@init." + op["text"] not in defined:
                 reason = f"initialization of {op['text']}, which the snapshot does not define"
-            elif kind in {"gen.resume", "gen.drop"} and not (operands and operands[0]["type"].startswith("gen[")):
-                reason = f"{kind} of a value that is no generator"
+            elif kind in {"gen.resume", "gen.drop"} and not (operands and (operands[0]["type"].startswith("gen[") or operands[0]["type"].startswith("coro["))):
+                reason = f"{kind} of a value that is no generator or coroutine"
             if reason is not None:
                 found.append((fn["symbol"], block["label"], offset, reason))
     return found

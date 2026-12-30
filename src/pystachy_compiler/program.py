@@ -7,6 +7,7 @@ from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.diagnostics import ITERFIELDS, OBJSTORE, NeedHierarchy, Rejoin, dynamic_program, fail, shown
 from src.pystachy_compiler.dynamic import comparison_properties, comparison_storage
 from src.pystachy_compiler.generators import reads_cause, reads_handled, uses_protocol
+from src.pystachy_compiler.coroutines import has_async
 from src.pystachy_compiler.ir import Val
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
 from src.pystachy_compiler.module import Mod
@@ -2166,6 +2167,8 @@ def gen_effect(self, e: Node, local: dict[str, str], use: int) -> str:
         if use == 0 or "$" not in e.s or "$$" in e.s or e.s in self.funcs or e.s in self.hooks or e.s in self.noneglobals or (t != "" and not self.objects(t, use)):
             return ""
         return f"'{short(e.s)}' may be an object of one of the program's classes, whose methods CPython calls then"
+    if k == "attr" and e.kids[0].kind == "name" and e.kids[0].made:
+        return self.effect(mk("name", e.s, e.line, []), local, use)  # (a name of the class body that typing_forms reads through its class: as that name)
     if k == "attr" and e.kids[0].kind == "name" and (e.kids[0].s in self.hooks or ("$" not in e.kids[0].s and e.kids[0].s in local)):
         # (a class's attribute: a method, or a field of a class Pystachy compiles, or what? A
         # field's class may define __get__, which reading it calls)
@@ -2607,7 +2610,7 @@ def gen_normalize_program(self, mods: list[Mod], own: list[Mod]) -> list[Node]:
         self.scan_imports(m.body.kids)
         self.eh = self.eh or needs_eh(m.body.kids) or self.ext != ""  # (an extension's calls are tries)
         self.eh = self.eh or refl_needs_eh(m.body, props)  # (reflection.py: a getter's AttributeError caught)
-        self.gproto = self.gproto or uses_protocol(m.body)  # (generators: send(), throw(), a yield's value)
+        self.gproto = self.gproto or uses_protocol(m.body) or has_async(m.body)  # (generators: send(), throw(), a yield's value; coroutines.py)
         self.excread = self.excread or reads_handled(m.body)  # (sys.exception() in a generator)
         self.causeread = self.causeread or reads_cause(m.body)  # (e.__cause__: lib/contextlib.py's)
         for q in m.taliases:

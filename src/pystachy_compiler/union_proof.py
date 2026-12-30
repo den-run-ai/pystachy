@@ -518,6 +518,9 @@ class UnionProof:
         # earlier, wider rule, which forgets them at the loop or the call that such code has)
         self.direct: dict[str, bool] = {}
         self.cells: dict[str, bool] = {}
+        # (and every slot of the function, escaped or not: its frame's memory, which no cell, field
+        # or global is, so a store to it changes none of theirs)
+        self.ownslots: dict[str, bool] = {}
         suspends = False
         self.roots: dict[str, str] = {}
         self.addresses: dict[str, bool] = {}
@@ -572,6 +575,7 @@ class UnionProof:
             # would replace the local's storage type)
             v = slot_register(i)
             self.private[v] = True
+            self.ownslots[v] = True
             self.direct[v] = True
             self.roots[v] = v
             self.memtypes[v] = i.t
@@ -693,6 +697,16 @@ class UnionProof:
                     items = targs(owner) if owner.startswith("tuple[") or owner.startswith("vtuple[") else []
                     if len(items) > 0 and all(x == items[0] for x in items) and is_union(items[0][4:-1] if is_opt(items[0]) else items[0]) and self.item_slot(i, owner.startswith("vtuple["), len(items)):
                         self.typebase(pkey("MU:", tmpname(i.r[0])), items[0])
+                if i.op == "gen.promise" and len(i.r) == 1 and len(i.a) == 1 and i.a[0].t.startswith("gen["):
+                    # The first word of a generator's promise (GENVAL) holds the value it yielded
+                    # last, which its yield stores and the code that resumed it reads (gen_value):
+                    # where its yield type is a union, a box of that union. Generator typing is its
+                    # own contract, as a container's is for its items, so a value read from that
+                    # word has the union's members (#2280); a read of another word (its state, its
+                    # send slot) is at an address that mach.addr makes of the promise, no union read
+                    item = targs(i.a[0].t)[0]
+                    if is_union(item[4:-1] if is_opt(item) else item):
+                        self.typebase(pkey("MU:", tmpname(i.r[0])), item)
         # Backward relevance for boxed values and forward/backward transport closure for
         # tags and bits. Literals never become tainted: the same integer spelling in an
         # unrelated loop index does not make that index a payload.
@@ -1071,8 +1085,9 @@ class UnionProof:
         # any). A global's storage changes only by a write of globals (wG), a field's that a
         # field key names only by one of objects (wO), and a cell's by one of objects too
         # (cells). A store to a slot that only loads and stores name (direct) changes that
-        # slot alone
-        if effects == -1 or effects & FXBIT["wG"] != 0:
+        # slot alone, and one to any slot of the function (ownslots) no global, field or cell
+        own = address in self.ownslots
+        if effects & FXBIT["wG"] != 0 and not own:
             for v in list(s.loaded):
                 if s.loaded[v].startswith("@g."):
                     del s.wloaded()[v]
@@ -1095,11 +1110,13 @@ class UnionProof:
                 continue
             gone = False
             if k.startswith("MF:"):
-                if c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True):
+                if own or (c != "" and not self.kin[c].get(self.keyclass.get(k, ""), True)):
                     continue
                 gone = effects == -1 or effects & FXBIT["wO"] != 0 or (k.startswith("MF:g.") and effects & FXBIT["wG"] != 0)
             elif (k.startswith("MU:") or k.startswith("MB:") or k.startswith("MT:")) and k[3:] not in self.private:
                 if effects != -1 and effects & FXBIT["wG"] == 0 and k[3:].startswith("@g."):
+                    continue
+                if own and (k[3:] in self.cells or k[3:].startswith("@g.")):
                     continue
                 if address == "" and effects != -1 and effects & FXBIT["wO"] == 0 and k[3:] in self.cells:
                     continue
@@ -1500,6 +1517,14 @@ class UnionProof:
         z.retain(self.livevalues[to])
         return z
 
+    def handler_facts(self, s: UnionState, i: Ins) -> UnionState:
+        # the facts on the edge from op i, which may raise, to its block's landing block: those
+        # after the op, s, whose transfer has forgotten what its effects may write. An op that
+        # raises has written no more than that, and the ops after it in the block have not run.
+        # (Forgetting every storage fact here, as before, lost a closure's test of its cell for a
+        # read in an except clause, #2277)
+        return s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()
+
     def flow(self, b: Blk, s: UnionState, dests: list[str], edges: list[UnionState]) -> None:
         # one block for the worklist (dataflow.forward_fixpoint): s, the facts at the block's
         # start, goes through its ops, and each edge that leaves it joins dests and edges with
@@ -1512,10 +1537,8 @@ class UnionProof:
             call = (i.op == "rt" or i.op == "call" or i.op == "icall" or i.op == "init" or i.op == "gen.resume")
             throwing = (i.op == "raise" or i.op == "throw" or i.op == "check") or (call and (self.call_effects(i) < 0 or self.call_effects(i) & FXBIT["R"] != 0))
             if b.handler != "" and throwing:
-                ex = s.conditional(i.a[0].v, True) if i.op == "check" else s.clone()
-                self.killmem(ex)
                 dests.append(b.handler)
-                edges.append(ex)
+                edges.append(self.handler_facts(s, i))
         last = b.code[-1]
         if last.op == "cbr":
             v = last.a[0].v

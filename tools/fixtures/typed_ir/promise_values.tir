@@ -1,0 +1,89 @@
+; A union read from the first word of a generator's promise (GENVAL), which holds the value the
+; generator yielded last, as the loop that resumed it reads the value (#2280): a box of the
+; generator's yield type, every member of which the value may be until a test of its tag narrows
+; it, as an item read from a tuple's item slot is. Before, the word had no type here, and the
+; union took the word's own int type for its members, none of a union[bool,float]'s: a test
+; narrowed it to none, and the default check warned of a dynamic-Any loop over such a generator.
+; Another word of the promise, and a word of storage that no type declares, hold no box of the
+; union. Each function without an expected error verifies; tools/test_typed_ir_text.py takes
+; the tests away to see the reads fail.
+
+module version=4 unions=[bool:2 float:3 int:1 str:4] {
+}
+
+function @a_yielded_float_or_bool_read_after_its_tag_test(g: gen[union[bool,float]]) -> None {
+entry:
+  %t1 = gen.promise(gen[union[bool,float]] %a0) : %ptr
+  %t2 = mach.load(%ptr %t1) : int
+  %t3 = slot.unpack(%slot %t2) : union[bool,float]
+  %t4 = union.tag(union[bool,float] %t3) : int
+  %t5 = num.cmp == (int %t4, int 2) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  ret
+L7:
+  ~%t8 %t9 = union.payload member=float (union[bool,float] %t3) : *float
+  %t10 = slot.unpack(*float %t9) : float
+  ret
+}
+
+function @a_yielded_int_or_str_read_after_its_tag_test(g: gen[union[int,str]]) -> int {
+entry:
+  %t1 = gen.promise(gen[union[int,str]] %a0) : %ptr
+  %t2 = mach.load(%ptr %t1) : int
+  %t3 = slot.unpack(%slot %t2) : union[int,str]
+  %t4 = union.tag(union[int,str] %t3) : int
+  %t5 = num.cmp == (int %t4, int 1) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  ~%t8 %t9 = union.payload member=int (union[int,str] %t3) : *int
+  %t10 = slot.unpack(*int %t9) : int
+  ret(int %t10)
+L7:
+  ret(int 0)
+}
+
+function @a_yielded_float_or_bool_read_without_a_test(g: gen[union[bool,float]]) -> None {
+entry:
+  %t1 = gen.promise(gen[union[bool,float]] %a0) : %ptr
+  %t2 = mach.load(%ptr %t1) : int
+  %t3 = slot.unpack(%slot %t2) : union[bool,float]
+  ; expected-error {{union.payload needs tag float for %t3}}
+  ~%t8 %t9 = union.payload member=float (union[bool,float] %t3) : *float
+  %t10 = slot.unpack(*float %t9) : float
+  ret
+}
+
+function @another_word_of_the_promise_read_after_a_tag_test(g: gen[union[bool,float]]) -> None {
+entry:
+  %t1 = gen.promise(gen[union[bool,float]] %a0) : %ptr
+  %t11 = mach.addr element=int inbounds=1 (%ptr %t1, int 2) : %ptr
+  %t2 = mach.load(%ptr %t11) : int
+  %t3 = slot.unpack(%slot %t2) : union[bool,float]
+  %t4 = union.tag(union[bool,float] %t3) : int
+  %t5 = num.cmp == (int %t4, int 2) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  ret
+L7:
+  ; expected-error {{union.payload needs tag float for %t3}}
+  ~%t8 %t9 = union.payload member=float (union[bool,float] %t3) : *float
+  %t10 = slot.unpack(*float %t9) : float
+  ret
+}
+
+function @a_word_that_no_type_declares_read_after_a_tag_test(p: %ptr) -> None {
+entry:
+  %t2 = mach.load(%ptr %a0) : int
+  %t3 = slot.unpack(%slot %t2) : union[bool,float]
+  %t4 = union.tag(union[bool,float] %t3) : int
+  %t5 = num.cmp == (int %t4, int 2) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  ret
+L7:
+  ; expected-error {{union.payload needs tag float for %t3}}
+  ~%t8 %t9 = union.payload member=float (union[bool,float] %t3) : *float
+  %t10 = slot.unpack(*float %t9) : float
+  ret
+}
