@@ -976,12 +976,14 @@ storing keep them. The value is a `tuple[object, ...]` of
 [object values](typing.md#object-storage) (`Any` values in a module that opts in to dynamic
 `Any`). A program that reads `.args` of an exception keeps every exception's arguments that
 way; one that never reads them compiles as if `args` did not exist. In such a program an
-argument that cannot be an object value (a typed `dict`, a `bytes`) is a compile error, and
-so is a `dict` or `set` keyed by objects of the program's classes (a missing key's
-`KeyError` would need the object). A `UnicodeDecodeError`'s args hold a `bytes`: reading them
-raises `NotImplementedError`
-([deviation](../../tests/deviations/exc_args_decode_error.py)), and a name that only
-`except UnicodeDecodeError` binds is rejected at compile time.
+argument that cannot be an object value (a typed `dict`, a `bytes`) is a compile error. Args
+that hold a value no object value holds raise `NotImplementedError` where they are read: a
+`UnicodeDecodeError`'s `bytes`
+([deviation](../../tests/deviations/exc_args_decode_error.py)), the key of a `KeyError` the
+runtime raises for an object of the program's classes or a `bytes` key, and the args of
+lib's exceptions that differ from CPython's
+([deviation](../../tests/deviations/exc_args_unknown.py)). A name that can only hold such an
+exception (`except UnicodeDecodeError as e`) has its `args` read rejected at compile time.
 
 ### Control flow
 

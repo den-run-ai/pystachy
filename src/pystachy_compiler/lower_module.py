@@ -647,7 +647,7 @@ def gen_pyext(self) -> list[str]:
     args_on: list[str] = []
     if EXCARGS[0]:
         # (the program reads an exception's args: the runtime's KeyErrors keep their keys)
-        args_on = ["  call void @pys_exc_args_on()"]
+        args_on = [f"  call void @pys_exc_args_on(i64 {1 if self.bytekeys else 0})"]
         if "exc.args_on" not in self.rtfns:
             o.append(runtime_decl("exc.args_on"))
     o.extend(["declare void @pyx_argv()", "declare ptr @pyx_call(i64, ptr, i64, ptr)", "define ptr @pyx_init() personality ptr @pys_personality {",
@@ -922,7 +922,7 @@ def gen_lower_module(self) -> str:
     if self.eh:
         hdr.append("  call void @pys_eh_on()")  # (from now on, the runtime raises exceptions)
     if self.eh and EXCARGS[0]:
-        hdr.append("  call void @pys_exc_args_on()")  # (its KeyErrors keep their keys: the program reads e.args)
+        hdr.append(f"  call void @pys_exc_args_on(i64 {1 if self.bytekeys else 0})")  # (its KeyErrors keep their keys: the program reads e.args)
     if hook != "":
         hdr.append(f"  call void @pys_exit_hook(ptr {hook})")
     hdr.append("  call void @main.init()")
