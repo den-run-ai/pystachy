@@ -1640,6 +1640,14 @@ Supported APIs are `fmean` (including weights), `geometric_mean`, `median`,
 (linear and ranked) of floats. Weighted `fmean` and `linear_regression` use the port of
 CPython's `math.sumprod` algorithm; unsupported iterators are materialized first.
 
+- `mean`, `variance`, `pvariance`, `stdev` and `pstdev` are compile-time errors
+  ([error test](../tests/errors/library/lib_statistics_mean.py)). CPython sums the data exactly,
+  as `Fraction`s whose terms pass 64 bits (a float's denominator can be `2**1074`), and rounds
+  once, so its float results are correctly rounded. A float path would have to match that for
+  every input, sums and squares that overflow or underflow included; one built on `math.fsum`
+  rounds twice. `fmean` is supported: it rounds the `math.fsum` of the data, then the quotient,
+  and can differ from CPython's `mean` in the last place.
+
 - `median` of ints or bools returns their union with `float`, as CPython returns the middle
   item of an odd number of them and the mean of the two middle ones otherwise. `quantiles` of
   ints returns a list of that union too: CPython returns `n - 1` copies of a single data point,
