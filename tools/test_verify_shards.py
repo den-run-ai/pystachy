@@ -76,12 +76,38 @@ class ShardVerificationTests(unittest.TestCase):
             "".join(f"{weight} {case}\n" for case, weight in WEIGHTS.items()) + "default rejection 10\n")
         (self.root / "tests/errors/x/syntax_example.py").write_text("# error: syntax_example.py: mock syntax\n")
         compiler = self.root / "bin/compiler"
-        compiler.write_text(f"#!{sys.executable}\n" + STAGE + '''import os
+        compiler.write_text(f"#!{sys.executable}\n" + STAGE + '''import json
+import os
 from pathlib import Path
 import sys
 args = sys.argv[1:]
 if args and args[0] == "tools/ci_sample.py":
     os.execv(sys.executable, [sys.executable, *args])
+if args[:2] in (["-I", "tools/compiler_state_backout.py"], ["-I", "tools/inference_restarts.py"]):
+    # (the back-out check and the restart oracle: they record the cases in the order given)
+    tool = args[1].split("/")[1].removesuffix(".py")
+    options = {"--jobs", "--report", "--oracle", "--counts"}
+    cases, i = [], 2
+    while i < len(args):
+        if args[i] in options:
+            i += 2
+        elif args[i] == "--all":
+            i += 1
+        else:
+            cases.append(args[i]); i += 1
+    with open(f"{tool}-cases", "w") as out:
+        out.write("".join(case + "\\n" for case in cases))
+    n = len(cases)
+    failed = Path("mock-mode").read_text() == f"{tool}-failure"
+    if tool == "compiler_state_backout":
+        same = n - 1 if failed else n
+        Path(args[args.index("--report") + 1]).write_text(json.dumps({"programs": n, "jobs": 4, "plain_seconds": 0.0,
+            "modes": {mode: {"programs": n, "same": same, "backouts": 1, "seconds": 0.0} for mode in ("bodies", "admit", "decl")}}))
+    else:
+        Path(args[args.index("--oracle") + 1]).write_text("{}\\n")
+        Path(args[args.index("--counts") + 1]).write_text(json.dumps({"programs": n, "restarted": 0, "rejected": 0,
+                                                                      "same": 0, "unfinished": 0}))
+    sys.exit(1 if failed else 0)
 if args and args[0] == "tools/scaling.py":
     if args[1:4] != ["--check", "--ops", "-x"] or args[args.index("-n") + 1] != "500,1000":
         sys.exit(9)
@@ -210,26 +236,17 @@ esac
     def selected(self, log):
         return [line.removeprefix("selected: ") for line in log.splitlines() if line.startswith("selected: ")]
 
-    def test_pr_native_modes_run_two_jit_halves_and_four_aot_quarters_with_exact_counts(self):
+    def test_pr_native_modes_run_four_jit_and_four_aot_quarters_with_exact_counts(self):
         pairs = []
-        for mode, count in (("jit", 2), ("aot", 4)):
+        for mode, count in merge_verification.PR_NATIVE_SHARDS.items():
             shards = reference_shards(CASES, WEIGHTS, DEFAULTS, count)[0]
             for index in range(count):
-                group = f"native-{mode}-{index}"
-                name = f"tests-{group}"
-                with self.subTest(group=group):
-                    result, report, logs = self.run_group(group, profile="pr")
+                name = f"tests-native-{mode}-{index}"
+                with self.subTest(step=name):
+                    # (each quarter alone, as its local alias runs it; the CI groups below hold them)
+                    result, report, logs = self.run_group(name, profile="pr")
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    expected_steps = (["bootstrap", name] + (["runtime-cache"] if group == "native-aot-2" else [])
-                                      + (["scaling-1"] if group == "native-aot-3" else []))
-                    self.assertEqual([step["name"] for step in report["steps"]], expected_steps)
-                    if group == "native-aot-2":
-                        cache_step = report["steps"][-1]
-                        self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]),
-                                         ("pass", 196, 196))
-                        self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
-                    if group == "native-aot-3":
-                        self.assertEqual(report["steps"][-1]["shapes"], ["calls"])
+                    self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", name])
                     step = report["steps"][1]
                     self.assertEqual(step["modes"], [mode])
                     self.assertEqual(step["compiler"], "stage2")
@@ -240,15 +257,52 @@ esac
                                      (checks(shards[index], mode), 0, checks(shards[index], mode)))
                     self.assertIn(f"/pystachy2 {mode}\n", logs[name])
                     pairs.extend((case, mode) for case in shards[index])
-                    failures = ["suite-failure", "short-suite"] + (["scaling-failure"] if group == "native-aot-3" else [])
-                    for failure in failures:
-                        failed, failed_report, _ = self.run_group(group, failure, profile="pr")
+                    for failure in ("suite-failure", "short-suite"):
+                        failed, failed_report, _ = self.run_group(name, failure, profile="pr")
                         self.assertNotEqual(failed.returncode, 0)
                         self.assertEqual(failed_report["result"], "fail")
-                        if failure == "scaling-failure":
-                            self.assertEqual(failed_report["steps"][1]["result"], "pass")
-                            self.assertEqual(failed_report["steps"][-1]["result"], "fail")
         self.assertCountEqual(pairs, [(case, mode) for case in CASES for mode in ("jit", "aot")])
+        # every quarter in exactly one CI group, and no CI group named after a step
+        plan = subprocess.run(["sh", "tests/verify.sh", "--list"], cwd=self.root, env={**self.env, "VERIFY_PROFILE": "pr"},
+                              text=True, capture_output=True, check=True).stdout
+        groups = {line.split()[0]: line.split()[1:] for line in plan.splitlines()}
+        native = sorted(step for group, steps in groups.items() if group != "all"
+                        for step in steps if step.startswith("tests-native-"))
+        self.assertEqual(native, sorted(merge_verification.PR_NATIVE_STEPS))
+        self.assertFalse([group for group in groups if group.startswith("tests-")])
+
+    def test_pr_native_aot_workers_run_their_quarters_and_the_steps_beside_them(self):
+        shards = reference_shards(CASES, WEIGHTS, DEFAULTS, 4)[0]
+        # (the third quarter's job runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
+        result, report, logs = self.run_group("native-aot-2", profile="pr")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-native-aot-2", "runtime-cache"])
+        self.assertEqual(report["steps"][1]["selected_cases"], shards[2])
+        cache_step = report["steps"][-1]
+        self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]), ("pass", 196, 196))
+        self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
+        # (the fourth's runs the back-out check and the restart oracle on the PR sample's first half)
+        result, report, logs = self.run_group("native-aot-3", profile="pr")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-native-aot-3", "backout-0"])
+        self.assertEqual(report["steps"][1]["selected_cases"], shards[3])
+        sample = (self.root / "build/verify/pr-cases.log").read_text().splitlines()
+        backout = report["steps"][-1]
+        self.assertEqual((backout["shard_index"], backout["shard_count"]), (0, 2))
+        self.assertEqual(backout["selected_cases"], sample[0::2])
+        self.assertEqual((backout["cases"], backout["backout"]["programs"], backout["oracle"]["programs"]),
+                         (len(sample[0::2]),) * 3)
+        # (both tools take the half heaviest first, by the table's weights, then in its order)
+        heaviest = sorted(sample[0::2], key=lambda case: -WEIGHTS.get(case, 0))
+        for tool in ("compiler_state_backout", "inference_restarts"):
+            self.assertEqual((self.root / f"{tool}-cases").read_text().splitlines(), heaviest, tool)
+        for failure in ("suite-failure", "compiler_state_backout-failure", "inference_restarts-failure"):
+            with self.subTest(failure=failure):
+                failed, failed_report, _ = self.run_group("native-aot-3", failure, profile="pr")
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertEqual(failed_report["result"], "fail")
+                results = {step["name"]: step["result"] for step in failed_report["steps"]}
+                self.assertEqual(results["backout-0"], "pass" if failure == "suite-failure" else "fail")
 
     def test_each_shard_runs_its_share_of_the_corpus(self):
         observed = {}
