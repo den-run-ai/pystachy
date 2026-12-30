@@ -2335,7 +2335,8 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
   `set_exception_handler()` too. Code that uses what `shield()` returns is rejected at
-  compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
+  compile time, as a use of `None`. There are no task groups (`TaskGroup` raises exception groups, which a compiled program
+  cannot make), streams, subprocesses, transports,
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.

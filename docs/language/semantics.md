@@ -445,8 +445,8 @@ no `send()`). A generator the program drops while it is suspended is not closed 
 (PEP 492, PEP 530). A coroutine runs on the program's one thread and suspends only where it
 awaits; `asyncio` runs coroutines as tasks on that thread, without I/O
 ([differences](../../lib/compatibility.md#asyncio)). An async generator (PEP 525) compiles where
-`async for` iterates the object its call makes; asynchronous generator expressions are not
-supported yet.
+`async for` iterates the object its call makes, and so does an asynchronous generator expression
+(`(x async for x in it)`, or an `await` in a generator expression) where `async for` iterates it.
 
 | Form | Behavior |
 |---|---|
@@ -466,10 +466,11 @@ supported yet.
 A coroutine yields `None` to the code that runs it, and is sent `None`: an `__await__` that
 yields a value, `send()` of a value other than `None`, `@types.coroutine` generators and the
 coroutine's attributes (`cr_await`, `cr_frame`, `__name__`) are compile-time errors, and so are
-`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else,
-asynchronous generator expressions (`(x async for x in it)`, or an `await` in a generator
-expression), and an async generator's object anywhere but the `async for` that iterates it as the
-call makes it (stored, passed, returned or awaited; its `__anext__()`, `asend()`, `athrow()` and
+`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, an
+asynchronous generator expression anywhere but the `async for` that iterates it (`list()`,
+`sum()` and the other consumers of an iterable take none, as CPython raises `TypeError`: an async
+generator is no iterable), and an async generator's object anywhere but the `async for` that
+iterates it as the call makes it (stored, passed, returned or awaited; its `__anext__()`, `asend()`, `athrow()` and
 `aclose()`; `aiter()` and `anext()` of it), a `yield` whose value is read, and a `yield` in a
 `try` statement or a `with` or `async with` block of one.
  A coroutine whose return type

@@ -597,13 +597,14 @@ See [generator semantics](semantics.md#generators).
 
 See [coroutine semantics](semantics.md#coroutines).
 
-- **Not yet:** an async generator's object outside the `async for` that iterates it as the
-  call makes it, a `yield` whose value is read or that is in a `try` statement or a `with` or
-  `async with` block of one, and asynchronous generator expressions
-  ([error tests](../../tests/errors/generators/agen_stored.py)); `@types.coroutine`;
+- **Not supported:** an async generator's object outside the `async for` that iterates it as
+  the call makes it, so `asend()`, `athrow()` and `aclose()` of a stored one, which would need a
+  type of its own; a `yield` whose value is read or that is in a `try` statement or a `with` or
+  `async with` block of one; an asynchronous generator expression outside the `async for` that
+  iterates it ([error tests](../../tests/errors/generators/agen_stored.py)); `@types.coroutine`;
   the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await` in a
   parameter's default. `asyncio` is a [port](../../lib/compatibility.md#asyncio) of its event
-  loop, futures, tasks, runners and timeouts.
+  loop, futures, tasks, runners and timeouts, without task groups, which need exception groups.
 - **Protocols:** an `async with` manager or `async for` iterable that is no object of the
   program's classes, or whose class lacks `__aenter__` and `__aexit__`, or `__aiter__` (whose
   result's class lacks `__anext__`): CPython raises `TypeError` as the program runs.

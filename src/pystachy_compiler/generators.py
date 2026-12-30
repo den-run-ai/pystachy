@@ -181,7 +181,7 @@ def comp_clauses(c: Node, body: list[Node], inline: bool) -> list[Node]:
             comp_shared(c, j, shared)
             body = [mk("compfor", "", line, [x.kids[0], x.kids[1], inner, mk("names", " ".join(shared), line, [])])]
         elif x.kind == "compfor":
-            body = [mk("for", "", line, [x.kids[0], x.kids[1], inner])]
+            body = [mk("for", x.s, line, [x.kids[0], x.kids[1], inner])]  # (async for: an asynchronous generator expression's)
         else:
             body = [mk("if", "", line, [x.kids[0] if x.kind == "compif" else x, inner, mk("block", "", line, [])])]
     return body
@@ -1753,7 +1753,7 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
     return False
 
 
-def gen_genexp_value(self, n: Node) -> Val:
+def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
     # a generator expression (e for t in it if c) as a value: an anonymous generator function, as
     # CPython's (never a list): it is evaluated here, the rest where the generator runs. The
     # variables of this function it reads are passed to it as they are now, which is what they
@@ -1765,16 +1765,23 @@ def gen_genexp_value(self, n: Node) -> Val:
     # starts once the parameter is bound, starts_after, so that is what each read finds; the
     # slot it reads it into is its own, which the typed-IR check can follow as it does a
     # local's, but a lambda that the generator makes takes the cell, so that one reads the cell).
-    # Another variable (a comprehension's, one bound again) is an error
+    # Another variable (a comprehension's, one bound again) is an error. aio: an asynchronous
+    # generator expression (async_genexp), whose function is an async generator's, which only
+    # the async for that iterates it calls (coroutines.agen_genexp)
     line = n.line
     noann = mk("noann", "", line, [])
     body = comp_clauses(n, [mk("expr", "", line, [mk("yield", "", line, [n.kids[0]])])], False)
     # its first iterable: a value made here, or range(), enumerate(), zip() or reversed() of
-    # arguments evaluated here (those are no values: the generator's loop makes them)
+    # arguments evaluated here (those are no values: the generator's loop makes them), or the
+    # call of an async generator function that an async first clause iterates, which its loop
+    # makes too, as async for takes an async generator's object where its call makes it (its
+    # arguments evaluated here; the call runs none of its code: coroutines.agen_callee)
     first = n.kids[2]
+    afirst = aio and n.pyname == "async"
     ps: list[Node] = [mk("param", ".0", line, [noann, noann])]
     itn = mk("name", ".0", line, [])
-    if self.iterator_call(first):
+    inside = afirst and self.agen_callee(first)
+    if self.iterator_call(first) or inside:
         ps = []
         cargs: list[Node] = []
         for j in range(len(first.kids) - 1):
@@ -1782,8 +1789,10 @@ def gen_genexp_value(self, n: Node) -> Val:
             ps.append(mk("param", f".{j}", line, [noann, noann]))
             cargs.append(mk("kw", a.s, line, [mk("name", f".{j}", line, [])]) if a.kind == "kw" else mk("name", f".{j}", line, []))
         itn = mk("call", "", line, [first.kids[0]] + cargs)
-    loop = mk("for", "", line, [n.kids[1], itn, mk("block", "", line, body)])
+    loop = mk("for", "async" if afirst else "", line, [n.kids[1], itn, mk("block", "", line, body)])
     d = mk("def", "<genexpr>", line, [mk("params", "0,-1", line, ps), noann, mk("block", "", line, [loop])])
+    if aio:
+        d.kids.append(mk("deco", "async", line, []))  # (an async def's mark: coroutines.is_async)
     free: dict[str, bool] = {}
     closure_free(d, free)
     f = self.curfn
@@ -1855,12 +1864,12 @@ def gen_genexp_value(self, n: Node) -> Val:
         d.kids[2].kids.insert(0, mk("nonlocal", "", line, [mk("name", x, line, []) for x in nonl]))
     firsts: list[Node] = []
     own: FnInfo | None = None
-    if self.iterator_call(first):
+    if self.iterator_call(first) or inside:
         for a in first.kids[1:]:
             firsts.append(self.vnode(self.expr(a.kids[0] if a.kind == "kw" else a, "")))
     else:
         self.gencall = ""
-        it = self.iterable(self.expr(first, ""))  # (made here)
+        it = self.expr(first, "") if afirst else self.iterable(self.expr(first, ""))  # (made here; an async clause's, which async for takes as it is)
         if self.owned_gen(it, first) > 0:
             own = self.gencallf  # (a generator it alone holds: its loop owns it)
         firsts.append(self.vnode(it))

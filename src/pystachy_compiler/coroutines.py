@@ -702,6 +702,29 @@ def gen_agen_call(self, n: Node, v: Val) -> Val:
     return v
 
 
+def gen_agen_callee(self, c: Node) -> bool:
+    # is c a call of an async generator function or method, of positional and keyword arguments
+    # (which runs none of its code), as the code here resolves it
+    if c.kind != "call" or len([a for a in c.kids[1:] if a.kind == "starred" or a.kind == "dstar"]) > 0:
+        return False
+    f = c.kids[0]
+    if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs:
+        return self.funcs[f.s].agen
+    if f.kind == "attr" and f.kids[0].kind == "name":
+        t = unopt(self.dry(f.kids[0]))
+        return t in self.classes and f.s in self.classes[t].methods and self.classes[t].methods[f.s].agen
+    return False
+
+
+def gen_agen_genexp(self, n: Node) -> Val:
+    # an asynchronous generator expression n (generators.async_genexp): where an async for, or
+    # an asynchronous comprehension, iterates it (FnBuild.agenfor), the object of its function,
+    # an async generator's (genexp_value), which that loop owns; anywhere else an error
+    if self.fn.build.agenfor is not n:
+        self.err("an asynchronous generator expression is supported where async for, or an asynchronous comprehension, iterates it, as in async for y in (x async for x in it) or [y async for y in (await f(x) for x in xs)]; elsewhere make a list of the items with an asynchronous list comprehension, [... async for ...]")
+    return self.genexp_value(n, True)
+
+
 def gen_agen_for(self, n: Node, h: Val, hide: list[str] | None) -> None:
     # async for T in f(...) [else: rest] of an async generator function f (PEP 525), whose call
     # made h, which this loop owns, stepping it. Where h finishes, the loop ends as exhaustion
