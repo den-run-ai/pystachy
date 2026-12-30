@@ -13,11 +13,11 @@ None (a bare yield in __await__), and send() sends None. See docs/internals.md#c
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import int_program, shown
 from src.pystachy_compiler.frames import Exit
-from src.pystachy_compiler.generators import binds, yield_snapshot
+from src.pystachy_compiler.generators import AGEN_CLOSE, AGEN_SENT, binds, yield_snapshot
 from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
-from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE, GENVAL
+from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENRET, GENSTATE, GENVAL
 from src.pystachy_compiler.syntax import Node, has_kind, mk
 from src.pystachy_compiler.utils import coro_is, cret, fbits, is_const, lib_source, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, return_identity, tname, typestr, unopt
 
@@ -105,10 +105,94 @@ def gen_coro_declare(self, f: FnInfo, d: Node) -> str:
     return ""
 
 
+def agen_problem(n: Node, guarded: bool, stmt: bool) -> str:
+    # what Pystachy does not compile in code n of an async generator function's body, else "":
+    # a yield whose value is read (what asend() sends it), yield from and a return with a value
+    # (CPython's SyntaxErrors), and a yield in a try statement or a with or async with block
+    # (guarded), where dropping the generator would run its code (AGEN_CLOSE). stmt: n is the
+    # expression of an expression statement
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return ""
+    if k == "yield" and n.s == "from":
+        return "'yield from' inside async function"
+    if k == "yield" and not stmt:
+        return AGEN_SENT
+    if k == "yield" and guarded:
+        return AGEN_CLOSE
+    if k == "return" and len(n.kids) > 0 and n.kids[0].kind != "None":
+        return "'return' with value in async generator"
+    inner = guarded or k == "try" or k == "with"
+    for j in range(len(n.kids)):
+        why = agen_problem(n.kids[j], inner, k == "expr" and j == 0)
+        if why != "":
+            return why
+    return ""
+
+
+def gen_agen_type(self, y: str) -> str:
+    # the type of the objects that a call of an async generator function makes, which yield y:
+    # coro[Y,None,None]. No value of that type leaves the async for that iterates it (agen_call),
+    # where FnInfo.agen, not the type, tells it from a coroutine's
+    return self.ctype("coro", [y, "None", "None"])
+
+
+def gen_agen_declare(self, f: FnInfo, d: Node) -> str:
+    # async def f (def d) whose own body yields: an async generator function (PEP 525). It
+    # compiles as a coroutine does, and its yields give the items (GENRET 1:
+    # generators.gen_yield_stmt) to the async for, or the asynchronous comprehension, that
+    # iterates the object a call makes, the one place a call may make one (gen_async_for,
+    # agen_call). Its type: coro[Y,None,None] (ret), Y its annotation's (AsyncGenerator[Y],
+    # AsyncGenerator[Y, None], AsyncIterator[Y] or AsyncIterable[Y]) or else, as a template's,
+    # its first yield's for each call's argument types. The error where Pystachy does not
+    # compile it, else ""
+    body = d.kids[2].kids
+    for st in body:
+        why = agen_problem(st, False, False)
+        if why != "":
+            return f"{short(d.s)}() is not supported: {why}"
+    f.gen = True
+    f.aio = True
+    f.agen = True
+    f.gwith = awaits_in(body, "with")
+    f.gtry = False
+    for st in body:
+        f.gtry = f.gtry or has_kind(st, "try") or has_async_stmt(st)
+    f.gclose = suspends(d.kids[2]) or f.gwith or f.gtry
+    f.gsend = "None"
+    f.gret = "None"
+    f.gretinfer = False
+    if d.kids[1].kind == "noann":
+        f.generic = True  # (its first yield decides what it yields, for each call's argument types)
+        f.ret = ""
+        return ""
+    n = d.kids[1]
+    if n.kind == "str":
+        n = self.parse_expr(n.s)
+    base = self.typing_ref(n.kids[0]) if n.kind == "index" else ""
+    shape = "an async generator function's return annotation must be AsyncGenerator[Y, None], AsyncIterator[Y] or AsyncIterable[Y]"
+    if base != "AsyncGenerator" and base != "AsyncIterator" and base != "AsyncIterable":
+        return f"{short(d.s)}() is not supported: {shape}"
+    a = n.kids[1].kids if n.kids[1].kind == "tuple" else [n.kids[1]]
+    if len(a) == 2 and base == "AsyncGenerator" and a[1].kind != "None":
+        return f"{short(d.s)}() is not supported: what asend() sends an async generator is not supported: annotate it AsyncGenerator[Y, None]"
+    if len(a) != 1 and not (len(a) == 2 and base == "AsyncGenerator"):
+        return f"{short(d.s)}() is not supported: {shape}"
+    why = self.ann_problem(a[0], False) if a[0].kind != "None" else ""
+    if why != "":
+        return f"{short(d.s)}() is not supported: return annotation: {why}"
+    f.ret = self.agen_type("None" if a[0].kind == "None" else self.typeof(a[0]))
+    return ""
+
+
 def gen_coro_settle(self, f: FnInfo) -> None:
     # async def f, being compiled, once a return has decided what it returns (gret): the type
-    # of its coroutines, which its calls compiled from now on make
-    if f.gret != "":
+    # of its coroutines, which its calls compiled from now on make. An async generator's comes of
+    # its yields (agen_type): None where none is reached
+    if f.agen:
+        if f.ret == "":
+            f.ret = self.agen_type("None")
+    elif f.gret != "":
         f.ret = self.coro_type(f.gret)
 
 
@@ -538,7 +622,14 @@ def gen_async_for(self, n: Node, hide: list[str] | None = None) -> None:
     # next item. Only the await is in the region whose landing block takes StopAsyncIteration:
     # what T's assignment and body raise goes on. E is an object of a class of the program
     line = n.line
+    held = self.fn.build.agenfor
+    self.fn.build.agenfor = n.kids[1]  # (the one call that may make an async generator: agen_call)
     o = self.expr(n.kids[1], "")
+    self.fn.build.agenfor = held
+    if self.gencallf is not None and self.gencallf.agen and self.gencall != "" and o.v == self.gencall:
+        self.gencall = ""
+        self.agen_for(n, o, hide)
+        return
     c = unopt(o.t)
     if c not in self.classes or "__aiter__" not in self.classes[c].methods:
         self.err(f"'async for' requires an object with __aiter__ method, got {tname(o.t)}" + ("" if c in self.classes else " ('async for' takes objects of classes that define __aiter__, whose object defines __anext__)"))
@@ -600,6 +691,146 @@ def gen_async_for(self, n: Node, hide: list[str] | None = None) -> None:
         ends.extend(brks)
     self.narrowed = meet(ends)
     self.place(l3)
+
+
+def gen_agen_call(self, n: Node, v: Val) -> Val:
+    # v, the value of call n: where a call of an async generator function made it, an error but
+    # for the call an async for iterates (FnBuild.agenfor), the loop that owns the object
+    f = self.gencallf
+    if f is not None and f.agen and self.gencall != "" and v.v == self.gencall and self.fn.build.agenfor is not n:
+        self.err(f"an async generator object is supported where async for iterates it as the call makes it, as in async for x in {short(f.name)}(...) or [x async for x in {short(f.name)}(...)]: storing, passing, returning or awaiting it, iterating it twice, its __aiter__(), __anext__(), asend(), athrow() and aclose(), and aiter() and anext() of it are not supported")
+    return v
+
+
+def gen_agen_callee(self, c: Node) -> bool:
+    # is c a call of an async generator function or method, of positional and keyword arguments
+    # (which runs none of its code), as the code here resolves it
+    if c.kind != "call" or len([a for a in c.kids[1:] if a.kind == "starred" or a.kind == "dstar"]) > 0:
+        return False
+    f = c.kids[0]
+    if f.kind == "name" and f.s not in self.ltype and f.s in self.funcs:
+        return self.funcs[f.s].agen
+    if f.kind == "attr" and f.kids[0].kind == "name":
+        t = unopt(self.dry(f.kids[0]))
+        return t in self.classes and f.s in self.classes[t].methods and self.classes[t].methods[f.s].agen
+    return False
+
+
+def gen_agen_genexp(self, n: Node) -> Val:
+    # an asynchronous generator expression n (generators.async_genexp): where an async for, or
+    # an asynchronous comprehension, iterates it (FnBuild.agenfor), the object of its function,
+    # an async generator's (genexp_value), which that loop owns; anywhere else an error
+    if self.fn.build.agenfor is not n:
+        self.err("an asynchronous generator expression is supported where async for, or an asynchronous comprehension, iterates it, as in async for y in (x async for x in it) or [y async for y in (await f(x) for x in xs)]; elsewhere make a list of the items with an asynchronous list comprehension, [... async for ...]")
+    return self.genexp_value(n, True)
+
+
+def gen_agen_for(self, n: Node, h: Val, hide: list[str] | None) -> None:
+    # async for T in f(...) [else: rest] of an async generator function f (PEP 525), whose call
+    # made h, which this loop owns, stepping it. Where h finishes, the loop ends as exhaustion
+    # does (rest runs); where it suspends at a yield (GENRET 1), T takes the item (GENVAL, with a
+    # number's identity companion) and the body runs; where it suspends at an await (GENRET 0),
+    # the coroutine being compiled suspends too and steps h again once resumed, throwing into h
+    # what is thrown into it (throw(), a task's cancellation), which may make h yield, finish or
+    # raise, or closing h (close()), as gen_await_handle does. h is dropped (gen.drop) where the
+    # loop is left: at its end, at break and at return, and where an exception leaves it, as
+    # owned_loop drops a for loop's generators. Left so, h is suspended at a yield, where nothing
+    # of it runs as it closes (agen_problem, generators.AGEN_CLOSE): its frame goes, with what
+    # only it held. (Its frame may be in this function's: CoroElide)
+    line = n.line
+    y = gelem(h.t)
+    if hide is not None:
+        self.hide(hide)  # (an asynchronous comprehension's variables, once its iterable is evaluated, as for_'s)
+    body = n.kids[2].kids
+    drops = [mk("gendrop", "", line, [self.vnode(h)])]
+    outer = self.handler
+    mark = Val(self.rt("pys_try_mark", "i64", []), "int")
+    if self.fn.gbase != "":
+        mark = Val(self.scalar("sub", [mark, Val(self.mload("int", self.fn.gbase), "int")]), "int")
+    slot = self.alloca("exc", "")
+    hf = self.label()
+    fx = Exit("finally", "agen", outer)  # (generators.agen_close_runs)
+    fx.body = drops
+    fx.nloops = len(self.loops)
+    fx.nexcs = len(self.excs)
+    self.exits.append(fx)
+    tr = Try(self.label())
+    tr.final = hf
+    self.fn.tries.append(tr)
+    self.handler = hf
+    ek = self.elsekids
+    eb = self.elsebrk
+    brk = ""
+    if body is self.elsekids:
+        # (async for ... else: break skips the else block, which runs after the loop's end: it drops h first)
+        brk = self.label()
+        self.elsebrk = brk
+    l1 = self.label()  # (the next step)
+    l2 = self.label()  # (the body)
+    l3 = self.label()  # (h finished, or a break: h is dropped)
+    chk = self.label()
+    item = self.label()
+    susp = self.label()
+    thrown = self.label() if self.eh and self.gproto else ""
+    lp = Loop("while", l1, l2, l1, l3)
+    self.fn.loops.append(lp)
+    after = self.forget(body, n.kids[0])
+    self.br(tr.body)
+    self.place(tr.body)
+    self.br(l1)
+    self.place(l1)
+    self.gen_next(h, l3)
+    self.br(chk)
+    self.place(chk)
+    flag = self.mload("int", self.maddr("int", self.gen_promise(h), str(GENRET)))
+    self.cbr(self.num_cmp("!=", Val(flag, "int"), Val("0", "int")).v, item, susp)
+    self.place(susp)
+    self.gen_suspend("0", 1 if self.eh else 0, h if self.eh else Val("", ""), thrown)
+    self.br(l1)
+    if thrown != "":
+        self.place(thrown)
+        ea = self.maddr("int", self.gen_promise(Val("", "")), str(GENEXC))
+        e = Val(self.mload("exc", ea), "exc")
+        self.mstore("int", "0", ea)
+        lx = self.label()
+        lt = self.label()
+        self.cbr(self.exc_match(e, self.builtin_catch("GeneratorExit")), lx, lt)
+        self.place(lx)
+        self.gen_close(h)
+        self.throw(e)
+        self.place(lt)
+        self.gen_throw_into(h, e, l3, False)
+        self.br(chk)
+    self.place(item)
+    p = self.gen_promise(h)
+    self.mstore("int", "0", self.maddr("int", p, str(GENRET)))
+    v = self.gen_value(p, y)
+    self.br(l2)
+    self.place(l2)
+    self.assign(n.kids[0], v)
+    brks = self.loop(body, lp)
+    self.br(lp.step)
+    self.narrowed = dict(after)
+    self.elsekids = ek
+    self.elsebrk = eb
+    self.exits.pop()
+    self.handler = outer
+    tr.exit = self.label()
+    self.place(l3)
+    self.stmts(drops)
+    self.br(tr.exit)
+    if brk != "":
+        self.place(brk)
+        self.stmts(drops)
+        self.br(eb)
+    e = self.landing(hf, slot, mark)
+    self.stmts(drops)
+    self.throw(e)
+    ends = [after]
+    if body is not self.elsekids:
+        ends.extend(brks)
+    self.narrowed = meet(ends)
+    self.place(tr.exit)
 
 
 def gen_coro_prim(self, name: str, args: list[Node]) -> Val:

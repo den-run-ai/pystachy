@@ -752,6 +752,27 @@ statement whose body drives one coroutine variable and can raise `StopIteration`
 `except StopIteration as e` clause reads `e.value` from the slot (`stop_read`). `e.value`
 anywhere else is still rejected.
 
+An async generator (an `async def` that yields, `FnInfo.agen`) compiles as a coroutine does, and
+its call makes a handle of type `coro[Y,None,None]`, where `Y` is what it yields. No value of that
+type leaves the `async for` that iterates the call (`FnBuild.agenfor`, `agen_call`), so the type
+needs no kind of its own. A `yield` stores its item as a generator's does and sets `GENRET` to 1;
+an `await` suspends with `GENRET` 0. The loop (`agen_for`) resumes the handle. When the handle
+finishes, the loop ends. When it suspends at a yield, the loop clears the flag, binds the item and
+runs the body. When it suspends at an await, the loop's coroutine suspends too, and passes what is
+thrown into it into the handle, as `await` does. The loop drops the handle where it is left, as a
+`for` loop drops the generators it owns. No `yield` of an async generator may be where closing it
+would run code (`agen_problem`, `agen_close_runs`), so dropping it runs none, where CPython closes
+it later through the event loop's hooks. The promise words of each kind:
+
+| Word | Generator | Coroutine | Async generator |
+|---|---|---|---|
+| `GENVAL` (0) | the yielded value | zero, or 1 once a step keeps its result | the item at a yield, zero at an await |
+| `GENRET` (1) | the returned value | the returned value | 1 at a yield, 0 at an await (it returns nothing) |
+| `GENSTATE`, `GENCMD`, `GENNAME` (2-4) | state, command, name | the same | the same |
+| `GENSEND`, `GENEXC` (5, 6), with `Gen.gproto` | the sent value, the thrown exception | the same | the same |
+| `GENVALP`, `GENRETP` (7, 8), promoting ints | the item's and the returned int's pointers | the returned int's | the item's |
+| The identity word after them, in dynamic `Any` | a yielded or returned number's box | a returned number's box | an item's box |
+
 <a id="whole-program-optimization"></a>
 <a id="two-tiers"></a>
 

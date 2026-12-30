@@ -1,4 +1,4 @@
-# error: an await in a generator expression (an asynchronous generator expression) is not supported yet
+# error: an asynchronous generator expression is supported where async for, or an asynchronous comprehension, iterates it
 async def double(x: int) -> int:
     return x * 2
 

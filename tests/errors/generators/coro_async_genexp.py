@@ -1,4 +1,4 @@
-# error: asynchronous generator expressions are not supported yet: use an asynchronous list comprehension
+# error: an asynchronous generator expression is supported where async for, or an asynchronous comprehension, iterates it
 class Count:
     def __init__(self, n: int) -> None:
         self.n = n

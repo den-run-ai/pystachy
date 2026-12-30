@@ -58,7 +58,7 @@ from src.pystachy_compiler.specs import (
     UNSUPPORTED,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, mk, names_in
+from src.pystachy_compiler.syntax import Node, async_genexp, comp_names, has_kind, made_var, mk, names_in
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
@@ -1412,6 +1412,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         return self.listcomp(n.kids[0], want, "", "", None, k[:-4], resultsoft)
     if k == "asynccomp" and n.s != "gen":
         return self.listcomp(n, want, "", "", None, "list", resultsoft)  # (an asynchronous list comprehension: its async for clauses' loops are async_for's)
+    if (k == "asynccomp" or k == "listcomp") and async_genexp(n):
+        return self.agen_genexp(n)  # (an asynchronous generator expression, which only async for takes: coroutines.py)
     if k == "dictstar":
         return self.dict_merge(n, want)
     if k == "await":
@@ -1487,7 +1489,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
     if k == "ifexp":
         return self.ifexp(n, want, resultsoft)
     if k == "call":
-        return self.call(n, want, resultsoft)
+        return self.agen_call(n, self.call(n, want, resultsoft))  # (an async generator's object only async for takes: coroutines.py)
     if k == "enummember":
         return self.enum_member(n, want)  # (an enum member, its class attribute's default: Loader's enum_classes)
     if k == "enumalias":
@@ -4300,6 +4302,11 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     # "discard": discarding each from set into, as s.difference_update(e for ...) does; kind
     # "dict": {k: v for ...} (e is the tuple of k and v), setting d[k] = v in a fresh dict.
     # Later for and if clauses are loops and tests nested in the first loop, in their order
+    if async_genexp(n):
+        # (an asynchronous generator expression that a consumer of items would take at once, as
+        # list() or sum() takes a generator's: CPython's TypeError, an async generator being no
+        # iterable; async for alone takes one: coroutines.agen_genexp)
+        self.err("an asynchronous generator expression (an await in a generator expression) is no iterable, which CPython refuses with TypeError: 'async_generator' object is not iterable; make the list with an asynchronous list comprehension, [await ... for ...], or iterate it with async for")
     h = Ins("", "", "")
     if mode == "any" or mode == "all":
         res = self.alloca("bool", "")

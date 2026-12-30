@@ -946,10 +946,89 @@ def _pystachy_gather(coros_or_futures, return_exceptions):
     return gathering  # Pystachy port: (see _PystachyGathering)
 
 
+class _PystachyShield:
+    # Pystachy port: what shield() returns, CPython's outer future, which a future of the loop
+    # holds with none of the inner's result (a future a program makes holds None); a class
+    # template of the inner's type, whose result() and await give the inner's result once the
+    # outer has finished without being cancelled. Its methods are the outer future's
+
+    def __init__(self, outer: futures.Future, inner) -> None:
+        self._outer = outer
+        self._inner = inner
+
+    def __repr__(self) -> str:
+        return repr(self._outer)
+
+    def result(self):
+        self._outer._pystachy_check_result()
+        return self._inner.result()
+
+    def __await__(self):
+        outer = self._outer
+        if not outer.done():
+            outer._asyncio_future_blocking = True
+            futures._pystachy_blocking.append(outer)
+            yield  # This tells Task to wait for completion.
+        if not outer.done():
+            raise RuntimeError("await wasn't used with future")
+        return self.result()  # May raise too.
+
+    def get_loop(self) -> "base_events.BaseEventLoop":
+        return self._outer.get_loop()
+
+    def cancel(self, msg: str | None = None) -> bool:
+        return self._outer.cancel(msg)
+
+    def cancelled(self) -> bool:
+        return self._outer.cancelled()
+
+    def done(self) -> bool:
+        return self._outer.done()
+
+    def exception(self) -> BaseException | None:
+        return self._outer.exception()
+
+    def add_done_callback(self, fn: "Callable[[futures.Future], None]") -> None:
+        self._outer.add_done_callback(fn)
+
+    def remove_done_callback(self, fn: "Callable[[futures.Future], None]") -> int:
+        return self._outer.remove_done_callback(fn)
+
+
 def shield(arg):
     """Wait for a future, shielding it from cancellation."""
-    # Pystachy port: not supported
-    raise NotImplementedError("asyncio.shield() is not supported yet: await the task, and catch the CancelledError")
+    inner = ensure_future(arg)
+    # Pystachy port: no shortcut that gives inner itself where it is done, as shield() gives one
+    # type: the outer then finishes as inner did, at once (below)
+    loop = futures._get_loop(inner)
+    outer = loop.create_future()
+
+    def _inner_done_callback(inner: futures.Future) -> None:  # Pystachy port: annotated
+        if outer.cancelled():
+            if not inner.cancelled():
+                # Mark inner's result as retrieved.
+                inner.exception()
+            return
+
+        if inner.cancelled():
+            outer.cancel()
+        else:
+            exc = inner.exception()
+            if exc is not None:
+                outer.set_exception(exc)
+            else:
+                outer.set_result(None)  # Pystachy port: inner keeps its result (_PystachyShield)
+
+    def _outer_done_callback(outer: futures.Future) -> None:  # Pystachy port: annotated
+        if not inner.done():
+            inner.remove_done_callback(_inner_done_callback)
+
+    if inner.done():
+        _inner_done_callback(inner)  # Pystachy port: (see above)
+    else:
+        inner.add_done_callback(_inner_done_callback)
+        outer.add_done_callback(_outer_done_callback)
+    return _PystachyShield(outer, inner)  # Pystachy port: (see _PystachyShield)
 
 
 def run_coroutine_threadsafe(coro, loop):
