@@ -2527,6 +2527,27 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.
+- **What core asyncio does not cover.** Sixty-four programs written as asyncio's documentation
+  uses it (producers and consumers, `gather()` with a failing task, cancellation during `sleep()`
+  and `Queue.get()`, `wait_for()` and timeouts, contended locks and semaphores, events, nested
+  tasks, async generators) were compiled as JIT and AOT, under GC stress, with the IR check and
+  with each opt-in. All matched CPython but these, which are errors at compile time or raise
+  `NotImplementedError` with a remedy:
+  - `gather(..., return_exceptions=True)` and `to_thread()` raise `NotImplementedError`.
+  - A future of `loop.create_future()` that a callback sets to a value: `set_result(42)` raises
+    `NotImplementedError` in the callback, and the loop then has nothing to run. Annotated
+    `asyncio.Future[int]`, the future cannot be awaited
+    ([error test](../tests/errors/library/lib_asyncio_future_await.py)).
+  - A bare `asyncio.Queue()`, which compiles where the module opts in to
+    [dynamic `Any`](../docs/dynamic-any.md), and `PriorityQueue`, whose annotation
+    `asyncio.PriorityQueue[...]` is reported as an unsupported type annotation.
+  - `gather()` of coroutines of different result types.
+  - A set of background tasks that their done callbacks empty
+    (`task.add_done_callback(tasks.discard)`): a done callback takes a `Future`, which `discard()`
+    of a set of tasks does not take, and `tasks.discard(asyncio.current_task())` fails too, as
+    `current_task()` gives the base class of every task. Where the set's annotation names
+    `asyncio.Task[...]`, either error is reported as an unsupported type annotation there.
+  - `TaskGroup`, and `inspect.iscoroutinefunction()`.
 - **What CPython reports as objects are freed** is not reported: a task's exception that no code
   retrieved ([deviation](../tests/deviations/lib_asyncio_never_retrieved.py)), a task destroyed
   while pending and a coroutine never awaited. `get_event_loop()` without a loop makes one with no
