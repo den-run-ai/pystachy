@@ -272,6 +272,24 @@ binds nothing. In the same classes, `x: ClassVar[T] = value` is the class attrib
 runtime overload dispatch. Decorators accepted on unused imported definitions are not
 necessarily supported on methods the program actually uses; see [module rules](modules.md).
 
+### Where an unannotated script needs an annotation
+
+Most small scripts compile without annotations. These are the errors they meet most, each with
+the annotation that fixes it; the error itself usually names the annotation:
+
+| Error begins with | Typical cause | Annotate |
+|---|---|---|
+| `expected int, got float: 'xs' holds int items` | a list or dict given a scalar of another type after its first items | the container with the union the error names: `laps: list[int \| float] = []` |
+| `cannot infer the type of an empty list` | `[]` passed to a function (`total([])`), returned inside a display, or a branch's default | the parameter: `def total(xs: list[float]):` |
+| `expected int, got float`, at a display inside another | displays in one container whose lists hold different types (`{"a": [1, 2], "b": [0.5]}`) | the outer container: `groups: dict[str, list[int \| float]] = {...}` |
+| `cannot infer the type of field` | a field set to `None`, `[]` or `{}` in `__init__` and read before the method that fills it | the field where `__init__` sets it: `self.best: str \| None = None` |
+| `cannot infer the type of 'memo', an empty dict so far` | a container read before its first fill, or filled only by a function it is passed to | the variable: `memo: dict[int, int] = {}` |
+| `expected Circle[int, ...], got Circle[float, ...]` | objects of one class made with arguments of different types | the `__init__` parameter: `def __init__(self, radius: float):` |
+| `deque() does not bind its type variable` | `deque()`, `Counter()` or `defaultdict(list)` made empty | the variable: `tasks: deque[str] = deque()` |
+
+Data whose items really are of many types (records of mixed values, trees of lists and ints) may
+use the module's [dynamic `Any`](../dynamic-any.md) opt-in instead.
+
 ### `object` storage
 
 A variable, field, return, container item or `Callable` position annotated `object` holds a
