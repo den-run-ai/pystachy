@@ -256,6 +256,7 @@
   "tests/programs/library/lib_decimal_methods.py": {"fields": [["@f.attempt", "unsupported"]]},
   "tests/programs/library/lib_difflib.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_difflib_grouped.py": {"fields": [["@f.re$_parse", "unsupported"]]},
+  "tests/programs/library/lib_difflib_ndiff.py": {"fields": [["@f.re$_parse", "unsupported"], ["@f.re$_sre$sre_match", "unsupported"]]},
   "tests/programs/library/lib_difflib_unified.py": {"fields": [["@f.re$_parse", "unsupported"]]},
   "tests/programs/library/lib_enum.py": {"gc": [["@f._pystachy_copy$_memo_get", "rejected"]]},
   "tests/programs/library/lib_enum_boundary.py": {"gc": [["@m.enum$_FlagType-4._missing_", "rejected"]]},
