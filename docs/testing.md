@@ -1008,18 +1008,20 @@ half of the lines the CPython-hosted compiler executes, and `scaling-1` every ot
 check every shape once. Both run in the `scaling` group with `tools/scaling.py -j`, one shape per
 CPU (`PYSTACHY_JOBS` if set): `--check` compares counts, which do not depend on the load, so its
 seconds there are informational; measure timings with `-j 1`.
-The `contracts` group runs its steps in three phases (`tests/verify.sh`'s `contracts_*` lanes), after
+The `contracts` group runs its steps in four phases (`tests/verify.sh`'s `contracts_*` lanes), after
 one runtime build per compiler so that each step finds the warm cache it found when the steps ran
-one after another: `check-ir` and `rt-abi`, which use every CPU; `compile-limits` beside one lane
-only, since each compiler invocation must stay under ten CPU seconds and a busy sibling thread
-can add to CPU time. `compile-limits.log` records user and system CPU time together for each
-invocation, including failures. The last phase runs four lanes at once.
-`contracts_d` runs `aot-dead-code` after `jit-dead-code`; both report through the aggregate gate. A
-shell's background job starts with SIGINT and SIGQUIT ignored, so the steps whose programs take
-SIGINT (`ffi`, `select-io`) are in the shell's own lane, `contracts_fg`. Each lane keeps its
+one after another: `check-ir` and `rt-abi`, which use every CPU; the SIGINT lane, beside which
+`rtcheck`'s lane, the longest (389 s of one CPU in PR run 52829965355), starts and runs on through
+the next phase, where three more lanes run; then `compile-limits` alone, since each compiler
+invocation must stay under ten CPU seconds and a busy sibling thread can add to CPU time.
+`compile-limits.log` records user and system CPU time together for each
+invocation, including failures. `contracts_a` runs `aot-dead-code` after `inherited-ast`; both report
+through the aggregate gate. A shell's background job starts with SIGINT and SIGQUIT ignored, so the
+steps whose programs take SIGINT (`ffi`, `select-io`, and `jit-dead-code`'s descriptor and disposition
+probe) are in the shell's own lanes, `contracts_fg` and `contracts_d`. Each lane keeps its
 steps' records and the shell appends them in the plan's order; a lane that ends before a step
 reports fails that step (`lane_ended`). `tools/test_verify_contracts.py` checks the order, the
-overlap, what runs beside `compile-limits`, the SIGINT disposition and both failures. `runtime-cache` runs `tests/cache.sh` for
+overlap, that nothing runs beside `compile-limits`, the SIGINT disposition and both failures. `runtime-cache` runs `tests/cache.sh` for
 the two compilers at once: each run has its own home, LLVM wrappers and temporary directory.
 On TERM, or SIGINT as Ctrl-C sends it, `tests/verify.sh` ends every process its background jobs
 started (the lanes and the background `tests/cache.sh` run, `stop_jobs`), not their shells alone,
