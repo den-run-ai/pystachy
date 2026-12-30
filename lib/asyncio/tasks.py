@@ -729,13 +729,10 @@ def gather(*coros_or_futures, return_exceptions=False):
         if nfinished == nfuts:
             # All futures are done; create a list of results
             # and set it to the 'outer' future.
-            results = []
-
             # Pystachy port: each child has a result, which return_exceptions=False, the only
             # one supported, leaves (the first exception or cancellation set outer's
-            # exception); child, a name of its own, for the children's type
-            for child in children:
-                results.append(child.result())
+            # exception); a comprehension, whose list takes the results' type, also None
+            results = [child.result() for child in children]
 
             if outer._cancel_requested:
                 # If gather is being cancelled we must propagate the
