@@ -119,7 +119,10 @@ far, as CPython does: a variable it binds only later stays unbound in the import
 the importer bound it to ([test](../../tests/programs/imports/import_cycle_star.py)). Where the
 importer names a function, class or module that the other module binds only later, the import
 takes the names as they are when that module's code ends, and its variables bound only later
-raise `ImportError` ([deviation](../../tests/deviations/import_cycle_star_named_late.py)).
+raise `ImportError` ([deviation](../../tests/deviations/import_cycle_star_named_late.py)), which an
+optional import's handlers around it catch, as for a from-import of a name
+([deviation](../../tests/deviations/import_cycle_star_handler.py),
+[test](../../tests/programs/imports/import_cycle_handler.py)).
 
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
