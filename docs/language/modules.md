@@ -113,7 +113,13 @@ optional import whose modules' code may run such a from-import keeps its `except
 time, around its imports too, so that its handler catches that `ImportError`
 ([test](../../tests/programs/imports/import_cycle_from_global.py)). A function's from-import of a
 function or class, which runs where the function is called, is not checked
-([test](../../tests/deviations/import_cycle_from_function_late.py)).
+([test](../../tests/deviations/import_cycle_from_function_late.py)). A star import that a circular
+import runs, of a plain module without `__all__`, takes the names that module's code has bound so
+far, as CPython does: a variable it binds only later stays unbound in the importer, or keeps what
+the importer bound it to ([test](../../tests/programs/imports/import_cycle_star.py)). Where the
+importer names a function, class or module that the other module binds only later, the import
+takes the names as they are when that module's code ends, and its variables bound only later
+raise `ImportError` ([deviation](../../tests/deviations/import_cycle_star_named_late.py)).
 
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
