@@ -377,7 +377,7 @@ FIRST_EXCEPTION = 'FIRST_EXCEPTION'
 ALL_COMPLETED = 'ALL_COMPLETED'
 
 
-async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
+async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED) -> tuple[set[futures.Future], set[futures.Future]]:  # Pystachy port: annotated, for the code that unpacks the two sets
     """Wait for the Futures or Tasks given by fs to complete.
 
     The fs iterable must not be empty.

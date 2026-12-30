@@ -2204,7 +2204,10 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
 - **Not supported:** `wait()`, `as_completed()`, `shield()`, `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
-  `set_exception_handler()` too. There are no task groups, streams, subprocesses, transports,
+  `set_exception_handler()` too. `wait()` gives CPython's two sets to the compiler, so
+  `done, pending = await asyncio.wait(fs)` compiles and raises
+  ([deviation](../tests/deviations/lib_asyncio_wait_unpack.py)); code that uses what
+  `as_completed()` or `shield()` returns is rejected at compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.
