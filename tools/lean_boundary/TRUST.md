@@ -118,16 +118,19 @@ python3.13 tools/lean_ircheck_diff.py controls --report /tmp/controls.json
 ```
 
 On the corpus, `lean_report.py` compiles with `PYSTACHY_IRCHECK=1`, so the verifier accepts every
-function it reports on, and each disagreement is a Lean rejection: [REPORT.md](REPORT.md)'s
-closed-union rows are functions the verifier's union proof accepts. The fixtures are the verifier's
+function it reports on, and each disagreement is a Lean rejection. A run at `bb232132` checked
+135,339 functions of the 4,362 programs: the verifier rejected none, and the overlapping Lean checks
+rejected or refused 156 function records, all closed-union reads ([REPORT.md](REPORT.md)'s, which
+the verifier's union proof accepts), none in payload reads or shape; 537 records are rejections
+of checks the verifier has no counterpart for (field initialization, removed null checks). The fixtures are the verifier's
 own rejection cases; Lean's shape check accepts all 128 of them: most are type rules outside its
 model, but some are structure it does not state (a phi of a block that does not branch to it, a phi
 after other operations, an entry block that is not first, a cycle with two entries, repeated switch
 cases). `controls` runs every Lean control and gives each corrupted snapshot to the verifier: it
 detects a corruption where it rejects a function that it accepts in the unmodified program.
-Of the 142 corrupted snapshots the controls made on 2026-12-30, 37 lack tables the verifier
-needs. The verifier detects 27 and misses 78: 58 corrupt obligations it does not state (field
-initialization 37, collector scanning 21) and 20 closed-union ones. Most of those 20 corrupt what
+Of the 150 corrupted snapshots the controls made at `bb232132`, 38 lack tables the verifier
+needs. The verifier detects 29 and misses 83: 63 corrupt obligations it does not state (field
+initialization 37, collector scanning 26) and 20 closed-union ones. Most of those 20 corrupt what
 the verifier takes from types: an argument, field, packed word or return outside its union, an
 unassigned field or global, a box written through an alias. Two are gaps in it: it keeps a union
 global's tag, stored before a generator suspends, after the generator resumes, though its caller may
