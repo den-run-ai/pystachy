@@ -1892,6 +1892,12 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                 pairs.add((canonical(args[1]["value"]), address))
         elif private and op["op"] == "mem.load" and len(results) == 1:
             pairs.add((canonical(next(iter(results))), address))
+        elif tracked and ((op["op"] in {"mem.store", "mach.store"} and address in tracked) or writes_globals(op)):
+            # (a tracked global changes only where it is stored or an operation may write globals,
+            # where the graph havocs it: a load of it holds what it holds until then)
+            pairs = {pair for pair in pairs if pair[1] not in tracked}
+        elif address in tracked and op["op"] in {"mem.load", "mach.load"} and direct_access(op) and len(results) == 1:
+            pairs.add((canonical(next(iter(results))), address))
         return frozenset(pairs)
     entry_pairs = {entry: frozenset()}
     for _ in range(1000):
@@ -2457,6 +2463,11 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                         domain(results[0])  # (unsupported unless reconstructed)
                         follow({"op": "copy", "dst": results[0], "src": reconstructed(tag, payload)})
                         copied.add(results[0])
+                if kind == "slot.unpack" and op["type"] == "None" and len(results) == 1 and not null_mode:
+                    # (a word read as None is null: an item typed None holds None, as the IR's
+                    # operand and container item types are trusted)
+                    follow({"op": "havoc", "dst": results[0]})
+                    assume(results[0], [NULL])
                 if results and results[0] in local_flag_loads:
                     follow({"op": "copy", "dst": results[0], "src": args[0]["value"]})
                 elif results and results[0] in field_flag_loads:
