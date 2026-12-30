@@ -1410,9 +1410,9 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
             self.err(UNSUPPORTED[n.kids[0].kind])
         return self.listcomp(n.kids[0], want, "", "", None, k[:-4], resultsoft)
     if k == "asynccomp" and n.s != "gen":
-        return self.listcomp(n, want, "", "", None, "list", resultsoft)
+        return self.listcomp(n, want, "", "", None, "list", resultsoft)  # (an asynchronous list comprehension: its async for clauses' loops are async_for's)
     if (k == "asynccomp" or k == "listcomp") and async_genexp(n):
-        return self.agen_genexp(n)  # (an asynchronous generator expression, which only async for takes: coroutines.py)  # (an asynchronous list comprehension: its async for clauses' loops are async_for's)
+        return self.agen_genexp(n)  # (an asynchronous generator expression, which only async for takes: coroutines.py)
     if k == "dictstar":
         return self.dict_merge(n, want)
     if k == "await":
