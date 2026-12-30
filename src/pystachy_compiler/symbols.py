@@ -95,6 +95,7 @@ class FnInfo:
         self.uflags: dict[str, bool] = {}  # locals some read may find unassigned
         self.inert: dict[str, str] = {}  # how its code reads each variable (analysis.inert_table), for Gen.never_filled
         self.inertkey = "-"  # the builtins unbound where inert was made (never_filled's calls), "-" before then
+        self.rguess = ""  # what an earlier pass guessed this instance returns (templates.recursion_candidate): each return must give it
         self.ret = "None"  # "" while a template's function is being compiled, before its first return
         self.mod = ""  # the dotted name of its module ("" for the main program)
         self.npos = -1  # how many parameters may be passed by position (-1: all; the rest are keyword-only)

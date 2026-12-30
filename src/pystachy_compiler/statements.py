@@ -1202,6 +1202,10 @@ def gen_stmt_main(self, n: Node) -> None:
                 v = self.iter_ret(n.kids[0]) if self.curfn.iters else self.retval(n.kids[0], self.ret)
             finally:
                 self.fn.build.iddefer = False
+            if self.curfn.rguess != "" and v.t != self.curfn.rguess:
+                # (a return of another type than an earlier pass guessed the function returns:
+                # the guess declines, templates.py's instance, as an error would decline it)
+                self.err(f"cannot infer what {short(self.curfn.name)}() returns: it calls itself before a return statement does; annotate its return type")
             if v.t == "None" and "?" in self.ret and self.qforward.get(self.curfn.ll, False):
                 self.adopt(empty_result_type(self.ret, self.curfn.rctx))
             if "?" in self.ret and "?" not in v.t and same_kind(v.t, self.ret):

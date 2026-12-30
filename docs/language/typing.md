@@ -1540,7 +1540,14 @@ Those values must have one type, read only variables whose types are known at th
 call, and none may be `None`; the function must end in a return on every path. Through
 another function of its module (mutual recursion), only literal values count. A function
 whose every return returns `None`, or what its own call returns, returns `None`
-([test](../../tests/programs/inference/recursion_void_returns.py)). The first
+([test](../../tests/programs/inference/recursion_void_returns.py)). One whose every return is
+arithmetic on its own calls and an operand that calls none of them, with its base case an empty
+iteration (`return 1 + sum(count(k) for k in n.kids)`), returns what that operand combined with
+itself gives (an int here; `[n.v] + [...]` a list), a number for any arithmetic and a str or a
+container only for `+`, where compiling it so gives exactly that type at each return; otherwise,
+as through another function of its module, the error stays
+([test](../../tests/programs/inference/recursion_own_calls.py),
+[rejection](../../tests/errors/inference/recursion_own_calls_mismatch.py)). The first
 return compiled keeps to that type, as for an annotation. A generator function that
 delegates to itself before its first yield takes its items' type from its other yields the
 same way ([tests](../../tests/programs/inference/recursion_base_after.py),

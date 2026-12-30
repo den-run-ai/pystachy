@@ -1605,6 +1605,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_candidate as templates_recursion_candidate,
     gen_recursion_hint as templates_recursion_hint,
     gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
@@ -6730,6 +6731,9 @@ class Gen:
 
     def recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_hint(self, f, g)
+
+    def recursion_candidate(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_candidate(self, f, g)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)
