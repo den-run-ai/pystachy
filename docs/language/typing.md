@@ -468,8 +468,8 @@ rules and the compiler's existing unbound-variable checks continue to apply.
 
 Empty `[]` and `{}`, and `list()` and `dict()` without arguments, take their types from an
 annotated variable, parameter, field or return context. Otherwise their first useful operation
-determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=` (also
-`xs = xs + ys`), `setdefault`, `get(key, default)`, a dict's `update(mapping)`, or reassignment.
+determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=`, `setdefault`,
+`get(key, default)`, or reassignment.
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
 uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
 `evens, odds = [], []`, each name gets its own empty container, which its own first fill types

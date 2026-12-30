@@ -676,11 +676,9 @@ def gen_none_type(self, name: str) -> str:
     for st in self.nonesites[name] if name in self.nonesites else []:
         self.none_values(st, name, found)
     for e in found:
-        et = self.empty_fill_type(name, self.empty_of(e)) if self.empty_of(e) != "" else ""
-        if et != "":
-            return self.optional(et)  # (x = None, then x = [], which a fill after it types)
-        if e.kind != "None" and not empty_display(e) and self.typed_now(e) and not self.calls_open(e, {}):
-            # (typed as where it is assigned, under tests of the optional locals it reads)
+        if e.kind != "None" and self.empty_of(e) == "" and self.typed_now(e) and not self.calls_open(e, {}):
+            # (typed as where it is assigned, under tests of the optional locals it reads; an empty
+            # container, list() and set() as [], shows nothing: below)
             pre = self.narrowed
             self.narrowed = dict(pre)
             for nm in self.ltype:
@@ -693,6 +691,11 @@ def gen_none_type(self, name: str) -> str:
                 if t == "dyn":
                     self.dyn_none_first(name)  # (where it holds None as a null pointer: dynamic.py)
                 return self.optional(t)
+    for e in found:
+        # (x = None, then x = [] that the fill after it types, where no value of another type does)
+        et = self.empty_fill_type(name, self.empty_of(e)) if self.empty_of(e) != "" else ""
+        if et != "":
+            return self.optional(et)
     return ""
 
 def gen_none_global(self, name: str) -> str:
@@ -1807,16 +1810,6 @@ def gen_lookahead(self, name: str, ahead: bool = False) -> str:
     for x in found:
         if not self.typed_now(x) or (ahead and self.calls_open(x, {})):
             return ""
-    if found[0].kind == "omit" and found[0].s == "update" and is_dict(t) and NONE_ITEM not in t:
-        it = self.dry(e)
-        r = self.ctype("dict", targs(it)) if is_dict(it) else ""  # (of a dict: its keys and values; of pairs: not yet)
-        if r == "" or "?" in r or "None" in targs(r):
-            return ""
-        here = self.line
-        self.line = e.line
-        self.refine(name, r)
-        self.line = here
-        return r
     if found[0].kind == "omit" and not is_list(t) and not is_set(t):
         return ""  # (d += ... or d.extend(...) on a dict: an error where it is compiled)
     if found[0].kind == "omit" and not self.bound("list") and (self.iterator_call(e) or self.is_mapcall(e) or (e.kind == "listcomp" and e.s == "gen")):
@@ -2025,9 +2018,6 @@ def gen_fills(self, body: list[Node], name: str, found: list[Node]) -> bool:
         elif k == "augassign" and st.kids[0].kind == "name" and st.kids[0].s == name and (st.s == "+" or (st.s == "|" and is_set(self.qtype(name)))):
             found.append(mk("omit", "", st.line, []))  # (xs += ys, s |= t)
             found.append(st.kids[1])
-        elif k == "assign" and len(st.kids) == 2 and rebinds_with(st, name, "+" if is_list(self.qtype(name)) else "|" if is_set(self.qtype(name)) else "") and self.typed_now(st.kids[1].kids[1]):
-            found.append(mk("omit", "", st.line, []))  # (xs = xs + ys, s = s | t, as xs += ys: of ys typed here, or the search goes on)
-            found.append(st.kids[1].kids[1])
         elif k == "if" and s >= 0:
             # a test that the types decide there: only the branch that runs
             self.dead = self.dead or shows_items(st.kids[2 if s == 1 else 1], name)
@@ -2074,9 +2064,6 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         elif (m == "extend" and len(a) == 1) or (m == "update" and is_set(self.qtype(name)) and len(a) > 0):
             found.append(mk("omit", "", n.line, []))
             found.append(a[0])  # (s.update(xs, ys): the first one's elements)
-        elif m == "update" and is_dict(self.qtype(name)) and len(a) == 1 and a[0].kind != "starred" and a[0].kind != "dstar":
-            found.append(mk("omit", "update", n.line, []))
-            found.append(a[0])  # (d.update(m): m's keys and values; keywords, popped below, show nothing)
         elif (m == "setdefault" or m == "get") and len(a) == 2:
             found.append(a[0])
             found.append(a[1])
@@ -2091,13 +2078,6 @@ def gen_fill_calls(self, n: Node, name: str, found: list[Node]) -> None:
         # (not the operand of a conditional expression, and or or that the types leave out)
         if s < 0 or not ((n.kind == "ifexp" and i == (2 if s == 1 else 1)) or (n.kind == "boolop" and i == 1 and (s == 1) == (n.s == "or"))):
             self.fill_calls(n.kids[i], name, found)
-
-def rebinds_with(st: Node, name: str, op: str) -> bool:
-    # is assignment st name = name OP v, for op ("" for none)
-    if op == "" or st.kids[0].kind != "name" or st.kids[0].s != name:
-        return False
-    v = st.kids[1]
-    return v.kind == "binop" and v.s == op and v.kids[0].kind == "name" and v.kids[0].s == name
 
 def item_of(e: Node, name: str) -> bool:
     # is e an item of variable name, name[k]
@@ -2248,9 +2228,7 @@ def gen_empty_fill_type(self, name: str, kind: str) -> str:
         return ""
     it = self.dry(e)
     r = ""
-    if found[0].kind == "omit" and found[0].s == "update":
-        r = self.ctype("dict", targs(it)) if kind == "dict" and is_dict(it) else ""
-    elif found[0].kind == "omit":
+    if found[0].kind == "omit":
         r = it if kind == "list" and is_list(it) else ""
     elif kind == "dict":
         r = self.ctype("dict", [self.dry(found[0]), it])
