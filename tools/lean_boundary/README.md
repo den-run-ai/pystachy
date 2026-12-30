@@ -406,6 +406,25 @@ explicit role:
 - A slot whose address reaches any other operation, such as an identity-return
   buffer passed to a callee, is not private: its loads get unknown tags, and no
   guard is moved onto it.
+- A closure loads a captured variable's cell pointer from its environment
+  (`mach.load` of `mach.addr(env, k)`); the word that pointer value points to is a
+  location of its own, which a `mem.load` of a `dyn` copies and a `mem.store` of a
+  `dyn` through the pointer writes, paired with the boxes loaded from it as a
+  private slot is. Each captured variable has one environment word, but two loads
+  of one word give two pointers to one cell, so a store through one pointer gives
+  every other cell an unknown tag. So does every other store but to a slot of the
+  function (the cell existed before the call, so it is none of them, unless the
+  function stores a slot's address, when only private slots are exempt), and every
+  operation whose effects may write anything: a call's or initializer's summary
+  from `check_lean_effects.py`, a runtime function's `RUNTIME` effects, an indirect
+  call, a generator's resumption or an unknown operation. The unknown tags come
+  first, so the operation's exception edge, its unwind target or its block's
+  handler, has them too. A test of a cell's box then guards a later reload of the
+  cell only where nothing between may write memory. Only `dyn` values have such a
+  location: a cell holding a union or an optional value is the closed-union
+  check's, and a function's own cells (which it allocates) have none
+  ([`test_lean_boundary_cells.py`](../test_lean_boundary_cells.py), with every pass
+  on and off).
 - Every other operation, including calls, generator resumption, field and
   machine loads, `select` and `phi`, can write neither a private slot nor a box,
   which the runtime keeps immutable. It only defines its results: one the
@@ -471,7 +490,13 @@ not proved by this version:
 
 - Fidelity of the inspection snapshot and Python normalization to actual IR
   execution, including the operation roles, edges, join threading and slot
-  pairing described above.
+  pairing described above. For closure cells: `RUNTIME`'s effect contracts (a
+  runtime function whose effects name no write writes no memory), and that a
+  callee given a slot of its caller stores into it and never stores its address.
+  A compiled callee's summary is not trusted alone: `check_lean_effects.py` joins
+  the compiler's with its own scan of every body, and
+  [`test_lean_effects.py`](../test_lean_effects.py) erases a summary, or gives an
+  unknown callback an empty one, and requires the write to be found.
 - The descriptor table: that it lists every DynType the program emits. (runtime.c's
   iterator descriptors have no base, class number or kind that an interpreted test
   admits.) The class numbers that dispatchers switch on must identify the program's
