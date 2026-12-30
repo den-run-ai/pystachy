@@ -5,7 +5,8 @@
 # the object writes, flushes and reads, in text and binary modes, and closing it removes the link;
 # delete=False keeps the name, by which the file opens again; TemporaryFile() leaves no name in
 # its directory; an "x" mode stays the file's mode, and a mode open() rejects names itself and
-# leaves no file, as CPython checks the mode before it makes one
+# leaves no file, as CPython checks the mode before it makes one; the descriptor is closed once,
+# at close() and where no file object can be made of it
 import os
 import tempfile
 
@@ -101,6 +102,24 @@ v = tempfile.TemporaryFile("w+", dir=d)
 print(sorted(os.listdir(d)), v.mode)
 print(v.write("no name"))
 v.close()
+
+# (the descriptor is closed once: at close(), after which the next file opened takes its number and
+# a second close() leaves that file alone, and where no file object can be made of it)
+n = tempfile.NamedTemporaryFile(dir=d)
+fd = n.fileno()
+n.close()
+g = open(other)
+print(g.fileno() == fd)
+n.close()
+print(repr(g.read()))
+g.close()
+try:
+    tempfile.NamedTemporaryFile("w", dir=d, buffering=0)
+except ValueError as e:
+    print("ValueError", e)
+g = open(other)
+print(g.fileno() == fd)
+g.close()
 
 try:
     tempfile.NamedTemporaryFile("xx", dir=d)

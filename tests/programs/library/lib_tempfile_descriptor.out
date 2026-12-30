@@ -24,6 +24,10 @@ True True
 b'no name'
 ['other'] w+
 7
+True
+"other's text\n"
+ValueError can't have unbuffered text I/O
+True
 ValueError invalid mode: 'xx'
 ValueError must have exactly one of create/read/write/append mode
 ValueError can't have text and binary mode at once
