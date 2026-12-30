@@ -12969,11 +12969,21 @@ def pys_big_float(lo: int, hi: _rt.Ptr) -> float:
     # rounded once, to nearest even, as CPython's int.__float__
     if _rt.null(hi):
         return float(lo)
-    n = zn(hi)
-    k = n if n < 3 else 3
     bits = pys_mpz_bit_length(hi)
     if bits > 1024:
         raise OverflowError("int too large to convert to float")
+    r = scale2(big_frac(hi, bits), bits)
+    if _rt.float_bits(r) & 9223372036854775807 == 9218868437227405312:
+        raise OverflowError("int too large to convert to float")
+    return -r if zneg(hi) else r
+
+
+@_rt.unchecked
+def big_frac(hi: _rt.Ptr, bits: int) -> float:
+    # the magnitude of Mpz hi, of bits bits, as m * 2**bits: m rounded once, to nearest even, in
+    # [0.5, 1], 1 where the rounding carries into the next power of two
+    n = zn(hi)
+    k = n if n < 3 else 3
     # the top digits, at most 90 bits (thi:tlo), then 64 of them with a sticky bit for the rest
     thi = 0
     tlo = 0
@@ -12994,10 +13004,43 @@ def pys_big_float(lo: int, hi: _rt.Ptr) -> float:
         sticky |= 1 if tlo & (_rt.shl(1, s) - 1) != 0 else 0
         tlo = _rt.lshr(tlo, s) | _rt.shl(thi, 64 - s)
         e += s
-    r = scale2(u2f(tlo | sticky), e)  # 64 bits: the sticky bit is below the rounding
-    if _rt.float_bits(r) & 9223372036854775807 == 9218868437227405312:
-        raise OverflowError("int too large to convert to float")
-    return -r if zneg(hi) else r
+    return scale2(u2f(tlo | sticky), e - bits)  # 64 bits: the sticky bit is below the rounding
+
+
+def pys_m_log(x: float) -> float: ...
+def pys_m_log2(x: float) -> float: ...
+def pys_m_log10(x: float) -> float: ...
+
+
+def log_kind(x: float, kind: int) -> float:
+    # math.log (kind 0), log2 (1) or log10 (2) of x, with CPython's domain checks (runtime.c)
+    if kind == 1:
+        return pys_m_log2(x)
+    if kind == 2:
+        return pys_m_log10(x)
+    return pys_m_log(x)
+
+
+@_rt.unchecked
+def pys_big_log(lo: int, hi: _rt.Ptr, kind: int) -> float:
+    # math.log (kind 0), log2 (1) or log10 (2) of a promoting int, as CPython's loghelper takes an
+    # int: ValueError where it is not positive; else the logarithm of the int as a
+    # float, rounded once, or where that float would overflow, of its fraction m and its exponent
+    # e (the int is about m * 2**e, 0.5 <= m < 1): log(m) + log(2) * e
+    if _rt.null(hi):
+        if lo <= 0:
+            raise ValueError("math domain error")
+        return log_kind(float(lo), kind)
+    if zneg(hi):
+        raise ValueError("math domain error")
+    e = pys_mpz_bit_length(hi)
+    m = big_frac(hi, e)
+    if m == 1.0:
+        m = 0.5
+        e += 1
+    if e <= 1024:
+        return log_kind(scale2(m, e), kind)
+    return log_kind(m, kind) + log_kind(2.0, kind) * float(e)
 
 
 # ---------- dynamic values: arithmetic ----------

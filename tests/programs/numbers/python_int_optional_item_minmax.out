@@ -1,0 +1,21 @@
+18446744073709551616 65
+65 18446744073709551616
+18446744073709551616 7
+65 -18446744073709551616
+36893488147419103232 -18446744073709551616
+65 10
+10 65
+65 7
+65 -10
+65 -10
+3 -1180591620717411303424
+-1180591620717411303424 3
+7 -1180591620717411303424
+1180591620717411303424 3
+3 -2361183241434822606848
+TypeError: '>' not supported between instances of 'NoneType' and 'int'
+TypeError: '<' not supported between instances of 'int' and 'NoneType'
+TypeError: '>' not supported between instances of 'NoneType' and 'int'
+36893488147419103232 5
+TypeError: '>' not supported between instances of 'NoneType' and 'int'
+[exit 0]

@@ -404,7 +404,11 @@ or generator/async initializers retain eager formatting
   circular-import/renaming hints. `from m import x` raises `ImportError`, using the
   file path from compilation rather than a runtime installation; a function's from-import of a
   function or class that a circular import runs before its statement takes it without that error
-  ([test](../../tests/deviations/import_cycle_from_function_late.py)).
+  ([test](../../tests/deviations/import_cycle_from_function_late.py)). A star import in an
+  import cycle raises `ImportError` for a variable that the other module binds only later, where
+  CPython leaves it unbound, if the importer names a function, class or module that the other
+  module also binds only later, or that module is a package or has `__all__`
+  ([test](../../tests/deviations/import_cycle_star_named_late.py)).
 - **Unbound globals that shadow builtin functions** fall back to the builtin for
   [calls](../../tests/programs/language/unbound_builtin_except.py) that compile for both
   bindings and [saved reads](../../tests/programs/language/unbound_builtin_if.py) with a

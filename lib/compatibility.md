@@ -273,12 +273,10 @@ and the exact type as it runs, so typed containers need no `Any` storage:
 - `recursive_repr()` as the decorator of a method, its usual use, is rejected at compile time:
   methods take only `@staticmethod`, `@classmethod`, `@property` and its setter and deleter. The
   wrapper's `__module__`, `__qualname__`, `__doc__` and `__wrapped__` cannot be read.
-- An int whose decimal text has more than 4,300 digits, which only a module that opts in to
-  [promoting ints](../docs/python-int.md) holds, raises `OverflowError`: CPython writes
-  `<int instance with roughly N digits ...>` with `math.log10()`, which takes no such int
-  in Pystachy ([integer-taking `math` calls](../docs/python-int.md#calls-reads-and-conversions);
-  [deviation](../tests/deviations/lib_reprlib_big_int.py)). The limit is CPython's default; there
-  is no `sys.set_int_max_str_digits()`.
+- The limit on an int's decimal text is CPython's default, 4,300 digits; there is no
+  `sys.set_int_max_str_digits()`. A longer int, which only a module that opts in to
+  [promoting ints](../docs/python-int.md) holds, is written as CPython writes it,
+  `<int instance with roughly N digits ...>` ([test](../tests/programs/library/lib_reprlib_big_int.py)).
 
 ## Regular expressions
 

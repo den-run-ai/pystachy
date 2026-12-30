@@ -1553,6 +1553,15 @@ def gen_big_method(self, v: Val, m: str) -> Val:
     return Val("", "")
 
 
+def big_log(self, v: Val, kind: int) -> Val:
+    # (big_builtin) math.log (kind 0), log2 (1) or log10 (2) of v as CPython's loghelper takes it:
+    # an int past what a float holds too, as its fraction's logarithm plus its exponent's (pys_big_log)
+    if v.t == "float":
+        return Val(self.rt("pys_m_log" if kind == 0 else "pys_m_log2" if kind == 1 else "pys_m_log10", "double", [f"double {v.v}"]), "float")
+    x = self.to_big(v)
+    return Val(self.rt("pys_big_log", "double", [f"i64 {self.big_lo(x).v}", f"ptr {self.big_hi(x).v}", f"i64 {kind}"]), "float")
+
+
 def gen_big_builtin(self, name: str, vals: list[Val]) -> Val:
     # builtin name(vals) where a value is a promoting int, or int() in a module that opts in: the
     # result, or Val("", "") where the builtin takes 64-bit ints (Gen.builtin narrows them)
@@ -1573,6 +1582,13 @@ def gen_big_builtin(self, name: str, vals: list[Val]) -> Val:
         return self.big_parse(vals[0], self.as_int(vals[1]))
     if name == "float" and n == 1 and t == BIG:
         return self.big_float(vals[0])
+    if (name == "math.log" or name == "math.log2" or name == "math.log10") and n == 1 and t == BIG:
+        return big_log(self, vals[0], 0 if name == "math.log" else 1 if name == "math.log2" else 2)
+    if name == "math.log" and n == 2 and BIG in [t, vals[1].t] and all([v.t in nums or v.t == "float" for v in vals]):
+        # log(x, base): x's logarithm, with its domain check, then base's, then their quotient
+        # (ZeroDivisionError for a base of 1), as math_log_impl takes them
+        num = big_log(self, vals[0], 0)
+        return self.arith("/", num, big_log(self, vals[1], 0))
     if (name == "str" or name == "repr") and n == 1 and t == BIG:
         return self.big_str(vals[0])
     if name == "hash" and n == 1 and t == BIG:

@@ -761,10 +761,17 @@ def exc_derives(c: str, base: str) -> bool:
 
 # the attributes hasattr() finds on values of the builtin types ("seq": str, list, tuple, dict), and
 # on every value; other attribute names are not decided
+# the attributes of CPython 3.13's TextIOWrapper (a text file, sys.stdout) but HASATTR["any"]'s: hasattr()
+# of one that Pystachy's file does not have (HASATTR["file"]) is not supported (Gen.has)
+FILE_ATTRS = ("__del__ __dict__ __enter__ __exit__ __iter__ __module__ __next__ _CHUNK_SIZE _checkClosed _checkReadable _checkSeekable "
+              "_checkWritable _finalizing buffer close closed detach encoding errors fileno flush isatty line_buffering mode name newlines "
+              "read readable readline readlines reconfigure seek seekable tell truncate writable write write_through writelines")
 HASATTR: dict[str, str] = {
     "any": "__class__ __delattr__ __dir__ __doc__ __eq__ __format__ __ge__ __getattribute__ __getstate__ __gt__ __hash__ __init__ "
            "__init_subclass__ __le__ __lt__ __ne__ __new__ __reduce__ __reduce_ex__ __repr__ __setattr__ __sizeof__ __str__ __subclasshook__",
     "obj": "__dict__ __firstlineno__ __module__ __static_attributes__ __weakref__",
+    # (a text file's: those of CPython 3.13's TextIOWrapper that Pystachy's file has, FILE_ATTRS)
+    "file": "__enter__ __exit__ __iter__ __next__ close closed fileno flush mode name read readline readlines write writelines",
     "generator": "__class_getitem__ __del__ __iter__ __name__ __next__ __qualname__ close gi_code gi_frame gi_running "
                  "gi_suspended gi_yieldfrom send throw",
     "int": "__abs__ __add__ __and__ __bool__ __ceil__ __divmod__ __float__ __floor__ __floordiv__ __getnewargs__ __index__ __int__ "
@@ -1380,7 +1387,7 @@ RUNTIME: dict[str, str] = {
     "big.cmp_float": "int:int,%ptr,float|R A|", "big.str": "str:int,%ptr|R A|",
     "big.from_str": "int+:str,int|R A|", "big.from_float": "int+:float|R A|", "big.hash": "int:int,%ptr||",
     "big.round": "int+:float|R A|", "big.round_int": "int+:int,%ptr,int|R A|",
-    "big.float": "float:int,%ptr|R|", "big.truediv": "float:int,%ptr,int,%ptr|R A|",
+    "big.float": "float:int,%ptr|R|", "big.truediv": "float:int,%ptr,int,%ptr|R A|", "big.log": "float:int,%ptr,int|R|",
     "big.bit_length": "int:int,%ptr||", "big.mod_keeps": "int:int,%ptr,int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
     "big.powmod": "int+:int,%ptr,int,%ptr,int,%ptr|R A|", "big.sum": "int+:list[T],int,%ptr|R A rL|",
     "big.box": "opt[int+]:int,%ptr|A|",

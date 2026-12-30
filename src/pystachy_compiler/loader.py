@@ -5904,8 +5904,24 @@ class Loader:
                 # Conditional assignment can remove a public name. A conditional extension
                 # only adds names to the unconditional exports.
                 candidates = exported + [x for x in added if x not in exported] if changes > 0 else exported
+                # (src's code still running, at the import above that runs this one: a circular
+                # import, where CPython takes only the names src has bound so far, #2285)
+                cycle = not infn and not src.done and src.at > 0 and src is not m and src.pdir == "" and "__all__" not in src.kinds
+                sofar: dict[str, bool] = {}
+                for done in src.body.kids if cycle else NOKIDS:
+                    if done.line >= src.at:
+                        break
+                    surely_binds(done, sofar, sofar)
+                for y in candidates:
+                    ky = src.kinds.get(y, "")
+                    if cycle and ky != "v" and y not in sofar and ky != "m:" + m.name and mentions(m.body, [y, m.q + y, src.q + y]):
+                        # (a function, class or module that src may bind only later, which this
+                        # import binds as it is, where m's code names it: CPython's read would
+                        # find it unbound. Its variables are then taken as they are too)
+                        cycle = False
                 for x in candidates:
                     guarded = False
+                    later = False
                     if changes > 0 and (changes == 2 or x not in exported):
                         guarded = src.kinds.get(x, "") == "v" and x in src.sure and m.kinds.get(x, "v") == "v"
                         if x not in exported and (not guarded or not self.can_add_export(m, src, x)):
@@ -5921,13 +5937,18 @@ class Loader:
                             bound = mk("exportbound", name, line, [])
                             member = mk("ifexp", "", line, [bound, member, mk("False" if x.startswith("_") else "True", "", line, [])])
                         copies[-1] = mk("if", "", line, [member, mk("block", "", line, [copies[-1]]), mk("block", "", line, [])])
+                    elif cycle and not mine and k == "v" and x not in sofar:
+                        # (a variable src's code may not have bound yet: copied where its flag says
+                        # it has, else left as it was, unbound where nothing else bound it)
+                        later = True
+                        copies[-1] = mk("if", "", line, [mk("exportbound", src.q + x, line, []), mk("block", "", line, [copies[-1]]), mk("block", "", line, [])])
                     took.append(" " if mine else x if k != "v" else "")
                     # Aliases may acquire a flag only after late_aliases. Other imports check
                     # only existing source flags: from . import submodule must not check the
                     # destination flag that this same statement will create in its package.
                     key = f"{src.name}  {x}"
                     checks.append(f"?{src.name} {x}" if k.startswith("a:") else f"{self.fragile[key]} {x} I" if k != "v" and key in self.fragile else "")
-                    if not mine and not guarded:
+                    if not mine and not guarded and not later:
                         names.append(x)
                 if src.pdir != "" and not has_all(src.body.kids):
                     self.stars.append(mk("star", "", line, [mk("str", src.name, line, [])]))

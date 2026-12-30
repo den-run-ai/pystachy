@@ -77,6 +77,7 @@ where CPython returns a float.
 |---|---|
 | Integer literals and `int()` | Large literals in every supported base; text parsing with bases 0 and 2–36, underscores, signs, Unicode digits and whitespace; conversion from floats. |
 | `float()` and `math.isclose()` | Correctly rounded conversion; `OverflowError` outside the float range. `math.isclose()` compares the converted floats. |
+| `math.log()`, `math.log2()` and `math.log10()` | As CPython's: the logarithm of the converted float, or past the float range of the int's fraction plus its exponent's, also with a `base`; `ValueError` for an int that is not positive ([test](../tests/programs/numbers/python_int_math_log.py)). |
 | `str()`, `repr()`, `bin()`, `hex()`, `oct()` | Format large values. Decimal conversion retains the native 4,300-digit limit. |
 | F-strings, `format()` and `%` formatting | Integer format specifications accept large values; float specifications convert to a float, as CPython does. |
 | `hash()`, `bool()`, `bit_length()`, `bit_count()` | Accept large values; integer hashing matches CPython. |
@@ -249,7 +250,7 @@ Some of these boundaries reject values CPython accepts. The
 | Destination | Limit |
 |---|---|
 | Closed unions other than scalar `int \| None` | Int members stay 64-bit, including inferred bool/int joins, mixed int/float/bool/str container displays, [recursive alias values](../tests/deviations/python_int_recursive_union_width.py) at the root or in lists and dicts, and a location annotated `float` that was [given an `int`](language/typing.md#int-values-in-float-locations) ([deviation](../tests/deviations/python_int_float_store.py)). Arithmetic on such a union that could yield an `int` is rejected. |
-| Unsupported list items, dict keys/values and set elements | Int storage promotes only in the supported integer and tuple forms above. An `int \| None` inside a list or tuple remains 64-bit, including nested tuple items; arithmetic between such an item and a promoting int is still exact ([test](../tests/programs/numbers/python_int_optional_item_ops.py)). |
+| Unsupported list items, dict keys/values and set elements | Int storage promotes only in the supported integer and tuple forms above. An `int \| None` inside a list or tuple remains 64-bit, including nested tuple items; arithmetic between such an item and a promoting int, and `max()` or `min()` of them, is still exact ([test](../tests/programs/numbers/python_int_optional_item_ops.py), [max/min](../tests/programs/numbers/python_int_optional_item_minmax.py)). |
 | Optional tuple results | Dict `get()`/`pop()` results that may be `None`, such as `d.get(k)` for tuple values, retain the 64-bit tuple boundary, as does a function without a return annotation that returns a tuple of ints and `None` ([deviation](../tests/deviations/python_int_optional_tuple_return.py)). |
 | Runtime-length tuples | `tuple[int, ...]` items, including a tuple sliced by a variable, stay 64-bit. |
 | Optional NamedTuple operations | Hashing and argument unpacking of a NamedTuple that may be `None`, such as a parameter's, use the 64-bit tuple-or-None representation. Comparison, tuple search and `%` formatting test it for `None` first and keep its promoting ints. |
