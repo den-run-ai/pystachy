@@ -34,7 +34,7 @@ its tags:
 | a parameter, a direct call's result | what its declared type allows: either for an array of numbers, scanned for one that may hold pointers; a callee's declared return type, not the use's view |
 | an unpacked word, an indirect call's result | no more than each type that describes it allows (the union of their tags): its own view, the word's `*T`, a `list.load`'s list item type, a `tuple.load`'s tuple item type, the yield type of the generator whose promise it was loaded from (`gen[T]`, by the generator's view and the call that made it), the pack type of each word the generator function that a direct call made returns (for its returned word), each return type its callee may declare (below); nothing for another word of a generator's frame, a returned word of another generator or a call of a symbol outside the snapshot |
 | a load of a memory word | what the program's stores of that word are checked to hold (below); nothing for an untyped word |
-| `alloc.fixed` of a list or dict subclass | nothing, until its last hidden header word is stored: then its source container's (below) |
+| `alloc.fixed` of a list, dict, set or frozenset subclass | nothing, until its last hidden header word is stored: then its source container's (below) |
 
 A use's obligation comes from its operand's type, and also from a callee's declared parameter
 type at a call, each parameter type its callee may declare at an indirect call, the pack's own
@@ -46,11 +46,13 @@ that compiled code makes values of the protocol's class with. A container passed
 call whose callee's types the IR does not give is unsupported. A value's
 type may be `S` (a runtime copy's receiver type), an optional or a bound builtin method
 (`fn[d:append:list[str]]` is its list): the adapter takes its family from its definition and uses.
-A list or dict subclass (`class Rows(list[str])`) is its builtin view, lowering's `builtin` type of
-its class or of the template it specializes (`origin`): its values' uses, parameters, results and
-memory are checked and assumed as that view's. Lowering makes one with `alloc.fixed` and stores into
-each of its hidden header words (` list.k`, ` dict.k`) word k of one container's header (`mach.load`
-of `mach.addr` with text `list.header` or `dict.header`), with only those addresses, loads and
+A list, dict, set or frozenset subclass (`class Rows(list[str])`, `class Tags(set[str])`) is its
+builtin view, lowering's `builtin` type of its class or of the template it specializes (`origin`):
+its values' uses, parameters, results and memory are checked and assumed as that view's. Lowering
+makes one with `alloc.fixed` and stores into each of its hidden header words (` list.k`, ` dict.k`,
+` set.k`, ` frozenset.k`) word k of one container's header (`mach.load` of `mach.addr` with text
+`list.header`, `dict.header`, `set.header` or `frozenset.header`, the view's own builtin: a
+frozenset subclass copies a new set's header as a frozenset's), with only those addresses, loads and
 stores between the first load and the last store; the object then has that container's arrays
 (`header_copies`). Any other store into a subclass's header, and a raw store into a subclass object,
 is unsupported; a `field.addr` of an object uses no array. A program class whose name is a
@@ -117,8 +119,8 @@ slots, the exported type holes and key descriptors, the IR's declared, operand a
 Callable holding a function of its parameter and return types, a value of an interface class
 holding one of the tables made for that class and a receiver of the type its functions take, the
 generator frame's words (`GENVAL`, `GENRET`
-in specs.py), lowering's `builtin` and `origin` of each class, that the words stored into a list or
-dict subclass's header form a valid header (as field initialization trusts it, which proves each
+in specs.py), lowering's `builtin` and `origin` of each class, that the words stored into a list,
+dict, set or frozenset subclass's header form a valid header (as field initialization trusts it, which proves each
 word stored), a value sent into a generator and
 other words loaded through addresses that are no memory word's (a closure cell) being of their
 reader's view, a
@@ -166,7 +168,10 @@ has a `list[str]` subclass whose method appends strs, a `dict[str,int]` subclass
 writing keys of a class `K` into its `dict[K,int]` parameter: the list subclass's header copied
 from an atomic list, the dict subclass's from a dict of int keys, an int key kind for the dict of
 `K` keys and a use of the new object before its header is copied are rejected, and a header word
-copied from another list or not copied at all is unsupported.
+copied from another list or not copied at all is unsupported. A fourth has a `set[str]` subclass
+whose method adds strs and a `frozenset[str]` subclass: the set subclass's header copied from a set
+of int keys and a use before the copy are rejected; a header word from another set, one not
+copied, and a frozenset subclass's header word read as a set's are unsupported.
 
 ## Run and coverage
 

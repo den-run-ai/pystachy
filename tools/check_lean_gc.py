@@ -61,7 +61,7 @@ LIMITATIONS = (
     "words that may be pointers are written only into scanned arrays. The runtime's array kinds "
     "(allocators, copies, columns and writes keep their arrays' kinds; empty.kind sets the kind of a "
     "dict's or set's next tables), the exported type holes and key descriptors, lowering's builtin view "
-    "of each list or dict subclass and that the words its construction copies into one's header form a "
+    "of each list, dict, set or frozenset subclass and that the words its construction copies into one's header form a "
     "valid header (as field initialization trusts it), IR operand and declared types, item types and "
     "the Python adapter are trusted; a program's proof needs every "
     "function accepted. Does not prove pointers in other atomic memory (strings, buffers), GC roots "
@@ -69,11 +69,13 @@ LIMITATIONS = (
 
 
 # The program's classes that the IR's type names can mean (use_classes): the classes whose names
-# are a type placeholder's (class K, class T), each list or dict subclass's builtin view (Rows's
+# are a type placeholder's (class K, class T), each builtin container subclass's builtin view (Rows's
 # list[str]), and the struct indexes of its hidden header words with each one's word of the
 # builtin container's header (" list.2" is word 2).
 _CLASSES = {"named": frozenset(), "views": {}, "headers": {}}
-HEADER_FAMILIES = {"list": " list.", "dict": " dict."}  # (check_lean_fields' HEADER)
+HEADER_FAMILIES = {"list": " list.", "dict": " dict.", "set": " set.", "frozenset": " frozenset."}
+# (a builtin container subclass's hidden header words, as lowering names them; check_lean_fields'
+# HEADER names the list and dict ones)
 
 
 def use_classes(snapshot):
@@ -90,7 +92,7 @@ def use_classes(snapshot):
         made = view[:view.find("[")] if isinstance(view, str) and view.endswith("]") and "[" in view else ""
         prefix = HEADER_FAMILIES.get(made)
         if prefix is None:
-            continue  # (only a list or dict subclass, whose header the field check names)
+            continue  # (only a list, dict, set or frozenset subclass, which has such a header)
         views[name] = view
         fields = (layouts.get(name) or {}).get("fields") or []
         headers[name] = {k: int(field[len(prefix):]) for k, field in enumerate(fields)
@@ -102,12 +104,17 @@ def use_classes(snapshot):
 def container(typ):
     """The list, dict or set type a value of type typ is, if any: an optional one's (null has no
     array), the receiver of a builtin method bound to it (fn[d:append:list[str]] is the list), or a
-    list or dict subclass's builtin view (use_classes)."""
+    builtin container subclass's builtin view (use_classes)."""
     while typ.startswith("opt[") and typ.endswith("]"):
         typ = typ[4:-1]
     if typ.startswith("fn[d:") and typ.endswith("]") and typ.count(":") >= 2:
         typ = typ[typ.index(":", 5) + 1:-1]
     return _CLASSES["views"].get(typ, typ)
+
+
+def builtin_name(view):
+    """The builtin a subclass's view names: list, dict, set or frozenset (its header's text)."""
+    return view[:view.find("[")]
 
 
 def family(typ):
@@ -452,12 +459,12 @@ HEADER_COPY = frozenset({"field.addr", "mach.addr", "mach.load", "mem.store"})  
 
 
 def header_copies(fn, producers, types, kinds, slots):
-    """The header copies of fn's new list and dict subclass objects (use_classes): {(block, offset
-    of its last store): (object, source)}. Lowering makes such an object with alloc.fixed, then
-    stores into each of its header words (fields " list.k" or " dict.k") the word k of one
-    container of its builtin family's header (mach.load of mach.addr(source, k), text list.header
-    or dict.header), with nothing but those addresses, loads and stores between the first load and
-    the last store. The field check proves each header word stored before any read, and trusts the
+    """The header copies of fn's new list, dict, set and frozenset subclass objects (use_classes):
+    {(block, offset of its last store): (object, source)}. Lowering makes such an object with
+    alloc.fixed, then stores into each of its header words (fields " list.k", " dict.k", " set.k"
+    or " frozenset.k") the word k of one container of its builtin family's header (mach.load of
+    mach.addr(source, k), text list.header, dict.header, set.header or frozenset.header), with
+    nothing but those addresses, loads and stores between the first load and the last store. The field check proves each header word stored before any read, and trusts the
     stored words to form a valid header: the object's arrays are then the source's. Any other
     store into a subclass's header, and a raw store into a subclass object, is unsupported."""
     views, headers = _CLASSES["views"], _CLASSES["headers"]
@@ -475,7 +482,7 @@ def header_copies(fn, producers, types, kinds, slots):
                 holder = made["operands"][0]
                 if holder["type"] in views and made["immediate"] in headers.get(holder["type"], {}):
                     if op["op"] != "mem.store" or len(op["operands"]) != 2:
-                        raise boundary.Unsupported("a raw store into a list or dict subclass's header")
+                        raise boundary.Unsupported("a raw store into a builtin container subclass's header")
                     stores.setdefault(holder["value"], []).append((op, holder["type"], made["immediate"]))
                 continue
             # (a raw address: the object itself, or an element of it)
@@ -484,7 +491,7 @@ def header_copies(fn, producers, types, kinds, slots):
             while typ.startswith("opt[") and typ.endswith("]"):
                 typ = typ[4:-1]
             if typ in views or (maker is not None and maker["op"] == "alloc.fixed" and maker["type"] in views):
-                raise boundary.Unsupported("a raw store into a list or dict subclass object")
+                raise boundary.Unsupported("a raw store into a builtin container subclass object")
     copies = {}
     for holder, group in stores.items():
         cls = group[0][1]
@@ -496,7 +503,7 @@ def header_copies(fn, producers, types, kinds, slots):
             address = producers.get(load["operands"][0]["value"]) if load is not None and load["op"] == "mach.load" \
                 and load["text"] == "" and len(load["operands"]) == 1 else None
             if address is None or address["op"] != "mach.addr" or len(address["operands"]) != 2 \
-                    or address["text"] != family(views[cls]) + ".header" \
+                    or address["text"] != builtin_name(views[cls]) + ".header" \
                     or address["operands"][1]["value"] != str(words[index]):
                 sources.add(None)
                 continue
@@ -516,7 +523,7 @@ def header_copies(fn, producers, types, kinds, slots):
             complete = all(op["op"] in HEADER_COPY and (op["op"] != "mem.store" or id(op) in ours) for op in window) \
                 and max(places[id(op)][1] for op, _, _ in group) == last
         if not complete:
-            raise boundary.Unsupported("a list or dict subclass's header is not copied from one container at its construction")
+            raise boundary.Unsupported("a builtin container subclass's header is not copied from one container at its construction")
         copies[(label, last)] = (holder, source)
     return copies
 
@@ -829,7 +836,7 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
             found.add(holds_pointer(part))
         return found != {False}
 
-    # (a new list or dict subclass object has no arrays its uses may assume, alloc.fixed's unknown
+    # (a new builtin container subclass object has no arrays its uses may assume, alloc.fixed's unknown
     # tags, until its last header word is stored from its source container: header_copies)
     copied = header_copies(fn, producers, types, kinds, slots)
     labels = {block["label"] for block in fn["blocks"]}
@@ -1260,7 +1267,7 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                 tags = None if tag is None else sorted({tag, SCANNED}) if kinds[holder] == "set" else [tag]
                 emit({"op": "choice", "yes": len(nodes) + 1, "no": made(kept, tags, len(nodes) + 1)})
             if (label, offset) in copied:
-                # (a new list or dict subclass object's last header word: it has its source's arrays)
+                # (a new builtin container subclass object's last header word: it has its source's arrays)
                 holder, source = copied[(label, offset)]
                 emit({"op": "jump", "next": moved(holder, source, len(nodes) + 1)})
             if kind in ("mem.store", "mach.store") and direct_access(op) and args[0]["value"] in private and args[0]["value"] in kinds:
