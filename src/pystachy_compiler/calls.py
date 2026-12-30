@@ -799,7 +799,10 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
             rest = self.expr(mk("slice", "", line, [self.vnode(seq), mk("int", str(m), line, []), mk("omit", "", line, [])]), "")
             et = elem(rest.t)
             if unopt(et) == BIG or not self.vtuple_holds(et):
-                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {typestr(et)} items, which a tuple of run-time length cannot hold ({VTUPLE_ITEMS}); pass the list itself as one argument")
+                # (the remedy only for a function of the program's own modules, which it can change to
+                # take the list: not for one of lib's, whose parameters are CPython's)
+                remedy = "" if lib_file(fi.node.line, self.libdir) else "; pass the list itself as one argument"
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {typestr(et)} items, which a tuple of run-time length cannot hold ({VTUPLE_ITEMS}){remedy}")
             if fi.varelem != "" and fi.varelem != et:
                 self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} takes {typestr(fi.varelem)} items, not {typestr(et)}")
             rest = self.list_identity(rest)
