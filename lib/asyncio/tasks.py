@@ -1,5 +1,18 @@
 """Support for tasks, coroutines and the scheduler."""
 
+# Pystachy port of CPython 3.13.16's Lib/asyncio/tasks.py (lib/provenance.md), with the
+# messages of its C accelerator (Modules/_asynciomodule.c), which CPython imports over it. Task
+# is a class template of its coroutine's type, so that its result() and await give what the
+# coroutine returns; its base, _PystachyTaskBase, is the type of a task whose coroutine's type is
+# not known (current_task(), all_tasks(), a timeout's task). A task runs its coroutine with
+# lib/_pystachy_coro.py's step() and throw(), and takes the future that suspended it from
+# futures.py, where CPython's coroutine yields it. gather() takes awaitables of one type, whose
+# results make its list, and not return_exceptions=True; wait(), as_completed(), shield(),
+# run_coroutine_threadsafe() and the eager task factories raise NotImplementedError. Left out:
+# contexts (contextvars), names other than str, debug mode's source tracebacks, the report of a
+# task destroyed while pending (__del__), get_stack() and print_stack(), which read frames, and
+# the coroutine in the repr. Each change is marked "Pystachy port".
+
 __all__ = (
     'Task', 'create_task',
     'FIRST_COMPLETED', 'FIRST_EXCEPTION', 'ALL_COMPLETED',
@@ -10,65 +23,66 @@ __all__ = (
     '_register_task', '_unregister_task', '_enter_task', '_leave_task',
 )
 
-import concurrent.futures
-import contextvars
-import functools
-import inspect
-import itertools
 import math
-import types
-import weakref
+from collections.abc import Callable  # Pystachy port: callbacks' type
 from types import GenericAlias
 
-from . import base_tasks
+import _pystachy_coro  # Pystachy port: the step of a coroutine
+
+from . import base_events  # Pystachy port: the loop's type
 from . import coroutines
 from . import events
 from . import exceptions
 from . import futures
-from . import queues
 from . import timeouts
+
 
 # Helper to generate new task names
 # This uses itertools.count() instead of a "+= 1" operation because the latter
 # is not thread safe. See bpo-11866 for a longer explanation.
-_task_name_counter = itertools.count(1).__next__
+# Pystachy port: a count of its own (one thread)
+_pystachy_task_count = 0
 
 
-def current_task(loop=None):
+def _task_name_counter() -> int:
+    global _pystachy_task_count
+    _pystachy_task_count += 1
+    return _pystachy_task_count
+
+
+def current_task(loop: "base_events.BaseEventLoop | None" = None) -> "_PystachyTaskBase | None":  # Pystachy port: annotated
     """Return a currently executed task."""
     if loop is None:
         loop = events.get_running_loop()
     return _current_tasks.get(loop)
 
 
-def all_tasks(loop=None):
+def all_tasks(loop: "base_events.BaseEventLoop | None" = None) -> "set[_PystachyTaskBase]":  # Pystachy port: annotated
     """Return a set of all tasks for the loop."""
     if loop is None:
         loop = events.get_running_loop()
-    # capturing the set of eager tasks first, so if an eager task "graduates"
-    # to a regular task in another thread, we don't risk missing it.
-    eager_tasks = list(_eager_tasks)
-    # Looping over the WeakSet isn't safe as it can be updated from another
-    # thread, therefore we cast it to list prior to filtering. The list cast
-    # itself requires iteration, so we repeat it several times ignoring
-    # RuntimeErrors (which are not very likely to occur).
-    # See issues 34970 and 36607 for details.
-    scheduled_tasks = None
-    i = 0
-    while True:
-        try:
-            scheduled_tasks = list(_scheduled_tasks)
-        except RuntimeError:
-            i += 1
-            if i >= 1000:
-                raise
-        else:
-            break
-    return {t for t in itertools.chain(scheduled_tasks, eager_tasks)
+    # Pystachy port: no eager tasks, and one thread: _scheduled_tasks is a set, from which a task
+    # is removed when it is done (Task.__step), where CPython's WeakSet drops it when it is freed
+    return {t for t in _scheduled_tasks
             if futures._get_loop(t) is loop and not t.done()}
 
 
-class Task(futures._PyFuture):  # Inherit Python Task implementation
+class _PystachyTaskBase(futures.Future):
+    # Pystachy port: a class of its own, the base of Task, whose specializations, one for each
+    # type of coroutine, are its subclasses: the type of a task whose coroutine's type code does
+    # not know, with the methods that it calls (which Task defines)
+
+    def cancelling(self) -> int:
+        raise NotImplementedError
+
+    def uncancel(self) -> int:
+        raise NotImplementedError
+
+    def get_name(self) -> str:
+        raise NotImplementedError
+
+
+class Task(_PystachyTaskBase):  # Inherit Python Task implementation
                                 # from a Python Future implementation.
 
     """A coroutine wrapped in a Future."""
@@ -92,20 +106,13 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
     # * It transitions from 2 to 3 when __step() is executed, and it clears
     #   _fut_waiter to None.
 
-    # If False, don't log a message if the task is destroyed while its
-    # status is still pending
-    _log_destroy_pending = True
+    # Pystachy port: no _log_destroy_pending (no __del__)
 
-    def __init__(self, coro, *, loop=None, name=None, context=None,
-                 eager_start=False):
+    # Pystachy port: annotated; no context (contextvars) and no eager_start
+    def __init__(self, coro, *, loop: "base_events.BaseEventLoop | None" = None, name: str | None = None) -> None:
         super().__init__(loop=loop)
-        if self._source_traceback:
-            del self._source_traceback[-1]
-        if not coroutines.iscoroutine(coro):
-            # raise after Future.__init__(), attrs are required for __del__
-            # prevent logging for pending task in __del__
-            self._log_destroy_pending = False
-            raise TypeError(f"a coroutine was expected, got {coro!r}")
+        # Pystachy port: no test of coro, which its static type decides: anything but a
+        # coroutine is an error at compile time, where __step() runs it (lib/_pystachy_coro.py)
 
         if name is None:
             self._name = f'Task-{_task_name_counter()}'
@@ -114,97 +121,69 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
 
         self._num_cancels_requested = 0
         self._must_cancel = False
-        self._fut_waiter = None
+        self._fut_waiter: futures.Future | None = None  # Pystachy port: annotated
         self._coro = coro
-        if context is None:
-            self._context = contextvars.copy_context()
-        elif not isinstance(context, contextvars.Context):
-            # gh-157301: the passed value must be a contextvars.Context
-            self._log_destroy_pending = False
-            raise TypeError('a contextvars.Context was expected, '
-                            f'got {type(context).__name__}')
-        else:
-            self._context = context
-
-        if eager_start and self._loop.is_running():
-            try:
-                self.__eager_start()
-            except:
-                self._log_destroy_pending = False
-                raise
-        else:
-            self._loop.call_soon(self.__step, context=self._context)
-            _register_task(self)
-
-    def __del__(self):
-        if self._state == futures._PENDING and self._log_destroy_pending:
-            context = {
-                'task': self,
-                'message': 'Task was destroyed but it is pending!',
-            }
-            if self._source_traceback:
-                context['source_traceback'] = self._source_traceback
-            self._loop.call_exception_handler(context)
-        super().__del__()
+        # Pystachy port: no _result: the coroutine keeps what it returned (see result())
+        # Pystachy port: no context (contextvars) and no eager start
+        self._loop.call_soon(self.__step)
+        _register_task(self)
+    # Pystachy port: no __del__(), whose report of a task destroyed while pending depends on
+    # when CPython frees the task
 
     __class_getitem__ = classmethod(GenericAlias)
 
-    def __repr__(self):
-        return base_tasks._task_repr(self)
+    def __repr__(self) -> str:
+        # Pystachy port: base_tasks._task_repr(), without the coroutine, which it formats from
+        # its frame
+        info = [self._state.lower()]
+        if self.cancelling() and not self.done():
+            # replace status
+            info[0] = 'cancelling'
+        info.append('name=%r' % self.get_name())
+        if self._state == futures._FINISHED:
+            if self._exception is not None:
+                info.append(f'exception={self._exception!r}')
+            else:
+                info.append(f'result={self.result()!r}')
+        if self._fut_waiter is not None:
+            info.append(f'wait_for={self._fut_waiter!r}')
+        return '<{} {}>'.format(self.__class__.__name__, ' '.join(info))
+
+    def result(self):
+        # Pystachy port: Future.result() of what the coroutine returned, which it keeps
+        # (lib/_pystachy_coro.py), as the task holds it
+        self._pystachy_check_result()
+        return _pystachy_coro.peek(self._coro)
+
+    def __await__(self):
+        # Pystachy port: Future.__await__() of the task's result
+        if not self.done():
+            self._asyncio_future_blocking = True
+            futures._pystachy_blocking.append(self)
+            yield  # This tells Task to wait for completion.
+        if not self.done():
+            raise RuntimeError("await wasn't used with future")
+        return self.result()  # May raise too.
 
     def get_coro(self):
         return self._coro
+    # Pystachy port: no get_context() (contextvars)
 
-    def get_context(self):
-        return self._context
-
-    def get_name(self):
+    def get_name(self) -> str:  # Pystachy port: annotated
         return self._name
 
-    def set_name(self, value):
+    def set_name(self, value: str) -> None:  # Pystachy port: annotated
         self._name = str(value)
 
-    def set_result(self, result):
+    def set_result(self, result) -> None:
         raise RuntimeError('Task does not support set_result operation')
 
-    def set_exception(self, exception):
+    def set_exception(self, exception: BaseException) -> None:  # Pystachy port: annotated
         raise RuntimeError('Task does not support set_exception operation')
 
-    def get_stack(self, *, limit=None):
-        """Return the list of stack frames for this task's coroutine.
+    # Pystachy port: no get_stack() and print_stack(), which read frames
 
-        If the coroutine is not done, this returns the stack where it is
-        suspended.  If the coroutine has completed successfully or was
-        cancelled, this returns an empty list.  If the coroutine was
-        terminated by an exception, this returns the list of traceback
-        frames.
-
-        The frames are always ordered from oldest to newest.
-
-        The optional limit gives the maximum number of frames to
-        return; by default all available frames are returned.  Its
-        meaning differs depending on whether a stack or a traceback is
-        returned: the newest frames of a stack are returned, but the
-        oldest frames of a traceback are returned.  (This matches the
-        behavior of the traceback module.)
-
-        For reasons beyond our control, only one stack frame is
-        returned for a suspended coroutine.
-        """
-        return base_tasks._task_get_stack(self, limit)
-
-    def print_stack(self, *, limit=None, file=None):
-        """Print the stack or traceback for this task's coroutine.
-
-        This produces output similar to that of the traceback module,
-        for the frames retrieved by get_stack().  The limit argument
-        is passed to get_stack().  The file argument is an I/O stream
-        to which the output is written; by default output is written
-        to sys.stderr.
-        """
-        return base_tasks._task_print_stack(self, limit, file)
-
-    def cancel(self, msg=None):
+    def cancel(self, msg: str | None = None) -> bool:  # Pystachy port: annotated
         """Request that this task cancel itself.
 
         This arranges for a CancelledError to be thrown into the
@@ -246,7 +225,7 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
         self._cancel_message = msg
         return True
 
-    def cancelling(self):
+    def cancelling(self) -> int:  # Pystachy port: annotated
         """Return the count of the task's cancellation requests.
 
         This count is incremented when .cancel() is called
@@ -254,7 +233,7 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
         """
         return self._num_cancels_requested
 
-    def uncancel(self):
+    def uncancel(self) -> int:  # Pystachy port: annotated
         """Decrement the task's count of cancellation requests.
 
         This should be called by the party that called `cancel()` on the task
@@ -268,32 +247,15 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
                 self._must_cancel = False
         return self._num_cancels_requested
 
-    def __eager_start(self):
-        prev_task = _swap_current_task(self._loop, self)
-        try:
-            _register_eager_task(self)
-            try:
-                self._context.run(self.__step_run_and_handle_result, None)
-            finally:
-                _unregister_eager_task(self)
-        finally:
-            try:
-                curtask = _swap_current_task(self._loop, prev_task)
-                assert curtask is self
-            finally:
-                if self.done():
-                    self._coro = None
-                    self = None  # Needed to break cycles when an exception occurs.
-                else:
-                    _register_task(self)
+    # Pystachy port: no __eager_start() (eager tasks)
 
-    def __step(self, exc=None):
+    def __step(self, exc: BaseException | None = None) -> None:  # Pystachy port: annotated
         if self.done():
             raise exceptions.InvalidStateError(
                 f'_step(): already done: {self!r}, {exc!r}')
         if self._must_cancel:
             if not isinstance(exc, exceptions.CancelledError):
-                exc = self._make_cancelled_error()
+                exc = futures._pystachy_exception(self._make_cancelled_error())  # Pystachy port: (futures.py)
             self._must_cancel = False
         self._fut_waiter = None
 
@@ -302,24 +264,24 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
             self.__step_run_and_handle_result(exc)
         finally:
             _leave_task(self._loop, self)
-            self = None  # Needed to break cycles when an exception occurs.
+            # Pystachy port: a task that is done leaves _scheduled_tasks (see all_tasks())
+            if self.done():
+                _unregister_task(self)
 
-    def __step_run_and_handle_result(self, exc):
+    def __step_run_and_handle_result(self, exc: BaseException | None) -> None:  # Pystachy port: annotated
         coro = self._coro
         try:
+            # Pystachy port: a step that tells whether the coroutine finished, keeping what it
+            # returned (lib/_pystachy_coro.py), in place of send() or throw() and StopIteration,
+            # whose value has no static type; the future that suspended the coroutine is
+            # futures.py's, where CPython's coroutine yields it
             if exc is None:
                 # We use the `send` method directly, because coroutines
                 # don't have `__iter__` and `__next__` methods.
-                result = coro.send(None)
+                finished = _pystachy_coro.step(coro)
             else:
-                result = coro.throw(exc)
-        except StopIteration as exc:
-            if self._must_cancel:
-                # Task is cancelled right before coro stops.
-                self._must_cancel = False
-                super().cancel(msg=self._cancel_message)
-            else:
-                super().set_result(exc.value)
+                finished = _pystachy_coro.throw(coro, exc)
+            result = futures._pystachy_take_blocking()
         except exceptions.CancelledError as exc:
             # Save the original exception so we can chain it later.
             self._cancelled_exc = exc
@@ -330,25 +292,32 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
         except BaseException as exc:
             super().set_exception(exc)
         else:
-            blocking = getattr(result, '_asyncio_future_blocking', None)
-            if blocking is not None:
+            if finished:  # Pystachy port: (CPython's except StopIteration)
+                if self._must_cancel:
+                    # Task is cancelled right before coro stops.
+                    self._must_cancel = False
+                    super().cancel(msg=self._cancel_message)
+                else:
+                    super().set_result(None)  # Pystachy port: (the coroutine keeps its result: see result())
+            elif result is not None:  # Pystachy port: (getattr(result, '_asyncio_future_blocking', None))
+                blocking = result._asyncio_future_blocking
                 # Yielded Future must come from Future.__iter__().
                 if futures._get_loop(result) is not self._loop:
                     new_exc = RuntimeError(
                         f'Task {self!r} got Future '
                         f'{result!r} attached to a different loop')
                     self._loop.call_soon(
-                        self.__step, new_exc, context=self._context)
+                        self.__step, new_exc)  # Pystachy port: no context
                 elif blocking:
                     if result is self:
                         new_exc = RuntimeError(
                             f'Task cannot await on itself: {self!r}')
                         self._loop.call_soon(
-                            self.__step, new_exc, context=self._context)
+                            self.__step, new_exc)  # Pystachy port: no context
                     else:
                         result._asyncio_future_blocking = False
                         result.add_done_callback(
-                            self.__wakeup, context=self._context)
+                            self.__wakeup)  # Pystachy port: no context
                         self._fut_waiter = result
                         if self._must_cancel:
                             if self._fut_waiter.cancel(
@@ -359,29 +328,17 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
                         f'yield was used instead of yield from '
                         f'in task {self!r} with {result!r}')
                     self._loop.call_soon(
-                        self.__step, new_exc, context=self._context)
+                        self.__step, new_exc)  # Pystachy port: no context
 
-            elif result is None:
+            else:  # Pystachy port: (result is None: a coroutine yields None)
                 # Bare yield relinquishes control for one event loop iteration.
-                self._loop.call_soon(self.__step, context=self._context)
-            elif inspect.isgenerator(result):
-                # Yielding a generator is just wrong.
-                new_exc = RuntimeError(
-                    f'yield was used instead of yield from for '
-                    f'generator in task {self!r} with {result!r}')
-                self._loop.call_soon(
-                    self.__step, new_exc, context=self._context)
-            else:
-                # Yielding something else is an error.
-                new_exc = RuntimeError(f'Task got bad yield: {result!r}')
-                self._loop.call_soon(
-                    self.__step, new_exc, context=self._context)
-        finally:
-            self = None  # Needed to break cycles when an exception occurs.
+                self._loop.call_soon(self.__step)  # Pystachy port: no context
+            # Pystachy port: no generator or other value that a coroutine yields
 
-    def __wakeup(self, future):
+    def __wakeup(self, future: futures.Future) -> None:  # Pystachy port: annotated
         try:
-            future.result()
+            # Pystachy port: the checks of future.result(), which gives each class's result
+            future._pystachy_check_result()
         except BaseException as exc:
             # This may also be a cancellation.
             self.__step(exc)
@@ -393,41 +350,31 @@ class Task(futures._PyFuture):  # Inherit Python Task implementation
             # instead of `__next__()`, which is slower for futures
             # that return non-generator iterators from their `__iter__`.
             self.__step()
-        self = None  # Needed to break cycles when an exception occurs.
 
 
 _PyTask = Task
 
 
-try:
-    import _asyncio
-except ImportError:
-    pass
-else:
-    # _CTask is needed for tests.
-    Task = _CTask = _asyncio.Task
+# Pystachy port: no _asyncio (the C accelerator)
 
 
-def create_task(coro, *, name=None, context=None):
+def create_task(coro, *, name: str | None = None):  # Pystachy port: annotated, no context
     """Schedule the execution of a coroutine object in a spawn task.
 
     Return a Task object.
     """
     loop = events.get_running_loop()
-    if context is None:
-        # Use legacy API if context is not needed
-        task = loop.create_task(coro, name=name)
-    else:
-        task = loop.create_task(coro, name=name, context=context)
+    task = loop.create_task(coro, name=name)  # Pystachy port: no context
 
     return task
 
 
 # wait() and as_completed() similar to those in PEP 3148.
 
-FIRST_COMPLETED = concurrent.futures.FIRST_COMPLETED
-FIRST_EXCEPTION = concurrent.futures.FIRST_EXCEPTION
-ALL_COMPLETED = concurrent.futures.ALL_COMPLETED
+# Pystachy port: concurrent.futures' values
+FIRST_COMPLETED = 'FIRST_COMPLETED'
+FIRST_EXCEPTION = 'FIRST_EXCEPTION'
+ALL_COMPLETED = 'ALL_COMPLETED'
 
 
 async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
@@ -444,23 +391,11 @@ async def wait(fs, *, timeout=None, return_when=ALL_COMPLETED):
     Note: This does not raise TimeoutError! Futures that aren't done
     when the timeout occurs are returned in the second set.
     """
-    if futures.isfuture(fs) or coroutines.iscoroutine(fs):
-        raise TypeError(f"expect a list of futures, not {type(fs).__name__}")
-    if not fs:
-        raise ValueError('Set of Tasks/Futures is empty.')
-    if return_when not in (FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED):
-        raise ValueError(f'Invalid return_when value: {return_when}')
-
-    fs = set(fs)
-
-    if any(coroutines.iscoroutine(f) for f in fs):
-        raise TypeError("Passing coroutines is forbidden, use tasks explicitly.")
-
-    loop = events.get_running_loop()
-    return await _wait(fs, timeout, return_when, loop)
+    # Pystachy port: not supported
+    raise NotImplementedError("asyncio.wait() is not supported yet: await the tasks with asyncio.gather(), or each with asyncio.wait_for()")
 
 
-def _release_waiter(waiter, *args):
+def _release_waiter(waiter: futures.Future) -> None:  # Pystachy port: annotated, no other arguments
     if not waiter.done():
         waiter.set_result(None)
 
@@ -499,62 +434,21 @@ async def wait_for(fut, timeout):
 
 
     if timeout is not None and timeout <= 0:
-        fut = ensure_future(fut)
+        task = ensure_future(fut)  # Pystachy port: a name of its own, for the task's type
 
-        if fut.done():
-            return fut.result()
+        if task.done():
+            return task.result()
 
-        await _cancel_and_wait(fut)
+        await _cancel_and_wait(task)
         try:
-            return fut.result()
+            return task.result()
         except exceptions.CancelledError as exc:
             raise TimeoutError from exc
 
     async with timeouts.timeout(timeout):
         return await fut
 
-async def _wait(fs, timeout, return_when, loop):
-    """Internal helper for wait().
-
-    The fs argument must be a collection of Futures.
-    """
-    assert fs, 'Set of Futures is empty.'
-    waiter = loop.create_future()
-    timeout_handle = None
-    if timeout is not None:
-        timeout_handle = loop.call_later(timeout, _release_waiter, waiter)
-    counter = len(fs)
-
-    def _on_completion(f):
-        nonlocal counter
-        counter -= 1
-        if (counter <= 0 or
-            return_when == FIRST_COMPLETED or
-            return_when == FIRST_EXCEPTION and (not f.cancelled() and
-                                                f.exception() is not None)):
-            if timeout_handle is not None:
-                timeout_handle.cancel()
-            if not waiter.done():
-                waiter.set_result(None)
-
-    for f in fs:
-        f.add_done_callback(_on_completion)
-
-    try:
-        await waiter
-    finally:
-        if timeout_handle is not None:
-            timeout_handle.cancel()
-        for f in fs:
-            f.remove_done_callback(_on_completion)
-
-    done, pending = set(), set()
-    for f in fs:
-        if f.done():
-            done.add(f)
-        else:
-            pending.add(f)
-    return done, pending
+# Pystachy port: no _wait() (wait())
 
 
 async def _cancel_and_wait(fut):
@@ -562,7 +456,10 @@ async def _cancel_and_wait(fut):
 
     loop = events.get_running_loop()
     waiter = loop.create_future()
-    cb = functools.partial(_release_waiter, waiter)
+
+    # Pystachy port: a function of its own, for functools.partial(_release_waiter, waiter)
+    def cb(f: futures.Future) -> None:
+        _release_waiter(waiter)
     fut.add_done_callback(cb)
 
     try:
@@ -574,131 +471,16 @@ async def _cancel_and_wait(fut):
         fut.remove_done_callback(cb)
 
 
-class _AsCompletedIterator:
-    """Iterator of awaitables representing tasks of asyncio.as_completed.
-
-    As an asynchronous iterator, iteration yields futures as they finish. As a
-    plain iterator, new coroutines are yielded that will return or raise the
-    result of the next underlying future to complete.
-    """
-    def __init__(self, aws, timeout):
-        self._done = queues.Queue()
-        self._timeout_handle = None
-
-        loop = events.get_event_loop()
-        todo = {ensure_future(aw, loop=loop) for aw in set(aws)}
-        for f in todo:
-            f.add_done_callback(self._handle_completion)
-        if todo and timeout is not None:
-            self._timeout_handle = (
-                loop.call_later(timeout, self._handle_timeout)
-            )
-        self._todo = todo
-        self._todo_left = len(todo)
-
-    def __aiter__(self):
-        return self
-
-    def __iter__(self):
-        return self
-
-    async def __anext__(self):
-        if not self._todo_left:
-            raise StopAsyncIteration
-        assert self._todo_left > 0
-        self._todo_left -= 1
-        return await self._wait_for_one()
-
-    def __next__(self):
-        if not self._todo_left:
-            raise StopIteration
-        assert self._todo_left > 0
-        self._todo_left -= 1
-        return self._wait_for_one(resolve=True)
-
-    def _handle_timeout(self):
-        for f in self._todo:
-            f.remove_done_callback(self._handle_completion)
-            self._done.put_nowait(None)  # Sentinel for _wait_for_one().
-        self._todo.clear()  # Can't do todo.remove(f) in the loop.
-
-    def _handle_completion(self, f):
-        if not self._todo:
-            return  # _handle_timeout() was here first.
-        self._todo.remove(f)
-        self._done.put_nowait(f)
-        if not self._todo and self._timeout_handle is not None:
-            self._timeout_handle.cancel()
-
-    async def _wait_for_one(self, resolve=False):
-        # Wait for the next future to be done and return it unless resolve is
-        # set, in which case return either the result of the future or raise
-        # an exception.
-        f = await self._done.get()
-        if f is None:
-            # Dummy value from _handle_timeout().
-            raise exceptions.TimeoutError
-        return f.result() if resolve else f
+# Pystachy port: no _AsCompletedIterator (as_completed())
 
 
 def as_completed(fs, *, timeout=None):
-    """Create an iterator of awaitables or their results in completion order.
-
-    Run the supplied awaitables concurrently. The returned object can be
-    iterated to obtain the results of the awaitables as they finish.
-
-    The object returned can be iterated as an asynchronous iterator or
-    a plain iterator.  When asynchronous iteration is used, the
-    originally-supplied awaitables are yielded if they are tasks or
-    futures.  This makes it easy to correlate previously-scheduled tasks
-    with their results:
-
-        ipv4_connect = create_task(open_connection("127.0.0.1", 80))
-        ipv6_connect = create_task(open_connection("::1", 80))
-        tasks = [ipv4_connect, ipv6_connect]
-
-        async for earliest_connect in as_completed(tasks):
-            # earliest_connect is done. The result can be obtained by
-            # awaiting it or calling earliest_connect.result()
-            reader, writer = await earliest_connect
-
-            if earliest_connect is ipv6_connect:
-                print("IPv6 connection established.")
-            else:
-                print("IPv4 connection established.")
-
-    During asynchronous iteration, implicitly-created tasks will be
-    yielded for supplied awaitables that aren't tasks or futures.
-
-    When used as a plain iterator, each iteration yields a new coroutine
-    that returns the result or raises the exception of the next completed
-    awaitable.  This pattern is compatible with Python versions older than
-    3.13:
-
-        ipv4_connect = create_task(open_connection("127.0.0.1", 80))
-        ipv6_connect = create_task(open_connection("::1", 80))
-        tasks = [ipv4_connect, ipv6_connect]
-
-        for next_connect in as_completed(tasks):
-            # next_connect is not one of the original task objects. It must
-            # be awaited to obtain the result value or raise the exception
-            # of the awaitable that finishes next.
-            reader, writer = await next_connect
-
-    A TimeoutError is raised if the timeout occurs before all awaitables
-    are done.  This is raised by the async for loop during asynchronous
-    iteration or by the coroutines yielded during plain iteration.
-    """
-    if inspect.isawaitable(fs):
-        raise TypeError(
-            f"expects an iterable of awaitables, not {type(fs).__name__}"
-        )
-
-    return _AsCompletedIterator(fs, timeout)
+    """Create an iterator of awaitables or their results in completion order."""
+    # Pystachy port: not supported
+    raise NotImplementedError("asyncio.as_completed() is not supported yet: await the tasks with asyncio.gather()")
 
 
-@types.coroutine
-def __sleep0():
+class _PystachySleep0:
     """Skip one event loop run cycle.
 
     This is a private helper for 'asyncio.sleep()', used
@@ -706,13 +488,17 @@ def __sleep0():
     expression (which Task.__step knows how to handle)
     instead of creating a Future object.
     """
-    yield
+    # Pystachy port: an awaitable object, for the generator that @types.coroutine makes
+    # awaitable
+
+    def __await__(self):
+        yield
 
 
 async def sleep(delay, result=None):
     """Coroutine that completes after a given time (in seconds)."""
     if delay <= 0:
-        await __sleep0()
+        await _PystachySleep0()
         return result
 
     if math.isnan(delay):
@@ -720,45 +506,41 @@ async def sleep(delay, result=None):
 
     loop = events.get_running_loop()
     future = loop.create_future()
+    # Pystachy port: the future's result is None, and sleep() returns result after it
     h = loop.call_later(delay,
                         futures._set_result_unless_cancelled,
-                        future, result)
+                        future, None)
     try:
-        return await future
+        await future
+        return result
     finally:
         h.cancel()
 
 
-def ensure_future(coro_or_future, *, loop=None):
+def ensure_future(coro_or_future, *, loop: "base_events.BaseEventLoop | None" = None):  # Pystachy port: annotated
     """Wrap a coroutine or an awaitable in a future.
 
     If the argument is a Future, it is returned directly.
     """
-    if futures.isfuture(coro_or_future):
+    # Pystachy port: the static type of coro_or_future decides what compiles: a future's
+    # isinstance() test (isfuture()), which a coroutine fails at compile time, and
+    # lib/_pystachy_coro.py's ensure(), which wraps a coroutine in a task, closing the
+    # coroutine where create_task() raises RuntimeError, and returns a future as it is; an
+    # awaitable of another class is not supported (inspect.isawaitable())
+    if isinstance(coro_or_future, _PystachyGathering):
+        return coro_or_future  # Pystachy port: what gather() returns (see _PystachyGathering)
+    if isinstance(coro_or_future, futures.Future):
         if loop is not None and loop is not futures._get_loop(coro_or_future):
             raise ValueError('The future belongs to a different loop than '
                             'the one specified as the loop argument')
         return coro_or_future
-    should_close = True
     if not coroutines.iscoroutine(coro_or_future):
-        if inspect.isawaitable(coro_or_future):
-            async def _wrap_awaitable(awaitable):
-                return await awaitable
-
-            coro_or_future = _wrap_awaitable(coro_or_future)
-            should_close = False
-        else:
-            raise TypeError('An asyncio.Future, a coroutine or an awaitable '
-                            'is required')
+        raise TypeError('An asyncio.Future, a coroutine or an awaitable '
+                        'is required')
 
     if loop is None:
         loop = events.get_event_loop()
-    try:
-        return loop.create_task(coro_or_future)
-    except RuntimeError:
-        if should_close:
-            coro_or_future.close()
-        raise
+    return _pystachy_coro.ensure(coro_or_future, loop)
 
 
 class _GatheringFuture(futures.Future):
@@ -769,13 +551,16 @@ class _GatheringFuture(futures.Future):
     cancelled.
     """
 
-    def __init__(self, children, *, loop):
+    # Pystachy port: annotated; the children are futures of any type, and the result is
+    # _PystachyGathering's (below), a class template of the children's type, as a class template
+    # derived from another class is not one of the types of tasks
+    def __init__(self, children: list[futures.Future], *, loop: "base_events.BaseEventLoop | None") -> None:
         assert loop is not None
         super().__init__(loop=loop)
         self._children = children
         self._cancel_requested = False
 
-    def cancel(self, msg=None):
+    def cancel(self, msg: str | None = None) -> bool:  # Pystachy port: annotated
         if self.done():
             return False
         ret = False
@@ -788,6 +573,57 @@ class _GatheringFuture(futures.Future):
             # *return_exceptions* argument.  See issue 32684.
             self._cancel_requested = True
         return ret
+
+
+class _PystachyGathering:
+    # Pystachy port: what gather() returns, its _GatheringFuture with the list of the children's
+    # results, which this class template of the children's type holds; its methods are the
+    # future's, and its result() and await give the list
+
+    def __init__(self, outer: _GatheringFuture, children) -> None:
+        self._outer = outer
+        self._children = children
+        self._results = None
+
+    def __repr__(self) -> str:
+        return repr(self._outer)
+
+    def result(self):
+        self._outer._pystachy_check_result()
+        r = self._results
+        assert r is not None
+        return r
+
+    def __await__(self):
+        outer = self._outer
+        if not outer.done():
+            outer._asyncio_future_blocking = True
+            futures._pystachy_blocking.append(outer)
+            yield  # This tells Task to wait for completion.
+        if not outer.done():
+            raise RuntimeError("await wasn't used with future")
+        return self.result()  # May raise too.
+
+    def get_loop(self) -> "base_events.BaseEventLoop":
+        return self._outer.get_loop()
+
+    def cancel(self, msg: str | None = None) -> bool:
+        return self._outer.cancel(msg)
+
+    def cancelled(self) -> bool:
+        return self._outer.cancelled()
+
+    def done(self) -> bool:
+        return self._outer.done()
+
+    def exception(self) -> BaseException | None:
+        return self._outer.exception()
+
+    def add_done_callback(self, fn: "Callable[[futures.Future], None]") -> None:
+        self._outer.add_done_callback(fn)
+
+    def remove_done_callback(self, fn: "Callable[[futures.Future], None]") -> int:
+        return self._outer.remove_done_callback(fn)
 
 
 def gather(*coros_or_futures, return_exceptions=False):
@@ -820,17 +656,57 @@ def gather(*coros_or_futures, return_exceptions=False):
     after catching an exception (raised by one of the awaitables) from
     gather won't cancel any other awaitables.
     """
+    # Pystachy port: no return_exceptions=True, whose list holds results and exceptions
+    if return_exceptions:
+        raise NotImplementedError("asyncio.gather(return_exceptions=True) is not supported yet: catch the exceptions in the coroutines, and return them in their results")
     if not coros_or_futures:
-        loop = events.get_event_loop()
-        outer = loop.create_future()
-        outer.set_result([])
-        return outer
+        # Pystachy port: not supported (the list's items have no type)
+        raise NotImplementedError("asyncio.gather() of no awaitables is not supported yet")
 
-    def _done_callback(fut):
+    # Pystachy port: the children and outer are made before _done_callback(), which reads them
+    # where it is defined, and which is added to the children after, where CPython adds it to
+    # each as it makes it: what calls _done_callback() runs later, in the loop's callbacks
+    # Pystachy port: for each arg, the index of its future in futs, where CPython's dict maps each
+    # arg to its future: an arg is matched by identity, as a coroutine has no id() or hash()
+    arg_to_fut: list[int] = []
+    children = []
+    nfuts = 0
+    nfinished = 0
+    done_futs = []
+    loop: "base_events.BaseEventLoop | None" = None  # Pystachy port: annotated
+    futs = []  # Pystachy port: each child once, in order (see above)
+    # Pystachy port: (see arg_to_fut) the awaitables have one type, as a loop over them takes
+    for i, arg in enumerate(coros_or_futures):
+        first = 0
+        while coros_or_futures[first] is not arg:
+            first += 1
+        if first == i:
+            fut = ensure_future(arg, loop=loop)
+            if loop is None:
+                loop = futures._get_loop(fut)
+            # Pystachy port: no _log_destroy_pending (no __del__)
+
+            nfuts += 1
+            arg_to_fut.append(len(futs))  # Pystachy port: (see arg_to_fut)
+            futs.append(fut)  # Pystachy port: (see above)
+
+        else:
+            # There's a duplicate Future object in coros_or_futures.
+            arg_to_fut.append(arg_to_fut[first])  # Pystachy port: (see arg_to_fut)
+            fut = futs[arg_to_fut[first]]
+
+        children.append(fut)
+
+    # Pystachy port: the children as futures of any type, and what gather() returns (see
+    # _PystachyGathering)
+    outer = _GatheringFuture([child for child in children], loop=loop)
+    gathering = _PystachyGathering(outer, children)
+
+    def _done_callback(fut: futures.Future) -> None:  # Pystachy port: annotated
         nonlocal nfinished
         nfinished += 1
 
-        if outer is None or outer.done():
+        if outer.done():  # Pystachy port: (outer is made before this function)
             if not fut.cancelled():
                 # Mark exception retrieved.
                 fut.exception()
@@ -841,7 +717,7 @@ def gather(*coros_or_futures, return_exceptions=False):
                 # Check if 'fut' is cancelled first, as
                 # 'fut.exception()' will *raise* a CancelledError
                 # instead of returning it.
-                exc = fut._make_cancelled_error()
+                exc = futures._pystachy_exception(fut._make_cancelled_error())  # Pystachy port: (futures.py)
                 outer.set_exception(exc)
                 return
             else:
@@ -855,65 +731,29 @@ def gather(*coros_or_futures, return_exceptions=False):
             # and set it to the 'outer' future.
             results = []
 
-            for fut in children:
-                if fut.cancelled():
-                    # Check if 'fut' is cancelled first, as 'fut.exception()'
-                    # will *raise* a CancelledError instead of returning it.
-                    # Also, since we're adding the exception return value
-                    # to 'results' instead of raising it, don't bother
-                    # setting __context__.  This also lets us preserve
-                    # calling '_make_cancelled_error()' at most once.
-                    res = exceptions.CancelledError(
-                        '' if fut._cancel_message is None else
-                        fut._cancel_message)
-                else:
-                    res = fut.exception()
-                    if res is None:
-                        res = fut.result()
-                results.append(res)
+            # Pystachy port: each child has a result, which return_exceptions=False, the only
+            # one supported, leaves (the first exception or cancellation set outer's
+            # exception); child, a name of its own, for the children's type
+            for child in children:
+                results.append(child.result())
 
             if outer._cancel_requested:
                 # If gather is being cancelled we must propagate the
                 # cancellation regardless of *return_exceptions* argument.
                 # See issue 32684.
-                exc = fut._make_cancelled_error()
+                exc = futures._pystachy_exception(children[-1]._make_cancelled_error())  # Pystachy port: (the loop's last fut; futures.py)
                 outer.set_exception(exc)
             else:
-                outer.set_result(results)
+                gathering._results = results  # Pystachy port: (see _PystachyGathering)
+                outer.set_result(None)
 
-    arg_to_fut = {}
-    children = []
-    nfuts = 0
-    nfinished = 0
-    done_futs = []
-    loop = None
-    outer = None  # bpo-46672
-    for arg in coros_or_futures:
-        if arg not in arg_to_fut:
-            fut = ensure_future(arg, loop=loop)
-            if loop is None:
-                loop = futures._get_loop(fut)
-            if fut is not arg:
-                # 'arg' was not a Future, therefore, 'fut' is a new
-                # Future created specifically for 'arg'.  Since the caller
-                # can't control it, disable the "destroy pending task"
-                # warning.
-                fut._log_destroy_pending = False
-
-            nfuts += 1
-            arg_to_fut[arg] = fut
-            if fut.done():
-                done_futs.append(fut)
-            else:
-                fut.add_done_callback(_done_callback)
-
+    # Pystachy port: (see above)
+    for fut in futs:
+        if fut.done():
+            done_futs.append(fut)
         else:
-            # There's a duplicate Future object in coros_or_futures.
-            fut = arg_to_fut[arg]
+            fut.add_done_callback(_done_callback)
 
-        children.append(fut)
-
-    outer = _GatheringFuture(children, loop=loop)
     # Run done callbacks after GatheringFuture created so any post-processing
     # can be performed at this point
     # optimization: in the special case that *all* futures finished eagerly,
@@ -921,150 +761,50 @@ def gather(*coros_or_futures, return_exceptions=False):
     # callback setting the result (or exception) on outer before returning it
     for fut in done_futs:
         _done_callback(fut)
-    return outer
+    return gathering  # Pystachy port: (see _PystachyGathering)
 
 
 def shield(arg):
-    """Wait for a future, shielding it from cancellation.
-
-    The statement
-
-        task = asyncio.create_task(something())
-        res = await shield(task)
-
-    is exactly equivalent to the statement
-
-        res = await something()
-
-    *except* that if the coroutine containing it is cancelled, the
-    task running in something() is not cancelled.  From the POV of
-    something(), the cancellation did not happen.  But its caller is
-    still cancelled, so the yield-from expression still raises
-    CancelledError.  Note: If something() is cancelled by other means
-    this will still cancel shield().
-
-    If you want to completely ignore cancellation (not recommended)
-    you can combine shield() with a try/except clause, as follows:
-
-        task = asyncio.create_task(something())
-        try:
-            res = await shield(task)
-        except CancelledError:
-            res = None
-
-    Save a reference to tasks passed to this function, to avoid
-    a task disappearing mid-execution. The event loop only keeps
-    weak references to tasks. A task that isn't referenced elsewhere
-    may get garbage collected at any time, even before it's done.
-    """
-    inner = ensure_future(arg)
-    if inner.done():
-        # Shortcut.
-        return inner
-    loop = futures._get_loop(inner)
-    outer = loop.create_future()
-
-    def _inner_done_callback(inner):
-        if outer.cancelled():
-            if not inner.cancelled():
-                # Mark inner's result as retrieved.
-                inner.exception()
-            return
-
-        if inner.cancelled():
-            outer.cancel()
-        else:
-            exc = inner.exception()
-            if exc is not None:
-                outer.set_exception(exc)
-            else:
-                outer.set_result(inner.result())
-
-
-    def _outer_done_callback(outer):
-        if not inner.done():
-            inner.remove_done_callback(_inner_done_callback)
-
-    inner.add_done_callback(_inner_done_callback)
-    outer.add_done_callback(_outer_done_callback)
-    return outer
+    """Wait for a future, shielding it from cancellation."""
+    # Pystachy port: not supported
+    raise NotImplementedError("asyncio.shield() is not supported yet: await the task, and catch the CancelledError")
 
 
 def run_coroutine_threadsafe(coro, loop):
-    """Submit a coroutine object to a given event loop.
-
-    Return a concurrent.futures.Future to access the result.
-    """
-    if not coroutines.iscoroutine(coro):
-        raise TypeError('A coroutine object is required')
-    future = concurrent.futures.Future()
-
-    def callback():
-        try:
-            futures._chain_future(ensure_future(coro, loop=loop), future)
-        except (SystemExit, KeyboardInterrupt):
-            raise
-        except BaseException as exc:
-            if future.set_running_or_notify_cancel():
-                future.set_exception(exc)
-            raise
-
-    loop.call_soon_threadsafe(callback)
-    return future
+    """Submit a coroutine object to a given event loop."""
+    # Pystachy port: not supported
+    raise NotImplementedError("asyncio.run_coroutine_threadsafe() is not supported: a Pystachy program runs one thread")
 
 
 def create_eager_task_factory(custom_task_constructor):
-    """Create a function suitable for use as a task factory on an event-loop.
-
-    Example usage:
-
-        loop.set_task_factory(
-            asyncio.create_eager_task_factory(my_task_constructor))
-
-    Now, tasks created will be started immediately (rather than being first
-    scheduled to an event loop).  The constructor argument can be any
-    callable that returns a Task-compatible object and has a signature
-    compatible with `Task.__init__`; it must have the `eager_start`
-    keyword argument.
-
-    Most applications will use `Task` for `custom_task_constructor` and in
-    this case there's no need to call `create_eager_task_factory()`
-    directly. Instead the  global `eager_task_factory` instance can be
-    used. E.g. `loop.set_task_factory(asyncio.eager_task_factory)`.
-    """
-
-    def factory(loop, coro, *, name=None, context=None):
-        return custom_task_constructor(
-            coro, loop=loop, name=name, context=context, eager_start=True)
-
-    return factory
+    """Create a function suitable for use as a task factory on an event-loop."""
+    # Pystachy port: not supported
+    raise NotImplementedError("eager tasks are not supported: use asyncio.create_task()")
 
 
-eager_task_factory = create_eager_task_factory(Task)
+def eager_task_factory(loop, coro, *, name=None, context=None):
+    # Pystachy port: a function that raises, for create_eager_task_factory(Task)
+    raise NotImplementedError("eager tasks are not supported: use asyncio.create_task()")
 
 
 # Collectively these two sets hold references to the complete set of active
 # tasks. Eagerly executed tasks use a faster regular set as an optimization
 # but may graduate to a WeakSet if the task blocks on IO.
-_scheduled_tasks = weakref.WeakSet()
-_eager_tasks = set()
+# Pystachy port: a set of the tasks that are not done (see all_tasks()), and no eager tasks
+_scheduled_tasks: set[_PystachyTaskBase] = set()
 
 # Dictionary containing tasks that are currently active in
 # all running event loops.  {EventLoop: Task}
-_current_tasks = {}
+_current_tasks: "dict[base_events.BaseEventLoop, _PystachyTaskBase]" = {}  # Pystachy port: annotated
 
 
-def _register_task(task):
+def _register_task(task: _PystachyTaskBase) -> None:  # Pystachy port: annotated
     """Register an asyncio Task scheduled to run on an event loop."""
     _scheduled_tasks.add(task)
+# Pystachy port: no _register_eager_task() (eager tasks)
 
 
-def _register_eager_task(task):
-    """Register an asyncio Task about to be eagerly executed."""
-    _eager_tasks.add(task)
-
-
-def _enter_task(loop, task):
+def _enter_task(loop: "base_events.BaseEventLoop", task: _PystachyTaskBase) -> None:  # Pystachy port: annotated
     current_task = _current_tasks.get(loop)
     if current_task is not None:
         raise RuntimeError(f"Cannot enter into task {task!r} while another "
@@ -1072,7 +812,7 @@ def _enter_task(loop, task):
     _current_tasks[loop] = task
 
 
-def _leave_task(loop, task):
+def _leave_task(loop: "base_events.BaseEventLoop", task: _PystachyTaskBase) -> None:  # Pystachy port: annotated
     current_task = _current_tasks.get(loop)
     if current_task is not task:
         raise RuntimeError(f"Leaving task {task!r} does not match "
@@ -1080,7 +820,7 @@ def _leave_task(loop, task):
     del _current_tasks[loop]
 
 
-def _swap_current_task(loop, task):
+def _swap_current_task(loop: "base_events.BaseEventLoop", task: _PystachyTaskBase | None) -> _PystachyTaskBase | None:  # Pystachy port: annotated
     prev_task = _current_tasks.get(loop)
     if task is None:
         del _current_tasks[loop]
@@ -1089,40 +829,18 @@ def _swap_current_task(loop, task):
     return prev_task
 
 
-def _unregister_task(task):
+def _unregister_task(task: _PystachyTaskBase) -> None:  # Pystachy port: annotated
     """Unregister a completed, scheduled Task."""
     _scheduled_tasks.discard(task)
-
-
-def _unregister_eager_task(task):
-    """Unregister a task which finished its first eager step."""
-    _eager_tasks.discard(task)
+# Pystachy port: no _unregister_eager_task() (eager tasks)
 
 
 _py_current_task = current_task
 _py_register_task = _register_task
-_py_register_eager_task = _register_eager_task
 _py_unregister_task = _unregister_task
-_py_unregister_eager_task = _unregister_eager_task
 _py_enter_task = _enter_task
 _py_leave_task = _leave_task
 _py_swap_current_task = _swap_current_task
 
 
-try:
-    from _asyncio import (_register_task, _register_eager_task,
-                          _unregister_task, _unregister_eager_task,
-                          _enter_task, _leave_task, _swap_current_task,
-                          _scheduled_tasks, _eager_tasks, _current_tasks,
-                          current_task)
-except ImportError:
-    pass
-else:
-    _c_current_task = current_task
-    _c_register_task = _register_task
-    _c_register_eager_task = _register_eager_task
-    _c_unregister_task = _unregister_task
-    _c_unregister_eager_task = _unregister_eager_task
-    _c_enter_task = _enter_task
-    _c_leave_task = _leave_task
-    _c_swap_current_task = _swap_current_task
+# Pystachy port: no _asyncio (the C accelerator)

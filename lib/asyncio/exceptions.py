@@ -1,17 +1,25 @@
 """asyncio exceptions."""
 
+# Pystachy port of CPython 3.13.16's Lib/asyncio/exceptions.py (lib/provenance.md): the
+# arguments of IncompleteReadError and LimitOverrunError are annotated, and there is no
+# __reduce__() (no pickle), and builtins gives the module its TimeoutError. Each change is marked
+# "Pystachy port".
+
 
 __all__ = ('BrokenBarrierError',
            'CancelledError', 'InvalidStateError', 'TimeoutError',
            'IncompleteReadError', 'LimitOverrunError',
            'SendfileNotAvailableError')
 
+from builtins import TimeoutError  # Pystachy port: (see TimeoutError below)
+
 
 class CancelledError(BaseException):
     """The Future or Task was cancelled."""
 
 
-TimeoutError = TimeoutError  # make local alias for the standard exception
+# Pystachy port: no TimeoutError = TimeoutError, a local alias for the standard exception, which
+# builtins gives the module (see the imports)
 
 
 class InvalidStateError(Exception):
@@ -33,15 +41,13 @@ class IncompleteReadError(EOFError):
     - partial: read bytes string before the end of stream was reached
     - expected: total number of expected bytes (or None if unknown)
     """
-    def __init__(self, partial, expected):
+    def __init__(self, partial: bytes, expected: int | None) -> None:  # Pystachy port: annotated
         r_expected = 'undefined' if expected is None else repr(expected)
         super().__init__(f'{len(partial)} bytes read on a total of '
                          f'{r_expected} expected bytes')
         self.partial = partial
         self.expected = expected
-
-    def __reduce__(self):
-        return type(self), (self.partial, self.expected)
+    # Pystachy port: no __reduce__() (no pickle)
 
 
 class LimitOverrunError(Exception):
@@ -50,12 +56,10 @@ class LimitOverrunError(Exception):
     Attributes:
     - consumed: total number of to be consumed bytes.
     """
-    def __init__(self, message, consumed):
+    def __init__(self, message: str, consumed: int) -> None:  # Pystachy port: annotated
         super().__init__(message)
         self.consumed = consumed
-
-    def __reduce__(self):
-        return type(self), (self.args[0], self.consumed)
+    # Pystachy port: no __reduce__() (no pickle)
 
 
 class BrokenBarrierError(RuntimeError):

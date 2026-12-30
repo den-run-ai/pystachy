@@ -2155,6 +2155,62 @@ thread's `Thread` object (`MainThread`) work as in CPython where no other thread
   threads can clear at the next collection. `current_thread()` never makes a `_DummyThread`.
   There is no `register_at_fork()` (no `os.fork()`), and the module does not `del _thread` (#612).
 
+### `asyncio`
+
+CPython's `asyncio/futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `exceptions.py` and
+`__init__.py` with marked edits, the messages of its C accelerator (`_asyncio`), and subset
+implementations of `events.py`, `base_events.py` and `coroutines.py` (lib/provenance.md). The
+event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runner`, `sleep()`,
+`create_task()`, `gather()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
+`CancelledError` and its message, `cancelling()` and `uncancel()`, `current_task()`,
+`all_tasks()`, `ensure_future()`, `new_event_loop()`, `get_event_loop()`, `run_until_complete()`,
+`run_forever()`, `stop()`, `call_soon()`, `call_later()` and `call_at()` with their handles, and
+`Future` work as CPython's do ([run](../tests/programs/library/lib_asyncio_run.py),
+[cancel](../tests/programs/library/lib_asyncio_cancel.py),
+[timeouts](../tests/programs/library/lib_asyncio_timeouts.py),
+[errors](../tests/programs/library/lib_asyncio_errors.py),
+[loop](../tests/programs/library/lib_asyncio_loop.py),
+[futures](../tests/programs/library/lib_asyncio_futures.py),
+[results kept across collections](../tests/programs/library/lib_asyncio_gc.py)). A task takes
+its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#coroutines).
+
+- **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
+  different result types are rejected
+  ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)), and so is a list unpacked
+  into its arguments, as Pystachy unpacks no list into a function's arguments
+  ([error test](../tests/errors/library/lib_asyncio_gather_list.py)). `return_exceptions=True` and
+  `gather()` of nothing raise `NotImplementedError`; `gather()` finds an awaitable given twice by
+  comparing each with those before it.
+- **A `Future` that a program makes holds `None`**: `set_result()` of another value raises
+  `NotImplementedError`; await a task for a value. A task is a `Future`, whose `__await__()` gives
+  the task's result, and so is the future that `loop.create_future()` makes, of a class of its
+  own: await of an object whose class is `Future` itself, as `asyncio.Future()` makes it, does not
+  compile ([error test](../tests/errors/library/lib_asyncio_future_await.py)); make the future
+  with `loop.create_future()`. A done callback takes the future as a `Future`, whose `result()`
+  it cannot call where the future may be a task. Callbacks and tasks run in no `contextvars`
+  context, and take no `context` argument; a task's name is a `str`.
+- **Not supported:** `wait()`, `as_completed()`, `shield()`, `to_thread()`,
+  `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
+  `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
+  `set_exception_handler()` too. There are no locks, queues, events, semaphores, task groups,
+  streams, subprocesses, transports, signal handlers or event loop policies; `iscoroutinefunction()`
+  is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
+  time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
+  awaitable object of another class given to `ensure_future()` or `gather()`.
+- **What CPython reports as objects are freed** is not reported: a task's exception that no code
+  retrieved ([deviation](../tests/deviations/lib_asyncio_never_retrieved.py)), a task destroyed
+  while pending and a coroutine never awaited. `get_event_loop()` without a loop makes one with no
+  `DeprecationWarning` ([deviation](../tests/deviations/lib_asyncio_get_event_loop.py)).
+- **Reprs and the loop.** A future's repr has no callbacks and a task's no coroutine; the loop's
+  class is `BaseEventLoop`, where CPython's is `_UnixSelectorEventLoop`
+  ([deviation](../tests/deviations/lib_asyncio_reprs.py)). An exception that a callback raises is
+  reported on stderr by the default handler's message and the exception's last line, without the
+  callback's source or a traceback. Where no callback is ready and no timer is scheduled, the loop
+  raises `RuntimeError`, where CPython's waits for ever
+  ([deviation](../tests/deviations/lib_asyncio_wait_forever.py)); there is no debug mode.
+  `CancelledError` derives from `BaseException`, as in CPython
+  ([test](../tests/programs/library/lib_asyncio_cancel_base.py)).
+
 ### `concurrent.futures`
 
 CPython's `concurrent/futures/__init__.py`, `_base.py` and `thread.py` with marked edits, for the

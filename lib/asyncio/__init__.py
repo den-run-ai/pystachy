@@ -1,8 +1,16 @@
 """The asyncio package, tracking PEP 3156."""
 
+# Pystachy port of CPython 3.13.16's Lib/asyncio/__init__.py (lib/provenance.md): the event loop,
+# futures, tasks, runners and timeouts, without I/O (protocols, streams, subprocesses,
+# transports), threads, locks, queues and task groups, and with base_events.BaseEventLoop for
+# the platform's event loop (unix_events). Each change is marked "Pystachy port".
+
 # flake8: noqa
 
-import sys
+# Pystachy port: no sys (the platform's modules)
+
+# Pystachy port: the submodules, which CPython's imports below bind in the package
+from . import base_events, coroutines, events, exceptions, futures, runners, tasks, timeouts
 
 # This relies on each of the submodules having an __all__ variable.
 from .base_events import *
@@ -10,38 +18,26 @@ from .coroutines import *
 from .events import *
 from .exceptions import *
 from .futures import *
-from .locks import *
-from .protocols import *
+# Pystachy port: no locks and protocols
 from .runners import *
-from .queues import *
-from .streams import *
-from .subprocess import *
+# Pystachy port: no queues, streams and subprocess
 from .tasks import *
-from .taskgroups import *
+# Pystachy port: no taskgroups
 from .timeouts import *
-from .threads import *
-from .transports import *
+# Pystachy port: no threads and transports
 
 __all__ = (base_events.__all__ +
            coroutines.__all__ +
            events.__all__ +
            exceptions.__all__ +
            futures.__all__ +
-           locks.__all__ +
-           protocols.__all__ +
            runners.__all__ +
-           queues.__all__ +
-           streams.__all__ +
-           subprocess.__all__ +
            tasks.__all__ +
-           taskgroups.__all__ +
-           threads.__all__ +
-           timeouts.__all__ +
-           transports.__all__)
+           timeouts.__all__)  # Pystachy port: the modules above
 
-if sys.platform == 'win32':  # pragma: no cover
-    from .windows_events import *
-    __all__ += windows_events.__all__
-else:
-    from .unix_events import *  # pragma: no cover
-    __all__ += unix_events.__all__
+# Pystachy port: no windows_events or unix_events (base_events.BaseEventLoop is the event loop)
+
+
+def to_thread(func, /, *args, **kwargs):
+    # Pystachy port: threads.to_thread() is not supported
+    raise NotImplementedError("asyncio.to_thread() is not supported: a Pystachy program runs one thread; call func in a coroutine")

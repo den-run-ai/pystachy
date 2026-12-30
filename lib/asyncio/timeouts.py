@@ -1,3 +1,8 @@
+# Pystachy port of CPython 3.13.16's Lib/asyncio/timeouts.py (lib/provenance.md): a timeout's
+# task is a task of any coroutine (tasks._PystachyTaskBase), _cancelling is set in __init__(),
+# timeout() and timeout_at() take an int, which a float parameter does not, and no TimeoutError is inserted in the chain of another exception's __context__, which
+# Pystachy's exceptions do not have. Each change is marked "Pystachy port".
+
 import enum
 
 from types import TracebackType
@@ -40,9 +45,10 @@ class Timeout:
         """
         self._state = _State.CREATED
 
-        self._timeout_handler: Optional[events.TimerHandle] = None
-        self._task: Optional[tasks.Task] = None
+        self._timeout_handler: Optional[events.Handle] = None  # Pystachy port: Handle, which call_soon() gives
+        self._task: Optional[tasks._PystachyTaskBase] = None  # Pystachy port: (tasks.Task, a class template)
         self._when = when
+        self._cancelling = 0  # Pystachy port: a field of __init__()
 
     def when(self) -> Optional[float]:
         """Return the current deadline."""
@@ -97,7 +103,7 @@ class Timeout:
 
     async def __aexit__(
         self,
-        exc_type: Optional[Type[BaseException]],
+        exc_type: Optional[type[BaseException]],  # Pystachy port: type, for typing.Type
         exc_val: Optional[BaseException],
         exc_tb: Optional[TracebackType],
     ) -> Optional[bool]:
@@ -115,11 +121,8 @@ class Timeout:
                 # handling this.
                 if issubclass(exc_type, exceptions.CancelledError):
                     raise TimeoutError from exc_val
-                elif exc_val is not None:
-                    self._insert_timeout_error(exc_val)
-                    if isinstance(exc_val, ExceptionGroup):
-                        for exc in exc_val.exceptions:
-                            self._insert_timeout_error(exc)
+                # Pystachy port: no _insert_timeout_error() of exc_val and its group's
+                # exceptions (an exception has no __context__)
         elif self._state is _State.ENTERED:
             self._state = _State.EXITED
 
@@ -132,18 +135,10 @@ class Timeout:
         # drop the reference early
         self._timeout_handler = None
 
-    @staticmethod
-    def _insert_timeout_error(exc_val: BaseException) -> None:
-        while exc_val.__context__ is not None:
-            if isinstance(exc_val.__context__, exceptions.CancelledError):
-                te = TimeoutError()
-                te.__context__ = te.__cause__ = exc_val.__context__
-                exc_val.__context__ = te
-                break
-            exc_val = exc_val.__context__
+    # Pystachy port: no _insert_timeout_error() (an exception has no __context__)
 
 
-def timeout(delay: Optional[float]) -> Timeout:
+def timeout(delay) -> Timeout:  # Pystachy port: unannotated, so that it takes an int too
     """Timeout async context manager.
 
     Useful in cases when you want to apply timeout logic around block
@@ -163,7 +158,7 @@ def timeout(delay: Optional[float]) -> Timeout:
     return Timeout(loop.time() + delay if delay is not None else None)
 
 
-def timeout_at(when: Optional[float]) -> Timeout:
+def timeout_at(when) -> Timeout:  # Pystachy port: unannotated, so that it takes an int too
     """Schedule the timeout at absolute time.
 
     Like timeout() but argument gives absolute time in the same clock system
@@ -182,4 +177,4 @@ def timeout_at(when: Optional[float]) -> Timeout:
     the top-most affected timeout() context manager converts CancelledError
     into TimeoutError.
     """
-    return Timeout(when)
+    return Timeout(float(when) if when is not None else None)  # Pystachy port: (an int)

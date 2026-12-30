@@ -1,15 +1,19 @@
+# Pystachy port of CPython 3.13.16's Lib/asyncio/runners.py (lib/provenance.md): a run installs
+# no SIGINT handler (signals), whose Ctrl-C CPython turns into the main task's cancellation, and
+# runs in no context (contextvars); the arguments are annotated. Each change is marked
+# "Pystachy port".
+
 __all__ = ('Runner', 'run')
 
-import contextvars
 import enum
-import functools
-import threading
-import signal
+from collections.abc import Callable  # Pystachy port: the loop factory's type
+from . import base_events  # Pystachy port: the loop's type
 from . import coroutines
 from . import events
 from . import exceptions
+from . import futures  # Pystachy port: the future's type
 from . import tasks
-from . import constants
+# Pystachy port: no contextvars, functools, threading, signal and constants
 
 class _State(enum.Enum):
     CREATED = "created"
@@ -46,32 +50,34 @@ class Runner:
 
     # Note: the class is final, it is not intended for inheritance.
 
-    def __init__(self, *, debug=None, loop_factory=None):
+    # Pystachy port: annotated
+    def __init__(self, *, debug: bool | None = None, loop_factory: "Callable[[], base_events.BaseEventLoop] | None" = None) -> None:
         self._state = _State.CREATED
         self._debug = debug
         self._loop_factory = loop_factory
-        self._loop = None
-        self._context = None
+        self._loop: base_events.BaseEventLoop | None = None
+        # Pystachy port: no _context (contextvars)
         self._interrupt_count = 0
         self._set_event_loop = False
 
-    def __enter__(self):
+    def __enter__(self) -> "Runner":  # Pystachy port: annotated
         self._lazy_init()
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:  # Pystachy port: annotated
         self.close()
 
-    def close(self):
+    def close(self) -> None:  # Pystachy port: annotated
         """Shutdown and close event loop."""
         if self._state is not _State.INITIALIZED:
             return
+        loop = self._loop  # Pystachy port: set where the runner is initialized
+        assert loop is not None
         try:
-            loop = self._loop
             _cancel_all_tasks(loop)
             loop.run_until_complete(loop.shutdown_asyncgens())
             loop.run_until_complete(
-                loop.shutdown_default_executor(constants.THREAD_JOIN_TIMEOUT))
+                loop.shutdown_default_executor(300.0))  # Pystachy port: constants.THREAD_JOIN_TIMEOUT
         finally:
             if self._set_event_loop:
                 events.set_event_loop(None)
@@ -79,15 +85,17 @@ class Runner:
             self._loop = None
             self._state = _State.CLOSED
 
-    def get_loop(self):
+    def get_loop(self) -> "base_events.BaseEventLoop":  # Pystachy port: annotated
         """Return embedded event loop."""
         self._lazy_init()
-        return self._loop
+        loop = self._loop  # Pystachy port: set by _lazy_init()
+        assert loop is not None
+        return loop
 
-    def run(self, coro, *, context=None):
+    def run(self, coro):  # Pystachy port: no context (contextvars)
         """Run a coroutine inside the embedded event loop."""
-        if not coroutines.iscoroutine(coro):
-            raise ValueError("a coroutine was expected, got {!r}".format(coro))
+        # Pystachy port: no test of coro, which its static type decides: anything but a
+        # coroutine is an error at compile time, where its task runs it (lib/_pystachy_coro.py)
 
         if events._get_running_loop() is not None:
             # fail fast with short traceback
@@ -95,70 +103,48 @@ class Runner:
                 "Runner.run() cannot be called from a running event loop")
 
         self._lazy_init()
+        loop = self.get_loop()  # Pystachy port: the loop, which _lazy_init() set
 
-        if context is None:
-            context = self._context
-        task = self._loop.create_task(coro, context=context)
+        task = loop.create_task(coro)  # Pystachy port: no context (contextvars)
 
-        if (threading.current_thread() is threading.main_thread()
-            and signal.getsignal(signal.SIGINT) is signal.default_int_handler
-        ):
-            sigint_handler = functools.partial(self._on_sigint, main_task=task)
-            try:
-                signal.signal(signal.SIGINT, sigint_handler)
-            except ValueError:
-                # `signal.signal` may throw if `threading.main_thread` does
-                # not support signals (e.g. embedded interpreter with signals
-                # not registered - see gh-91880)
-                sigint_handler = None
-        else:
-            sigint_handler = None
+        # Pystachy port: no SIGINT handler (signals)
 
         self._interrupt_count = 0
         try:
-            return self._loop.run_until_complete(task)
+            return loop.run_until_complete(task)
         except exceptions.CancelledError:
             if self._interrupt_count > 0:
-                uncancel = getattr(task, "uncancel", None)
-                if uncancel is not None and uncancel() == 0:
+                if task.uncancel() == 0:  # Pystachy port: a task has uncancel()
                     raise KeyboardInterrupt()
             raise  # CancelledError
-        finally:
-            if (sigint_handler is not None
-                and signal.getsignal(signal.SIGINT) is sigint_handler
-            ):
-                signal.signal(signal.SIGINT, signal.default_int_handler)
 
-    def _lazy_init(self):
+    def _lazy_init(self) -> None:  # Pystachy port: annotated
         if self._state is _State.CLOSED:
             raise RuntimeError("Runner is closed")
         if self._state is _State.INITIALIZED:
             return
-        if self._loop_factory is None:
-            self._loop = events.new_event_loop()
+        # Pystachy port: the new loop in a name of its own, which is not None
+        factory = self._loop_factory
+        if factory is None:
+            loop = events.new_event_loop()
+            self._loop = loop
             if not self._set_event_loop:
                 # Call set_event_loop only once to avoid calling
                 # attach_loop multiple times on child watchers
-                events.set_event_loop(self._loop)
+                events.set_event_loop(loop)
                 self._set_event_loop = True
         else:
-            self._loop = self._loop_factory()
+            loop = factory()
+            self._loop = loop
         if self._debug is not None:
-            self._loop.set_debug(self._debug)
-        self._context = contextvars.copy_context()
+            loop.set_debug(self._debug)
+        # Pystachy port: no context (contextvars)
         self._state = _State.INITIALIZED
-
-    def _on_sigint(self, signum, frame, main_task):
-        self._interrupt_count += 1
-        if self._interrupt_count == 1 and not main_task.done():
-            main_task.cancel()
-            # wakeup loop if it is blocked by select() with long timeout
-            self._loop.call_soon_threadsafe(lambda: None)
-            return
-        raise KeyboardInterrupt()
+    # Pystachy port: no _on_sigint() (signals)
 
 
-def run(main, *, debug=None, loop_factory=None):
+# Pystachy port: annotated
+def run(main, *, debug: bool | None = None, loop_factory: "Callable[[], base_events.BaseEventLoop] | None" = None):
     """Execute the coroutine and return the result.
 
     This function runs the passed coroutine, taking care of
@@ -196,7 +182,7 @@ def run(main, *, debug=None, loop_factory=None):
         return runner.run(main)
 
 
-def _cancel_all_tasks(loop):
+def _cancel_all_tasks(loop: "base_events.BaseEventLoop") -> None:  # Pystachy port: annotated
     to_cancel = tasks.all_tasks(loop)
     if not to_cancel:
         return
@@ -204,14 +190,24 @@ def _cancel_all_tasks(loop):
     for task in to_cancel:
         task.cancel()
 
-    loop.run_until_complete(tasks.gather(*to_cancel, return_exceptions=True))
+    # Pystachy port: a future that is done once every task is, for gather(*to_cancel,
+    # return_exceptions=True), whose list of results and exceptions has no static type
+    waiter = loop.create_future()
+    pending = len(to_cancel)
+
+    def done(fut: futures.Future) -> None:
+        nonlocal pending
+        pending -= 1
+        if pending == 0 and not waiter.done():
+            waiter.set_result(None)
+    for task in to_cancel:
+        task.add_done_callback(done)
+    loop.run_until_complete(waiter)
 
     for task in to_cancel:
         if task.cancelled():
             continue
-        if task.exception() is not None:
-            loop.call_exception_handler({
-                'message': 'unhandled exception during asyncio.run() shutdown',
-                'exception': task.exception(),
-                'task': task,
-            })
+        exc = task.exception()
+        if exc is not None:
+            # Pystachy port: the default exception handler of this context (base_events.py)
+            loop._pystachy_report('unhandled exception during asyncio.run() shutdown', exc, [('task', repr(task))])
