@@ -490,5 +490,227 @@ print(make())
         self.assertIn("raw read", results["@f.either"]["why"])
 
 
+BOUND = """from typing import Callable, ClassVar
+
+
+def one() -> int:
+    return 1
+
+
+def pick() -> Callable[[], int]:
+    return one
+
+
+def make(n: int) -> Callable[[], int]:
+    def inner(o: object = None) -> int:
+        return n if o is None else n + 1
+
+    return inner
+
+
+class Pair:
+    n: int = 7
+    left: ClassVar[Callable[[], int]] = pick()
+    made: ClassVar[Callable[[], int]] = make(3)
+    right: ClassVar[Callable[[], int]] = lambda p=None: 2 if p is None else p.n
+
+
+def build() -> Pair:
+    made = Pair()
+    return made
+
+
+p = Pair()
+q = build()
+print(Pair.left(), p.made(), p.right(), q.right())
+q.right = Pair.right
+print(q.right())
+"""
+
+
+class BoundCallableTests(unittest.TestCase):
+    """A function read through an object, which a class attribute holds, is bound to each object
+    as it is made: a Callable whose environment holds the object (a capture), stored into the
+    object's own field before its other fields. In build(), Pair's left and made are bound by a
+    call of a binder (dyn.callback.bind, whose last path makes a closure's tuple), right by a
+    Callable build() makes. Each control mutates that compiled IR."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for field initialization controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "bound.py"
+            source.write_text(BOUND)
+            cls.snapshot = inspect(source, Path(temporary) / "snapshot")
+        cls.fields = cls.snapshot["class_layouts"]["Pair"]["fields"]
+
+    def sample(self):
+        """A copy of the snapshot, build()'s block that makes the Pair, its operations and the Pair."""
+        snapshot = copy.deepcopy(self.snapshot)
+        build = FieldInitTests.function(snapshot, "@f.build")
+        block = next(b for b in build["blocks"] if any(op["op"] == "alloc.fixed" for op in b["operations"]))
+        ops = block["operations"]
+        obj = next(f"%t{op['results'][0]}" for op in ops if op["op"] == "alloc.fixed" and op["type"] == "Pair")
+        return snapshot, ops, obj
+
+    def binds(self, ops, obj):
+        """The offsets of build()'s binder calls, given the Pair."""
+        return [i for i, op in enumerate(ops) if op["op"] == "call" and op["text"].startswith("@dyn.callback.bind.")
+                and op["operands"][0]["value"] == obj]
+
+    @staticmethod
+    def stored(ops, value):
+        """The offset of the field store of value."""
+        return next(i for i, op in enumerate(ops) if op["op"] == "mem.store" and op["operands"][1]["value"] == value)
+
+    def status(self, snapshot, symbol="@f.build"):
+        return FieldInitTests.statuses(snapshot)[0][symbol]
+
+    def field_load(self, obj, name, result):
+        address = instruction("field.addr", "&callable[int]", results=[result], operands=[(obj, "Pair")])
+        address["immediate"] = self.fields.index(name)
+        return [address, instruction("mem.load", "callable[int]", results=[result + 1],
+                                     operands=[(f"%t{result}", "&callable[int]")])]
+
+    @staticmethod
+    def binder(snapshot, ops, obj):
+        """The binder build()'s first binder call calls."""
+        return FieldInitTests.function(snapshot, next(op["text"] for op in ops if op["op"] == "call"
+                                                      and op["text"].startswith("@dyn.callback.bind.")))
+
+    def binder_leaks_object(self, snapshot, ops, obj):  # the binder also stores its object into a global
+        entry = self.binder(snapshot, ops, obj)["blocks"][0]["operations"]
+        load = next(i for i, op in enumerate(entry) if op["op"] == "mem.load" and op["type"] == "Pair")
+        entry.insert(load + 1, instruction("mach.store", operands=[
+            ("@g.leaked", "%ptr"), (f"%t{entry[load]['results'][0]}", "%ptr")]))
+        return self.binds(ops, obj)[0], "escapes"
+
+    def binder_keeps_callable(self, snapshot, ops, obj):  # the binder also stores the Callable it returns
+        for block in self.binder(snapshot, ops, obj)["blocks"]:
+            last = block["operations"][-1]
+            made = [op for op in block["operations"] if op["op"] == "rt" and op["text"] == "alloc"]
+            if last["op"] == "ret" and made and last["operands"][0]["value"] == f"%t{made[0]['results'][0]}":
+                block["operations"].insert(-1, instruction("mach.store", operands=[
+                    ("@g.leaked", "%ptr"), (last["operands"][0]["value"], "%ptr")]))
+                return self.binds(ops, obj)[0], "escapes"
+        raise AssertionError("no Callable the binder returns")
+
+    def binder_keeps_tuple(self, snapshot, ops, obj):  # the binder also stores the tuple that holds its object
+        for block in self.binder(snapshot, ops, obj)["blocks"]:
+            made = [f"%t{op['results'][0]}" for op in block["operations"] if op["op"] == "alloc.fixed"]
+            if made:
+                block["operations"].insert(-1, instruction("mach.store", operands=[("@g.leaked", "%ptr"),
+                                                                                   (made[0], "%ptr")]))
+                return self.binds(ops, obj)[0], "escapes"
+        raise AssertionError("no tuple the binder makes")
+
+    def test_bound_callables_prove_construction(self):
+        snapshot, ops, obj = self.sample()
+        results, contracts = FieldInitTests.statuses(snapshot)
+        self.assertEqual({name for name, r in results.items() if r["status"] != "accepted"}, set(), results)
+        self.assertEqual(len(self.binds(ops, obj)), 2)
+        self.assertTrue(any(op["op"] == "rt" and op["text"] == "alloc" for op in ops))
+        binder = ops[self.binds(ops, obj)[0]]["text"]
+        self.assertIn(binder, fields.Context(snapshot).binders)
+        # (the binder is given no object under construction: its call makes a capture of it)
+        self.assertNotIn(binder, results)
+        self.assertFalse(any(symbol == binder for symbol, _ in contracts))
+        self.assertGreater(results["@f.build"]["counts"]["escapes"], 0)
+
+    def test_controls_are_rejected(self):
+        def read_before_store(snapshot, ops, obj):  # made, read after the binder call, before its store
+            at = self.binds(ops, obj)[0]
+            ops[at + 1:at + 1] = self.field_load(obj, "made", 9001)
+            return at + 2, "reads"
+
+        def capture_read_early(snapshot, ops, obj):  # the capture loaded back from left, as made is unset
+            at = self.stored(ops, f"%t{ops[self.binds(ops, obj)[0]]['results'][0]}")
+            ops[at + 1:at + 1] = self.field_load(obj, "left", 9001)
+            return at + 2, "escapes"
+
+        def capture_to_call(snapshot, ops, obj):  # the capture given to a call before its object is complete
+            at = self.binds(ops, obj)[0]
+            ops.insert(at + 1, instruction("call", "None", "@f.elsewhere",
+                                           operands=[(f"%t{ops[at]['results'][0]}", "callable[int]")]))
+            return at + 1, "escapes"
+
+        def capture_to_global(snapshot, ops, obj):
+            at = self.binds(ops, obj)[0]
+            ops.insert(at + 1, instruction("mach.store", operands=[("@g.leaked", "%ptr"),
+                                                                   (f"%t{ops[at]['results'][0]}", "%ptr")]))
+            return at + 1, "escapes"
+
+        def capture_returned(snapshot, ops, obj):
+            at = self.binds(ops, obj)[0]
+            del ops[at + 1:]
+            ops.append(instruction("ret", operands=[(f"%t{ops[at]['results'][0]}", "callable[int]")]))
+            return at + 1, "escapes"
+
+        def made_capture_to_global(snapshot, ops, obj):  # the Callable build() makes, stored where other code reads it
+            made = next(f"%t{op['results'][0]}" for op in ops if op["op"] == "rt" and op["text"] == "alloc")
+            at = self.stored(ops, made)
+            ops.insert(at, instruction("mach.store", operands=[("@g.leaked", "%ptr"), (made, "%ptr")]))
+            return at, "escapes"
+
+        def capture_into_other_object(snapshot, ops, obj):  # left's capture also held by another Pair, which escapes
+            capture = f"%t{ops[self.binds(ops, obj)[0]]['results'][0]}"
+            at = self.stored(ops, capture)
+            other = [instruction("alloc.fixed", "Pair", results=[9001])]
+            for k, name in enumerate(self.fields):
+                address = instruction("field.addr", "&int" if name == "n" else "&callable[int]", results=[9002 + k],
+                                      operands=[("%t9001", "Pair")])
+                address["immediate"] = k
+                held = ("0", "int") if name == "n" else (capture, "callable[int]") if name == "left" else (
+                    "null", "callable[int]")
+                other += [address, instruction("mem.store", operands=[(f"%t{9002 + k}", address["type"]), held])]
+            other.append(instruction("mach.store", operands=[("@g.leaked", "%ptr"), ("%t9001", "%ptr")]))
+            ops[at + 1:at + 1] = other
+            return at + 1 + other.index(next(op for op in other if op["op"] == "mem.store"
+                                             and op["operands"][1]["value"] == capture)), "escapes"
+
+        def made_escapes_unfilled(snapshot, ops, obj):  # right's Callable stored to a global before it holds the Pair
+            made = next(f"%t{op['results'][0]}" for op in ops if op["op"] == "rt" and op["text"] == "alloc")
+            environment = next(i for i, op in enumerate(ops) if op["op"] == "mach.store"
+                               and op["operands"][1]["value"] == obj)
+            ops.insert(environment, instruction("mach.store", operands=[("@g.leaked", "%ptr"), (made, "%ptr")]))
+            return environment + 1, "escapes"
+
+        def init_given_capture(snapshot, ops, obj):  # __init__ given the Pair while left holds its capture
+            at = self.stored(ops, f"%t{ops[self.binds(ops, obj)[0]]['results'][0]}")
+            call = next(i for i, op in enumerate(ops) if op["op"] == "call" and op["text"] == "@m.Pair.__init__")
+            ops.insert(at + 1, ops.pop(call))
+            return at + 1, "escapes"
+
+        for control in (read_before_store, capture_read_early, capture_to_call, capture_to_global, capture_returned,
+                        made_capture_to_global, capture_into_other_object, made_escapes_unfilled,
+                        init_given_capture, self.binder_leaks_object, self.binder_keeps_callable,
+                        self.binder_keeps_tuple):
+            with self.subTest(control=control.__name__):
+                snapshot, ops, obj = self.sample()
+                offset, kind = control(snapshot, ops, obj)
+                result = self.status(snapshot)
+                self.assertEqual(result["status"], "rejected", result)
+                # (by the obligation the control breaks, where it breaks it)
+                self.assertEqual(tuple(result["why"]["site"][1:3]), (offset, kind), result)
+
+    def test_controls_need_the_binder_check(self):
+        # (were any function a binder, each that also stores its object, Callable or tuple into a
+        # global would be followed as a capture, and build() accepted)
+        original = fields.binder_functions
+        for control in (self.binder_leaks_object, self.binder_keeps_callable, self.binder_keeps_tuple):
+            with self.subTest(control=control.__name__):
+                snapshot, ops, obj = self.sample()
+                control(snapshot, ops, obj)
+                fields.binder_functions = lambda functions: set(functions)
+                try:
+                    weakened = self.status(copy.deepcopy(snapshot))
+                finally:
+                    fields.binder_functions = original
+                self.assertEqual(weakened["status"], "accepted", weakened)
+                self.assertEqual(self.status(snapshot)["status"], "rejected")
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,6 +29,15 @@ nonlocal assignment by other code). A direct call of a closure function, given a
 none of whose cells is published, is covered by a contract for each cell holding an object under
 construction, which the closure function, loading the cell from its environment, is checked with;
 so is an icall of a Callable the function made, through an adapter that only passes it on.
+
+A function that a class attribute holds is bound to each new object: a Callable whose environment
+holds the object (a capture), which the function makes (fresh_callables) or a binder's call returns
+(binds_first, checked on the binder's own IR: it only captures its first parameter in fresh
+Callables it returns, and is given no contract). A capture is a value of the object it holds: each
+use of it but a private slot, a join, a comparison, a keep or a store into a field of that one
+object, which the function made, lets the object escape. After such a store other code reaches the
+capture only through the object, so a contract's callee given the object, or a load of a field a
+capture was stored into, is an escape of it there (where it may hold one: H:o).
 """
 import argparse
 import heapq
@@ -52,8 +61,11 @@ LIMITATIONS = ("Proves, in a finite-tag model, that each field a class's code re
                "fields, the closure layout (cells, environments and Callables), the IR's operand views and "
                "typed memory, and that the words stored into a list or dict subclass's hidden header "
                "form a valid header (each is a field its code reads unflagged). A "
-               "Callable that escapes lets its environment's objects escape, and raw addresses into "
-               "an object under construction count as escapes")
+               "Callable that escapes lets its environment's objects escape, and so does one that "
+               "holds an object under construction (a bound function's capture, which a binder's "
+               "checked IR or the function makes), unless stored into that object's field, after "
+               "which a callee given the object or a load of that field needs it complete; raw "
+               "addresses into an object under construction count as escapes")
 
 
 def unchecked(layout):
@@ -172,6 +184,136 @@ def adapter_targets(functions):
         if ok and len(calls) == 1:
             out[symbol] = next(iter(calls))
     return out
+
+
+def def_uses(fn):
+    """A function's definitions (value -> (block, offset, op)) and uses (value -> [(op, operand
+    position, (block, offset))]), keeps included."""
+    defs, uses = {}, {}
+    for block in fn["blocks"]:
+        for offset, op in enumerate(block["operations"]):
+            for r in op["results"]:
+                defs[f"%t{r}"] = (block["label"], offset, op)
+            for pos, arg in enumerate(op["operands"]):
+                uses.setdefault(arg["value"], []).append((op, pos, (block["label"], offset)))
+    return defs, uses
+
+
+def fresh_callables(fn, defs=None, uses=None):
+    """The Callables a function makes as closure() lays one out (two words: its code, then its
+    environment): an `rt alloc 16` whose word 0 one mach.store sets and word 1 one mach.store
+    sets through one mach.addr, all in its block before any other use of it there. (An interface
+    box, a table word and an object word, has this shape too: as fresh memory that holds what its
+    word 1 takes, it is followed the same way.) Returns allocation -> {code, address, environment:
+    (block, offset) of each, word: the mach.addr result, held: the value the environment store
+    stores}."""
+    if defs is None:
+        defs, uses = def_uses(fn)
+    out = {}
+    for value, (label, offset, op) in defs.items():
+        if op["op"] != "rt" or op["text"] != "alloc" or [a["value"] for a in op["operands"]] != ["16"]:
+            continue
+        own = [(use, pos, site) for use, pos, site in uses.get(value, []) if use["op"] != "keep"]
+        code = [site for use, pos, site in own if use["op"] == "mach.store" and pos == 0]
+        words = [(f"%t{use['results'][0]}", site) for use, pos, site in own if use["op"] == "mach.addr" and pos == 0
+                 and len(use["operands"]) == 2 and use["operands"][1]["value"] == "1" and len(use["results"]) == 1]
+        if len(code) != 1 or len(words) != 1:
+            continue
+        word, address = words[0]
+        stores = [(use, site) for use, pos, site in uses.get(word, [])]
+        if len(stores) != 1 or stores[0][0]["op"] != "mach.store" or len(stores[0][0]["operands"]) != 2 \
+                or stores[0][0]["operands"][0]["value"] != word:
+            continue
+        store, environment = stores[0]
+        if store["operands"][1]["value"] in (value, word):
+            continue
+        # (the three in its block, after it; no other use of it there before the environment store)
+        if any(site[0] != label or not offset < site[1] for site in (code[0], address, environment)) \
+                or any(site[0] == label and site[1] < environment[1] and site not in (code[0], address)
+                       for _, _, site in own):
+            continue
+        out[value] = {"code": code[0], "address": address, "environment": environment, "word": word,
+                      "held": store["operands"][1]["value"]}
+    return out
+
+
+def binds_first(fn):
+    """Whether fn captures its first parameter, and only in fresh Callables it returns, as
+    dyn.callback.bind binds a function read through an object to it: each use of the parameter
+    (or of a private slot's copy) stores it into the environment word of a fresh Callable
+    (fresh_callables) or, packed, into an item of a fresh tuple whose only other uses are such
+    stores, and each such Callable's only other use is a ret. Such a function reads no field of
+    the object and lets nothing but its result reach it: a call of it makes a capture of the
+    object (or gives another Callable), which the caller follows (emit)."""
+    params = fn.get("parameters") or []
+    if not params or params[0].get("representation") in {"None", "env"} or fn.get("name") == "__init__":
+        return False
+    if any(op["op"].startswith("gen.") for b in fn["blocks"] for op in b["operations"]):
+        return False  # (a generator's call keeps its parameters in its frame)
+    private = private_slots(fn)
+    defs, uses = def_uses(fn)
+    fresh = fresh_callables(fn, defs, uses)
+    stores = {made["environment"]: callable_ for callable_, made in fresh.items()}
+    carried, changed = {"%a0"}, True
+    while changed:
+        changed = False
+        for value in list(carried):
+            for op, pos, _ in uses.get(value, []):
+                follow = []
+                if op["op"] == "mem.store" and pos == 1 and op["operands"][0]["value"] in private:
+                    follow = [op["operands"][0]["value"]]
+                elif op["op"] == "mem.load" and pos == 0 and value in private:
+                    follow = [f"%t{r}" for r in op["results"]]
+                for v in follow:
+                    if v not in carried:
+                        carried.add(v)
+                        changed = True
+    held = set()  # (the fresh Callables that hold it)
+
+    def fresh_tuple(value):
+        """Whether value is a fresh tuple (alloc.fixed) whose uses, but keeps and stores of its
+        items, are environment stores of fresh Callables."""
+        made = defs.get(value)
+        if not made or made[2]["op"] != "alloc.fixed" or not made[2]["type"].startswith("tuple["):
+            return False
+        for op, pos, site in uses.get(value, []):
+            if op["op"] == "keep":
+                continue
+            if op["op"] == "tuple.store" and pos == 0 and not any(uses.get(f"%t{r}") for r in op["results"]):
+                continue
+            if not (op["op"] == "mach.store" and pos == 1 and site in stores):
+                return False
+            held.add(stores[site])
+        return True
+    for value in carried:
+        for op, pos, site in uses.get(value, []):
+            if op["op"] == "keep" or (value in private and op["op"] in {"mem.load", "mem.store"} and pos == 0):
+                continue
+            if op["op"] == "mem.store" and pos == 1 and op["operands"][0]["value"] in private:
+                continue
+            if op["op"] == "mach.store" and pos == 1 and site in stores:
+                held.add(stores[site])
+                continue
+            if op["op"] == "slot.pack" and pos == 0 and len(op["results"]) == 1:
+                packed = uses.get(f"%t{op['results'][0]}", [])
+                if len(packed) == 1 and packed[0][0]["op"] == "tuple.store" and packed[0][1] == 1 \
+                        and fresh_tuple(packed[0][0]["operands"][0]["value"]):
+                    continue
+            return False
+    if not held:
+        return False  # (it captures its parameter nowhere: a call of it is checked as any other)
+    # (each Callable that holds it: returned, and used otherwise only as it is made)
+    for callable_ in held:
+        made = fresh[callable_]
+        for op, pos, site in uses.get(callable_, []):
+            if op["op"] != "keep" and site not in (made["code"], made["address"]) and not (op["op"] == "ret" and pos == 0):
+                return False
+    return True
+
+
+def binder_functions(functions):
+    """The symbols of the functions that only capture their first parameter (binds_first)."""
+    return {symbol for symbol, fn in functions.items() if binds_first(fn)}
 
 
 def closure_shapes(fn, private, loops, adapters=None):
@@ -553,11 +695,21 @@ class Context:
         self.validated, self.loops, self.graphs, self.callees, self.closures = {}, {}, {}, {}, {}
         self.states = {}
         self.adapters = adapter_targets(self.functions)
+        self.binders = binder_functions(self.functions)
+        self.made = {}
 
     def shapes(self, fn):
         if fn["symbol"] not in self.closures:
             self.closures[fn["symbol"]] = closure_shapes(fn, private_slots(fn), self.loop(fn), self.adapters)
         return self.closures[fn["symbol"]]
+
+    def callables(self, fn):
+        """The fresh Callables fn makes (fresh_callables) that are no closure cell or environment."""
+        if fn["symbol"] not in self.made:
+            shapes = self.shapes(fn)
+            self.made[fn["symbol"]] = {value: made for value, made in fresh_callables(fn).items()
+                                       if value not in shapes["cells"] and value not in shapes["envs"]}
+        return self.made[fn["symbol"]]
 
     def position_class(self, fn, position):
         """The class of the object a contract's position gives fn, or None: a parameter's, or the
@@ -654,6 +806,20 @@ def emit(ctx, fn, contracts, known):
     # content (C:...); a cell is private until an environment that holds it escapes (published)
     slot_of = {v: v for v in private} | shapes["cells"]
     cells = sorted(set(shapes["cells"].values()))
+    # A capture: a Callable whose environment holds an object under construction, which it makes
+    # (a fresh Callable whose environment word it stores the object into) or a call of a binder
+    # makes (binder_functions: its result holds its first argument, or is another Callable).
+    # Other code reaching it reaches the object, so it is a value of that object for escapes.
+    made = ctx.callables(fn)
+    constructing, environments, binds = {}, {}, {}
+    for value, m in made.items():
+        constructing[m["code"]] = constructing[m["address"]] = value
+        environments[m["environment"]] = (value, m["held"])
+    for block in blocks:
+        for offset, op in enumerate(block["operations"]):
+            if op["op"] in {"call", "invoke"} and op["text"] in ctx.binders and op["results"] and op["operands"]:
+                # (its first operand: the parameter, which is no None)
+                binds[(block["label"], offset)] = (f"%t{op['results'][0]}", op["operands"][0]["value"])
     # The objects under construction: each allocation of a class, and each position a contract
     # covers (an __init__'s self, an argument a call passes an object under construction in, or
     # the content of a cell in a closure function's environment that a closure call passes one in).
@@ -669,12 +835,14 @@ def emit(ctx, fn, contracts, known):
                 site = f"{block['label']}.{offset}"
                 objects[site] = op["type"]
                 may[f"%t{op['results'][0]}"] = {site}
-    # may[v]: the objects a value, private slot or cell may be (a flow-insensitive closure of copies).
+    # may[v]: the objects a value, private slot or cell may be (a flow-insensitive closure of copies,
+    # a capture being the objects it holds); captures: those that may be a capture.
+    captures = set(made) | {result for result, _ in binds.values()}
     changed = bool(may)
     while changed:
         changed = False
         for block in blocks:
-            for op in block["operations"]:
+            for offset, op in enumerate(block["operations"]):
                 args = [a["value"] for a in op["operands"]]
                 flows = []
                 if op["op"] == "mem.store" and args[0] in slot_of:
@@ -685,16 +853,34 @@ def emit(ctx, fn, contracts, known):
                     flows = [(f"%t{op['results'][0]}", a) for a in args]
                 elif op["op"] == "select":
                     flows = [(f"%t{op['results'][0]}", a) for a in args[1:]]
+                elif (block["label"], offset) in environments:
+                    flows = [environments[(block["label"], offset)]]
+                elif (block["label"], offset) in binds:
+                    flows = [binds[(block["label"], offset)]]
                 for dst, src in flows:
                     extra = may.get(src, set()) - may.get(dst, set())
                     if extra:
                         may.setdefault(dst, set()).update(extra)
                         changed = True
+                    if src in captures and dst not in captures:
+                        captures.add(dst)
+                        changed = True
     addresses = {}  # field.addr result -> (object value, index, class of the access's view)
     for block in blocks:
         for op in block["operations"]:
-            if op["op"] == "field.addr" and op["operands"][0]["value"] in may:
+            if op["op"] == "field.addr" and op["operands"][0]["value"] in may \
+                    and op["operands"][0]["value"] not in captures:
                 addresses[f"%t{op['results'][0]}"] = (op["operands"][0]["value"], op["immediate"], op["operands"][0]["type"])
+    # The objects that may hold a capture of themselves in a field (a capture stored into a field of
+    # the one object it holds, emit's capture store), and the indexes of those fields.
+    capturing, capture_fields = set(), set()
+    for block in blocks:
+        for op in block["operations"]:
+            args = [a["value"] for a in op["operands"]]
+            if op["op"] == "mem.store" and args[0] in addresses and args[1] in captures and args[1] in may:
+                obj, k, _ = addresses[args[0]]
+                capturing |= (may.get(obj, set()) & may[args[1]]) - set(params)
+                capture_fields.add(k)
 
     def flag_field(cls, index):
         """The field whose "is assigned" flag a struct index of class cls is, or None."""
@@ -821,6 +1007,47 @@ def emit(ctx, fn, contracts, known):
         # neither is published yet)
         g.follow({"op": "copy", "dst": location, "src": const(f"obj:{location[2:]}" if location[2:] in params else OTHER)})
         g.follow({"op": "copy", "dst": "P:" + location, "src": const(UNSET)})
+    for o in sorted(capturing):
+        g.follow({"op": "copy", "dst": "H:" + o, "src": const(UNSET)})
+
+    def holds(o, site):
+        """Whether object o may hold a capture of itself in a field at a site (H:o), per the
+        previous pass's facts, which Lean checks here where it does not (the first pass assumes it
+        does not)."""
+        key = (site[0], site[1], "H:" + o, "holds")
+        marks[key] = len(g.nodes)
+        keep.setdefault(len(g.nodes), set()).add("H:" + o)
+        if known is None:
+            return False
+        if SET in known.get(key, {}).get("H:" + o, frozenset()):
+            return True
+        index = g.follow({"op": "payload", "value": "H:" + o, "tags": [UNSET]})
+        g.origins[index] = (site[0], site[1], "holds no capture", o, -1)
+        return False
+
+    def reach(value, site):
+        """Other code given an object (a contract's callee), or a load of a field that a capture
+        of the object was stored into, may reach the capture and, through it, run code given the
+        object: where it may hold one (H:o), an escape of the object."""
+        targets = [o for o in sorted(capturing & may.get(value, set())) if holds(o, site)]
+        if not targets:
+            return
+        objs, single = possible(value, (site[0], site[1], value, "reaches"))
+        for o in objs:
+            if o not in targets:
+                continue
+
+            def body(o=o):
+                for k in sorted(relevant(o)):
+                    index = g.follow({"op": "payload", "value": field(o, k), "tags": [SET]})
+                    g.origins[index] = (site[0], site[1], "escapes", o, k)
+                    counts["escapes"] += 1
+                for k in sorted(relevant(o)):
+                    g.follow({"op": "copy", "dst": field(o, k), "src": const(SET)})
+            if single:
+                body()
+            else:
+                g.when(value, "obj:" + o, body)
 
     def published(location, site):
         """Whether a cell may be published at a site, per the previous pass's facts, which Lean
@@ -882,6 +1109,7 @@ def emit(ctx, fn, contracts, known):
                 {location} | {field(o, k) for o in may[location] for k in view[cls]})
             require(location, lambda o, pre=pre, cls=cls, callee_leaks=callee_leaks: (pre & view[cls]) | (
                 (relevant(o) - view[cls]) if callee_leaks else set()), site, "calls")
+            reach(location, site)
             if callee_leaks:
                 # (the callee lets the object or its cell escape, or assigns the cell: published)
                 for p in given:
@@ -969,15 +1197,29 @@ def emit(ctx, fn, contracts, known):
                         g.nodes[done]["next"] = len(g.nodes)
                 for k in sorted(relevant(o)):
                     g.follow({"op": "copy", "dst": field(o, k), "src": const(UNSET)})
+                if o in capturing:  # (the new object holds no capture yet)
+                    g.follow({"op": "copy", "dst": "H:" + o, "src": const(UNSET)})
                 g.follow({"op": "copy", "dst": results[0], "src": const("obj:" + o)})
                 continue
             if kind == "field.addr" and results and results[0] in addresses:
                 continue
-            if kind == "mem.load" and args[0] in addresses:
+            if site in constructing and args and args[0] == constructing[site]:
+                # (a Callable's code store, or its environment word's address, which only the
+                # environment store uses: as it is made)
+                uses = [u for u in uses if u[0] != 0]
+            elif site in environments:
+                callable_, held = environments[site]
+                if callable_ in may:
+                    # (the Callable holds what its environment word takes: its escape is that one's)
+                    g.follow({"op": "copy", "dst": callable_, "src": src(held)})
+                uses = [u for u in uses if u[1] not in may]
+            elif kind == "mem.load" and args[0] in addresses:
                 obj, k, cls = addresses[args[0]]
                 boundary.require(cls in layouts, "field read through an unknown class view")
                 if k in unchecked(layouts[cls]) or (k in view[cls] and layouts[cls]["fields"][k].startswith(HEADER)):
                     require(obj, lambda o, k=k: {k}, site, "reads")
+                if k in capture_fields:  # (what it loads may be a capture of the object)
+                    reach(obj, site)
                 uses = [u for u in uses if u[0] != 0]
             elif kind == "mem.load" and args[0] in slot_of:
                 location = slot_of[args[0]]
@@ -1001,6 +1243,14 @@ def emit(ctx, fn, contracts, known):
                     require(obj, lambda o, flagged=flagged: {flagged} & relevant(o), site, "flags")
                 after.append(lambda obj=obj, k=k, site=site: assign(obj, lambda o: {k}, (site[0], site[1], obj, "store")))
                 uses = [u for u in uses if u[0] != 0]
+                if args[1] in captures and args[1] in may:
+                    # (a capture stored into a field of the one object it holds, which the function
+                    # made: other code reaches it only through the object, as reach requires)
+                    objs, single = possible(obj, (label, offset, obj, "capture holder"))
+                    held, _ = possible(args[1], (label, offset, args[1], "capture"))
+                    if single and objs[0] in capturing and set(held) <= {objs[0]}:
+                        after.append(lambda o=objs[0]: g.follow({"op": "copy", "dst": "H:" + o, "src": const(SET)}))
+                        uses = []
             elif kind == "mem.store" and args[0] in slot_of:
                 location = slot_of[args[0]]
                 if location in cells:
@@ -1014,17 +1264,19 @@ def emit(ctx, fn, contracts, known):
                 if location in may:
                     g.follow({"op": "copy", "dst": location, "src": src(args[1])})
                 uses = []
-            elif kind == "mach.store" and args and args[0] in may:
+            elif kind == "mach.store" and args and args[0] in may and args[0] not in captures:
                 # (a raw store into the object; at offset 0 of a tagged class, its class tag)
                 if op["immediate"] == 0:
                     after.append(lambda args=args, site=site: assign(
                         args[0], lambda name: {0} if layouts[objects[name]]["fields"][:1] == [" class"] else set(),
                         (site[0], site[1], args[0], "tag")))
                 uses = [u for u in uses if u[0] != 0]
-            elif kind == "mach.load" and args and args[0] in may:
+            elif kind == "mach.load" and args and args[0] in may and args[0] not in captures:
                 if op["immediate"] != 0:
                     raise boundary.Unsupported("raw read of an object under construction")
                 require(args[0], lambda o: {0} & relevant(o), site, "reads")
+                if 0 in capture_fields:
+                    reach(args[0], site)
                 uses = [u for u in uses if u[0] != 0]
             elif kind == "ptr.cmp" or kind == "keep":
                 # (a keep holds its object alive until there, typed-ir.md's binding lifetime: it
@@ -1048,6 +1300,12 @@ def emit(ctx, fn, contracts, known):
                     if value not in may or argument >= len(positions):
                         continue
                     pos = positions[argument]
+                    if site in binds and pos == 0 and value not in captures:
+                        # (a binder's object, which its result holds: followed as that capture)
+                        covered.append((argument, value))
+                        continue
+                    if value in captures:
+                        continue  # (a capture, which no contract covers: an escape)
                     contract = contracts.get((op["text"], pos))
                     if contract is None:
                         # (a call no contract covers yet: one, if the object may be incomplete here)
@@ -1063,6 +1321,7 @@ def emit(ctx, fn, contracts, known):
                         {value} | {field(o, k) for o in may[value] for k in view[cls]})
                     require(value, lambda o, pre=pre, cls=cls, callee_leaks=callee_leaks: (pre & view[cls]) | (
                         (relevant(o) - view[cls]) if callee_leaks else set()), site, "calls")
+                    reach(value, site)
                     if callee_leaks:
                         for p in given:
                             if holder(p) in may.get(value, set()):
@@ -1087,7 +1346,9 @@ def emit(ctx, fn, contracts, known):
                         counts["returns"] += 1
             for result in results:
                 if result in may and kind not in {"mem.load", "select"}:
-                    g.follow({"op": "copy", "dst": result, "src": const(OTHER)})
+                    # (a binder's result holds its object, or is another Callable)
+                    made_of = binds[site][1] if site in binds and binds[site][0] == result else None
+                    g.follow({"op": "copy", "dst": result, "src": src(made_of) if made_of else const(OTHER)})
             targets = op["targets"]
             if kind in CALLS and len(targets) == 2:
                 # (its normal successor, and the landing block an exception reaches)

@@ -258,6 +258,28 @@ function, which loads the cell from its environment, is checked as if given that
 a contract that lets the object or its cell escape, or assigns the cell, publishes the cell
 in the caller and lets its content change.
 
+A function that a class attribute holds is bound to each new object before its `__init__` runs:
+a `Callable` whose environment word holds the object (a capture), which the object's own field
+then holds (as in `classvar_callable_factory.py`). The check follows a capture as the object it
+holds. A function makes one where it stores an object under construction into the environment
+word of a two-word `Callable` it allocates, whose code and environment words are each stored
+once, in its block, before any other use of it there (`fresh_callables`; an interface box, a
+table word and an object word, has this shape and is followed the same way); a call of a binder
+returns one. A binder (`binds_first`, checked on the binder's own IR; the compiler's
+`dyn.callback.bind` functions) uses its first parameter, at least once, only to store it into
+the environment word of such a `Callable`, directly or packed into an item of a fresh tuple
+stored there, and uses each such `Callable` otherwise only to return it. It reads no field of the object and is
+given no contract, so it has no field record. Storing a capture into a field of the one object
+it holds, which the function allocated, is no escape: other code can then reach the capture only
+through that object. From there on, a contract's callee given the object and each load of a field
+that a capture was stored into could reach the capture and call it with the object, so each is an
+escape of the object (`H:` locations follow which objects may hold a capture). Every other use of
+a capture (a call, a store into other memory or another object, a return, a load of its code or
+environment word) is an escape of the object it holds. A function that uses its first parameter
+otherwise is no binder, and a call of it is checked as any other. So an object that holds a
+capture must be complete before its `__init__` runs, and a class whose `__init__` assigns a
+field that its code reads unflagged is still rejected once a bound attribute is stored.
+
 A call of a generator function runs only its entry block: it returns at `gen.start`, which
 suspends the generator before its body. The field check therefore takes a generator's
 post-condition at `gen.start` (its body's stores come later). Each read of its body is
@@ -291,12 +313,21 @@ stored, a def that assigns its cell (later stores may miss self), a def that pas
 early, an incomplete object stored into a published cell, a `Callable` lambda called before
 a field it reads is stored and an adapter that also uses its environment must each be
 rejected; so must a call that does not meet a tampered (stronger) contract.
+A program compiled in its temporary directory binds two class attributes through a binder (one
+a closure, which the binder packs into a tuple) and one through a `Callable` that the constructor
+makes; its records are proved. Lean rejects each mutation of its IR: a field read before its
+store; the capture loaded back from its field, given to a call, stored into a global or into
+another object that escapes, or returned, before the object is complete; the made `Callable`
+stored into a global before or after it holds the object; `__init__` given the object while it
+holds a capture; and a binder that also stores its object, its `Callable` or its tuple into a
+global. With every function taken as a binder, the last three are accepted.
 The class layouts, the classes table, the IR's operand views and typed memory are trusted, as
 are that only compiled allocations make objects of the program's classes, that complete
 objects' flags are set only after their fields and the closure layout (`functions.py`'s cells,
-`closure()`'s environments and `Callable`s); a raw access other than its class word counts as
-an escape (conservatively), and functions beyond the boundary adapter's bounds are
-unsupported.
+`closure()`'s environments and `Callable`s); a capture adds no trust (a fresh `rt alloc` is
+memory that only its uses reach, and each use of the `Callable` but those above is an escape). A
+raw access other than its class word counts as an escape (conservatively), and functions beyond
+the boundary adapter's bounds are unsupported.
 
 ## Run
 
