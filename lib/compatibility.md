@@ -2692,9 +2692,14 @@ not, name the class, as CPython does not check their arguments: types, or number
 reference, as elsewhere in an annotation, and any other argument must still be an annotation
 ([test](../tests/programs/reflection/types_generic_alias_subscripts.py),
 [constants](../tests/programs/reflection/types_generic_alias_constants.py)); `re.Pattern` and `re.Match` follow
-the idiom, as CPython's `_sre` types are generic. At run time, where CPython makes them
-`types.GenericAlias` objects, they are a compile-time error
-([error test](../tests/errors/reflection/types_generic_alias_subscript.py)).
+the idiom, as CPython's `_sre` types are generic. A class whose base follows the idiom, and
+whose own body binds no `__class_getitem__`, inherits it, as CPython finds the base's classmethod:
+its subscripts name it too, through several levels and through a module's attribute
+([test](../tests/programs/reflection/types_generic_alias_inherited.py)); a subclass with a
+`__class_getitem__` of its own, or with a secondary base, does not. At run time, where CPython
+makes them `types.GenericAlias` objects, they are a compile-time error
+([error test](../tests/errors/reflection/types_generic_alias_subscript.py),
+[inherited](../tests/errors/reflection/types_generic_alias_inherited_subscript.py)).
 
 `MappingProxyType(d)` is a read-only view of dict `d`, CPython's `mappingproxy`
 (`lib/_pystachy_mappingproxy.py`): indexing, `in`, `len()`, iteration (which fails as the dict's

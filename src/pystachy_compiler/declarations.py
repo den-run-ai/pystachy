@@ -301,10 +301,11 @@ def gen_ann(self, n: Node) -> str:
         return self.iface_spec(n.kids[0].s, n.kids[1])  # (P[X] of a generic Protocol: interfaces.py)
     elif k == "index" and n.kids[0].kind == "name" and n.kids[0].s in self.tparams:
         return self.generic_ann(n.kids[0].s, n.kids[1])
-    elif k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and bare_base(self, n.kids[0]) == "" and self.ann(n.kids[0]) in self.galias:
+    elif k == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and bare_base(self, n.kids[0]) == "" and self.galias_class(self.ann(n.kids[0])):
         # (not the list of list[int], which is no such class and no annotation: BAREANN)
         # C[...] of a class whose body binds __class_getitem__ = classmethod(GenericAlias), CPython's
-        # idiom for a generic class (generic_aliases), which re.Pattern and re.Match follow too: the
+        # idiom for a generic class (generic_aliases), which re.Pattern and re.Match follow too, or
+        # that inherits it (galias_class): the
         # class, whose fields have one type each whatever the subscript names. CPython does not
         # check the arguments: constants are any (C[1], C[None], C[int, ...]), and the others
         # annotations, whose names must be bound (a string is a forward reference: Loader.qann)
@@ -417,6 +418,23 @@ def gen_ann(self, n: Node) -> str:
         BARELINES[n.line] = True
         BARELINES[self.line] = True
     return "!unsupported type annotation"
+
+def gen_galias_class(self, c: str) -> bool:
+    # do subscripts of class c make types.GenericAlias: its body binds __class_getitem__ =
+    # classmethod(GenericAlias) (galias, generic_aliases), or it inherits that from the base of its
+    # single inheritance, which CPython looks the classmethod up in, through classes whose bodies
+    # bind no __class_getitem__ of their own and that have no secondary base
+    seen: dict[str, bool] = {}
+    while c in self.classes and c not in seen:
+        if c in self.galias:
+            return True
+        seen[c] = True
+        ci = self.classes[c]
+        if len(ci.roles) > 0 or "__class_getitem__" in self.body_names(ci.node):
+            return False
+        c = ci.base
+    return False
+
 
 def bare_base(self, n: Node) -> str:
     # the container that annotation n names bare, in a module that compiles Any as dyn: list, dict,

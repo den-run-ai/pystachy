@@ -841,8 +841,8 @@ See [fields and records](typing.md#fields-dataclasses-and-namedtuples) and
   sequence patterns, a key that `__missing__` would see converted (a `bool` among `int` keys),
   and a bare base whose objects receive no item, or items of different types (name the types
   in the base). For a [set or frozenset subclass](typing.md#subclasses-of-set-and-frozenset),
-  the same storage, copy, inheritance and decorator limits, returning a specialized `set[T]`
-  parameter, class patterns in `match`, an in-place operator on a frozenset subclass's object,
+  the same storage, copy, inheritance and decorator limits, a function returning both its
+  specialized `set[T]` parameter and a plain set, class patterns in `match`, an in-place operator on a frozenset subclass's object,
   `super().__init__(items)` in a frozenset subclass and a frozenset subclass whose `__init__`
   has unannotated parameters.
 - **Inherited members:** outside the [template-class method support](typing.md#subclasses-of-class-templates),

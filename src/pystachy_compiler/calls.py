@@ -2800,12 +2800,16 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     made: dict[str, str] = {}  # (the parameters given an empty display that the object's __init__ makes: fresh_param)
     for i in range(np):
         own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
+        # (an exception class's constructor evaluates its arguments first, exc_object: an int for
+        # a float parameter of its __init__, or an enum member for an int or str one, compiles
+        # __init__ for it, as an argument of another class's constructor does: ann_param)
+        exc_ann = not own and 0 < i < len(pre) and cache is None and not self.rtmode and f.name == "__init__" and f.cls in self.classes and self.classes[f.cls].exc != "" and f.ptypes[i] in ANNTYPES and pre[i].t != f.ptypes[i] and ann_param(self, f, i, pre[i].t)
         v = pre[i] if i < len(pre) else Val("", "")
         if own and v.t == "None":
             v = Val(v.v, self.optional(f.ptypes[i]))  # comparison's None arm (bparameter)
-        vals.append(self.pcoerce(v, "" if own else f.ptypes[i], f, i) if i < len(pre) else v)
+        vals.append(self.pcoerce(v, "" if own or exc_ann else f.ptypes[i], f, i) if i < len(pre) else v)
         sources.append(self.nokey)
-        late = late or own
+        late = late or own or exc_ann
     pos = len(pre)
     extra: list[Val] = []
     kwn: list[str] = []
@@ -2883,11 +2887,16 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             if pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
                 vals[j] = arg
                 storage_retry = True
-            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__") and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces)):
+            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, arg.t) or seq_parameter(self, f, j, arg.t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces)):
                 # an int for a float parameter, or an enum member for an int or str one (PEP 484
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
                 # as a template's does (see instance). Not a protocol's method: its table's entries
-                # take the parameter's own type (iface_adapter), which the argument converts to
+                # take the parameter's own type (iface_adapter), which the argument converts to.
+                # A method of a hierarchy's class too, where its call is the override that
+                # virtual_call picked (direct: a call of a hierarchy's method that is not gets
+                # there first), so that each override's instance takes the argument as it is; not
+                # a list/dict subclass or a tuple for a container parameter there, which keep the
+                # checks they had
                 vals[j] = self.pcoerce(arg, seq_mixed(self, f, j, arg.t) if seq_parameter(self, f, j, arg.t) else "", f, j)
                 late = True
             else:
