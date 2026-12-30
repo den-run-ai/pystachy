@@ -2756,8 +2756,9 @@ class Loader:
         # else "", and where it is (1 module code, 0 a function, -1 a class body): the optional
         # imports whose statements after the imports keep the except clauses at run time, by key,
         # each with how many of those statements run before its try statement, as an earlier load
-        # found them (keep_site(), #1504), unless nokeep (the compilation that kept them failed:
-        # driver.compile_program), and those this load finds
+        # found them (keep_site(), #1504), or -1 where the imports keep them too (circ_raises(),
+        # #1398), unless nokeep (the compilation that kept them failed: driver.compile_program),
+        # and those this load finds
         self.sitetry: list[Node] = []
         self.sitekey: list[str] = []
         self.sitetop: list[int] = []
@@ -2782,6 +2783,9 @@ class Loader:
         self.vtakek: list[dict[str, str]] = []
         self.vtakem: list[Mod] = []
         self.vtook: dict[str, bool] = {}
+        # the modules whose code takes a function, class or variable by a from-import while the code
+        # of the module that binds it runs an import above the statement that does (early_take(), #1398)
+        self.early: dict[str, bool] = {}
         self.aliased: dict[str, Node] = {}  # assignment/type alias statements, by "<module> <name>"
         self.newtypes: dict[str, bool] = {}  # the qualified names that N = NewType("N", T) binds (newtype): type aliases that code may call
         # each star import of a package without __all__, with the module it is in (submodules())
@@ -4466,6 +4470,14 @@ class Loader:
         if not accel_try(st):
             return False
         line = st.line
+        whole = f"{FILES[line // LINES]}:{line % LINES}"
+        if self.keeps.get(whole, 0) < 0:
+            # every import succeeds, and the code of the modules they import may raise ImportError
+            # where it runs, which compile time cannot tell (circ_raises()): the try statement runs as
+            # CPython runs it, its except clauses kept at run time for the imports too, as a try
+            # statement of another kind (a pass first, so that it is not taken for an optional import)
+            out.append(mk("try", st.s, line, [mk("block", "", st.kids[0].line, [mk("pass", "", line, [])] + st.kids[0].kids)] + st.kids[1:]))
+            return True
         site = mk("pass", "", line, [])  # (for guarded(), which may make it an error)
         out.append(site)
         run: list[Node] = []  # the imports that succeed, then the one that fails
@@ -4955,16 +4967,34 @@ class Loader:
             if why == "":
                 r = self.raises_in(self.siterest[i], m, False, seen)
                 why = self.why(r, "the code that runs in the try")
+            circ = why == "" and not self.nokeep and len(self.early) > 0 and self.sitekey[i] != "" and self.sitekey[i] not in self.keeps and self.sitetop[i] >= 0 and self.circ_raises(s, {})
             s.kids = []
             if why != "":
                 s.kind = "badimport"
                 s.s = why
+            elif circ:
+                self.newkeeps[self.sitekey[i]] = -1  # (the whole try statement: optional())
             elif not self.nokeep and self.sitekey[i] != "" and self.sitekey[i] not in self.keeps:
                 lead = self.keep_site(i, r, fam)
                 if lead >= 0:
                     self.newkeeps[self.sitekey[i]] = lead
         if len(self.newkeeps) > 0:
             raise NeedHandlers()
+
+    def circ_raises(self, n: Node, seen: dict[str, bool]) -> bool:
+        # may the code of the modules that n names (an optional import's site: the modules whose
+        # code runs in its try) or imports at its top level raise ImportError where a circular import
+        # runs a from-import of a function or class before its statement binds it (early_take())?
+        named = n.kind == "uimport" or n.kind == "pass"  # (a site is a pass statement)
+        for x in n.kids:
+            if named and (x.kind == "str" or x.kind == "guard"):
+                if x.s in self.mods and x.s not in seen:
+                    seen[x.s] = True
+                    if x.s in self.early or self.circ_raises(self.mods[x.s].body, seen):
+                        return True
+            elif x.kind != "def" and self.circ_raises(x, seen):
+                return True
+        return False
 
     def keep_site(self, i: int, r: int, fam: dict[str, bool]) -> int:
         # do the statements after the imports of optional import i, which all succeed, keep its
@@ -5673,7 +5703,9 @@ class Loader:
                 k = src.kinds[x] if mine else self.take(m, src, x, a.s, infn, keep, inits, copies, line)
                 took.append(" " if mine else a.s if k != "v" else "")
                 key = f"{src.name}  {x}"
-                checks.append(f"?{src.name} {x}" if k.startswith("a:") else f"{self.fragile[key]} {x} I" if k != "v" and key in self.fragile else "")
+                given = f"?{src.name} {x}" if k.startswith("a:") else f"{self.fragile[key]} {x} I" if k != "v" and key in self.fragile else ""
+                soon = self.early_take(m, src, x, k, infn)
+                checks.append(soon if given == "" else given + ";" + soon if soon != "" else given)
                 if not mine:
                     names.append(a.s)
         for sub in inits.kids:
@@ -5917,6 +5949,35 @@ class Loader:
                 if dx.kind == "deco" and dx.s != "async" and (st.s in fns or (i == d and first_use(st, uses, False) is not None)):
                     fail(what + "a decorator here may run a function or class that uses it in between (not supported)", dx.line)
         return True
+
+    def early_take(self, m: Mod, src: Mod, x: str, k: str, infn: bool) -> str:
+        # the check (Node.mchk) of from src import x in module m's code, where x is a function or class
+        # (k) whose def or class statement src's code has not run yet: src's code is running an import
+        # above it, which runs this one (a circular import), and CPython raises ImportError where x is
+        # unbound (#1398). It reads x's flag, which its statement sets (Gen.modchk's D); "" elsewhere,
+        # as where src's code has run to its end or ran the statement before the import. (A function's
+        # import runs where the function is called: not checked)
+        if infn or src.done or src.at <= 0 or src is m:
+            return ""
+        if k == "v":
+            # (a variable that the statements before the import may leave unbound: the copy's read
+            # checks it, Gen.copying, and raises ImportError)
+            bound: dict[str, bool] = {}
+            for st in src.body.kids:
+                if st.line >= src.at:
+                    break
+                surely_binds(st, bound, bound)
+            if x not in bound:
+                self.early[m.name] = True
+            return ""
+        if k != "f" and k != "c":
+            return ""
+        for st in src.body.kids:
+            c = st.kids[0] if st.kind == "subclass" else st
+            if (c.kind == "def" or c.kind == "class") and c.s == x and st.line > src.at:
+                self.early[m.name] = True
+                return f"{src.q + x} {x} D"
+        return ""
 
     def take(self, m: Mod, src: Mod, x: str, name: str, infn: bool, keep: Node, inits: Node, copies: list[Node], line: int) -> str:
         # from src import x as name; what x is in src ("" for a submodule, "v" for a variable, which

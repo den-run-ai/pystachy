@@ -104,6 +104,16 @@ resolve to a [builtin function](compatibility.md#modules-and-libraries). Other m
 names raise `NameError`. A [missing module attribute](../../tests/programs/imports/import_unbound_builtin.py)
 raises `AttributeError`, even if the name is a builtin.
 
+A from-import that a circular import runs before the module it names has run the `def`,
+`class` or assignment that binds the name raises `ImportError`, as CPython's does
+([test](../../tests/programs/imports/import_cycle_from_class.py)); run the other way round, the
+cycle binds the name first ([test](../../tests/programs/imports/import_cycle_from_order.py)). An
+optional import whose modules' code may run such a from-import keeps its `except` clauses at run
+time, around its imports too, so that its handler catches that `ImportError`
+([test](../../tests/programs/imports/import_cycle_from_global.py)). A function's from-import of a
+function or class, which runs where the function is called, is not checked
+([test](../../tests/deviations/import_cycle_from_function_late.py)).
+
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
 constants (`from m import K`, as mypy's `types.py` re-exports `type_visitor`'s `ANY_STRATEGY`).

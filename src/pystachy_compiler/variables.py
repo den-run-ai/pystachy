@@ -978,6 +978,14 @@ def gen_modchk(self, n: Node) -> None:
             # the exception. Modules are not first-class values.
             self.guard(self.mload("bool", self.imp_flag(p[0], True)), f"NotImplementedError: module '{p[1]}' cannot be used as a value")
             continue
+        if p[2] == "D":
+            # (from m import x of function or class x, which a circular import runs while m's code has
+            # not run x's def or class statement yet: its flag, which that statement sets, Loader.early_take)
+            if p[0] in self.gflag:
+                f = self.mfile[owner(p[0])]
+                where = os.path.realpath(f) if f.endswith(".py") else "unknown location"
+                self.guard(self.scalar('xor', [Val(self.mload('bool', f'@g.{p[0]}.def'), 'bool'), Val('true', 'bool')]), f"ImportError: cannot import name '{p[1]}' from '{owner(p[0])}' ({where})")
+            continue
         if p[2] == "C":
             # (a submodule that imports this code's module, read as its package's attribute while
             # its code has started and not ended, as in a circular import: CPython's import has not

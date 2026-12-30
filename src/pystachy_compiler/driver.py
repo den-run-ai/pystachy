@@ -127,8 +127,9 @@ class Facts:
     # where it compiles a function again with the joins it found: Gen.joins_again).
     def __init__(self) -> None:
         # the optional imports whose except clauses an attempt keeps at run time (Loader.keeps),
-        # each with the statements after its imports that run before its try statement, and that it
-        # keeps none, as after an attempt that kept some failed (Loader.nokeep)
+        # each with the statements after its imports that run before its try statement (-1: none,
+        # the imports too), and that it keeps none, as after an attempt that kept some failed
+        # (Loader.nokeep)
         self.keeps: dict[str, int] = {}
         self.nokeep = False
         # the joins found (Gen.hints), the methods compiled without a declined specialization
