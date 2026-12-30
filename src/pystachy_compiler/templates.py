@@ -1318,7 +1318,7 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # The first-return path refuses any later non-None inference.
                 # (Where its returns that do not depend on the recursion return a value of
                 # one type, that type instead, as below: such a program was rejected. A
-                # coroutine function keeps None: its returns are typed where it is awaited)
+                # coroutine function takes no seed and keeps None, as before the seed)
                 seed = self.recursion_seed(f, g) if not f.aio else ""
                 g.ret = seed if seed != "" else "None"
             elif f.aio:
