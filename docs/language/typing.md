@@ -467,11 +467,23 @@ initially untyped empty bindings retain the existing inference machinery. A name
 that is deleted or may be read before assignment is not retyped. Python's scoping
 rules and the compiler's existing unbound-variable checks continue to apply.
 
-Empty `[]` and `{}` take their types from an annotated variable, parameter, field or return
-context. Otherwise their first useful operation determines the type: `append`, `insert`,
-`extend`, item or slice assignment, `+=`, `setdefault`, `get(key, default)`, or reassignment.
+Empty `[]` and `{}`, and `list()` and `dict()` without arguments, take their types from an
+annotated variable, parameter, field or return context. Otherwise their first useful operation
+determines the type: `append`, `insert`, `extend`, item or slice assignment, `+=`, `setdefault`,
+`get(key, default)`, or reassignment.
 Nested forms such as `d.setdefault(key, []).append(value)` are supported. Empty `set()`
-uses the same principle with `add`, `update`, or set operators.
+uses the same principle with `add`, `update`, or set operators. In a tuple assignment,
+`evens, odds = [], []`, each name gets its own empty container, which its own first fill types
+([test](../../tests/programs/containers/empty_tuple_targets.py)).
+
+A dict whose first fill stores an empty container as an item, `d[k] = []` (also `{}`, `set()`,
+or `d.setdefault(k, [])` on its own), takes its type from the first later use that shows what
+such an item holds: a fill of an item, `d[k].append(v)`, `insert`, `extend`, `d[k] += xs`,
+`d[k][k2] = v`, a set's `add` and `update`, or a store of a value that is not empty. The idiom
+`if k not in d: d[k] = []` followed by `d[k].append(v)` gives `d` the type `dict[K, list[V]]`
+([test](../../tests/programs/containers/empty_item_list_fill.py),
+[rejection](../../tests/errors/containers/empty_item_unfilled.py)). The item's fill must read only
+variables whose types are known where the dict is first used; one level of items is inferred.
 
 A list display of `None` items (`[None, None]`, `[None] * n`) or a dict display whose values
 are all `None`, assigned to a variable without an annotation, works the same way: the first
@@ -487,7 +499,9 @@ If a local container is never filled, its use context may supply its type.
 A field of a class, of the main module or an imported one, works the same way when the class
 assigns it an unannotated `[]`, `{}`, `set()` or list of `None` items: the first fill of the
 field that the program compiles (`append`, `insert`, `extend`, `add` or item assignment,
-through `self` or another object of the class) types it, also from a later method or function. A read that needs the
+through `self` or another object of the class, and a dict's `get(k, v)` and `setdefault(k, v)`
+whose default is neither `None` nor empty) types it, also from a later method or function
+([test](../../tests/programs/containers/empty_field_get_default.py)). A read that needs the
 type before any code fills the field, or a fill with an empty display, is rejected; annotate the
 field then (`self.items: list[int] = []`)
 ([test](../../tests/programs/classes/field_empty_list_fill.py),
@@ -498,7 +512,7 @@ it ([rejection](../../tests/errors/inference/field_empty_fill_nested.py)). These
 field yet, and need its annotation: a fill through an alias (`xs = self.xs`), a chained
 assignment, a nested function or a comprehension; `extend` of a tuple or generator; `.get()`,
 `.clear()` and other methods before the first fill; and an empty display stored in it
-(`self.by[k] = []`, as for a local). A field belongs to the class that assigns it, so subclasses
+(`self.by[k] = []`, which types a local's dict only through the fill of the item that follows). A field belongs to the class that assigns it, so subclasses
 that fill it with different types are rejected.
 
 A global container can be typed by a function's first use, including a function in another
@@ -528,6 +542,14 @@ another value reads as `None`. If a later compiled store reveals a global's type
 revisits its earlier reads and copies, including across calls to template setters. This
 inference does not override an explicit annotation. Where none of this finds a type in time, annotate it:
 `last: str | None = None`, `self.next: Node | None = None`.
+
+An empty container that a local, global or field given `None` is given later (`acc = None`, then
+`if acc is None: acc = []`) takes its type from the first fill of the variable or field after
+it in the same function (`acc.append(i)`, `acc[k] = v`, `acc.add(v)`), as an empty container
+alone does, and the variable or field holds `list[int] | None` from then on, as if annotated so
+([test](../../tests/programs/optional/none_then_empty_local.py),
+[fields](../../tests/programs/optional/none_then_empty_field.py),
+[rejection](../../tests/errors/optional/none_then_empty_unfilled.py)).
 
 Class types already permit `None`: `C` and `C | None` use the same nullable type. Exceptions
 may be optional too, builtin ones such as `Exception | None` and `BaseException | None` as well
@@ -1465,12 +1487,21 @@ types; the first value-returning statement determines an inferred return type. A
 ([iterators](semantics.md#iterators)).
 An ordinary function or method with fully annotated parameters, including one with no
 arguments, uses the same inference when it has no return annotation and returns a value.
-Its recursive calls can retain the existing `None` signature; value-returning recursion
-before a result type is known requires an explicit return annotation.
 This also applies to `-> Any`: it requests inference, not a dynamic return value (but in a
 module that opts in to [dynamic `Any`](../dynamic-any.md)).
-For example, `return 1 if n <= 1 else n * fact(n - 1)` needs `-> int`, or a
-separate base-case `return 1` before the recursive return.
+A function that calls itself before a return statement has decided what it returns takes
+the type of its returns that do not depend on the recursion: its base case, or the arm of a
+conditional expression that does not recurse (`return n if n < 2 else fib(n - 1) + fib(n - 2)`).
+Those values must have one type, read only variables whose types are known at the recursive
+call, and none may be `None`; the function must end in a return on every path. Through
+another function of its module (mutual recursion), only literal values count. The first
+return compiled keeps to that type, as for an annotation. A generator function that
+delegates to itself before its first yield takes its items' type from its other yields the
+same way ([tests](../../tests/programs/inference/recursion_base_after.py),
+[generator](../../tests/programs/generators/gen_recursive_first.py),
+[rejection](../../tests/errors/inference/recursion_none_base.py)). Otherwise its recursive
+calls can retain the existing `None` signature, and value-returning recursion before a result
+type is known requires an explicit return annotation.
 Unsupported code becomes an error when that specialization needs it; syntax errors are
 checked regardless of use.
 
@@ -2191,8 +2222,9 @@ such a method needs a return annotation
 [later return](../../tests/programs/classes/generic_self_typevar_later_return.py),
 [`bool`](../../tests/errors/classes/generic_self_typevar_bool.py),
 [`None`](../../tests/errors/classes/generic_self_typevar_none.py)). An object of the generic
-class itself binds nothing, so such a method needs a return statement before it calls itself
-([error test](../../tests/errors/classes/generic_self_typevar_unbound.py)).
+class itself binds nothing, so such a method's returns that do not depend on the recursion give
+what it returns, as for any function that calls itself before a return
+([test](../../tests/programs/classes/generic_self_typevar_unbound.py)).
 
 Function and class specializations share a limit of 4,096 per compilation. Additional
 nesting and size limits are listed in [compatibility](compatibility.md#templates-and-empty-containers).

@@ -1,4 +1,5 @@
-# error: cannot infer what down() returns: it calls itself before a return statement does; annotate its return type
+# A property without a return annotation that reads itself before its base case returns: the base
+# case's return gives what it returns.
 class C:
     def __init__(self, n: int) -> None:
         self.n = n

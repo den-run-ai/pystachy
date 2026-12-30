@@ -701,7 +701,8 @@ Diagnostics summarize large types; retained-size errors name the largest templat
 
 Other rejections:
 
-- **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`); unresolved empty
+- **Empty containers:** first filling one with `[]` / `{}` (`d[k] = []`) where no later fill of
+  that item shows what it holds; unresolved empty
   literals; an empty field read before code that fills it; empty template returns whose
   default `list[int]` / `dict[int, int]` type does not fit and whose context supplies none. See
   [inference](typing.md#variables-and-empty-containers) and
@@ -712,7 +713,8 @@ Other rejections:
   literal argument chooses between compile once per literal instead
   ([results chosen by literal arguments](typing.md#results-chosen-by-literal-arguments)).
   Recursive calls must follow the returns establishing the complete return type, including
-  optionality.
+  optionality, unless the returns that do not depend on the recursion all have one type that
+  is not `None` ([inference](typing.md#function-and-method-templates)).
   See [inferred unions](typing.md#inferred-unions) and, for an `int` given where `float` is
   annotated, [`int` values in `float` locations](typing.md#int-values-in-float-locations).
 - **`None` specialization:** unsupported operations such as `p.upper()` or `p[0]`, even
@@ -873,7 +875,8 @@ See [optional operations and narrowing](typing.md#optional-values-and-narrowing)
 - Reads needing the type of a local/global/field assigned only `None` when neither later
   assignments nor context can supply it yet, including assignments in uncompiled templates
   or later module code. Annotate the optional type.
-- Unannotated empty containers assigned after `None`; all-`None` displays without context or
+- Unannotated empty containers assigned after `None` that no fill after them in the same
+  function types; all-`None` displays without context or
   a typed fill before use; filling such lists with scalar `extend` / `+=`; first filling an
   empty list with `append(None)`. Annotate the container.
 

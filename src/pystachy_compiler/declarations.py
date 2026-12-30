@@ -4228,8 +4228,8 @@ def gen_field_fill(self, root: ClassInfo, name: str) -> str:
     for i in range(0, len(found), 2):
         x = found[i]
         e = found[i + 1]
-        if e.kind == "None" or empty_display(e) or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
-            continue
+        if e.kind == "None" or self.empty_of(e) != "" or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
+            continue  # (an empty container, set() as [], shows nothing: none_field_empty types it where it is stored)
         c = unopt(self.dry(x))
         if c not in self.classes or name not in self.classes[c].ftypes or self.field_root(self.classes[c], name) is not root:
             continue
@@ -4246,14 +4246,14 @@ def gen_field_modfill(self, root: ClassInfo, name: str) -> str:
         body = self.inits[mod].node.kids
         found: list[Node] = []
         attr_fills(body, name, found)
-        if len([i for i in range(1, len(found), 2) if found[i].kind != "None" and not empty_display(found[i])]) == 0:
+        if len([i for i in range(1, len(found), 2) if found[i].kind != "None" and self.empty_of(found[i]) == ""]) == 0:
             continue
         fr = self.modframe(mod, self.line)
         t = ""
         for i in range(0, len(found), 2):
             x = found[i]
             e = found[i + 1]
-            if t != "" or e.kind == "None" or empty_display(e) or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
+            if t != "" or e.kind == "None" or self.empty_of(e) != "" or not self.typed_now(x) or not self.typed_now(e) or self.calls_open(x, {}) or self.calls_open(e, {}):
                 continue
             c = unopt(self.dry(x))
             if c in self.classes and name in self.classes[c].ftypes and self.field_root(self.classes[c], name) is root:
@@ -4654,6 +4654,8 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
     if self.drying > 0:
         return Val("null", "None")  # (dry() types the call: what it decides is the compiled fill's)
     c = self.hole_field(x)
+    if (m == "get" or m == "setdefault") and len(args) == 2 and self.classes[c].ftypes[x.s] == "dict[?,?]" and self.field_default_typed(c, x, args):
+        return self.method(self.expr(x, ""), m, args)  # (typed now: the dict's own call)
     self.allowq = True
     o = self.expr(x, "")
     self.allowq = False
@@ -4694,6 +4696,22 @@ def gen_field_hole_fill(self, x: Node, m: str, args: list[Node]) -> Val:
     kind = "list of None" if NONE_ITEM in o.t else "list" if is_list(o.t) else "set" if is_set(o.t) else "dict"
     self.err(f"cannot infer the type of field '{x.s}', an empty {kind} so far, from .{m}(); annotate it (self.{x.s}: T = ...)")
     return Val("null", "None")
+
+def gen_field_default_typed(self, c: str, x: Node, args: list[Node]) -> bool:
+    # x.get(k, v) or x.setdefault(k, v) on field x (o.name) of class c that holds an empty dict so
+    # far: do k and v type it, as they type a variable's dict (fill), where both read only typed
+    # variables (typed_now) and v is not None or an empty container? Then it is typed now
+    if len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0 or self.empty_of(args[1]) != "" or args[1].kind == "None":
+        return False
+    for a in args:
+        if not self.typed_now(a) or self.calls_open(a, {}):
+            return False
+    kt = self.dry(args[0])
+    vt = self.dry(args[1])
+    if kt == "" or vt == "" or "?" in kt + vt or "None" in [kt, vt] or NONEVAR in [kt, vt]:
+        return False
+    self.refine_field_hole(c, x.s, self.ctype("dict", [kt, vt]))
+    return True
 
 def gen_field_hole_store(self, t: Node, v: Val) -> None:
     # x[k] = v on field x (o.name) that holds an empty dict or a list of None items so far: k and

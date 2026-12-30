@@ -1,4 +1,4 @@
-# error: cannot infer the type of 'x' from None and an empty list; annotate it (x: list[T] | None = None)
+# None and then an empty list that the append after it types: x is a list[int] | None.
 def f(c: bool) -> None:
     x = None
     if c:
