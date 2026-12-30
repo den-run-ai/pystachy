@@ -199,10 +199,10 @@ class BindingCompileTests(unittest.TestCase):
                 stats["legacy_visits"] += 1
             return original_stmt(node, name)
 
-        def bind(generator, name, value, kind):
+        def bind(generator, name, value, kind, handler=None):
             current.append(generator.fn)
             try:
-                original_bind(generator, name, value, kind)
+                original_bind(generator, name, value, kind, handler)
                 stats["queries"].append((generator.fn, generator.fn.build.otherbinds))
             finally:
                 current.pop()

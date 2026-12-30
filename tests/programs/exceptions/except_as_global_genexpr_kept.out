@@ -1,0 +1,10 @@
+['start0', 'start1']
+['start0', 'start1']
+keep0
+start!
+caught boom ['boom0', 'boom1'] boom-boom
+[] ['keep1', 'keep2']
+NameError name 'a' is not defined
+NameError name 'a' is not defined
+['again0', 'again1'] again!
+[exit 0]

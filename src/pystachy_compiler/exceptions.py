@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.analysis import (
     binds_as,
     binds_other,
+    clause_reader,
     collect,
     deleted,
     globals_in,
@@ -186,7 +187,7 @@ def gen_try_(self, n: Node) -> None:
                 self.place(l)
             self.narrowed = dict(hsts[j + 1])
             if h.s != "":
-                self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h))
+                self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h), h)
             x = Exit("handler", old, self.handler)
             x.name = h.s
             x.imported = h.mchk
@@ -512,7 +513,7 @@ def gen_as_type(self, h: Node) -> str:
         c = self.classes[c].base
     return "exc"
 
-def gen_bind_as(self, name: str, e: Val, t: str) -> None:
+def gen_bind_as(self, name: str, e: Val, t: str, h: Node | None = None) -> None:
     # except ... as name: name is exception e, or its object (of class t of the program). Where
     # name has another type, or no type yet but another binding in its scope (which may give it
     # one), it gets a variable of its own for the clause (the end of which unbinds both, see
@@ -534,6 +535,13 @@ def gen_bind_as(self, name: str, e: Val, t: str) -> None:
         f = self.global_reader(name) if self.modlevel else ""
         if f != "":
             self.err(f"except ... as {short(name)} is not supported here: the module's global '{short(name)}' has another type, so the clause binds a variable of its own, which {f}() would not see (use another name)")
+        # (nor a lambda or a generator expression of module code that reads the global where it
+        # runs, which clause h's handler may call or iterate: clause_reader)
+        node = self.curfn.node
+        w = clause_reader(node.kids if node.kind == "block" else [], h, name) if self.modlevel and h is not None else ""
+        if w != "":
+            who = w if w.startswith("the ") else short(w[:-2]) + "()" if w.endswith("()") else "the generator expression in " + short(w)
+            self.err(f"except ... as {short(name)} is not supported here: the module's global '{short(name)}' has another type, so the clause binds a variable of its own, which {who} would not see (use another name)")
         self.shadows.append([name, self.ltype.get(name, ""), self.lreg.get(name, ""), self.lflag.get(name, "")])
         if name in self.lflag:
             del self.lflag[name]

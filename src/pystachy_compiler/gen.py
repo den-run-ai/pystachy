@@ -5445,8 +5445,8 @@ class Gen:
     def as_type(self, h: Node) -> str:
         return exceptions_as_type(self, h)
 
-    def bind_as(self, name: str, e: Val, t: str) -> None:
-        return exceptions_bind_as(self, name, e, t)
+    def bind_as(self, name: str, e: Val, t: str, h: Node | None = None) -> None:
+        return exceptions_bind_as(self, name, e, t, h)
 
     def global_reader(self, name: str) -> str:
         return exceptions_global_reader(self, name)
