@@ -2528,10 +2528,16 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.
 - **What core asyncio does not cover.** Sixty-four programs written as asyncio's documentation
-  uses it (producers and consumers, `gather()` with a failing task, cancellation during `sleep()`
-  and `Queue.get()`, `wait_for()` and timeouts, contended locks and semaphores, events, nested
-  tasks, async generators) were compiled as JIT and AOT, under GC stress, with the IR check and
-  with each opt-in. All matched CPython but these, which are errors at compile time or raise
+  uses it were compiled as JIT and AOT, under GC stress, with the IR check and with each opt-in:
+  producers and consumers ([worker pool](../tests/programs/library/lib_asyncio_worker_pool.py),
+  [broadcast](../tests/programs/library/lib_asyncio_broadcast.py)), `gather()` with a failing task, cancellation during
+  `sleep()` and `Queue.get()` ([test](../tests/programs/library/lib_asyncio_queue_get_cancel.py)), of a task that awaits
+  `gather()` ([test](../tests/programs/library/lib_asyncio_gather_cancel_outer.py)) and of nested `async with` blocks
+  ([test](../tests/programs/library/lib_asyncio_async_with_cancel.py)), `wait_for()` and timeouts, contended locks and
+  semaphores, events, nested tasks, an exception crossing three awaits
+  ([test](../tests/programs/library/lib_asyncio_await_chain.py)), a generator interleaved with a coroutine
+  ([test](../tests/programs/library/lib_asyncio_generator_mix.py)), `Runner` ([test](../tests/programs/library/lib_asyncio_runner.py)) and
+  async generators. All matched CPython but these, which are errors at compile time or raise
   `NotImplementedError` with a remedy:
   - `gather(..., return_exceptions=True)` and `to_thread()` raise `NotImplementedError`.
   - A future of `loop.create_future()` that a callback sets to a value: `set_result(42)` raises

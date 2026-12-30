@@ -1,0 +1,5 @@
+level1 cleanup 1
+4
+level1 cleanup 5
+caught too big: 5
+[exit 0]
