@@ -26,6 +26,7 @@ from src.pystachy_compiler.specs import (
     HELD,
     NONEVAR,
     PYBUILTINS,
+    STALE,
     exc_base_of,
     exc_derives,
     is_excname,
@@ -131,7 +132,17 @@ def gen_try_(self, n: Node) -> None:
         self.exits.append(fx)
     self.handler = he if he != "" else hf
     self.place(tr.body)
+    # (StopIteration.value of a coroutine's send(None) in the body, read in the except clause:
+    # coroutines.stop_pattern)
+    sb = self.fn.build
+    stopped = [sb.stopname, sb.stopslot, sb.stoptype, sb.stopvar]
+    sb.stopname = self.stop_pattern(n, hs, vals)
+    pattern = sb.stopname != ""
+    if pattern:
+        sb.stopslot = ""
+        sb.stoptype = ""
     self.stmts(n.kids[0].kids)
+    sb.stopname = stopped[0]
     self.handler = hf if hasfin else outer
     if len(orelse) > 0 and not (self.term and self.curfn.inst):
         tr.orelse = self.label()
@@ -192,7 +203,10 @@ def gen_try_(self, n: Node) -> None:
                 self.place(self.label())
             self.exits.append(x)
             self.excs.append(e)
+            if pattern and not vals[j] and h.kids[0].kind == "name" and h.kids[0].s == "StopIteration":
+                sb.stopvar = h.s  # (the clause that names StopIteration: coroutines.stop_pattern)
             self.stmts(h.kids[1].kids)
+            sb.stopvar = stopped[3]
             self.excs.pop()
             self.exits.pop()
             if not self.term:
@@ -236,6 +250,8 @@ def gen_try_(self, n: Node) -> None:
             self.exits.pop()
             if not self.term:
                 self.throw(e)
+    sb.stopslot = stopped[1]
+    sb.stoptype = stopped[2]
     self.handler = outer
     self.branch -= 1
     if live and fx.entry != "":
@@ -286,16 +302,21 @@ def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
     # class statement binds its name): what holds wherever an exception may come from in them.
     # No attribute path's fact does (its key has a "."): what stored the attribute before the
     # raise may be in a branch that ends there, whose stores the code after that branch does not
-    # follow (unions.py's path_undo)
+    # follow (unions.py's path_undo). A closure's variable that its owner may bind again, where
+    # the code may call or yield (cell_void), has its stale type there (specs.py's STALE)
     out: dict[str, str] = {}
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
         for b in bodies:
             collect(b, names)
             deleted(b, names, True)
+        yields = len(self.fn.build.cellyield) > 0 and len([st for b in bodies for st in b if has_kind(st, "yield") or has_kind(st, "await")]) > 0
         for nm in self.narrowed:
             if nm not in names and "." not in nm and not (nm.startswith(HELD) and nm[len(HELD) :] in names):
-                out[nm] = self.narrowed[nm]
+                if nm in self.fn.build.cellcall or (yields and nm in self.fn.build.cellyield):
+                    out[STALE + nm] = self.narrowed[nm]
+                else:
+                    out[nm] = self.narrowed[nm]
     return out
 
 def gen_clause_or(self, t: Node) -> Node:
@@ -776,7 +797,7 @@ def gen_raise_stmt(self, n: Node) -> None:
             self.exc_value_of(e, k)
         else:
             self.exc_vals(self.exc_args(e), k)
-        self.raise_("RuntimeError", self.sconst("generator raised StopIteration"))
+        self.raise_("RuntimeError", self.sconst(("coroutine" if self.curfn.aio else "generator") + " raised StopIteration"))
         return
     if k == "" or k in self.classes:
         # e's value and then the cause's, and only then are their classes called and checked, as

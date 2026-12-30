@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.pystachy_compiler import dynamic_proof, union_proof
 from src.pystachy_compiler.dataflow import flow_targets, forward_fixpoint, live_values, live_values_by_block, stored_slots
 from src.pystachy_compiler.dynamic_proof import DynamicProof, DynTypes
-from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Val, slot_register
+from src.pystachy_compiler.ir import Blk, FnInfo, IFn, Ins, Val, slot_register, tmpname
 from src.pystachy_compiler.syntax import Node
 from src.pystachy_compiler.union_proof import UnionProof
 
@@ -151,6 +151,37 @@ class Liveness(unittest.TestCase):
         self.assertEqual(live["body"], {i: True, step: True, "%a2": True})
         self.assertEqual(live["done"], {i: True})
         self.assertEqual(live["entry"], {"%a1": True, "%a2": True})
+
+    def phis_that_take_one_another(self, n):
+        # (a loop whose head has n phis, each taking the next one's result on the back edge, the
+        # last the first's: n = 2 is a swap, 3 a shift; the head reads them all)
+        c = Fn()
+        c.op("br", b=["head"])
+        c.block("head")
+        phis = [c.op("phi", "int", a=[(str(k), "int"), ("%t" + str(k + 2 if k + 1 < n else 1), "int")], b=["entry", "body"], results=1) for k in range(n)]
+        total = phis[0]
+        for p in phis[1:]:
+            total = c.op("scalar.bin", "int", "add", [(total, "int"), (p, "int")], results=1)
+        more = c.op("num.cmp", "bool", "<", [(total, "int"), ("%a1", "int")], results=1)
+        c.op("cbr", a=[(more, "bool")], b=["body", "done"])
+        c.block("body")
+        c.op("br", b=["head"])
+        c.block("done")
+        c.op("ret", a=[(phis[0], "int")])
+        self.assertEqual(phis, ["%t" + str(k + 1) for k in range(n)])
+        return c, phis
+
+    def test_phis_take_their_operands_together(self):
+        # (a block's phis read their operands on an edge before any of them has its value: where
+        # one phi's operand is another's result, each is read on the back edge. Read one phi after
+        # another, a later phi took back the read that an earlier one had made, #2274)
+        for n in (2, 3):
+            c, phis = self.phis_that_take_one_another(n)
+            want = {p: True for p in phis}
+            want["%a1"] = True
+            self.assertEqual(sets(live_values(c.fn, c.positions()))["body"], want, n)
+            self.assertEqual(live_values_by_block(c.fn, c.positions(), stored_slots(c.fn))["body"], want, n)
+            self.assertEqual(values_read(c, phis + ["%a1"])["body"], want, n)
 
     def test_handler_and_cold_edges_keep_their_reads_live(self):
         c = Fn()
@@ -301,6 +332,120 @@ class Liveness(unittest.TestCase):
             words = max(words, (len(live["entry"].index) + 31) >> 5)
         self.assertGreater(compared, 20000)
         self.assertGreater(words, 2)
+
+    def test_liveness_is_a_search_of_the_paths(self):
+        # (random functions as above, whose phis mostly take the results of their own block's
+        # phis, earlier and later ones, on edges that loop: both tables must say what a search of
+        # the paths finds, value_is_read; the phis of one block take their operands together, #2274)
+        rng = random.Random(23)
+        compared = 0
+        named = 0
+        for case in range(400):
+            n = rng.randrange(1, 8) if case < 340 else rng.randrange(16, 30)
+            labels = ["entry"] + [f"b{k}" for k in range(1, n)]
+            ends = []
+            preds = {label: [] for label in labels}
+            for label in labels:
+                kind = rng.randrange(4)
+                targets = [] if kind == 0 else [rng.choice(labels) for _ in range(1 if kind == 1 else 2)]
+                ends.append(targets)
+                for t in targets:
+                    if label not in preds[t]:
+                        preds[t].append(label)
+            shape = [(rng.randrange(1, 4) if len(preds[label]) > 0 else 0, rng.randrange(4)) for label in labels]
+            total = sum(phis + ops for phis, ops in shape)
+            names = ["%a0", "%a1", "%a2"] + [f"%t{k + 1}" for k in range(total)]
+            c = Fn()
+            first = 1
+            for k, label in enumerate(labels):
+                if k > 0:
+                    c.block(label, handler=rng.choice(labels) if rng.randrange(8) == 0 else "")
+                phis, ops = shape[k]
+                own = [f"%t{first + j}" for j in range(phis)]
+                for _ in range(phis):
+                    args = []
+                    for _ in preds[label]:
+                        if rng.randrange(3) > 0:
+                            args.append((rng.choice(own), "int"))
+                            named += 1
+                        else:
+                            args.append((rng.choice(names + ["1"]), "int"))
+                    c.op("phi", "int", a=args, b=list(preds[label]), results=1)
+                for _ in range(ops):
+                    c.op("scalar.bin", "int", "add", [(rng.choice(own + names), "int"), (rng.choice(names + ["1"]), "int")], results=1)
+                first += phis + ops
+                if len(ends[k]) == 0:
+                    c.op("ret", a=[(rng.choice(own + names), "int")])
+                elif len(ends[k]) == 1:
+                    c.op("br", b=ends[k])
+                else:
+                    c.op("cbr", a=[(rng.choice(names), "bool")], b=ends[k])
+            live = sets(live_values(c.fn, c.positions()))
+            tables = live_values_by_block(c.fn, c.positions(), stored_slots(c.fn))
+            found = values_read(c, names)
+            for label in labels:
+                self.assertEqual(live[label], found[label], (case, label))
+                self.assertEqual(tables[label], found[label], (case, label))
+                compared += len(names)
+        self.assertGreater(compared, 20000)
+        self.assertGreater(named, 2000)
+
+
+def value_is_read(c, v, label, taken):
+    """Does a path from block label, past its phis, read value v before an op defines it? A search
+    of the paths, as live_values says of a value: on an edge into a block, its phis that are read
+    (taken: their results and blocks) read their operands for that edge, all of them before any
+    has its value; then they define their results. A phi that nothing reads reads nothing. An edge
+    to a block's landing block finds what the block defines as defined, as live_values takes it
+    (a value, unlike a slot's contents, is read only where its op has run)."""
+    at = c.positions()
+    seen = set()
+    work = [(label, "")]
+    while work:
+        name, frm = work.pop()
+        b = c.fn.blocks[at[name]]
+        phis = []
+        for i in b.code:
+            if i.op != "phi":
+                break
+            phis.append(i)
+        if frm != "":
+            if any(frm in i.b and i.a[i.b.index(frm)].v == v and (tmpname(i.r[0]), name) in taken for i in phis):
+                return True
+            if any(tmpname(i.r[0]) == v for i in phis):
+                continue
+        if name in seen:
+            continue
+        seen.add(name)
+        defined = False
+        for i in b.code[len(phis):]:
+            if any(a.v == v for a in i.a):
+                return True
+            if any(tmpname(n) == v for n in i.r):
+                defined = True
+                break
+        if not defined:
+            work.extend((t, name) for t in flow_targets(c.fn, b) if t in at)
+    return False
+
+
+def values_read(c, names):
+    """Each block's values that a path from it may read (value_is_read), with the phis that are
+    read found as the least solution: none at first, then each whose result a path from its block
+    reads, until that holds no more of them."""
+    taken = set()
+    while True:
+        now = set()
+        for b in c.fn.blocks:
+            for i in b.code:
+                if i.op != "phi":
+                    break
+                if value_is_read(c, tmpname(i.r[0]), b.label, taken):
+                    now.add((tmpname(i.r[0]), b.label))
+        if now == taken:
+            break
+        taken = now
+    return {b.label: {v: True for v in names if value_is_read(c, v, b.label, taken)} for b in c.fn.blocks}
 
 
 def slot_is_read(c, slot, label):

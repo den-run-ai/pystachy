@@ -1,9 +1,10 @@
 """Union reads of typed union memory: each write proved in its union, each read assuming it.
 
-Each refutation corrupts actual compiler IR of examples/union_memory.py or union_defaults.py: a write
-outside its union (a field, a packed container item, a parameter), a definition order that lets a
-read precede the store it relies on, or a lost initialization. Lean must then reject the read that
-assumed the write, while the original example stays proved.
+Each refutation corrupts actual compiler IR of examples/union_memory.py or union_defaults.py, or of
+small programs (PROGRAMS) compiled in the test's temporary directory: a write outside its union (a
+field, a packed container item, a parameter, an indirect call's argument), a definition order that
+lets a read precede the store it relies on, or a lost initialization. Lean must then reject the read
+that assumed the write, while the original program stays proved.
 """
 import copy
 import os
@@ -19,6 +20,92 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECKER = boundary.DEFAULT_CHECKER
 EXAMPLES = ROOT / "tools/lean_boundary/examples"
 UNION = "union[int,str]"
+# Programs of shapes the examples lack, compiled into the test's temporary directory: a Callable
+# called through its constant (apply calls measure through @cv.0, which only @cvo.0 names), a
+# function that runs only as a Callable (show, read after latest's store), the same run inside a
+# try before that store (show then has a definition check) and a definition flag (setup runs user
+# code before latest's store).
+PROGRAMS = {
+    "indirect": '''from typing import Callable
+
+
+def measure(value: int | str) -> int:
+    if isinstance(value, int):
+        return value
+    return len(value)
+
+
+def apply(f: Callable[[int | str], int], v: int | str) -> int:
+    return f(v)
+
+
+print(apply(measure, 3), apply(measure, "abc"))
+''',
+    "late": '''from typing import Callable
+
+
+def show() -> int:
+    v = latest
+    if isinstance(v, int):
+        return v
+    return len(v)
+
+
+def run(f: Callable[[], int]) -> int:
+    return f()
+
+
+latest: int | str = "abc"
+print(run(show))
+''',
+    "early": '''from typing import Callable
+
+
+def show() -> int:
+    v = latest
+    if isinstance(v, int):
+        return v
+    return len(v)
+
+
+def run(f: Callable[[], int]) -> int:
+    return f()
+
+
+try:
+    print(run(show))
+except NameError:
+    print("not yet")
+latest: int | str = "abc"
+print(run(show))
+''',
+    "lookup": '''def describe(table: dict[str, int | str], key: str) -> int:
+    v = table.get(key)
+    if v is None:
+        return -1
+    if isinstance(v, int):
+        return v
+    return len(v)
+
+
+print(describe({"a": 1, "b": "xyz"}, "a"), describe({"a": 1, "b": "xyz"}, "b"), describe({}, "c"))
+''',
+    "flagged": '''def show() -> int:
+    v = latest
+    if isinstance(v, int):
+        return v
+    return len(v)
+
+
+def setup() -> None:
+    print("setup")
+
+
+setup()
+latest: int | str = "abc"
+print(show())
+''',
+}
 
 
 class UnionMemoryTests(unittest.TestCase):
@@ -32,6 +119,10 @@ class UnionMemoryTests(unittest.TestCase):
         cls.addClassCleanup(cls.temp.cleanup)
         cls.memory = inspect(EXAMPLES / "union_memory.py", Path(cls.temp.name) / "memory")
         cls.defaults = inspect(EXAMPLES / "union_defaults.py", Path(cls.temp.name) / "defaults")
+        for name, text in PROGRAMS.items():
+            source = Path(cls.temp.name) / f"{name}.py"
+            source.write_text(text)
+            setattr(cls, name, inspect(source, Path(cls.temp.name) / name))
 
     @staticmethod
     def function(snapshot, symbol):
@@ -120,11 +211,106 @@ class UnionMemoryTests(unittest.TestCase):
         entry.insert(0, early)
         self.assertEqual(self.status(snapshot, "@m.Span.grown"), "rejected")
 
+    def test_list_item_that_is_no_box_of_its_union_is_rejected(self):
+        # (the str's raw word, not its box, appended to the list[int | str] that total unpacks)
+        snapshot = copy.deepcopy(self.memory)
+        main = self.function(snapshot, "@main.init")
+        producers = {f"%t{n}": op for _, _, op in self.operations(main) for n in op["results"]}
+        append = [op for _, _, op in self.operations(main) if op["op"] == "rt" and op["text"] == "list.append"
+                  and op["operands"][0]["type"] == f"list[{UNION}]"][1]
+        box = producers[producers[append["operands"][1]["value"]]["operands"][0]["value"]]
+        self.assertEqual((box["op"], box["text"], box["operands"][0]["value"]), ("rt", "ubox", "2"))
+        append["operands"][1] = {"value": box["operands"][1]["value"], "type": "*" + UNION}
+        self.assertEqual(self.status(snapshot, "@f.total"), "rejected")
+
+    def test_a_default_is_a_word_of_the_union_its_result_is_read_as(self):
+        # describe's dict.get returns its default, null, where the key is missing: a word of the
+        # optional union its result is read as, which its None test excludes. Read as the plain union,
+        # without the test, null is no member: the default is checked at the result's type.
+        self.assertEqual(self.status(copy.deepcopy(self.lookup), "@f.describe"), "accepted")
+        snapshot = copy.deepcopy(self.lookup)
+        describe = self.function(snapshot, "@f.describe")
+        producers = {f"%t{n}": op for _, _, op in self.operations(describe) for n in op["results"]}
+        get = next(op for _, _, op in self.operations(describe) if op["op"] == "rt" and op["text"] == "dict.get")
+        self.assertEqual(get["operands"][2]["value"], "0")
+        unpack = next(op for _, _, op in self.operations(describe) if op["op"] == "slot.unpack"
+                      and op["operands"][0]["value"] == f"%t{get['results'][0]}")
+        get["type"], unpack["type"], unpack["operands"][0]["type"] = "*" + UNION, UNION, "*" + UNION
+        tested = next(block for block, _, op in self.operations(describe) if op["op"] == "cbr"
+                      and producers[op["operands"][0]["value"]]["op"] == "ptr.cmp")
+        tested["operations"][-1] = {"op": "br", "type": "", "text": "", "immediate": 0, "descriptor": "",
+                                    "results": [], "operands": [], "targets": [tested["operations"][-1]["targets"][1]]}
+        self.assertEqual(self.status(snapshot, "@f.describe"), "rejected")
+
+    def test_indirect_argument_outside_its_callable_parameter_is_rejected(self):
+        # apply calls measure through the adapter @cv.0, whose address only the constant @cvo.0
+        # takes. Each argument is obliged in its Callable's parameter union, whatever its own
+        # annotation, and a call of no Callable value proves no indirect argument.
+        self.assertEqual(self.status(copy.deepcopy(self.indirect), "@f.measure"), "accepted")
+        self.assertIn("@cv.0", guards.memory_keys(copy.deepcopy(self.indirect))[2])
+        for case in ("null", "unboxed int", "no Callable"):
+            with self.subTest(case=case):
+                snapshot = copy.deepcopy(self.indirect)
+                icall = next(op for _, _, op in self.operations(self.function(snapshot, "@f.apply"))
+                             if op["op"] == "icall")
+                if case == "null":
+                    icall["operands"][2] = {"value": "null", "type": UNION}
+                elif case == "unboxed int":
+                    icall["operands"][2] = {"value": "3", "type": "int"}
+                else:
+                    producers = {f"%t{n}": op for _, _, op in self.operations(self.function(snapshot, "@f.apply"))
+                                 for n in op["results"]}
+                    code = producers[icall["operands"][0]["value"]]
+                    icall["operands"][0] = dict(code["operands"][0])  # (the Callable itself, not its code word)
+                self.assertEqual(self.status(snapshot, "@f.measure"), "rejected")
+
     def test_late_functions_follow_main_init_order(self):
         late = guards.late_functions(self.defaults)
         word = "@d.m.Span.grown.by"
         self.assertIn("@f.make", late[word])
         self.assertNotIn("@main.init", late[word])
+
+
+    def test_late_functions_include_what_an_indirect_call_reaches(self):
+        # (run(show) moved before latest's store: show runs only as the Callable @cvo.0 names, and
+        # it reads latest without a definition check)
+        self.assertEqual(self.status(copy.deepcopy(self.late), "@f.show"), "accepted")
+        snapshot = copy.deepcopy(self.late)
+        entry = self.function(snapshot, "@main.init")["blocks"][0]["operations"]
+        call = entry.pop(next(i for i, op in enumerate(entry) if op["op"] == "call" and op["text"] == "@f.run"))
+        store = next(i for i, op in enumerate(entry) if op["op"] == "mem.store" and op["operands"][0]["value"] == "@g.latest")
+        entry.insert(store, call)
+        self.assertNotIn("@f.show", guards.late_functions(copy.deepcopy(snapshot))["@g.latest"])
+        self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
+    def test_a_callable_run_before_a_definition_needs_its_definition_check(self):
+        # (compiled code: run(show) inside a try before latest's store. show is not late, so only its
+        # NameError check proves latest assigned where it reads it)
+        self.assertNotIn("@f.show", guards.late_functions(copy.deepcopy(self.early))["@g.latest"])
+        self.assertEqual(self.status(copy.deepcopy(self.early), "@f.show"), "accepted")
+        snapshot = copy.deepcopy(self.early)
+        check = next(op for _, _, op in self.operations(self.function(snapshot, "@f.show"))
+                     if op["op"] == "check" and op["text"].startswith("NameError"))
+        check["operands"][0] = {"value": "false", "type": "bool"}
+        self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
+    def test_definition_flag_set_through_another_address_is_no_witness(self):
+        # (the flag set through a mach.addr of it, then show called before latest's store: a flag
+        # whose address is used but to load or store it whole is no definition flag)
+        self.assertEqual(guards.def_flags(copy.deepcopy(self.flagged)), {"@g.latest.def": frozenset({"@g.latest"})})
+        self.assertEqual(self.status(copy.deepcopy(self.flagged), "@f.show"), "accepted")
+        snapshot = copy.deepcopy(self.flagged)
+        entry = self.function(snapshot, "@main.init")["blocks"][0]["operations"]
+        call = copy.deepcopy(next(op for op in entry if op["op"] == "call" and op["text"] == "@f.show"))
+        number = max(n for fn in snapshot["functions"] for _, _, op in self.operations(fn) for n in op["results"]) + 1
+        call["results"] = [number]
+        address = dict(copy.deepcopy(call), op="mach.addr", type="%ptr", text="int", results=[number + 1],
+                       operands=[{"value": "@g.latest.def", "type": "%ptr"}, {"value": "0", "type": "int"}])
+        store = dict(copy.deepcopy(call), op="mach.store", type="", text="", results=[],
+                     operands=[{"value": f"%t{number + 1}", "type": "%ptr"}, {"value": "true", "type": "bool"}])
+        entry[1:1] = [address, store, call]
+        self.assertNotIn("@g.latest.def", guards.def_flags(copy.deepcopy(snapshot)))
+        self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
 
 
 if __name__ == "__main__":

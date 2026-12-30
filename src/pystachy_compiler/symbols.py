@@ -58,6 +58,24 @@ class FnBuild:
         # container or None had given a type (gen_mem_load, gen_mem_store)
         self.closed: dict[str, bool] = {}
         self.reopened = False  # and once the program is built, as another function decided one (Gen.reopen)
+        # StopIteration.value, in a try statement whose shape lets it be read (coroutines.stop_pattern):
+        # while its body compiles, the coroutine variable whose send(None)s keep what the coroutine
+        # returns as it finishes, in a slot of this function (its register, "none" for None) of a
+        # type (stoptype, "?" where they differ); while its except clause compiles, the name that
+        # clause binds, whose .value reads the slot (Gen.stop_read)
+        self.stopname = ""
+        self.stopslot = ""
+        self.stoptype = ""
+        self.stopvar = ""
+        # A closure's: the variables it takes whose narrowing its yield voids, and those whose
+        # narrowing a call voids, as its Closure.rebound and resumed have them (specs.py's STALE).
+        # Set where its body starts, from its record and syntax alone: dry() may retain them
+        self.cellyield: dict[str, bool] = {}
+        self.cellcall: dict[str, bool] = {}
+        # and the reads of those variables in its body with what reads each (analysis.py's
+        # stale_contexts), which decides how a read whose test is stale goes: from its syntax alone
+        self.stalenodes: list[Node] = []
+        self.stalemodes: list[str] = []
 
 
 class FnInfo:
@@ -191,6 +209,10 @@ class FnInfo:
         # a generator expression's (Gen.genexp_value) whose first iterable is a generator that only it
         # holds, which this function made: its loop over that iterable (.0) owns it
         self.gfirst: FnInfo | None = None
+        # an async def (gen too, since its code is a generator's): a call makes a coroutine object of
+        # type coro[None,None,R] (ret), R its return annotation or what its returns return (gret)
+        # (coroutines.py, docs/internals.md#coroutines)
+        self.aio = False
 
 
 class Closure:
@@ -218,6 +240,12 @@ class Closure:
         # the variables it takes that a closure assigns (nonlocal), which a test does not narrow: a
         # call may change them
         self.nlw: dict[str, bool] = {}
+        # the variables it takes that the function owning them may bind again once it is made
+        # (analysis.py's rebound_after), and of those, the ones whose owner is a generator, which
+        # a call made in it may resume: what its test of one narrows does not outlast its yield,
+        # nor, for the second, its call (FnBuild.cellyield and cellcall, specs.py's STALE)
+        self.rebound: dict[str, bool] = {}
+        self.resumed: dict[str, bool] = {}
         # a stored generator expression's: the variables it takes that it reads once, as it
         # starts, into slots of its own (no code binds them again once it may run: genexp_value)
         self.once: dict[str, bool] = {}

@@ -1,6 +1,6 @@
 """Functions component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
-from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, str_appends, targets
+from src.pystachy_compiler.analysis import globals_in, lambda_flags, local_names, nonlocal_decls, numeric_lists, numeric_statement, numeric_return_names, stale_contexts, str_appends, targets
 from src.pystachy_compiler.diagnostics import NORETURNS, STRICT, Rejoin, int_program, stub_key
 from src.pystachy_compiler.ir import IFn, Ins, Try, Val, share_operands
 from src.pystachy_compiler.symbols import FnInfo
@@ -12,6 +12,7 @@ from src.pystachy_compiler.syntax import Node, mk, put_kid, put_kids
 from src.pystachy_compiler.variables import inferred_container_signature
 from src.pystachy_compiler.utils import (
     two_words,
+    cell_boxes,
     RtFn,
     clone,
     closure_default_slots,
@@ -362,10 +363,13 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
         # A promoting value can also enter a template in a non-promoting module.
         # If any module opts in, reserve two words for every captured payload:
         # 15 and 23 for 16- and 24-byte cells, with the box in the third word.
+        # The closures size it alike, whatever this function's calling convention
+        # (cell_boxes: an exported function's cells hold boxes too, #2279).
         big = int_program()
+        boxed = cell_boxes()
         for cv in self.cellvars(f, body):
-            self.cells[cv] = self.rt("pys_alloc", "ptr", [("i64 23" if big else "i64 15") if identity_abi(f) else ("i64 15" if big else "i64 8")])
-            if identity_abi(f) and self.fn_identity(f):
+            self.cells[cv] = self.rt("pys_alloc", "ptr", [("i64 23" if big else "i64 15") if boxed else ("i64 15" if big else "i64 8")])
+            if boxed and self.fn_identity(f):
                 # Define the address before any branch or loop can first bind the cell.
                 self.idbox[cv] = self.cast(Val(self.maddr('int', self.cells[cv], '2' if big else '1', True), "%ptr"), "&dyn", "bits").v
         lf: dict[str, bool] = {}
@@ -454,11 +458,28 @@ def gen_function_body(self, f: FnInfo, body: list[Node]) -> None:
             # (its env's word holds the address of the variable's cell)
             self.lreg[c.caps[i]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&" + c.ctypes[i], "bits").v
             self.ltype[c.caps[i]] = c.ctypes[i]
-            if numeric_identity(c.ctypes[i]) and identity_abi(f) and self.fn_identity(f):
+            if numeric_identity(c.ctypes[i]) and cell_boxes() and self.fn_identity(f):
                 self.idbox[c.caps[i]] = self.cast(Val(self.maddr('int', self.lreg[c.caps[i]], '2' if int_program() else '1', True), "%ptr"), "&dyn", "bits").v
         for j in range(len(c.iflags)):
             a = self.maddr('int', env, f'{len(c.caps) + closure_default_slots(c) + j}', True)
             self.iflag[c.iflags[j]] = self.cast(Val(self.mload('%ptr', a), "%ptr"), "&bool", "bits").v
+        for cv in c.rebound:
+            # (what a test of a variable its owner may bind again narrows holds until code may
+            # run that lets the owner do so: the closure's yield, or a call that may resume the
+            # owner's generator; not a stored generator expression's variable that it reads once,
+            # into a slot of its own, below)
+            if cv in self.lreg and cv not in c.once:
+                if f.gen:
+                    self.fn.build.cellyield[cv] = True
+                if cv in c.resumed:
+                    self.fn.build.cellcall[cv] = True
+        if len(self.fn.build.cellyield) > 0 or len(self.fn.build.cellcall) > 0:
+            voidable: dict[str, bool] = {}
+            for cv in self.fn.build.cellyield:
+                voidable[cv] = True
+            for cv in self.fn.build.cellcall:
+                voidable[cv] = True
+            stale_contexts(body, voidable, self.fn.build.stalenodes, self.fn.build.stalemodes)
     self.none_ends()
     if f.gen:
         self.gen_begin(f)  # (a generator: a call makes it, and runs none of the code below)

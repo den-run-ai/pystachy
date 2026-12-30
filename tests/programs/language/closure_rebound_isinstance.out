@@ -1,0 +1,7 @@
+['a', "AttributeError 'int' object has no attribute 'upper'"]
+AttributeError 'Node' object has no attribute 'value'
+[0]
+AttributeError 'Node' object has no attribute 'only'
+['0', 'node']
+[0, 1, 9, 9] [0, 1, 1, 9]
+[exit 0]
