@@ -2390,7 +2390,11 @@ other operand's builtin type keeps that type: these types have no in-place opera
 computes the same value, in the same order
 ([test](../../tests/programs/classes/class_body_augassign.py); in a module whose ints promote, an
 int's result is a promoting int:
-[test](../../tests/programs/classes/class_body_augassign_python_int.py)). Others, such as a list's, which
+[test](../../tests/programs/classes/class_body_augassign_python_int.py)). The name stays bound
+once: later class-body values and defaults read the result, and the augmented value reads the
+class's earlier names ([test](../../tests/programs/classes/class_body_augassign_reads.py)), but not
+the name itself, `x += x`
+([rejection](../../tests/errors/classes/class_body_augassign_self.py)). Others, such as a list's, which
 extends it in place, and one after another statement are rejected
 ([rejection](../../tests/errors/classes/class_body_augassign_list.py),
 [rejection](../../tests/errors/classes/class_body_augassign_after.py)); an imported module's class
