@@ -1648,6 +1648,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         sv = self.stop_read(n) if o.t == "exc" and n.s == "value" else Val("", "")
         if sv.t != "":
             return sv  # (StopIteration.value of a coroutine's send(None): coroutines.stop_pattern)
+        if unopt(o.t) == "exc" and n.s == "value":
+            return self.exc_stop_value(o, n)  # (elsewhere, of its args: exceptions.py)
         if is_coro(unopt(o.t)):
             self.err(f"'coroutine' object attribute '{n.s}' is not supported")
         if o.t == "exc" and n.s == "__cause__" and self.causeread:

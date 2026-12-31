@@ -354,9 +354,8 @@ immediately ([deviation](../../tests/deviations/exc_syntax_error_truth.py)).
 args hold the `bytes` it could not decode, which no object value holds: reading them raises
 `NotImplementedError`, though catching, `str(e)` and `repr(e)` are CPython's
 ([deviation](../../tests/deviations/exc_args_decode_error.py)). So do the args of a `KeyError`
-the runtime raises for a key it cannot box as an object value (an object of the program's
-classes, a `bytes`, and a `str` in a program with a table of `bytes` keys, which the runtime
-holds as strs), those of lib's exceptions whose ports do not keep CPython's args (decimal's
+the runtime raises for a key that no object value holds (an object of the program's classes,
+also in a tuple, or a `bytes`), those of lib's exceptions whose ports do not keep CPython's args (decimal's
 signals and the classes of configparser, smtplib, http.client and urllib.error, whose CPython
 `__init__` assigns `self.args`), and those of an exception lib's code makes of an argument that
 cannot be an object value (subprocess's `CalledProcessError` of its command list)
@@ -516,11 +515,11 @@ or generator/async initializers retain eager formatting
   `StopIteration` terminates as `StopIteration`, not `RuntimeError`. A direct
   `raise StopIteration`/`next()` in the generator body, or any program with
   `try`/`with`, uses normal conversion ([deviation](../../tests/deviations/gen_pep479_no_try.py)).
-- **Generator return values:** `next()`/`send()`/`throw()` raise a value-less
-  `StopIteration`; `yield from` still gets the return value
-  ([deviation](../../tests/deviations/gen_stop_value.py)). Its `e.args`, and those of a
-  coroutine's that returns a non-scalar, raise `NotImplementedError` where a value other than
-  `None` was returned ([deviation](../../tests/deviations/gen_stop_args.py)).
+- **Generator return values:** the `StopIteration` that `next()`/`send()`/`throw()` raise
+  shows no value in `str()` and `repr()` ([deviation](../../tests/deviations/gen_stop_value.py));
+  its `e.args` and `e.value` hold the value, but a value that no object value holds (an
+  exception object, an object of a class deriving from a builtin container) raises
+  `NotImplementedError` where they are read ([deviation](../../tests/deviations/gen_stop_args.py)).
 - **Generator-expression setup:** the first iterable is evaluated immediately,
   but `range`/`enumerate`/`zip`/`reversed` validate arguments and dict/set iterators
   record size only on the first resume.
@@ -690,8 +689,8 @@ See [coroutine semantics](semantics.md#coroutines).
 - **Return types:** an unannotated coroutine that awaits itself before a return decides its
   type; one that returns a number on one path and ends without a value on another (annotate
   `-> int | None`).
-- **`StopIteration.value`** outside a `try` statement whose body only drives one coroutine
-  ([semantics](semantics.md#coroutines)), and using `close()`'s result.
+- **`StopIteration.value`** where a class of the program derives from `StopIteration` (catch it
+  by that class), and using `close()`'s result.
 
 ### Context managers
 

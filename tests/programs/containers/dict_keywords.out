@@ -16,4 +16,18 @@ eval c
 {'a': 1, 'b': 2}
 ({'a': True, 'b': False, 'verbose': True}, {'a': True, 'b': False})
 [{'i': 0, 'sq': 0}, {'i': 1, 'sq': 1}, {'i': 2, 'sq': 4}]
+display TypeError: dict() got multiple values for keyword argument 'a'
+two TypeError: dict() got multiple values for keyword argument 'b'
+after TypeError: dict() got multiple values for keyword argument 'b'
+kwargs TypeError: dict() got multiple values for keyword argument 'a'
+eval a
+eval d1
+order TypeError: dict() got multiple values for keyword argument 'a'
+eval d
+eval b
+eval c
+run TypeError: dict() got multiple values for keyword argument 'b'
+source {'a': 5}
+mapping {'a': 2}
+fine {'a': 1, 'b': 2, 'c': 3}
 [exit 0]
