@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.RETURNED_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.RETURNED_VALUES, self.YIELDED_ITEMS, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.RETURNED_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.RETURNED_VALUES, self.YIELDED_ITEMS, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -692,6 +692,7 @@ L1:
     RETURNED_VALUES = FIXTURES / "returned_values.tir"
     RETURNED_SLOTS = FIXTURES / "returned_slots.tir"
     RETYPED_INDEX = FIXTURES / "retyped_index.tir"
+    YIELDED_ITEMS = FIXTURES / "yielded_items.tir"
     DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
     IDENTITY_BUFFER = FIXTURES / "identity_buffer.tir"
     SUSPENSIONS = FIXTURES / "suspensions.tir"
@@ -1160,6 +1161,23 @@ L4:
             missed = [p.split(":")[0] for p in text.verify_errors(source)]
         rejected = [r["symbol"] for r, e in zip(records, expected, strict=True) if e]
         self.assertEqual(sorted(missed), sorted(rejected))
+
+    def test_a_generators_int_item_is_an_int_payload(self):
+        # next(), send(), a for statement and a delegating generator read a gen[int]'s item from
+        # word 0 of its promise with mach.load, which a union then boxes: the proof reads that word
+        # as an int, which gen.yield held it to. Another word, a str generator's item word and a box
+        # whose tag names another member are still refused; taken away, the rule admits neither read
+        from src.pystachy_compiler import union_proof
+
+        source = self.YIELDED_ITEMS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (2, 3))
+        with patch.object(union_proof.UnionProof, "yielded_int", lambda proof, addr: False):
+            missed = [p.split(":")[0] for p in text.verify_errors(source)]
+        self.assertEqual(sorted(missed), sorted(admitted))
 
     def test_a_list_index_from_a_union_payload_is_an_int(self):
         # list.get's index is an int, whatever the list holds: a payload read as it is held to

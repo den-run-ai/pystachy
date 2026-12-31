@@ -758,6 +758,10 @@ states; the frontend reads the word in one place (`gen_returned`). Its producer,
 held to the function's result type, its header's `gret`: the value's slot is the `int` of an
 `int` result or the `slot.pack` `*R` of a value of R, so that the word holds only R
 (`ircheck.gen_ret_error`; [`returned_slots.tir`](../tools/fixtures/typed_ir/returned_slots.tir)).
+An item it yields is read from word 0 of the promise: through a `slot.unpack`, but for an `int`,
+whose word is the int and which a `mach.load` reads; the union proof takes that load, of a
+`gen[int]`'s `gen.promise` at no offset, as an `int` payload, which `gen.yield` held the word to
+(`UnionProof.yielded_int`; [`yielded_items.tir`](../tools/fixtures/typed_ir/yielded_items.tir)).
 It lowers to the load that the
 `mach.load` it stands for printed, and the Lean checks read it as that load
 (`check_lean_boundary.as_promise_loads`). A read in an `except`
