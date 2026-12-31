@@ -328,6 +328,9 @@ class OpTypes:
             return (native and t != "None") or t == "%ptr" or t == "%byte" or t == "%i32" or t == "%slot" or (t.startswith("*") and native_type(t[1:], self.classes))
         if name == "ref":
             return native and (t == "None" or lt(t) == "ptr")
+        if name == "kept":
+            # (which slot the address is, op_type_error's keep rule decides)
+            return (native and (t == "None" or lt(t) == "ptr")) or (t.startswith("&") and native_type(t[1:], self.classes))
         if name == "number":
             return t == "int" or t == "float"
         if name == "numeric":
@@ -423,6 +426,10 @@ def op_type_error(check: OpTypes, i: Ins) -> str:
         need = check.need(result, i.t, -1)
         if need != "":
             return f"{i.op} result needs {need}, got {i.t or 'no type'}"
+    if i.op == "keep" and i.a[0].t.startswith("&") and not any([slot_register(s) == i.a[0].v for s in check.fn.slots]):
+        # (a generator's keep holds its local's slot, #2154: no other address, which would keep
+        # memory that no binding of the function owns)
+        return f"keep operand 0 is the address {i.a[0].v}, where a keep names an address only of one of the function's own slots"
     return ""
 
 

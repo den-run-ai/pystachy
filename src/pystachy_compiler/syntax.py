@@ -27,6 +27,10 @@ class Node:
         self.outer = ""
         self.depth = 1  # levels of nodes from this one down, as mk counted them
         self.made = False  # a name the compiler makes (a comprehension's variable or f-string helper)
+        # a read of a variable of the function around an inlined generator expression, from that
+        # expression's own scope (gen_listcomp): where it is unbound, CPython's NameError for a
+        # free variable rather than UnboundLocalError
+        self.free = False
         self.memo = 0  # where Gen.dmemo remembers facts of this node for its statement, + 1 (Gen.dyn_memo)
         # a tuple display that the source writes (the parser's, not one the compiler makes):
         # CPython's compiler makes one of literals a constant of its module (Gen.tuple_const)

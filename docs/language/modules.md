@@ -119,7 +119,10 @@ far, as CPython does: a variable it binds only later stays unbound in the import
 the importer bound it to ([test](../../tests/programs/imports/import_cycle_star.py)). Where the
 importer names a function, class or module that the other module binds only later, the import
 takes the names as they are when that module's code ends, and its variables bound only later
-raise `ImportError` ([deviation](../../tests/deviations/import_cycle_star_named_late.py)).
+raise `ImportError` ([deviation](../../tests/deviations/import_cycle_star_named_late.py)), which an
+optional import's handlers around it catch, as for a from-import of a name
+([deviation](../../tests/deviations/import_cycle_star_handler.py),
+[test](../../tests/programs/imports/import_cycle_handler.py)).
 
 During a circular import, code may read only the constants of a module that is still being
 imported: its `NAME = literal` (also `Final`) assignments, and its copies of other modules'
@@ -408,7 +411,12 @@ items are not tuple displays.
 keeping its place and taking the keyword's value. CPython's order holds: the source, then the
 keyword values, are evaluated before the source's items are taken; a lazy source (a generator
 expression, `zip()`, `map()`, ...) takes only constant keyword values, and the source's values
-and the keywords' must share one type. `collections.Counter(name=count, ...)` counts those names.
+and the keywords' must share one type. One `**` of a `dict[str, T]` whose keys only run time
+knows (`dict(d, **e)`, `dict(**f())`, or of an optional dict, CPython's `TypeError` for `None`)
+is merged among the keywords in their order, with CPython's `TypeError` for a key that two of
+them give ([test](../../tests/programs/containers/dict_keywords_dstar.py)); a lazy source takes
+none.
+`collections.Counter(name=count, ...)` counts those names.
 
 `dict.fromkeys()` can omit `v`, or use `None`, when an annotation provides an optional value
 type. Its keys cannot be a generator expression, `zip()`, `enumerate()` or `reversed()`;
@@ -416,9 +424,9 @@ an empty `()` or `{}` takes the expected dict's key type.
 
 A dict display with `**` merges dicts of one type into a new dict, or `**kwargs` records
 (with string keys) into a record that prints as a dict and can be forwarded.
-Unsupported operations include `a | b` of dicts of different types and `dict()` of a `**`
-mapping other than a display or a `**kwargs` record. Supported iteration contexts and other restrictions are in the
-[language guide](../language.md#expressions).
+Unsupported operations include `a | b` of dicts of different types, `dict()` with such a `**`
+and another one, and a `**` of a mapping that is not a dict. Supported iteration contexts and
+other restrictions are in the [language guide](../language.md#expressions).
 
 ## Builtin modules and files
 

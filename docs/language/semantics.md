@@ -18,7 +18,12 @@ closures and class fields are described in [typing](typing.md); imports and buil
 
 `+=` on a list extends it in place. Object in-place operators use `__iadd__` and the
 corresponding methods when supported. Deleting a variable makes later reads raise
-`NameError` or `UnboundLocalError`; deleting a global from a function is unsupported.
+`NameError` or `UnboundLocalError`; deleting a global from a function is unsupported. A
+generator expression has its own scope, as CPython's does: where its element or a later clause
+reads a variable of the function around it that is unbound, it raises `NameError` for a free
+variable, while its first iterable, read where the expression is, and a comprehension's clauses
+raise `UnboundLocalError`
+([test](../../tests/programs/language/genexp_unbound_free.py)).
 
 A starred target, as in `head, *body, tail = xs`, gets a new list of the items the other targets
 leave. It takes what a `for` loop iterates, and `range()`, `enumerate()`, `zip()`, `map()`,
@@ -140,6 +145,11 @@ even a function's local, binds its name. It supports `s r a d i u x X o e E f F 
 widths and precisions, but not `*` widths or precisions, or integer precisions. A dict, or an
 object with `__getitem__`, on the right takes conversions that name keys, `"%(name)s: %(count)d"
 % row`: each key is looked up as its conversion comes, and a missing one raises `KeyError`.
+As in CPython, any right operand but a tuple or a str that has `__getitem__` (a list, a `bytes`,
+a dict) is such a mapping, so a format without conversions uses none of it and raises nothing
+(`"a" % ["x"]` is `"a"`); a closed union or an `| None` value that may be one still raises
+`TypeError` there
+([test](../../tests/programs/strings/percent_mapping_argument.py)).
 Every conversion of such a format names a key. A variable format string such as `fmt % value` is rejected. A literal format of
 only `%s`, `%r` and `%a` conversions, whose widths and precisions have at most two digits,
 applied to a tuple display with one item for each, is evaluated as CPython 3.11+ compiles it,
@@ -627,16 +637,24 @@ Membership uses `__contains__`, taking its result's truth; without it, membershi
 the supported iterator.
 
 An `__iter__` returns an iterator object: its own object or another class's object with a
-`__next__` method, whose return type gives the items. Its return annotation may be omitted
-(the returns decide it), name the class (`-> "C"`, `-> Self`) or be `Iterator[T]`. Loops,
+`__next__` method, whose return type gives the items, or a generator, as `itertools.chain(...)`
+or a generator expression makes one; a loop over the object does not own such a generator, which
+something else may hold, and so does not close it where it stops early
+([test](../../tests/programs/classes/iter_returns_generator.py),
+[deviation](../../tests/deviations/iter_returns_generator_close.py)). Its return annotation may be
+omitted (the returns decide it), name the class (`-> "C"`, `-> Self`) or be `Iterator[T]`. Loops,
 comprehensions, unpacking, `x in o`, `math.dist()` and the consumers above call `__next__`
 until it raises `StopIteration` or a subclass, also from a nested `next()`; any other
 exception propagates.
 `__iter__` runs once before the loop, and `__next__` once per item. A comprehension also calls
 the iterator's own `__iter__`, as CPython 3.13 does. `any()`, `all()`, `sum()`, `min()`,
 `max()` and `in` take items as they come; `list()`, `tuple()`, `sorted()`, `str.join()` and
-`set()` take them all first. `list()`, `tuple()`, `sorted()` and `list.extend()` call the
-iterable's `__len__`, if present, as a length hint; a slice assignment does not, as in CPython.
+`set()` take them all first. `list()`, `tuple()`, `sorted()`, `list.extend()`, `bytes()` and a
+list or tuple display's `*x` call the iterable's `__len__`, if present, as a length hint, also
+that of an object a protocol value holds
+([test](../../tests/programs/classes/obj_len_hint_protocol.py),
+[displays](../../tests/programs/classes/obj_len_hint_star.py)); a slice assignment, a starred
+assignment target and `bytearray()` do not, as in CPython.
 These consumers ignore `TypeError` (including subclasses) from that optional hint, but
 preserve other exceptions and a negative length's `ValueError`. Direct `len()` calls and
 exceptions from iteration still propagate normally.
@@ -972,8 +990,11 @@ or after that handler.
 
 Calling a builtin exception class produces an exception value. Values can be stored,
 printed, converted to `str` / `repr`, formatted, raised, compared by identity, and tested
-with `isinstance()` or `type(e).__name__`. An annotation such as `Exception` names the
-builtin exception value type; it does not accept arbitrary user exception objects.
+with `isinstance()` or `type(e).__name__`; `isinstance()` takes exception classes in nested
+tuples, and other types beside them, as CPython searches them
+([test](../../tests/programs/exceptions/isinstance_exception_nested.py)). An annotation such
+as `Exception` names the builtin exception value type; it does not accept arbitrary user
+exception objects.
 `BaseException | None` (any exception class with `| None`) is an exception that may be
 `None`, which `raise` raises as CPython does (`TypeError` for `None`), and
 `type[BaseException]` an exception class's class object ([exception classes as

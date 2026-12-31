@@ -985,7 +985,10 @@ def gen_read(self, n: Node, want: str) -> Val:
     if n.chk and name in self.ltype:
         if name in self.lflag and name not in self.compvars:
             bad = self.scalar('xor', [Val(self.mem_load(Val(self.lflag[name], '&bool')).v, 'bool'), Val('true', 'bool')])
-            self.guard(bad, f"UnboundLocalError: cannot access local variable '{name}' where it is not associated with a value")
+            if n.free:
+                self.guard(bad, f"NameError: cannot access free variable '{name}' where it is not associated with a value in enclosing scope")
+            else:
+                self.guard(bad, f"UnboundLocalError: cannot access local variable '{name}' where it is not associated with a value")
     elif not initialized and (n.chk or self.foreign(name)) and name in self.gflag and (name in self.gtypes or (name in self.funcs and name not in self.ltype)):
         # (a global, or a function whose def statement may not have run yet)
         bad = self.scalar('xor', [Val(self.mem_load(Val(f'@g.{name}.def', '&bool')).v, 'bool'), Val('true', 'bool')])

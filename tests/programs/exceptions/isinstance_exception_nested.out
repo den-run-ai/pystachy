@@ -1,0 +1,6 @@
+['nested', 'nested', 'nested', 'deep', 'other']
+True False
+True False
+exit True
+exit False
+[exit 0]

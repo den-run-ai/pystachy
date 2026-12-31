@@ -1,0 +1,4 @@
+1 1000 True
+2 1000 False True
+[3] 1000 False
+[exit 0]

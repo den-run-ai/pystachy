@@ -1,0 +1,9 @@
+acquire
+got 1
+after the break
+acquire
+got 1
+got 2
+release
+after the end
+[exit 0]

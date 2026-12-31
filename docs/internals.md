@@ -628,9 +628,12 @@ comprehensions iterate generators; consumers that take all items read them into 
 With exceptions on (a program with `try` or `with`), a landing block covers a generator's body:
 an exception that leaves it marks the generator finished and goes on (a `StopIteration` as PEP
 479's `RuntimeError`). A loop over a generator its iterable has just made (a call of a generator
-function) owns it: `gen.drop` runs where the loop is left, and when closing may run code of the
-generator (a `yield` in `try`, `with`, `yield from` or a loop of its own), the loop is the body
-of a `try` whose finally block drops it, so an exception in the body closes it too. Closing
+function) owns it: `gen.drop` runs where the loop is left, and the loop is the body of a `try`
+whose finally block drops it, so an exception in the body closes and destroys it too: closing
+may run code of the generator (a `yield` in `try`, `with`, `yield from` or a loop of its own),
+and destroying clears a frame that CoroElide put in the loop's own, which a handler further on
+in that function would otherwise leave holding the generator's locals
+([#2154](https://github.com/den-run-ai/pystachy/issues/2154)). Closing
 resumes the generator with the close command, and the `yield` raises `GeneratorExit` there,
 which its `finally`, `with` and `except GeneratorExit` see; the generator's landing block ends
 it, and reports anything else, as `pys.gen.drop` reports a `yield` after `GeneratorExit`. A

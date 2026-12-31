@@ -6,7 +6,7 @@ from src.pystachy_compiler.utils import identity_abi, identity_default, is_union
 from src.pystachy_compiler.analysis import appends_to, body_leaves, builtin_has, local_names, literal_truth, none_display, reads_before, short_modulus, walrus_names
 from src.pystachy_compiler.diagnostics import NONEUSES, STRICT, Rejoin, shown, stub_key
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart, StopCatch
-from src.pystachy_compiler.interfaces import iface_member_entry, iface_read
+from src.pystachy_compiler.interfaces import iface_lenhint_entry, iface_member_entry, iface_read
 from src.pystachy_compiler.ir import Blk, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, LOCALWHY, local_class, owner, short
@@ -863,6 +863,8 @@ def gen_stmt_main(self, n: Node) -> None:
         iface_read(self, n)
     elif k == "iface_member":
         iface_member_entry(self, n)  # (the body of an interface's entry for x in p: interfaces.py)
+    elif k == "iface_lenhint":
+        iface_lenhint_entry(self, n)  # (the body of an interface's entry for list(p)'s length hint: interfaces.py)
     elif k == "dynbody":
         self.dyn_body(n.s)  # (a dispatcher of dynamic values: dynamic.py)
     elif k == "dynx":
@@ -2412,7 +2414,14 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
     if own > 0:
         self.owned_loop([seq], own == 2, tgt, [seq], "", body, "0", hide, arg, None)
         return
-    self.for_seq(tgt, [seq], "", body, "0", hide, arg)
+    taken: SeqStart | None = None
+    if it.kind == "name" and it.s == ".0" and ".n" in self.curfn.params and (is_set(seq.t) or is_dict(seq.t)):
+        # (a generator expression's first iterable, a dict or a set: its size as the expression
+        # made it, which CPython's iter() of it recorded then, gen_genexp_value)
+        taken = SeqStart()
+        self.seq_start(seq, "", taken)
+        taken.used[0] = self.expr(mk("name", ".n", it.line, []), "int").v
+    self.for_seq(tgt, [seq], "", body, "0", hide, arg, taken)
     self.close_temp(it, seq)
 
 def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not iterable") -> Val:

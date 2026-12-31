@@ -5942,6 +5942,12 @@ class Loader:
                         # it has, else left as it was, unbound where nothing else bound it)
                         later = True
                         copies[-1] = mk("if", "", line, [mk("exportbound", src.q + x, line, []), mk("block", "", line, [copies[-1]]), mk("block", "", line, [])])
+                    if not later and not mine and k == "v":
+                        # (a variable copied as it is, which src's code, still running the import
+                        # that runs this one, may not have bound: the copy raises ImportError
+                        # there, which an optional import's handlers catch, as for a from-import
+                        # of a name: early_take, guarded)
+                        self.early_take(m, src, x, k, infn)
                     took.append(" " if mine else x if k != "v" else "")
                     # Aliases may acquire a flag only after late_aliases. Other imports check
                     # only existing source flags: from . import submodule must not check the

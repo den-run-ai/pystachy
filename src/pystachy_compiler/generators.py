@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_dict, is_gen, is_list, is_set, lib_source, numeric_identity, typestr
 
 
 # an async generator's yields (coroutines.agen_problem tells most at its declaration)
@@ -1132,15 +1132,18 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
     # a for loop over generators it owns (owned, made just now by calls), which are dropped
     # (gen.drop: closed, the last first, then destroyed) where the loop is left: at its end, at
     # break and at return, before the code after it, as CPython closes them once the loop drops
-    # them; with close (one may run code as it closes, gen_cleanup), also where an exception
-    # leaves the body: the loop is the body of a try statement whose finally block drops them.
-    # (Destroyed on every way out, LLVM's CoroElide may put their frames in this function's.)
+    # them; with exceptions on, also where an exception leaves the body: the loop is the body of
+    # a try statement whose finally block drops them (close: one may run code as it closes,
+    # gen_cleanup). (Destroyed on every way out, LLVM's CoroElide may put their frames in this
+    # function's, where a handler further on would otherwise find the locals that a destroyed
+    # frame no longer holds, #2154; with exceptions off, an exception ends the program.)
     drops = [mk("gendrop", "", self.line, [self.vnode(owned[j])]) for j in range(len(owned) - 1, -1, -1)]
     mark = Val("", "")
     slot = ""
     outer = self.handler
     hf = ""
-    if close:
+    catch = close or self.eh
+    if catch:
         mark = Val(self.rt("pys_try_mark", "i64", []), "int")
         if self.fn.gbase != "":
             mark = Val(self.scalar("sub", [mark, Val(self.mload("int", self.fn.gbase), "int")]), "int")
@@ -1152,7 +1155,7 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
     fx.nexcs = len(self.excs)
     self.exits.append(fx)
     tr = Try(self.label())
-    if close:
+    if catch:
         tr.final = hf
         self.fn.tries.append(tr)
         self.handler = hf
@@ -1177,7 +1180,7 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
         self.place(brk)
         self.stmts(drops)
         self.br(eb)
-    if close:
+    if catch:
         e = self.landing(hf, slot, mark)
         self.stmts(drops)
         self.throw(e)
@@ -2119,6 +2122,12 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
         if self.owned_gen(it, first) > 0:
             own = self.gencallf  # (a generator it alone holds: its loop owns it)
         firsts.append(self.vnode(it))
+        if is_set(it.t) or is_dict(it.t):
+            # (a dict's or a set's size now, which CPython's iter() of it, called here, records:
+            # the loop checks it at each item, RuntimeError where a change of size came between,
+            # also before the first, gen_for's .n)
+            d.kids[0].kids.insert(1, mk("param", ".n", line, [noann, noann]))
+            firsts.append(self.vnode(Val(self.mload("int", it.v), "int")))
     self.ngenexp += 1
     if len(nonl) > 0 or len(late) > 0:
         # a closure (Gen.closure) whose env holds the cells of those variables, and of the

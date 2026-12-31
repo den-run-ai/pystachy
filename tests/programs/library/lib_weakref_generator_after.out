@@ -1,0 +1,32 @@
+exhausted, suspended True
+exhausted, suspended True
+exhausted, after True
+break, suspended True
+break, after True
+bound, suspended True True
+bound, closed True
+return, after True
+raise, after True
+caught, after True
+left, after True
+comprehension raised, after True
+list True True
+sum True True
+comprehension True True
+yield from, suspended True
+yield from, suspended True
+yield from, after True
+close, suspended True
+close, after True True
+inside [True, True, True, True, True, True, True, True, True, True]
+module, suspended True
+module, suspended True
+module, after True
+module break, after True
+module raise, after True
+module list True True
+module sum True True
+module close, suspended True
+module close, after True
+module inside [True, True, True, True, True, True]
+[exit 0]

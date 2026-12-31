@@ -1028,8 +1028,9 @@ OPS: dict[str, str] = {
     "field.addr": "|1|1|0|t k:index|1|class -> &$F",
     "slot.pack": "|1|1|0|t|1|native -> packed", "slot.unpack": "|1|1|0|t|1|packed -> native",
     # keep: its operand is live here, as Go's runtime.KeepAlive makes one (Gen.keep_bindings): no
-    # code, but the collector finds the object while its local is bound (#2148)
-    "keep": "|1|0|0||0|ref",
+    # code, but the collector finds the object while its local is bound (#2148); a generator's
+    # keep names its local's slot, which then stays in the coroutine's frame (#2154)
+    "keep": "|1|0|0||0|kept",
     "cast": "|1|1|0|t s:operator|0|any -> any",
     "scalar.bin": "|1-2|1|0|t s:operator x:flags|1|$T:arith, $T -> $T", "scalar.cast": "|1|1|0|t s:operator|1|bits -> bits", "scalar.cmp": "|2|1|0|t s:operator|1|$T:bits, $T -> bool",
     "num.cast": "|1|1|0|t|1|numeric -> number", "num.cmp": "|2|1|0|t s:operator|1|$N:number, $N -> bool", "int.ucmp": "|2|1|0|t s:operator|1|int, int -> bool", "ptr.cmp": "|2|1|0|t s:operator|1|ref, ref -> bool",
@@ -1079,6 +1080,7 @@ TYPE_CLASSES: dict[str, str] = {
     "machine": "a native value type other than None, %ptr, %byte, %i32, %slot or a packed slot",
     "packed": "a packed slot *T of a native T, or %slot: eight bytes that claim no type",
     "ref": "a native reference type or None",
+    "kept": "a native reference type or None, or the address &T of one of the function's own slots of a native T",
     "number": "int or float",
     "numeric": "bool, int or float",
     "arith": "bool, %byte, %i32, int or float",
