@@ -458,6 +458,12 @@ def gen_star_items(self, x: Node) -> Val:
         v = self.ntup(v, True)
     if is_tuple(v.t):
         return v
+    if v.t in self.classes and "__len__" in self.classes[v.t].methods and "__iter__" in self.classes[v.t].methods:
+        # (with the length hint that CPython's LIST_EXTEND asks of its __len__ after __iter__,
+        # ignoring its TypeError, as list() takes them: builtins.as_list)
+        self.notnone(v, none)
+        r = self.as_list(v, "tuple")
+        return Val(self.rt("pys_list_copy", "ptr", [f"ptr {r.v}"], t=r.t), r.t)  # (a new list: __iter__ may return its own's iterator)
     if v.t in self.classes:
         v = self.obj_iter(v, none, f"Value after * must be an iterable, not {tname(v.t)}")
         if is_gen(v.t):

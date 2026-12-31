@@ -439,8 +439,9 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 if sole and len([k for k in ka if not (k.kind == "kw" and pure_arg(k.kids[0]))]) > 0:
                     self.err(f"* of a {typestr(v.t)} as the only positional argument of {who if who != '' else 'a call'}, with keyword arguments that are not constants, is not supported (CPython iterates it after it evaluates them): pass *list(...)")
                 self.notnone(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
-                it = self.obj_iter(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType", f"{who + ' argument' if who != '' else 'Value'} after * must be an iterable, not {tname(v.t)}")
-                v = self.gen_list(it, "") if is_gen(it.t) else pack_list(self, it, True)
+                # (its items as tuple() takes them, with the length hint that CPython's call asks
+                # of a __len__ after __iter__, ignoring its TypeError: builtins.as_list)
+                v = pack_list(self, self.as_list(v, "tuple"), True)
             if is_tuple(v.t):
                 for i in range(len(targs(v.t))):
                     pos.append(self.vnode(self.tget(v, i)))
