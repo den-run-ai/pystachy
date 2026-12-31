@@ -620,6 +620,22 @@ These constructs fail at compile time with a `file:line: error:` diagnostic, inc
 where CPython would raise only when the code runs. The linked references describe supported
 alternatives.
 
+### The compiler's check of its own code
+
+The compiler [verifies the typed IR](../typed-ir.md#validation) that it generates for every
+program. When that check finds code it cannot prove, such as a union's payload read without a test
+of its tag, the compilation stops with an error that has no `file:line`: the fault is the
+compiler's, not the program's.
+
+```text
+pystachy: error: internal check failed in @f.main (block L4: ...). This is the compiler's own check of the code it generated, not an error in your program: please report it at https://github.com/den-run-ai/pystachy/issues. To keep working, set PYSTACHY_IRCHECK=warn, which compiles the program anyway, though the compiled program may misbehave; PYSTACHY_IRCHECK=0 turns the check off.
+```
+
+`PYSTACHY_IRCHECK=warn` prints the same finding as a warning and compiles the program as it would
+without the check, but does not [cache](../program-cache.md) it. `PYSTACHY_IRCHECK=0` turns the
+check off. Neither changes the compiled code. `PYSTACHY_IRCHECK=1` is stricter: it verifies after
+each pass, which the tests use ([settings](../internals.md#environment-variables)).
+
 ### Generators
 
 See [generator semantics](semantics.md#generators).
