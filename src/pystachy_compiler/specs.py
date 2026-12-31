@@ -1688,7 +1688,7 @@ RUNTIME: dict[str, str] = {
     "exc.brepr": "str:%ptr,str|A|", "exc.cls": "str:%ptr|A|", "exc.name": "str:exc|A|", "exc.qualname": "str:exc|A|", "exc.type": "str:exc|A|",
     "exc.setcause": "None:exc,opt[exc]|wO|", "exc.cause": "opt[exc]:exc|rO|", "exc.errcls": "str:int|A|",
     "exc.setargv": "None:exc,vtuple[dyn]|wO|", "exc.args": "vtuple[dyn]:exc|R A rO|",
-    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.args_on": "None:int|I|",
+    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.stop_value": "dyn:exc|R A rO|", "exc.args_on": "None:|I|",
     # exception classes as values: class objects (runtime.c's exceptions)
     "exc.proto": "exc:str,%ptr|A I|", "exc.canon": "exc:exc|A I|", "exc.sub": "int:exc,exc,str||", "exc.module": "str:exc|A|", "exc.setmodule": "None:%ptr,str|R I|",
     "exc.ctor": "%ptr:exc,%ptr||", "exc.make": "exc:exc,int,str,str,int,int|R A|",
@@ -1696,11 +1696,11 @@ RUNTIME: dict[str, str] = {
     # generators: the unwind actions a suspended generator sets aside (gen.leave) and takes up
     # again when it resumes (gen.enter, which returns their depth below them); the reports of a
     # generator closed by its loop that yielded again or raised, and what one that close() closed
-    # raised (gen.closed: null if nothing); whether a generator returned a value other than None,
-    # and the args of the StopIteration of the step that finished it (generators.stop_kept)
+    # raised (gen.closed: null if nothing); what a generator returned, as the args of the
+    # StopIteration of the step that finished it (gen.retval: generators.stop_kept)
     "gen.enter": "int:%ptr|I|", "gen.leave": "%ptr:int|A I|",
     "gen.ignored": "None:str,%ptr|A I|", "gen.unraisable": "None:exc,str,%ptr|U|", "gen.closed": "exc:|I|",
-    "gen.returned": "None:int|I|", "gen.stopargs": "None:exc|I wO|",
+    "gen.retval": "None:dyn|R A I|", "gen.retclear": "None:|I|", "gen.stopargs": "None:exc|I wO|",
     "personality": "%i32:%i32,%i32,int,%ptr,%ptr|I|",
     "init": "None:%i32,%ptr,%ptr,%ptr,int|A I|", "finish": "None:|U|", "exit_hook": "None:%ptr|I|", "frameaddress": "%ptr:%i32||llvm.frameaddress.p0",
     # files and the standard streams

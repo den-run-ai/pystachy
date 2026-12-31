@@ -745,12 +745,15 @@ decides, so that an `if` on it compiles only the branch for a coroutine or the o
 else (asyncio's `ensure_future()`: a future whose static type is a class may be `None`, so its
 `isinstance()` is decided as the program runs, and both branches would compile).
 
-`StopIteration.value` needs a static type, which a builtin exception's attribute has not. A `try`
-statement whose body drives one coroutine variable and can raise `StopIteration` nowhere else
-(`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()` or
-`throw()` of that variable finishes it (`stop_keep`, `FnBuild.stopslot`), and its one
-`except StopIteration as e` clause reads `e.value` from the slot (`stop_read`). `e.value`
-anywhere else is still rejected.
+A `try` statement whose body drives one coroutine variable and can raise `StopIteration` nowhere
+else (`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()`
+or `throw()` of that variable finishes it (`stop_keep`, `FnBuild.stopslot`), and its one
+`except StopIteration as e` clause reads `e.value`, of its static type, from the slot
+(`stop_read`). Elsewhere `e.value` is the first of the exception's args, an object value, so a
+program that reads it keeps every exception's args (`exceptions.gen_exc_stop_value`). A
+generator's type does not tell what it returns: in such a program its `gen.ret` keeps the value's
+object in runtime.c's `gen_stop`, a root of the collector, until the step that finished it raises
+the `StopIteration` that takes it, or forgets it (`generators.stop_kept`).
 
 An async generator (an `async def` that yields, `FnInfo.agen`) compiles as a coroutine does, and
 its call makes a handle of type `coro[Y,None,None]`, where `Y` is what it yields. No value of that

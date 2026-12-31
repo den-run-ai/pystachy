@@ -1,12 +1,15 @@
-# The args of a KeyError whose key no object value made by the run time holds (an object of the
-# program's classes, a str where a table of the program holds bytes keys, which the run time cannot
-# tell from strs), of decimal's signals, whose CPython args hold a list of signal classes, and of
-# an exception lib's code makes of an argument that cannot be an object value (subprocess's
+# The args of a KeyError whose key no object value holds (an object of the program's classes, also
+# in a tuple; a bytes), of decimal's signals, whose CPython args hold a list of signal classes, and
+# of an exception lib's code makes of an argument that cannot be an object value (subprocess's
 # CalledProcessError of its command list) raise NotImplementedError where they are read; CPython
-# gives (Point(2),), ('nope',), ([<class 'decimal.DivisionByZero'>],) and (3, ['sh', '-c',
-# 'exit 3']). str(e) is CPython's.
+# gives (Point(2),), (b'nope',), ([<class 'decimal.DivisionByZero'>],), (3, ['sh', '-c',
+# 'exit 3']) and (('t', Point(3)),). str(e) and the calls of a key's __hash__ (once for a miss,
+# once for a hit) are CPython's.
 import decimal
 import subprocess
+
+
+HASHES = [0]
 
 
 class Point:
@@ -17,6 +20,7 @@ class Point:
         return f"Point({self.x})"
 
     def __hash__(self) -> int:
+        HASHES[0] += 1
         return self.x
 
     def __eq__(self, other: object) -> bool:
@@ -24,8 +28,9 @@ class Point:
 
 
 where = {Point(1): "a"}
+tagged = {("t", Point(1)): 1}
 raw = {b"k": 1}
-names = {"a": 1}
+names = {b"a": 1}
 print(raw[b"k"])
 
 
@@ -34,11 +39,13 @@ def attempt(k: int) -> None:
         if k == 0:
             print(where[Point(2)])
         elif k == 1:
-            print(names["nope"])
+            print(names[b"nope"])
         elif k == 2:
             print(decimal.Decimal(1) / decimal.Decimal(0))
-        else:
+        elif k == 3:
             subprocess.run(["sh", "-c", "exit 3"], check=True)
+        else:
+            print(tagged[("t", Point(3))])
     except (KeyError, ArithmeticError, subprocess.SubprocessError) as e:
         print(type(e).__name__, str(e))
         try:
@@ -47,5 +54,9 @@ def attempt(k: int) -> None:
             print("NotImplementedError:", missing)
 
 
-for k in range(4):
+for k in range(5):
+    HASHES[0] = 0
     attempt(k)
+    print("hashes", HASHES[0])
+HASHES[0] = 0
+print(tagged[("t", Point(1))], "hashes", HASHES[0])

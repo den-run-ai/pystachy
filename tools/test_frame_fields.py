@@ -101,7 +101,7 @@ PROGRAM = """
     noneglobals intglobals abcsets declflag intat strglobals globanns strtuples abstracts abcmeta
     constflags late ext libdir prefix moddirs csyms csymline cdirect extvars rtmode rtdefs
     rtcache externs deps comp flowctx closures clokeys adapters adrets ncv dispatchers cacheforms decorated
-    decoexprs cvos ngenexp vowned gproto excread causeread bytekeys vrets vconst vcalls ncasts keykinds builtkinds
+    decoexprs cvos ngenexp vowned gproto excread causeread vrets vconst vcalls ncasts keykinds builtkinds
     gkk holes holeops holefns openfns twin_of twin_set origin inits mfile endread compiled pending qret qholes qused qforward qroot
     inited guessed galias nts cnts ntdflts hasfrozen cvars cstores cshadowed typevars tvtuples tvdefaults
     tparams
