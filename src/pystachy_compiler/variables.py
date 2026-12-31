@@ -2645,15 +2645,24 @@ def gen_items_join(self, n: Node) -> str:
     # assignment n's variable takes ints and floats in (items_remedy), for n's new container, as
     # if annotated so; else "". The function's attempt it begins (one for all such variables of
     # the function) lasts to the function's end (gen_function restores xtry): any error there
-    # declines it, and the next pass reports the store as before
+    # declines it, and the next pass reports the store as before. Where a join of rows of numbers
+    # began one already (expressions.py's number_rows_attempt), this join is made in it
     t0 = n.kids[0]
     if len(n.kids) != 2 or t0.kind != "name" or not fresh_container(n.kids[1]) or self.curfn is None or not self.hint_has("items-join"):
         return ""
     attempt = f"items-join:{self.fnkey(self.curfn)}"
-    if (self.xtry != "" and self.xtry != attempt) or not self.hint_has(attempt + ":" + t0.s) or self.is_declined(attempt):
+    if not join_attempt(self.xtry) or not self.hint_has(attempt + ":" + t0.s) or self.is_declined(attempt):
         return ""
-    self.xtry = attempt
+    if self.xtry == "":
+        self.xtry = attempt
     return self.hint(attempt + ":" + t0.s)
+
+
+def join_attempt(xtry: str) -> bool:
+    # may a join of ints and floats begin its attempt where attempt xtry is the one under way:
+    # none, or one of those joins' own (items_join, number_rows_attempt), which the two share so
+    # that one never declines the other; not another kind, whose error must decline it alone
+    return xtry == "" or xtry.startswith("items-join:") or xtry.startswith("number-rows:")
 
 def gen_own_binding(self, name: str) -> bool:
     # does variable name, a local of the function compiled here or a global that module code

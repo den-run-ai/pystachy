@@ -7,6 +7,7 @@ from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, c
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, NONEUSES, STRICT, dynamic_program, int_lists, shown, stub_key, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_holds_none, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
+from src.pystachy_compiler.variables import join_attempt
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, owner, short
@@ -1268,12 +1269,13 @@ def number_rows_attempt(self, items: list[Node]) -> bool:
     # int | float: in the function's attempt, which lasts to its end (gen_function restores
     # xtry) and which any error there declines, so that the next compile of the function types
     # the display by its first row, as before, and reports what that rejects. A function that
-    # code in such an attempt calls (and so compiles) joins its rows in that attempt; not one in
-    # another kind of attempt, whose error must decline that one alone
+    # code in such an attempt calls (and so compiles) joins its rows in that attempt, and so does
+    # code in an item join's (variables.py's join_attempt); not code in another kind of attempt,
+    # whose error must decline that one alone
     if not number_rows(items) or self.curfn is None:
         return False
     attempt = f"number-rows:{self.fnkey(self.curfn)}"
-    if self.is_declined(attempt) or (self.xtry != "" and not self.xtry.startswith("number-rows:")):
+    if self.is_declined(attempt) or not join_attempt(self.xtry):
         return False
     if self.xtry == "":
         self.xtry = attempt

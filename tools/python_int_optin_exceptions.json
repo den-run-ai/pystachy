@@ -1216,6 +1216,22 @@
       "diagnostic": "tests/programs/containers/number_rows.py:4: error: expected int, got float",
       "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/joins_composed.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/joins_composed.py:18: error: expected float, got int (write a float literal like 1.0, or use float())",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/joins_composed.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/joins_composed.py:18: error: expected float, got int (write a float literal like 1.0, or use float())",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     }
   ]
 }
