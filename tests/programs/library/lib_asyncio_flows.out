@@ -1,0 +1,10 @@
+level1 cleanup 1
+4
+level1 cleanup 5
+caught too big: 5
+[1, 2, 5, 10, 17]
+0 [2, 5]
+['ann <- hi', 'ann <- news', 'bob <- hi', 'bob <- news']
+1
+2
+[exit 0]
