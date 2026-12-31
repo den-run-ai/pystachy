@@ -24,12 +24,12 @@ Research branch only (`claude/v015-rc1-bugbash`); never to be merged.
 **No blocking finding.** No regression from v0.14.0 and no wrong result, crash, abort or
 typed-IR check error in a v0.15 feature.
 
-### Counts, 902 hand-written probes (`results.tsv`)
+### Counts, 912 hand-written probes (`results.tsv`)
 
 | Class | v0.14.0 | rc.1 JIT |
 |---|---:|---:|
-| match | 224 | 692 |
-| rejected at compile time | 669 | 199 |
+| match | 224 | 702 |
+| rejected at compile time | 679 | 199 |
 | wrong (stdout or exit status differs) | 7 | 10 |
 | crash (signal) | 2 | 0 |
 | compiler exception (traceback) | 0 | 1 |
@@ -41,10 +41,9 @@ typed-IR check error in a v0.15 feature.
   rebind (s022, st05, st07, w020: v0.14.0 printed a pointer or segfaulted), the alpha.2 genexpr
   rebinding fix (fx13, fx16), the alpha.3 `except ... as x` fix (fx04, now rejected), Unicode
   format widths #514 (fx08) and `issubclass()` of a list subclass (c027).
-- Of rc.1's 692 matches: AOT 692 match; `OPT=-all` 692 match; GC stress 691 match and 1
-  timeout (v004, 10,000 tasks: over the 120 s limit at stress interval 1; the 1,000-task
-  variant passes in 6 s, so this is stress cost). AOT `-O0`: 651 of the first 651 matches
-  rebuilt, all match.
+- Of rc.1's 702 matches: AOT 702 match; AOT rebuilt at `-O0` 702 match; `OPT=-all` 702
+  match; GC stress 701 match and 1 timeout (v004, 10,000 tasks: over the 120 s limit at stress
+  interval 1; the 1,000-task variant passes in 6 s, so this is stress cost).
 
 ### Generated programs
 
@@ -54,6 +53,7 @@ typed-IR check error in a v0.15 feature.
 | `fuzz_async/fa11_*` task interleavings (seed 11) | 80 | 80 / 80 / 65 / 80 match |
 | `fuzz_async/fa11_*_t0` same 15, deterministic timeout | 15 | 15 match in all four |
 | `fuzz_async/fa23_*` task interleavings (seed 23) | 80 | 80 match in all four |
+| `fuzz_class/` class and instance attribute write/read sequences (seed 5) | 60 | 60 match in all four (v0.14.0: 60 match) |
 
 The 15 GC-stress differences of seed 11 all used `wait_for(sleep(5), 0.001)`, a wall-clock
 timeout whose firing point moves when stress slows the program; with timeout `0`

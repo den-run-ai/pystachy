@@ -1,0 +1,196 @@
+#### ce01_return_in_finally_swallows_cancel
+import asyncio
+
+async def stubborn() -> str:
+    try:
+        await asyncio.sleep(10)
+    finally:
+        return "finally won"
+
+async def main() -> None:
+    t = asyncio.create_task(stubborn())
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        print(await t, t.cancelled())
+    except asyncio.CancelledError:
+        print("cancelled")
+
+asyncio.run(main())
+
+#### ce02_close_coroutine_await_in_finally
+class W:
+    def __await__(self):
+        yield
+
+async def f() -> None:
+    try:
+        await W()
+    finally:
+        await W()
+
+c = f()
+c.send(None)
+try:
+    c.close()
+    print("closed")
+except RuntimeError as e:
+    print("RuntimeError", e)
+
+#### ce03_throw_caught_by_await_generator
+class Catcher:
+    def __await__(self):
+        try:
+            yield
+        except ValueError:
+            return "inner caught"
+        return "normal"
+
+async def f() -> str:
+    r = await Catcher()
+    return "coroutine got " + r
+
+c = f()
+c.send(None)
+try:
+    c.throw(ValueError("x"))
+except StopIteration as e:
+    print(e.value)
+
+#### ce04_pending_tasks_cancelled_at_shutdown
+import asyncio
+
+async def lingering() -> None:
+    try:
+        await asyncio.sleep(10)
+    except asyncio.CancelledError:
+        print("lingering cancelled at shutdown")
+        raise
+
+async def main() -> None:
+    asyncio.create_task(lingering())
+    await asyncio.sleep(0)
+    print("main returns")
+
+asyncio.run(main())
+print("after run")
+
+#### ce05_break_in_finally_swallows_exception
+import asyncio
+
+async def f() -> str:
+    for i in range(3):
+        try:
+            await asyncio.sleep(0)
+            raise ValueError(i)
+        finally:
+            break
+    return "loop ended"
+
+print(asyncio.run(f()))
+
+#### ce06_continue_in_finally
+import asyncio
+
+async def f() -> list[int]:
+    out = []
+    for i in range(3):
+        try:
+            await asyncio.sleep(0)
+            if i == 1:
+                raise KeyError(i)
+            out.append(i)
+        finally:
+            continue
+    return out
+
+print(asyncio.run(f()))
+
+#### ce07_await_in_except_then_new_exception_context
+import asyncio
+
+async def f() -> None:
+    try:
+        raise KeyError("first")
+    except KeyError:
+        await asyncio.sleep(0)
+        raise ValueError("second")
+
+async def main() -> None:
+    try:
+        await f()
+    except ValueError as e:
+        print(e)
+
+asyncio.run(main())
+
+#### ce08_nested_tasks_exception_propagation
+import asyncio
+
+async def leaf(n: int) -> int:
+    await asyncio.sleep(0)
+    if n == 3:
+        raise ArithmeticError("leaf 3")
+    return n
+
+async def mid(ns: list[int]) -> int:
+    total = 0
+    for n in ns:
+        total += await asyncio.create_task(leaf(n))
+    return total
+
+async def main() -> None:
+    print(await mid([1, 2]))
+    try:
+        await mid([1, 3, 5])
+    except ArithmeticError as e:
+        print("propagated", e)
+
+asyncio.run(main())
+
+#### ce09_cancel_during_lock_wait
+import asyncio
+
+async def holder(lock: asyncio.Lock, ev: asyncio.Event) -> None:
+    async with lock:
+        await ev.wait()
+
+async def waiter(lock: asyncio.Lock, log: list[str]) -> None:
+    try:
+        async with lock:
+            log.append("waiter got lock")
+    except asyncio.CancelledError:
+        log.append("waiter cancelled")
+        raise
+
+async def main() -> None:
+    lock = asyncio.Lock()
+    ev = asyncio.Event()
+    log: list[str] = []
+    h = asyncio.create_task(holder(lock, ev))
+    await asyncio.sleep(0)
+    w = asyncio.create_task(waiter(lock, log))
+    await asyncio.sleep(0)
+    w.cancel()
+    ev.set()
+    await h
+    try:
+        await w
+    except asyncio.CancelledError:
+        pass
+    print(log, lock.locked())
+
+asyncio.run(main())
+
+#### ce10_wait_for_already_done
+import asyncio
+
+async def quick() -> int:
+    return 5
+
+async def main() -> None:
+    t = asyncio.create_task(quick())
+    await asyncio.sleep(0)
+    print(t.done(), await asyncio.wait_for(t, 0.001))
+
+asyncio.run(main())

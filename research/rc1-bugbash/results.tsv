@@ -159,6 +159,16 @@ cb17_inference_unannotated_async_dict_lists	ok	rejected	match	match	match	match
 cb18_property_async_backing	ok	rejected	rejected	-	-	-
 cb19_staticmethod_async	ok	rejected	match	match	match	match
 cb20_async_gen_in_class_with_classattr	ok	rejected	match	match	match	match
+ce01_return_in_finally_swallows_cancel	ok	rejected	match	match	match	match
+ce02_close_coroutine_await_in_finally	ok	rejected	match	match	match	match
+ce03_throw_caught_by_await_generator	ok	rejected	match	match	match	match
+ce04_pending_tasks_cancelled_at_shutdown	ok	rejected	match	match	match	match
+ce05_break_in_finally_swallows_exception	ok	rejected	match	match	match	match
+ce06_continue_in_finally	ok	rejected	match	match	match	match
+ce07_await_in_except_then_new_exception_context	ok	rejected	match	match	match	match
+ce08_nested_tasks_exception_propagation	ok	rejected	match	match	match	match
+ce09_cancel_during_lock_wait	ok	rejected	match	match	match	match
+ce10_wait_for_already_done	ok	rejected	match	match	match	match
 d001_queue_mixed_items	ok	rejected	match	match	match	match
 d002_queue_dyn_arith	ok	rejected	match	match	match	match
 d003_queue_dyn_compare_sort	ok	rejected	match	match	match	match
