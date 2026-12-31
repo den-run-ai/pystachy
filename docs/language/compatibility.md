@@ -518,7 +518,9 @@ or generator/async initializers retain eager formatting
   `try`/`with`, uses normal conversion ([deviation](../../tests/deviations/gen_pep479_no_try.py)).
 - **Generator return values:** `next()`/`send()`/`throw()` raise a value-less
   `StopIteration`; `yield from` still gets the return value
-  ([deviation](../../tests/deviations/gen_stop_value.py)).
+  ([deviation](../../tests/deviations/gen_stop_value.py)). Its `e.args`, and those of a
+  coroutine's that returns a non-scalar, raise `NotImplementedError` where a value other than
+  `None` was returned ([deviation](../../tests/deviations/gen_stop_args.py)).
 - **Generator-expression setup:** the first iterable is evaluated immediately,
   but `range`/`enumerate`/`zip`/`reversed` validate arguments and dict/set iterators
   record size only on the first resume.

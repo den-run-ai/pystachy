@@ -2097,8 +2097,13 @@ does, is a call of `lib/_pystachy_tempfile.py`'s function for it: the runtime
 makes the file as CPython's `_mkstemp_inner()` does (exclusively, with mode `0o600`, named in
 `gettempdir()` or `dir` by the prefix, `"tmp"`, 8 of `[a-z0-9_]` and the suffix:
 [mode test](../tests/programs/library/lib_tempfile_mode.py); `tools/fileprobe.c` checks that it
-never takes the name of a file that exists), and the module
-opens it with the class CPython's `open()` makes for the mode. A named file's object reads, writes,
+never takes the name of a file that exists), and the module makes the file object of that
+descriptor, with no second open by name, in the class CPython's `open()` makes for the mode, after
+the checks `open()` makes first, so that a mode it rejects makes no file and an `"x"` mode is the
+file's mode, as in CPython. A name replaced in between (by another process, in a shared directory)
+redirects nothing: the object writes the file that was made, through a symbolic link put at its name
+too ([test](../tests/programs/library/lib_tempfile_descriptor.py); `tools/fileprobe.c` puts the link
+there between the two). A named file's object reads, writes,
 seeks and iterates through its file's methods, has its `name` and `file`, and deletes the file as
 it is closed, at the end of a `with` statement (also after an exception), never with
 `delete=False`, and only at the end of the `with` statement with `delete_on_close=False`; buffering,
@@ -2485,8 +2490,11 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   out ([error test](../tests/errors/library/lib_asyncio_priority_queue.py)). A lock's, a
   condition's or a semaphore's repr shows its hash for its address.
 
-- **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
-  different result types are rejected
+- **`gather()` takes awaitables of one result type**, whose results make its list: of any kinds
+  given one by one, up to eight (a task beside a coroutine, a shield, another gathering, a
+  future of the loop), each made a future in CPython's order and the same object waited for once
+  ([test](../tests/programs/library/lib_asyncio_gather_kinds.py)); more than eight must be of
+  one type. Awaitables of different result types are rejected
   ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)). A list unpacked as all of
   its arguments, `gather(*aws)`, gives its results in the list's order, `[]` for an empty list
   ([test](../tests/programs/library/lib_asyncio_gather_list.py),
@@ -2521,6 +2529,9 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
 - **`shield()` gives an object of its own**, which awaits as CPython's outer future does
   ([test](../tests/programs/library/lib_asyncio_shield.py)), also for a finished task, where
   CPython gives the task itself ([deviation](../tests/deviations/lib_asyncio_shield_done.py)).
+  `ensure_future()` gives it as it is, as it gives what `gather()` returns, and `shield()`,
+  `wait()` and `as_completed()` take both
+  ([test](../tests/programs/library/lib_asyncio_shield_futures.py)).
 - **Not supported:** `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
@@ -2549,7 +2560,7 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   - A bare `asyncio.Queue()`, which compiles where the module opts in to
     [dynamic `Any`](../docs/dynamic-any.md), and `PriorityQueue`, whose annotation
     `asyncio.PriorityQueue[...]` is reported as an unsupported type annotation.
-  - `gather()` of coroutines of different result types.
+  - `gather()` of awaitables of different result types.
   - A set of background tasks that their done callbacks empty
     (`task.add_done_callback(tasks.discard)`): a done callback takes a `Future`, which `discard()`
     of a set of tasks does not take, and `tasks.discard(asyncio.current_task())` fails too, as

@@ -80,6 +80,7 @@ lib_subprocess_mypy process
 lib_subprocess_popen process
 lib_subprocess_run process
 lib_subprocess_text process
+lib_tempfile_descriptor process
 lib_tempfile_mode process
 
 os_descriptors descriptors
