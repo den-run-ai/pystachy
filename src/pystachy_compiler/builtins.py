@@ -2949,6 +2949,17 @@ def gen_obj_len_hint(self, v: Val, show: str) -> None:
         self.len_hint(v)
     elif self.is_iface(v.t) and any("__len__" in c.methods and not self.is_iface(c.name) for c in self.classes.values()):
         self.iface_op(v, "lenhint|", [], "None", mk("iface_lenhint", "", self.line, []), show, [])
+    elif not self.is_iface(v.t) and any("__len__" in self.classes[c].methods for c in self.refl_concrete(v.t) if c in self.classes):
+        # (a class without __len__ whose subclass defines one: CPython asks the object's class,
+        # here by its exact class, which iterating has found not None; the others ask nothing)
+        end = self.label()
+        for leaf in self.refl_split_class(v):
+            self.place(leaf.label)
+            if leaf.v.t in self.classes and "__len__" in self.classes[leaf.v.t].methods:
+                self.len_hint(leaf.v)
+            if not self.term:
+                self.br(end)
+        self.place(end)
 
 def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
     # sorted(d), max(t), ...: a dict's keys, or the items of a tuple (or NamedTuple) of one item
