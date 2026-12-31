@@ -2006,6 +2006,14 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
         if i == 0 and takes_self(f):
             f.ptypes.append("" if receiver else cls)
         elif p.kids[0].kind == "noann":
+            joined = self.exc_join_key(cls, d, p.s) if not f.generic and p not in held else ""
+            if joined != "":
+                # (an exception class's __init__, which its constructions type: exc_join_call)
+                f.joins[len(f.ptypes)] = joined
+                if not self.hint_has(joined):
+                    f.joinwhy[len(f.ptypes)] = f"{self.line}|parameter '{p.s}' of '{d.s}' needs a type annotation"
+                f.ptypes.append(self.hint(joined) if self.hint_has(joined) else "")
+                continue
             if not f.generic and p not in held:
                 # A generic class's TypeVar annotation is restored on its specializations.
                 self.err(f"parameter '{p.s}' of '{d.s}' needs a type annotation")
@@ -4378,6 +4386,10 @@ def gen_field_early(self, root: ClassInfo, name: str) -> str:
         spec = spec_init_types(self, m) if pending == FIELDVAR else []
         if (m.generic and len(spec) == 0) or m.bad != "" or m.ll in self.compiled or m.node.kind != "def":
             continue
+        if len([j for j in m.joins if m.ptypes[j] == ""]) > 0:
+            self.exc_join_early(m)  # (an exception class's __init__ that its constructions type first)
+            if len([j for j in m.joins if m.ptypes[j] == ""]) > 0 or m.ll in self.compiled:
+                continue
         found: list[Node] = []
         # (a late field's annotated store too, whose annotation no class it names was made for:
         # gen_late_fields)

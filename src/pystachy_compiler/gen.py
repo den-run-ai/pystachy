@@ -580,6 +580,7 @@ from src.pystachy_compiler.builtins import (
 )
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
+    gen_default_late as calls_default_late,
     gen_instance_callback as calls_instance_callback,
     gen_instance_bound as calls_instance_bound,
     gen_callback_dispatch as calls_callback_dispatch,
@@ -1023,6 +1024,12 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_type_of as exceptions_exc_type_of,
     gen_exc_isinst as exceptions_exc_isinst,
     gen_exc_overlap as exceptions_exc_overlap,
+    gen_exc_join_call as exceptions_exc_join_call,
+    gen_exc_join_key as exceptions_exc_join_key,
+    gen_exc_unjoined as exceptions_exc_unjoined,
+    gen_exc_pending as exceptions_exc_pending,
+    gen_exc_join_early as exceptions_exc_join_early,
+    gen_join_param as exceptions_join_param,
     gen_exc_init_keeps as exceptions_exc_init_keeps,
     gen_exc_keep as exceptions_exc_keep,
     gen_exc_argv as exceptions_exc_argv,
@@ -1429,6 +1436,10 @@ from src.pystachy_compiler.program import (
     gen_body_effect as program_body_effect,
     gen_body_names as program_body_names,
     gen_nested_class as program_nested_class,
+    gen_multirun_of as program_multirun_of,
+    gen_multirun_keep as program_multirun_keep,
+    gen_multirun_frame as program_multirun_frame,
+    gen_multirun_escapes as program_multirun_escapes,
     gen_class_effect as program_class_effect,
     gen_abc_class as program_abc_class,
     gen_abstract_defs as program_abstract_defs,
@@ -5262,6 +5273,21 @@ class Gen:
     def nested_class(self, c: str, m: str) -> str:
         return program_nested_class(self, c, m)
 
+    def multirun_of(self, t: str) -> str:
+        return program_multirun_of(self, t)
+
+    def default_late(self, f: FnInfo, j: int, t: str) -> bool:
+        return calls_default_late(self, f, j, t)
+
+    def multirun_keep(self, a: str, b: str) -> None:
+        return program_multirun_keep(self, a, b)
+
+    def multirun_frame(self, f: FnInfo) -> None:
+        return program_multirun_frame(self, f)
+
+    def multirun_escapes(self) -> None:
+        return program_multirun_escapes(self)
+
     def hook(self, st: Node) -> None:
         return program_hook(self, st)
 
@@ -5448,6 +5474,24 @@ class Gen:
     def exc_overlap(self, a: str, b: str) -> bool:
         return exceptions_exc_overlap(self, a, b)
 
+    def exc_join_key(self, cls: str, d: Node, param: str) -> str:
+        return exceptions_exc_join_key(self, cls, d, param)
+
+    def join_param(self, a: str, b: str) -> str:
+        return exceptions_join_param(self, a, b)
+
+    def exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
+        return exceptions_exc_join_call(self, f, vals)
+
+    def exc_unjoined(self) -> None:
+        exceptions_exc_unjoined(self)
+
+    def exc_pending(self) -> str:
+        return exceptions_exc_pending(self)
+
+    def exc_join_early(self, m: FnInfo) -> None:
+        exceptions_exc_join_early(self, m)
+
     def catch_set(self, t: Node) -> str:
         return exceptions_catch_set(self, t)
 
@@ -5574,8 +5618,8 @@ class Gen:
     def exc_init_keeps(self, c: str, init: FnInfo) -> bool:
         return exceptions_exc_init_keeps(self, c, init)
 
-    def exc_of(self, v: Val) -> Val:
-        return exceptions_exc_of(self, v)
+    def exc_of(self, v: Val, caught: bool = False) -> Val:
+        return exceptions_exc_of(self, v, caught)
 
     def exc_brepr(self, o: Val) -> Val:
         return exceptions_exc_brepr(self, o)
@@ -6797,8 +6841,8 @@ class Gen:
     def fn_typevar(self, f: FnInfo, name: str) -> str:
         return templates_fn_typevar(self, f, name)
 
-    def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
-        return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm)
+    def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "", dflt: list[int] | None = None) -> FnInfo:
+        return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm, dflt)
 
     def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_seed(self, f, g)

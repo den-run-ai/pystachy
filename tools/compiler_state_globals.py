@@ -37,7 +37,7 @@ dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.N
 union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
 union_state.NO_KEYS union_state.NO_GROUPS
 lexer.KEYWORDS lexer.OPS lexer.OPS_AT lexer.NO_OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
-loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LITERAL_REFLECTION loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
+loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LITERAL_REFLECTION loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS loader.MULTI_HOOKS loader.SAFE_ANNS loader.CAPTURE_DECOS loader.BLOCKS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
 local_versions.UNVERSIONED machine_ir.WORD_READS optimizations.PASS_CONTRACTS parser.ATOMS patterns.MAP_KEYS patterns.SEQ_SCALARS program.BOUND_FORMS program.ORDER_OPS program.TV_TYPES
 pipeline.STAGE_PREDECESSORS
@@ -86,6 +86,8 @@ RESET = {
     "names.ENUMCLASSES": "loader resets the enum classes it makes, by their statements' lines, with the file table",
     "names.NESTED": "loader resets the nested enum classes it records, by their outer statements' lines, with the file table",
     "names.LOCALWHY": "loader resets why it left class statements inside functions, by their lines, with the file table",
+    "names.MULTIRUN": "loader resets the classes it made of class statements inside functions that may run more than once, by their lines, with the file table",
+    "names.LOCALRAISE": "loader resets the raise statements of those functions that raise their classes where the function catches them, by their lines, with the file table",
     "names.ORDERED": "loader resets the @total_ordering classes it records, by their statements' lines, with the file table",
 }
 RETAINED = {
@@ -192,7 +194,9 @@ WRITERS = {
                      "driver.rewind_globals"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
     "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},
-    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.nested_why", "loader.restore_tables"},
+    "names.MULTIRUN": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.LOCALRAISE": {"loader.Loader.program", "loader.multi_raises", "loader.restore_tables"},
     "names.ORDERED": {"loader.Loader.program", "loader.functools_classes", "loader.restore_tables"},
     "program_cache.ACTIVE": {"program_cache.start", "program_cache.stop"},
     "program_cache.VALID": {"program_cache.start", "program_cache._record", "program_cache.tracked_kind",

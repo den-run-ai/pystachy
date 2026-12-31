@@ -4,7 +4,7 @@ from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.diagnostics import shown
 from src.pystachy_compiler.builtin_bases import bfamily
 from src.pystachy_compiler.ir import Ins, Val, tmpname
-from src.pystachy_compiler.names import short
+from src.pystachy_compiler.names import MULTIRUN, short
 from src.pystachy_compiler.syntax import made_var, mk
 from src.pystachy_compiler.specs import BIG, BIGOPT, COMPLEXC, DUNDER, EMPTYFS, IFACE_BOUND, NONEVAR, ORDOP, REFL
 from src.pystachy_compiler.bigints import big_viewable, held
@@ -218,6 +218,8 @@ def gen_coerce(self, v: Val, t: str, what: str = "") -> Val:
         return Val("undef", t)
     if v.t == t:
         return v
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, t)  # (an object of a class of a function that may run more than once, unseen in another type)
     if v.t.startswith("fn[m:") and self.is_iface(v.t[5 : v.t.rfind(".")]):
         # (a method read from a protocol value is bound to the value, a box, where CPython's is
         # bound to its object: as another type, == and Callable or Any equality would see the box)

@@ -897,8 +897,8 @@ an item of a `list[float]` or a `Callable[..., float]`'s result; its message nam
 program first gave an `int` to a field, global or return annotated `float`. `float(x)`
 there, or at the use, keeps a float. These keep the type `float` and reject an `int`: items
 of containers and tuples (`list[float]`, `tuple[float, float]`), `float | None`, a class
-attribute that only its value types (`scale = 1.5`), a parameter's default (`k: float = 2`)
-and a store to a parameter, a property setter's argument, a generator's yields, the result
+attribute that only its value types (`scale = 1.5`), a store to a parameter, a property
+setter's argument, a generator's yields, the result
 of a special method (`__float__`) and of a function that C or CPython calls, and the
 `__init__` parameters of a class template or an exception class. An `Any` value is checked
 against the location's type where it is unboxed, as [dynamic `Any`](../dynamic-any.md)
@@ -940,18 +940,24 @@ that is given a member becomes an `int | Color` (or a `str | Shade`), as an
 and passes. This holds for the same calls as for `float`, a hierarchy's methods and an
 exception class's constructor among them
 ([methods](../../tests/programs/classes/enum_int_hierarchy.py),
-[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)). Tests:
+[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)), and for a default value
+that is a member (`pri: int = Pri.LO`), which a call that leaves the argument out passes as it
+is ([test](../../tests/programs/classes/enum_int_default.py)). Tests:
 [parameters](../../tests/programs/library/lib_enum_int_param.py),
 [stores](../../tests/programs/library/lib_enum_int_store.py),
 [records](../../tests/programs/library/lib_enum_int_records.py) and
 [`StrEnum`](../../tests/programs/library/lib_enum_str_store.py).
 
-The member then supports what its class supports here (see the [enum limits](../../lib/compatibility.md#enum)):
-a method of `int` or `str` it lacks is an error that names the call or the store, and so is a
+The member then supports what its class supports here (see the [enum limits](../../lib/compatibility.md#enum)).
+A `StrEnum` member has `str`'s operations, which give `str`s: a `str` on its left
+concatenates its text (`"c:" + s`), and its methods, items, iteration and repetition read it
+([test](../../tests/programs/classes/enum_str_member_ops.py)); slicing it and passing it where
+a `str` is expected (`"x".find(s)`, `[s, "x"]`, `s in text`) are errors that name its `.value`.
+A method of `int` or `str` it lacks is an error that names the call or the store, and so is a
 method call on the union, which needs narrowing first. Its `.value` there compiles the code as
 annotated. Items of containers (`list[int]`), a conditional expression of a member and an
-`int`, unions such as `int | None`, parameter defaults and the cases listed above for `float`
-still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
+`int`, unions such as `int | None` and the cases listed above for `float` still reject a
+member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
 `object` or `Any` location, whose value would lose that the member is an `int`
 ([test](../../tests/errors/library/lib_enum_intenum_object_list.py)), and so does
 an `int` location in a module that opts in to
@@ -1708,15 +1714,19 @@ rejected such calls at compile time
 ([deviation](../../tests/deviations/int_for_float_int_ops.py)). A `float` argument, as in
 `10.0`, computes in floats.
 
-This applies to direct calls of module-level functions, of ordinary methods and of
-hand-written constructors, an exception class's included, whose fields then hold the `int` too.
+This applies to direct calls of module-level functions, of ordinary methods, of static and
+class methods (`C.m(1)`, `obj.m(1)`, `cls.m(1)`, inherited too,
+[test](../../tests/programs/numbers/int_for_float_static_method.py)) and of hand-written
+constructors, an exception class's included, whose fields then hold the `int` too.
 A method of an inheritance hierarchy is compiled so for each override that the object's class
 selects, inherited or its own ([test](../../tests/programs/numbers/int_for_float_override.py)).
-Other special methods, properties, static and class
-methods, closures, generators, cached functions, `*args`, methods and constructors of class
-templates, values called through a `Callable` and methods called through a
-[protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the
-`int`, as container items and parameter defaults do.
+A default value that is an `int` or a `bool` (`x: float = 1`, or a global's `int`) is kept so
+too, where a call leaves the argument out
+([test](../../tests/programs/numbers/int_for_float_default.py)).
+Other special methods, properties, closures, generators, cached functions, `*args`,
+methods and constructors of class templates, values called through a `Callable` and methods
+called through a [protocol's value](#protocols-and-stored-interfaces) keep the annotated type
+and reject the `int`, as container items do.
 
 ### Variadic arguments
 
@@ -1964,6 +1974,49 @@ determines the callable's result type.
 The [stored interface tutorial](../../examples/typed_iterator/README.md) compares this
 with [protocols](#protocols-and-stored-interfaces): explicit `Callable` adapters specialize
 for each source, while a typed field or list retains a shared wrapper with its own identity.
+
+### Exception classes without annotations
+
+An exception class is not a template: a handler catches one class, whatever made the object.
+An unannotated parameter of its `__init__` instead takes the type of what the program's
+constructions pass, as if annotated with it: `raise E(...)`, `E(...)`, a call of the class
+object, a subclass's `super().__init__(...)` and a default that a call leaves out. The
+parameter's field, `e.args`, `str(e)` and `repr(e)` are then CPython's:
+
+```python
+class AppError(Exception):
+    def __init__(self, code, msg, hint=None):
+        super().__init__(msg)
+        self.code = code
+        self.hint = hint
+
+
+def fail(code: int) -> None:
+    if code == 404:
+        raise AppError(code, "missing", "check the path")
+    raise AppError(code, "failed")
+
+
+for code in [404, 500]:
+    try:
+        fail(code)
+    except AppError as e:
+        print(e.code + 1, e, e.hint, e.args)
+# 405 missing check the path ('missing',)
+# 501 failed None ('failed',)
+```
+
+`None` joins a class or a `str`, `int`, `float`, `bool`, list, dict or tuple type (`hint` above
+is a `str | None`). Scalars of several types (`int`, `float`, `bool`, `str`) join into their
+union, as an [unannotated local's](#inferred-unions) do, so each value keeps its own type:
+`E(1)` and `E(2.5)` make the parameter an `int | float`. Other pairs are errors that name
+both constructions and the annotation to write: two classes (an `IntEnum` member's among
+them), and a class or a container with another type. A parameter that no compiled
+construction passes keeps its "needs a type annotation" error, as does an exception class of
+an imported module. Tests: [constructions](../../tests/programs/exceptions/exc_init_join.py),
+[handlers compiled first](../../tests/programs/exceptions/exc_init_join_handler_first.py),
+[promoting ints](../../tests/programs/exceptions/exc_init_join_bigint.py),
+[errors](../../tests/errors/exceptions/exc_init_join_classes.py).
 
 ### Subclasses of class templates
 
@@ -2686,11 +2739,62 @@ it may be a dataclass, an enum class, an exception class or a `NamedTuple`
 must not tell when it runs: its decorators are `dataclass`, `total_ordering`, `final` or
 `unique`, its bases and class-body values are names, attributes and literals (no calls but
 `dataclasses.field()`), and its methods read none of the function's own names but the classes it
-defines before. A class inside a function that may run more than once, which CPython makes anew
-each time ([test](../../tests/errors/classes/local_class_called_twice.py)), one whose methods
-read the function's variables ([test](../../tests/errors/classes/local_class_capture.py)), and
-one inside a loop, an `if` or a nested function stay errors, which name the reason. A program
-that names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
+defines before.
+
+A function that may run more than once makes a new class at each run in CPython. Pystachy makes
+one class for all runs, before the function's module statement, where no object of one run's class
+can meet one of another's, so that nothing tells the classes apart
+([test](../../tests/programs/classes/local_class_multirun.py),
+[loop](../../tests/programs/classes/local_class_called_in_loop.py)). The function is no generator,
+decorated function or special method but `__init__`, and calls itself through no function or method
+its code names ([rejection](../../tests/errors/classes/local_class_multirun_recursion.py)). It is
+one that Pystachy compiles anyway: the module's code calls it outside an `if` statement (but
+`if __name__ == "__main__"`), as does a function so compiled, or each of its parameters and its
+result are annotated with builtin types (and a method's class takes part in no inheritance). A
+template function that nothing calls is never compiled, so its classes stay unchecked, as CPython
+never runs them ([test](../../tests/programs/classes/local_class_template_uncalled.py)). Every
+run's class must be alike: its bases are the function's other classes, `object` or builtin
+exceptions (not a class of the module or of lib, enum classes included, whose methods could keep
+its objects: [rejection](../../tests/errors/classes/local_class_multirun_module_base.py)), its
+class attributes and its methods' defaults are literal constants, or a `__slots__` tuple of them
+([rejection](../../tests/errors/classes/local_class_multirun_class_global.py),
+[slots](../../tests/programs/classes/local_class_multirun_slots.py)), no code stores an
+attribute of the class ([rejection](../../tests/errors/classes/local_class_multirun_counter.py)),
+and it defines no `__init_subclass__`. The types decide where its objects may be: in the
+function's locals and in the parameters, locals, results and fields of its classes' methods
+([operations](../../tests/programs/classes/local_class_multirun_ops.py)), but in no result or
+parameter of the function ([rejection](../../tests/errors/classes/local_class_multirun_returned.py)),
+global, field of another class, other function, lambda or closure
+([rejection](../../tests/errors/classes/local_class_multirun_kept_template.py)), and as no value of
+another type that could hold them unseen (a base class, `object`, `Any`, a protocol or a
+`Callable`: [rejection](../../tests/errors/classes/local_class_multirun_object_field.py)). A local
+exception class is raised only inside a `try` of the function that catches it, by its name, a local
+base's name, or a builtin base's or bare `except` that binds no name, and does not raise it again
+([test](../../tests/programs/classes/local_class_multirun_exc.py),
+[rejection](../../tests/errors/classes/local_class_multirun_except_saved.py)); a raise inside an
+except clause that caught one is safe while `__context__` is an error
+([rejection](../../tests/errors/classes/local_class_multirun_context.py)).
+
+The methods of a class inside a function, which runs at most once or more, may read the
+function's variables that it binds once before the class statement: a parameter, or one
+assignment directly in its body, which nothing binds again (no augmented assignment, loop, `del`,
+walrus, `global` or `nonlocal`: [rejection](../../tests/errors/classes/local_class_capture_rebound.py),
+[if](../../tests/errors/classes/local_class_capture_under_if.py)). Each object of the class takes
+their values as it is made, by the function or by the class's own instance methods, and its
+methods read them there, as CPython's cell holds them; a mutable value is the same object
+([test](../../tests/programs/classes/local_class_capture.py),
+[runs](../../tests/programs/classes/local_class_multirun_capture.py),
+[collection](../../tests/programs/classes/local_class_multirun_capture_gc.py)). Only instance
+methods read them, not inside a function or lambda they hold
+([rejection](../../tests/errors/classes/local_class_capture_nested_def.py)), and a method whose own
+parameter or local has the name reads its own
+([test](../../tests/programs/classes/local_class_capture_shadow.py)); the class has no base, no
+`__slots__` and no decorator but `total_ordering` or `final`, defines no `__new__`, no class derives from it,
+and only calls of its name make its objects, without `*args` or `**kwargs`
+([rejection](../../tests/errors/classes/local_class_capture_class_value.py)). A class attribute
+that reads one stays an error ([rejection](../../tests/errors/classes/local_class_capture_class_attr.py)),
+as do a class inside a loop, an `if` or a nested function, which name the reason. A program that
+names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
 keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
 `getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
 ([test](../../tests/programs/classes/local_class_literal_getattr.py)).

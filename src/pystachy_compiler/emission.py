@@ -51,6 +51,15 @@ def gen_err(self, msg: str, marks: dict[str, str] | None = None) -> None:
     # other retry below explains (templates.py's selector_fail)
     said = msg  # (as a declaration's deferred error spells it: bad_declaration)
     gen_err_retry(self, msg, marks)
+    why = self.exc_pending()
+    if why != "" and why[why.find("|") + 1 :] != msg:
+        # (an error of a pass that has not typed a parameter of an exception class's __init__ by
+        # its constructions, exc_join_call: the error that its declaration reported first where it
+        # had no annotation, as before)
+        msg = why[why.find("|") + 1 :]
+        said = msg
+        self.line = int(why[: why.find("|")])
+        self.making = []
     if len(self.making) > 0:
         # an error in a template's function: say which call made it compile
         for i in range(len(self.making) - 1, -1, -1):

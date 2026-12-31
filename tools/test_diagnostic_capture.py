@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.pystachy_compiler import diagnostics
 from src.pystachy_compiler.emission import gen_err
+from src.pystachy_compiler.exceptions import gen_exc_pending
 from src.pystachy_compiler.unions import FLOATAT
 
 
@@ -86,7 +87,7 @@ class DiagnosticCaptureTests(unittest.TestCase):
     def generator(self, **changes):
         values = dict(retry_hierarchy=lambda msg: None, xtry="", newx={}, hints={}, newhints={}, final=False, making=[], recursive=[], line=4,
                       ncand={}, xwant={}, xnot={}, newwant={}, curfn=None, fnkey=lambda f: f, clsused={}, newlate=False, declined_here=0, wanted_here=0,
-                      replaying=[], nonereads={}, stable=lambda name: name)
+                      replaying=[], nonereads={}, stable=lambda name: name, classes={})
         values.update(changes)
         generator = SimpleNamespace(**values)
         # (Gen's accessors of these, unions.py's gen_last_pass, gen_is_wanted, gen_is_declined,
@@ -96,6 +97,8 @@ class DiagnosticCaptureTests(unittest.TestCase):
         generator.is_declined = lambda attempt: attempt in generator.xnot
         generator.hint_has = lambda key: key in generator.hints
         generator.hint = lambda key, default="": generator.hints.get(key, default)
+        # (and exceptions.py's gen_exc_pending: no exception class's __init__ waits for a join)
+        generator.exc_pending = lambda: gen_exc_pending(generator)
         return generator
 
     def test_error_after_a_late_specialization_restarts_the_pass(self):

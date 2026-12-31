@@ -10,7 +10,7 @@ from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
+from src.pystachy_compiler.names import ENUMCLASSES, MULTIRUN, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
 from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS, STAR_LISTS, MIXED_GATHERS, MIXED_GATHER_MAX
 from src.pystachy_compiler.structs import STRUCT_FNS
@@ -1387,6 +1387,8 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
     # parameters. A function of a module or a builtin has no env: one constant object serves for
     # each Callable type
     t = bstorage_callable(self, t)
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, t)  # (a bound method of an object of such a class: Gen.multirun_of)
     code = self.adapter(v.t, t)
     if v.t.startswith("fn[f:") or v.t.startswith("fn[b:") or v.t.startswith("fn[u:"):
         g = f"@cvo.{code[4:]}"
@@ -2861,18 +2863,37 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     # does an argument of type t compile f again, for a parameter j annotated float, int or str
     # that takes it as it is (ann_takes): an int (a promoting one too) or a bool for a float, the
     # member of an IntEnum, IntFlag or StrEnum class for an int or a str; a function's or an
-    # ordinary method's, whose body then reads the argument, as CPython's does. A list/dict
-    # subclass likewise retains its class for a compatible container annotation, and a tuple
-    # is the Sequence[T] it is (seq_parameter).
+    # ordinary method's, a static method's or a class method's, whose body then reads the
+    # argument, as CPython's does. A list/dict subclass likewise retains its class for a
+    # compatible container annotation, and a tuple is the Sequence[T] it is (seq_parameter).
+    if j in f.joins:
+        return False  # (a parameter that its constructions type, which takes their types: exc_join_call)
     if bparameter(self, f, j, t) or seq_parameter(self, f, j, t):
         return True
     if f.ptypes[j] not in ANNTYPES or not ann_takes(self, f.ptypes[j], t) or j == f.vararg or j == f.kwarg or len(f.node.kids) < 3:
         return False
-    if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or f.deco != "":
+    if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or (f.deco != "" and f.deco != "staticmethod" and f.deco != "classmethod"):
         return False
     # (a constructor too, whose fields join: join_hint; but the one @dataclass writes, whose
     # parameters are its fields: pcoerce)
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
+
+
+def takes_late(self, f: FnInfo, j: int, t: str) -> bool:
+    # (call_fn) does a value of type t for parameter j of f, a call's argument or default value
+    # (default_late), compile f for its own type, where the call does not go through a
+    # bound method's cache: ann_param's argument, of a function or an ordinary class's method
+    # (a hierarchy's too, but for a list/dict subclass or a tuple for a container parameter
+    # there), not a specialization's, a template's or a protocol's
+    return not self.rtmode and ann_param(self, f, j, t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, t) or seq_parameter(self, f, j, t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces))
+
+
+def gen_default_late(self, f: FnInfo, j: int, t: str) -> bool:
+    # does default value type t of parameter j of f, annotated float, int or str (ANNTYPES),
+    # stay as it is, as CPython keeps it: an int or a bool literal for a float, an enum member
+    # for an int or a str (ann_takes), where a call that leaves the argument out then compiles
+    # f for that type (takes_late), as it does a given one
+    return f.ptypes[j] in ANNTYPES and t != f.ptypes[j] and t != "" and ann_takes(self, f.ptypes[j], t) and takes_late(self, f, j, t)
 
 
 def int_args_first(self, f: FnInfo, npre: int, args: list[Node]) -> list[Node]:
@@ -2935,9 +2956,11 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             self.err(f"{short(f.cls)}.{f.name}() needs an instance of {short(f.cls)}")
         if not direct:
             return self.virtual_call(f, pre, args, want, none, resultsoft, got)
-    if f.ll not in self.called and f.ll in self.lazyat:
+    pending = len(f.joins) > 0 and len([j for j in f.joins if f.ptypes[j] == ""]) > 0
+    if f.ll not in self.called and f.ll in self.lazyat and not pending:
         hpush(self.wake, self.lazyat[f.ll])
-    self.called[f.ll] = True
+    if not pending:
+        self.called[f.ll] = True  # (one whose parameter has no type yet is called once it has one: exc_join_call)
     special = False
     if f.cls in self.ifaces:
         # An operator looks up its method on the class. The same protocol may also
@@ -2982,7 +3005,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     making = f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and pre[0].t == f.cls and f.cls in self.tmpl and len(hint) == 0
     made: dict[str, str] = {}  # (the parameters given an empty display that the object's __init__ makes: fresh_param)
     for i in range(np):
-        own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
+        own = i < len(pre) and not self.rtmode and i not in f.joins and bparameter(self, f, i, pre[i].t)
         # (an exception class's constructor evaluates its arguments first, exc_object: an int for
         # a float parameter of its __init__, or an enum member for an int or str one, compiles
         # __init__ for it, as an argument of another class's constructor does: ann_param)
@@ -2990,7 +3013,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         v = pre[i] if i < len(pre) else Val("", "")
         if own and v.t == "None":
             v = Val(v.v, self.optional(f.ptypes[i]))  # comparison's None arm (bparameter)
-        vals.append(self.pcoerce(v, "" if own or exc_ann else f.ptypes[i], f, i) if i < len(pre) else v)
+        vals.append(self.pcoerce(v, "" if own or exc_ann or i in f.joins else f.ptypes[i], f, i) if i < len(pre) else v)
         sources.append(self.nokey)
         late = late or own or exc_ann
     pos = len(pre)
@@ -3067,10 +3090,12 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         passing = self.fn.build.idpass
         self.fn.build.idpass = self.id_move(e)
         try:
-            if pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
+            if j in f.joins:
+                vals[j] = arg  # (as it is, which its parameter's type joins: exc_join_call)
+            elif pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
                 vals[j] = arg
                 storage_retry = True
-            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, arg.t) or seq_parameter(self, f, j, arg.t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces)):
+            elif cache is None and takes_late(self, f, j, arg.t):
                 # an int for a float parameter, or an enum member for an int or str one (PEP 484
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
                 # as a template's does (see instance). Not a protocol's method: its table's entries
@@ -3109,6 +3134,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             pre[0] = Val(wrapped.v, "env")
     df = self.dflt_fn(f)
     facs: list[int] = []  # (the parameters whose default is a dataclass field's default_factory)
+    dflt_late: list[int] = []  # (those whose default compiles f for its own type: default_late)
     for j in range(np):
         if vals[j].t == "":
             t = f.ptypes[j]
@@ -3132,6 +3158,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                     vals[j].idfrom = self.mload('dyn', ba)
             elif df.dglob[j] != "":
                 t = t if t != "" else df.dtypes[j]
+                if cache is None and j < len(df.dtypes) and df.dtypes[j] != t and self.default_late(f, j, df.dtypes[j]):
+                    t = df.dtypes[j]  # (a default kept as it is, see default_late)
+                    late = True
+                    dflt_late.append(j)
                 t = inferred_container_default_type(self, df, j, t)
                 vals[j] = Val(self.mload(t, df.dglob[j]), t)
                 if self.fn_identity(df) and numeric_identity(t):
@@ -3139,13 +3169,21 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             else:
                 if lits is not None and f.params[j] in lits:
                     t = self.selector_type(t, lits[f.params[j]])
-                vals[j] = self.pcoerce(self.expr(f.defaults[j], t), t, f, j)
+                dv = self.expr(f.defaults[j], t)
+                if j in f.joins:
+                    vals[j] = dv  # (see exc_join_call)
+                elif cache is None and t == f.ptypes[j] and dv.t != t and self.default_late(f, j, dv.t):
+                    vals[j] = dv  # (an int or a bool literal for a float, kept as it is: default_late)
+                    late = True
+                    dflt_late.append(j)
+                else:
+                    vals[j] = self.pcoerce(dv, t, f, j)
             if f.params[j] in f.sentinels and vals[j].t == "dyn" and not self.is_declined(sentinel_attempt(self, f)):
                 # (a sentinel parameter's default, of an Any annotation under dynamic Any: the
                 # sentinel itself, passed as an object as a given one is, see sent above)
                 vals[j] = self.coerce(vals[j], OBJECTC, "")
                 sentinel_try = sentinel_attempt(self, f)
-            if vals[j].t != f.ptypes[j] and bparameter(self, f, j, vals[j].t):
+            if vals[j].t != f.ptypes[j] and j not in f.joins and bparameter(self, f, j, vals[j].t):
                 late = True  # (a shared default keeps its actual tagged item layout)
     for fl in self.dc_fields(self.classes[f.cls]) if len(facs) > 0 else []:
         # a dataclass field's default_factory, called for each object (see dc_factory), after
@@ -3154,6 +3192,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             if f.params[j] == fl or f.params[j] == fl + ".factory":
                 vals[j] = self.call_fn(self.classes[f.cls].methods[fl + ".factory"], [], [])
     self.line = line
+    if len(f.joins) > 0 and cache is None and self.exc_join_call(f, vals):
+        return Val("undef", "None")  # (a dry run's construction, whose types join nothing: exc_join_call)
+    if pending:
+        # (an exception class's __init__ that exc_join_call typed for the rest of this pass: called)
+        if f.ll not in self.called and f.ll in self.lazyat:
+            hpush(self.wake, self.lazyat[f.ll])
+        self.called[f.ll] = True
     if storage_retry:
         return Val("undef", f.ret if f.ret != "" else "None")
     if cache is not None:
@@ -3218,7 +3263,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         if sentinel_try != "":
             self.xtry = sentinel_try  # (an error compiling the instance declines it: sentinel_attempt)
         try:
-            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm)
+            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm, dflt=dflt_late)
         finally:
             if sentinel_try != "":
                 self.xtry = outer

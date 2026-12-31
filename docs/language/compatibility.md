@@ -829,8 +829,11 @@ Other rejections:
   branches, loops or a `for` target. `len`, `int`, `float` and `ord` raise at runtime.
   Statically resolved branches can reinitialize the parameter; see [templates](typing.md#function-and-method-templates).
 - **Class templates:** fields specialized from `None`; unspecialized class annotations where
-  context cannot select a specialization; unannotated exception constructors; mixing two
-  specializations in one variable or container.
+  context cannot select a specialization; mixing two specializations in one variable or
+  container.
+- **Exception classes:** an unannotated `__init__` parameter given types that no one type holds
+  (two classes, or a class or a container with another type), given none by a compiled
+  construction, or in an imported module's class ([exception classes without annotations](typing.md#exception-classes-without-annotations)).
 
 ### Objects and operators
 
@@ -880,8 +883,9 @@ See [object protocols](semantics.md#object-protocols) and
   functions, including inside containers; comparing containers of functions.
 - **Closures:** capturing possibly unassigned or later-unbound enclosing variables, or
   comprehension variables; a decorated nested function capturing its own name; classes
-  defined in functions but those directly in one that runs at most once, whose methods read
-  none of its names ([classes inside functions](typing.md#classes-inside-functions)). An
+  defined in functions but those directly in one that runs at most once, or in one that may run
+  more than once whose objects stay in each run, whose methods read only names it binds once
+  before the class statement ([classes inside functions](typing.md#classes-inside-functions)). An
   undecorated nested function may reference itself.
 
 ### Classes, dataclasses and NamedTuples

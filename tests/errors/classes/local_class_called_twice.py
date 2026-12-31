@@ -1,4 +1,4 @@
-# error: local_class_called_twice.py:4: error: a class inside a function is not supported: make() is no function that runs at most once
+# error: local_class_called_twice.py:3: error: the result of make() is not supported: make.<locals>.Box is a class inside make(), which may run more than once, making a new class
 # CPython makes a new class each time make() runs: it prints False
 def make(n: int):
     class Box:

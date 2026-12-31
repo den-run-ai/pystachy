@@ -1248,7 +1248,7 @@ def comparison_missing(n: Node, aliases: list[str], fields: dict[str, str]) -> N
         comparison_missing(kid, aliases, fields)
 
 
-def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
+def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "", dflt: list[int] | None = None) -> FnInfo:
     # the function template f compiles to for arguments of types ts, compiled when first
     # needed, in the middle of the function that calls it: its first return statement
     # decides what it returns; nnp: the parameters whose objects are known not to be None;
@@ -1473,13 +1473,24 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     self.retainers[who] = self.retainers.get(who, 0) + size
     maybe = [f.params[j] for j in range(len(ts)) if ts[j] in self.classes and f.params[j] not in g.nnp and self.dispatches(f, f.params[j])]
     why = f", where {' and '.join(maybe)} may be None: only a new object or self is known not to be None, which decides isinstance(), hasattr() and 'is None' at compile time" if len(maybe) > 0 else ""
-    nums = [f.params[j] for j in late if f.ptypes[j] == "float"]
+    # (a default value that the call leaves to the parameter, default_late, is no argument it
+    # passes: its own words name the default)
+    left = dflt if dflt is not None else []
+    nums = [f.params[j] for j in late if f.ptypes[j] == "float" and j not in left]
     if len(nums) > 0 and cmpfields == "":
         why += f", which passes an int for the float parameter {' and '.join(nums)}: pass a float, as in 1.0 or float(x), to compile it as annotated"
+    dnums = [f.params[j] for j in late if f.ptypes[j] == "float" and j in left]
+    if len(dnums) > 0 and cmpfields == "":
+        if len(dnums) == 1:
+            why += f", which leaves out the float parameter {dnums[0]}, whose default is an int, which the function is compiled for where the argument is left out: write the default as a float, as in 0.0, to compile it as annotated"
+        else:
+            why += f", which leaves out the float parameters {' and '.join(dnums)}, whose defaults are ints, which the function is compiled for where the arguments are left out: write the defaults as floats, as in 0.0, to compile it as annotated"
     for j in late if cmpfields == "" else []:
         if seq_parameter(self, f, j, ts[j]):
             why += f", which passes a {typestr(ts[j]) if size <= 256 else 'tuple'} for the Sequence parameter {f.params[j]}: pass a {typestr(unopt(f.ptypes[j]))} to compile it as annotated"
-        if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
+        if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float" and j in left:
+            why += f", which leaves out the {f.ptypes[j]} parameter {f.params[j]}, whose default is a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])}, which the function is compiled for where the argument is left out: write its .value as the default to compile it as annotated"
+        elif f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
             # (an enum member for an int or str parameter: ann_param)
             why += f", which passes a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])} for the {f.ptypes[j]} parameter {f.params[j]}: pass its .value to compile it as annotated"
     shown_ts = list(ts)

@@ -340,6 +340,8 @@ def gen_early_default(self, f: FnInfo, j: int) -> None:
     if bad != "":
         self.set_param(f, "dglob", j, "!" + bad)
         return
+    if t in ANNTYPES and self.default_late(f, j, self.modtype(f.defaults[j], f.mod)):
+        t = self.modtype(f.defaults[j], f.mod)  # (a default kept as it is: Gen.default_late)
     if t == "":
         t = self.modtype(f.defaults[j], f.mod)
         if t == "" or "?" in t:
@@ -414,7 +416,9 @@ def gen_hoist(self, f: FnInfo) -> None:
                 self.set_param(f, "dglob", j, "=None")  # a None value is no global: calls pass None
                 continue
             self.set_param(f, "dtypes", j, v.t)
-            value = self.coerce(v, t) if t != "" else v
+            # (a default that the parameter takes as it is, an enum member for an int or a str,
+            # keeps its type: a call that leaves it out compiles the function for it, default_late)
+            value = self.coerce(v, t) if t != "" and not self.default_late(f, j, v.t) else v
             self.set_param(f, "dglob", j, self.hidden(f"@d.{f.ll[1:]}.{f.params[j]}", value))
             if self.fn_identity(f) and numeric_identity(value.t):
                 self.hidden(f.dglob[j] + ".box", self.dyn_id_box(value))
