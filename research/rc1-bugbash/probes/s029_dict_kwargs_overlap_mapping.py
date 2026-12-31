@@ -1,0 +1,6 @@
+d = dict({"a": 1, "b": 2}, b=3, c=4)
+print(d)
+d2 = dict([("a", 1), ("a", 2)], a=3)
+print(d2)
+d3 = dict(zip("xy", [1, 2]), z=0)
+print(d3)

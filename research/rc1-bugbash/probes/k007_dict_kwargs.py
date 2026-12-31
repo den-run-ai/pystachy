@@ -1,0 +1,6 @@
+opts = dict(scale=10, unit="cm")
+print(opts, sorted(opts))
+d2 = dict({"a": 1}, b=2, c=3)
+print(d2)
+d3 = dict([("x", 1)], y=2)
+print(d3)

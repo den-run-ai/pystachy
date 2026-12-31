@@ -1,0 +1,5 @@
+print(int.from_bytes([1, 2, 3], "big"))
+print(int.from_bytes(bytearray(b"\x01\x00"), "little"))
+print(int.from_bytes(b"", "big"))
+print((1024).to_bytes(2))
+print(int.from_bytes(b"\x00\x10"))
