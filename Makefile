@@ -10,6 +10,8 @@ SELF_IRCHECK = PYSTACHY_IRCHECK=$${PYSTACHY_IRCHECK:-0}
 PY ?= $(shell command -v python3.13 || command -v python3)
 export PYSTACHY_LLVM ?= $(shell $(PY) -c 'import pystachy; print(pystachy.llvm_dir())')
 COMPILER_SOURCES := pystachy.py lib/_pystachy_cache.py $(wildcard src/*.py src/pystachy_compiler/*.py)
+# the runtime written in the subset: runtime.py and the parts it names (tools/split_runtime.py)
+RUNTIME_PY := runtime.py $(wildcard runtime_py/*.py)
 # Experimental: lower only the temporary first-stage compiler's AOT tier.
 BOOTSTRAP_AOT_OPT ?= 2
 STAGE1_BUILD = $(SELF_IRCHECK) PYSTACHY_AOT_OPT="$(BOOTSTRAP_AOT_OPT)" $(PY) pystachy.py build pystachy.py -o build/pystachy1 --emit-ir build/stage1.ll
@@ -29,7 +31,7 @@ else
 STAGE2_STEP = $(STAGE2_BUILD)
 endif
 
-pystachy: $(COMPILER_SOURCES) runtime.c runtime.py $(wildcard ryu/*.c ryu/*.h mpz/*.c)
+pystachy: $(COMPILER_SOURCES) runtime.c $(RUNTIME_PY) $(wildcard ryu/*.c ryu/*.h mpz/*.c)
 	mkdir -p build
 	$(STAGE1_STEP)
 	$(STAGE2_STEP)
@@ -236,7 +238,7 @@ bench-match: $(BENCH_COMPILER)
 # that of native int keys, which compares no strs, or dict_find_obj, the generic one, whose tuple
 # items it compares as dict_find_ktag does (keq); all four are runtime.py's
 LLVMBIN = $(if $(PYSTACHY_LLVM),"$(PYSTACHY_LLVM)/")
-dictprobe: tools/dictprobe.c runtime.c runtime.py pystachy
+dictprobe: tools/dictprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/dictprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/dictprobe.c -o build/dictprobe.ll
@@ -258,7 +260,7 @@ dictprobe: tools/dictprobe.c runtime.c runtime.py pystachy
 # dropped pointer-free large arrays that are most of what is allocated run a collection every
 # 4 MiB of them; small objects, large arrays among more small objects and arrays of pointers,
 # every 32 MiB.
-listprobe: tools/listprobe.c runtime.c runtime.py pystachy
+listprobe: tools/listprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/listprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/listprobe.c -o build/listprobe.ll
@@ -269,7 +271,7 @@ listprobe: tools/listprobe.c runtime.c runtime.py pystachy
 
 # Shared container DAGs compare without expanding into their logical trees; dicts and sets of objects
 # compare without hashing them again, and those hashed by identity without the program's __eq__.
-eqprobe: tools/eqprobe.c runtime.c runtime.py pystachy
+eqprobe: tools/eqprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/eqprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/eqprobe.c -o build/eqprobe.ll
@@ -280,7 +282,7 @@ eqprobe: tools/eqprobe.c runtime.c runtime.py pystachy
 
 # Writable files' malloc'd buffers count as heap bytes: dropped files run collections, closes balance.
 # Text reads keep their per-byte helpers inline, including the EOF/error retry path.
-fileprobe: tools/fileprobe.c runtime.c runtime.py pystachy
+fileprobe: tools/fileprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/fileprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/fileprobe.c -o build/fileprobe.ll
@@ -293,7 +295,7 @@ fileprobe: tools/fileprobe.c runtime.c runtime.py pystachy
 	PYSTACHY_GC_STRESS=1 build/fileprobe
 
 # POSIX select prototype: real pipes, signal interruptions and timeout deadlines.
-selectprobe: tools/selectprobe.c runtime.c runtime.py pystachy
+selectprobe: tools/selectprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/selectprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/selectprobe.c -o build/selectprobe.ll
@@ -303,7 +305,7 @@ selectprobe: tools/selectprobe.c runtime.c runtime.py pystachy
 	PYSTACHY_GC_STRESS=1 build/selectprobe
 
 # Real weak references: no strong target edge, cleared before reuse, dead handles pruned.
-weakrefprobe: tools/weakrefprobe.c runtime.c runtime.py pystachy
+weakrefprobe: tools/weakrefprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/weakrefprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/weakrefprobe.c -o build/weakrefprobe.ll
@@ -313,7 +315,7 @@ weakrefprobe: tools/weakrefprobe.c runtime.c runtime.py pystachy
 	PYSTACHY_GC_STRESS=1 build/weakrefprobe
 
 # Any and union boxes take exact 16-byte slots: a pointer to a box's payload keeps it, one past its end does not.
-boxprobe: tools/boxprobe.c runtime.c runtime.py pystachy
+boxprobe: tools/boxprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/boxprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/boxprobe.c -o build/boxprobe.ll
@@ -341,7 +343,7 @@ unicode-audit: pystachy
 	$(PY) tools/unicode_audit.py
 
 # Code-point caches survive owned appends and GC; raw-byte joins invalidate unsafe counts.
-unicodeprobe: tools/unicodeprobe.c runtime.c runtime.py pystachy
+unicodeprobe: tools/unicodeprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/unicodeprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/unicodeprobe.c -o build/unicodeprobe.ll
@@ -351,7 +353,7 @@ unicodeprobe: tools/unicodeprobe.c runtime.c runtime.py pystachy
 	PYSTACHY_GC_STRESS=1 build/unicodeprobe
 
 # Bounded word scanning agrees with a scalar oracle and never crosses guard pages.
-bytescanprobe: tools/bytescanprobe.c runtime.c runtime.py pystachy
+bytescanprobe: tools/bytescanprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/bytescanprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/bytescanprobe.c -o build/bytescanprobe.ll
@@ -361,7 +363,7 @@ bytescanprobe: tools/bytescanprobe.c runtime.c runtime.py pystachy
 	PYSTACHY_GC_STRESS=1 build/bytescanprobe
 
 # Float conversion retains terminator bounds and avoids suitable ASCII temporaries.
-floatprobe: tools/floatprobe.c runtime.c runtime.py pystachy
+floatprobe: tools/floatprobe.c runtime.c $(RUNTIME_PY) pystachy
 	mkdir -p build
 	./pystachy rt runtime.py -o build/floatprobe-rt.ll
 	$(LLVMBIN)clang -O2 -S -emit-llvm tools/floatprobe.c -o build/floatprobe.ll
@@ -378,8 +380,8 @@ verify:
 # IR oracle for refactors (tools/irsame.sh): ./pystachy must emit what the compiler of commit REF (default
 # HEAD) emits -- IR, messages, exit status -- for every corpus program, or for FILES; irsame-py compares the
 # CPython-hosted compilers. build/ref holds REF's pystachy.py, src/, runtime.c (with ryu/ and mpz/, which it includes),
-# lib/ and stage-2 compiler, built as above and rebuilt only for another commit; each compiler uses the
-# runtime.c and lib/ beside it.
+# runtime.py (with runtime_py/, its parts, where REF has them), lib/ and stage-2 compiler, built as
+# above and rebuilt only for another commit; each compiler uses the runtime.c and lib/ beside it.
 REF ?= HEAD
 irsame: pystachy ref
 	PYSTACHY_HOME= tools/irsame.sh build/ref/pystachy ./pystachy $(FILES)
@@ -397,6 +399,7 @@ ref:
 	  git show $$c:pystachy.py > build/ref/pystachy.py && git show $$c:runtime.c > build/ref/runtime.c && \
 	  { ! git cat-file -e $$c:src 2> /dev/null || git archive $$c src | tar -xf - -C build/ref; } && \
 	  { ! git cat-file -e $$c:runtime.py 2> /dev/null || git show $$c:runtime.py > build/ref/runtime.py; } && \
+	  { ! git cat-file -e $$c:runtime_py 2> /dev/null || git archive $$c runtime_py | tar -xf - -C build/ref; } && \
 	  { ! git cat-file -e $$c:lib 2> /dev/null || git archive $$c lib | tar -xf - -C build/ref; } && \
 	  { ! git cat-file -e $$c:ryu 2> /dev/null || git archive $$c ryu | tar -xf - -C build/ref; } && \
 	  { ! git cat-file -e $$c:mpz 2> /dev/null || git archive $$c mpz | tar -xf - -C build/ref; } && \
@@ -546,6 +549,7 @@ check-fast-compiler:
 	$(PY) -m unittest discover -s tools -p test_compiler_stage_admission.py
 	$(PY) -m unittest discover -s tools -p test_compiler_abi_stages.py
 	$(PY) -m unittest discover -s tools -p test_runtime_records.py
+	$(PY) -m unittest discover -s tools -p test_runtime_parts.py
 
 check-fast-lean:
 	$(PY) -m unittest discover -s tools -p 'test_lean_boundary*.py'

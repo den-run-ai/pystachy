@@ -16,6 +16,7 @@ from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.pipeline import NormalizedProgram
+from src.pystachy_compiler.runtime_parts import runtime_parts
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
 from src.pystachy_compiler.symbols import FnInfo
@@ -98,6 +99,7 @@ COMPILER_SOURCES: list[str] = [
     'src/pystachy_compiler/program.py',
     'src/pystachy_compiler/program_cache.py',
     'src/pystachy_compiler/reflection.py',
+    'src/pystachy_compiler/runtime_parts.py',
     'src/pystachy_compiler/scalar_ir.py',
     'src/pystachy_compiler/scope.py',
     'src/pystachy_compiler/source_lines.py',
@@ -2185,8 +2187,13 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
 
 
 def runtime_ir(path: str, src: str, cache: bool) -> str:
+    return runtime_parts_ir(path, src, cache, {})
+
+
+def runtime_parts_ir(path: str, src: str, cache: bool, parts: dict[str, str]) -> str:
     # runtime.py (path, whose text, read as RAW, is src): the part of the runtime written in the
-    # subset. Its pys_* functions are defined under their C names, with runtime.c's types, and
+    # subset, with the parts it names (runtime_parts.py; their texts are parts', by path, or their
+    # files'). Its pys_* functions are defined under their C names, with runtime.c's types, and
     # llvm-link joins them to runtime.c's code (runtime.c keeps a prototype of each). It imports only
     # builtin modules, and nothing runs its module code, so it holds only functions.
     g = Gen()
@@ -2199,6 +2206,7 @@ def runtime_ir(path: str, src: str, cache: bool) -> str:
     try:
         ld = Loader([])
         ld.rtmode = True
+        ld.rtparts = parts
         loaded = timing_start()
         mods = ld.program(path, src)
         timing_end("runtime.load", loaded)
@@ -2393,6 +2401,17 @@ def compiler_home() -> str:
         if not os.path.exists(home + "/runtime.c"):
             home = home + "/.."
     return home
+
+
+def home_parts(rtpy: str) -> list[str]:
+    # the parts that the runtime.py at path rtpy names (runtime_parts.py), relative to its directory
+    try:
+        f = open(rtpy, "r", encoding=RAW)
+        src = f.read()
+        f.close()
+        return runtime_parts(src)
+    except OSError:
+        return []
 
 
 def compiler_version(home: str) -> str:
@@ -3119,7 +3138,7 @@ def main() -> None:
     home = compiler_home()
     dirs = program_dirs(diagnostics.SRC, home)
     cache_start = timing_start()
-    pcroot, pccontext, pcexe = cached_run.prepare(cmd, diagnostics.SRC, me, home, dirs, llvm_dir(), RTPARTS)
+    pcroot, pccontext, pcexe = cached_run.prepare(cmd, diagnostics.SRC, me, home, dirs, llvm_dir(), RTPARTS + home_parts(home + "/runtime.py"))
     timing_end("program.cache_lookup", cache_start)
     if pcexe != "":
         timing_end("driver.prepare_run", total)
@@ -3211,6 +3230,9 @@ def main() -> None:
     rtpy = home + "/runtime.py"
     if not os.path.exists(rtc) or not os.path.exists(rtpy):
         fail("cannot find runtime.c and runtime.py next to the compiler; set PYSTACHY_HOME to the directory that holds them", 0)
+    for p in home_parts(rtpy):
+        if not os.path.exists(home + "/" + p):
+            fail(f"cannot find {p} in {home}: runtime.py names it as a part of the runtime; set PYSTACHY_HOME to a directory that holds the whole runtime", 0)
     # PYSTACHY_CFLAGS: extra clang flags (e.g. -fsanitize=undefined) for the runtime and the AOT link.
     # AddressSanitizer also instruments an AOT/extension program's generated definitions,
     # separately from the cached runtime so its already-instrumented code is not processed twice.
@@ -3251,14 +3273,15 @@ def main() -> None:
     # The cached runtime: runtime.c's bitcode linked to runtime.py's, which the compiler that runs
     # compiles, in build/runtime-py-<L>-<K>.bc, with the JIT tier's machine code from it in its .o. K is
     # the fnv() of all they are made from: the bytes of runtime.c, of the files it includes (RTPARTS),
-    # of runtime.py and of the compiler (its executable, or pystachy.py under CPython: another compiler
-    # may compile runtime.py differently, and the bootstrap checks that its stages do not), the flags
-    # above, the files of clang, llvm-as, llvm-link and opt (through symbolic links: another LLVM is
-    # other files), with their stat3(), and with a flag that asks for the native CPU, the host's
-    # (CPUID). L is the fnv() of the same but the bytes and times: publishing a runtime removes the
-    # others of its L, so that build/ keeps one per compiler, flag set and LLVM. (Older compilers run
-    # with the same home keep theirs under other names: runtime-py-<hash of the flags>.bc, and
-    # runtime.bc or runtime-<hash>.bc before runtime.py.)
+    # of runtime.py and of each part it names (runtime_parts.py), and of the compiler (its executable,
+    # or pystachy.py under CPython: another compiler may compile runtime.py differently, and the
+    # bootstrap checks that its stages do not), the flags above, the files of clang, llvm-as,
+    # llvm-link and opt (through symbolic links: another LLVM is other files), with their stat3(),
+    # and with a flag that asks for the native CPU, the host's (CPUID). L is the fnv() of the same
+    # but the bytes and times: publishing a runtime removes the others of its L, so that build/
+    # keeps one per compiler, flag set and LLVM. (Older compilers run with the same home keep theirs
+    # under other names: runtime-py-<hash of the flags>.bc, and runtime.bc or runtime-<hash>.bc
+    # before runtime.py.)
     # The tools are PYSTACHY_LLVM's, or where the shell's own search of PATH finds them (command -v,
     # which skips directories and files that are not executable), and so is this compiler when it was
     # run by name; CPython opens a script in the current directory, with no search. The runtime is
@@ -3326,7 +3349,8 @@ def main() -> None:
     known = "".join([f"{k} {memo[k]}\n" for k in memo])
     rc = hashed(rtc, memo, now, False)
     rs = [hashed(home + "/" + p, memo, now, False) for p in RTPARTS]
-    rp = hashed(rtpy, memo, now, False)
+    rp = hashed(rtpy, memo, now, True)  # (read: it names the parts, whose hashes follow)
+    rq = [hashed(home + "/" + p, memo, now, False) for p in runtime_parts(rp[0])]
     # (the JIT runner's source, hashed here so that runtime-py.hashes keeps its hash too)
     rj = hashed(home + "/lljit.c", memo, now, False) if runner == "auto" and PLATFORM == "linux" else ("", "")
     rm = ("", "")
@@ -3342,26 +3366,31 @@ def main() -> None:
         trusted = trusted and settled(born, t0) and "" not in component_hashes
         trusted = trusted and [stat3(p) for p in sources] == sourceborn
         trusted = trusted and len([st for st in sourceborn if not settled(st, t0)]) == 0
-    key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + runtime_inputs))
+    key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + [x[1] for x in rq] + runtime_inputs))
     rtb = f"{cache}/runtime-py-{lin}-{key}.bc"
     rtir = ""
     timing_end("runtime.cache_lookup", cache_start)
     if not trusted or not os.path.exists(rtb):
-        # the bytes of runtime.c, of the files it includes and of runtime.py, read once: the runtime is
-        # built from them, and named by their hash, so that an edit while it is built names another
-        # runtime, which a later run builds
+        # the bytes of runtime.c, of the files it includes, of runtime.py and of its parts, read once:
+        # the runtime is built from them, and named by their hash, so that an edit while it is built
+        # names another runtime, which a later run builds
         rc = hashed(rtc, memo, now, True)
         rs = [hashed(home + "/" + p, memo, now, True) for p in RTPARTS]
         rp = hashed(rtpy, memo, now, True)
-        key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + runtime_inputs))
+        pyparts = runtime_parts(rp[0])
+        rq = [hashed(home + "/" + p, memo, now, True) for p in pyparts]
+        key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + [x[1] for x in rq] + runtime_inputs))
         rtb = f"{cache}/runtime-py-{lin}-{key}.bc"
-        if (not trusted or not os.path.exists(rtb)) and rc[1] != "" and rp[1] != "" and "" not in [x[1] for x in rs]:
+        if (not trusted or not os.path.exists(rtb)) and rc[1] != "" and rp[1] != "" and "" not in [x[1] for x in rs] and "" not in [x[1] for x in rq]:
             # (an error in runtime.py exits: the private directory is made again after it)
             os.rmdir(tmp)
             src = diagnostics.SRC
             diagnostics.SRC = rtpy
             frontend = timing_start()
-            rtir = runtime_ir(rtpy, rp[0].replace("\r\n", "\n").replace("\r", "\n"), True)
+            texts: dict[str, str] = {}
+            for i in range(len(pyparts)):
+                texts[home + "/" + pyparts[i]] = rq[i][0].replace("\r\n", "\n").replace("\r", "\n")
+            rtir = runtime_parts_ir(rtpy, rp[0].replace("\r\n", "\n").replace("\r", "\n"), True, texts)
             timing_end("runtime.frontend", frontend)
             diagnostics.SRC = src
             tmp = tempfile.mkdtemp()
@@ -3487,7 +3516,7 @@ def main() -> None:
             os.rmdir(tmp + "/" + d)
         usebc = part
     elif not trusted or not os.path.exists(rtb):
-        code = 1  # (runtime.c, a file it includes or runtime.py cannot be read)
+        code = 1  # (runtime.c, a file it includes, runtime.py or a part it names cannot be read)
     if code == 0 and cmd == "run" and (rtir != "" or not os.path.exists(rto)):
         # (from the bitcode, so runtime.py's part is in it; sanitizer passes instrumented the runtime already.
         # -x ir: clang would take a name not ending in .bc, as part's, for a linker input, and do nothing)
