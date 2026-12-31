@@ -19,5 +19,6 @@ ignore = [
 fixable = []
 
 [lint.per-file-ignores]
+"runtime.py" = ["F403"]  # its parts, as `from runtime_py.NAME import *` (tools/split_runtime.py)
 "tools/rtcheck.py" = ["B023"]  # closures called inside their loop, by design
 "tools/re_fuzz.py" = ["B023"]  # (the same)

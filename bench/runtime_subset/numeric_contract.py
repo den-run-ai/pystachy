@@ -92,6 +92,7 @@ def checkout_info(path, *, compiler_sources=False):
     files = [path / "runtime.c"]
     if compiler_sources:
         files += [path / "runtime.py", path / "pystachy.py"]
+        files += sorted((path / "runtime_py").glob("*.py"))
         files += sorted((path / "src" / "pystachy_compiler").rglob("*.py"))
     inputs = {str(file.relative_to(path)): digest(file) for file in files}
     return {
@@ -272,6 +273,8 @@ def main():
         report["after"] = checkout_info(args.after, compiler_sources=args.compiler is None)
         # Native mode also needs hashes of the runtime inputs, independent of the binary.
         report["after"]["inputs_sha256"]["runtime.py"] = digest(args.after / "runtime.py")
+        for part in sorted((args.after / "runtime_py").glob("*.py")):
+            report["after"]["inputs_sha256"][str(part.relative_to(args.after))] = digest(part)
         report["compiler"] = {"mode": "native" if args.compiler else "hosted", "path": str(args.compiler or sys.executable)}
         if args.compiler:
             report["compiler"]["sha256"] = digest(args.compiler)

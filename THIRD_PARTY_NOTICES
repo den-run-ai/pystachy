@@ -26,9 +26,9 @@ Its text conversion and arithmetic follow CPython 3.13.16's Objects/longobject.c
 at commit cbc944f4bc59639a444dd971c737788ba2283a91 (long_from_binary_base,
 long_from_non_binary_base, long_to_decimal_string_internal, x_add, x_sub, v_iadd,
 v_isub, x_mul, kmul_split, k_mul, k_lopsided_mul, x_divrem and divrem1), as does
-runtime.c's true division of promoting ints (long_true_divide); those parts are
-derived from Python and are used under the Python Software Foundation License
-Version 2 and copyright notice below.
+the true division of promoting ints in runtime_py/arithmetic.py (long_true_divide);
+those parts are derived from Python and are used under the Python Software Foundation
+License Version 2 and copyright notice below.
 
 Karpathy microGPT benchmark (bench/microgpt/, bench/smoke/ml.py)
 --------------------------------------------
@@ -864,11 +864,11 @@ Software License, Version 1.0. Pystachy uses them under the Boost Software Licen
 whose text is in ryu/LICENSE-Boost; their copyright notice ("Copyright 2018 Ulf Adams") is kept in
 each file's header.
 
-CPython's list sort (runtime.py)
---------------------------------
+CPython's list sort (runtime_py/lists.py)
+-----------------------------------------
 
-The list sort in runtime.py (the section that starts with "list.sort(): CPython 3.13's
-timsort") is a port of the sort in CPython 3.13's Objects/listobject.c, designed in
+The list sort in runtime_py/lists.py, a part of runtime.py (the section that starts with
+"list.sort(): CPython 3.13's timsort") is a port of the sort in CPython 3.13's Objects/listobject.c, designed in
 Objects/listsort.txt. It is a derivative work of Python and is used under the Python
 Software Foundation License Version 2, reproduced below.
 
@@ -885,16 +885,16 @@ CPython makes them; key= and the type-specialized compare functions are left out
 floats are merged with branch-free selects; and the merge buffer is memory that Pystachy's
 garbage collector scans.
 
-CPython's gamma functions, isclose() and vector norm (runtime.c, runtime.py)
-------------------------------------------------------------------------
+CPython's gamma functions, isclose() and vector norm (runtime.c, runtime_py/nums.py)
+-------------------------------------------------------------------------------------
 
 math.gamma() and math.lgamma() in runtime.c (the section that starts with "math.gamma and
 math.lgamma are CPython 3.13.16's m_tgamma and m_lgamma") are CPython 3.13.16's m_sinpi,
 lanczos_sum, m_tgamma and m_lgamma from Modules/mathmodule.c (SHA-256
 e9370d6380c154d620ab7d5b54727aedb6c19e786156974445b965d1dd9a233a), with their constants and
-comments; pys_m_isclose in runtime.py is that file's math_isclose_impl, translated
+comments; pys_m_isclose in runtime_py/nums.py is that file's math_isclose_impl, translated
 to typed Python with the same comparisons and arithmetic order. pys_m_hypot,
-pys_m_hypot_list and pys_m_dist in runtime.py are its vector_norm, with math_hypot's and
+pys_m_hypot_list and pys_m_dist in runtime_py/nums.py are its vector_norm, with math_hypot's and
 math_dist's handling of infinities and NaNs, translated to typed Python with the same
 arithmetic order: the coordinates are read twice rather than copied, and frexp() and
 ldexp() are done on the largest coordinate's bits.

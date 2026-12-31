@@ -2241,8 +2241,8 @@ I pys_ceil(double d);
    tuple's item, the box of an int | None of a module that opts in, a field), its two words
    (jbig).
    skip treats R as a leaf; value operations follow it without changing the slot layout.
-   The walks themselves (repr, ==, ordering) are runtime.py's ("repr, equality and ordering by a
-   type descriptor"); what they ask of this file follows, with this file's own walks (the hashes
+   The walks themselves (repr, ==, ordering) are runtime.py's (runtime_py/descriptors.py, "repr,
+   equality and ordering by a type descriptor"); what they ask of this file follows, with this file's own walks (the hashes
    of keys, dynamic values, the sort), which step through a descriptor with runtime.py's skip.
    A dict's key kind and a set's element kind (Dict.kind) and their tuples' items have P<id> and
    H<id> where the type is a class: P where no class its objects may be of defines __eq__ or
@@ -2699,7 +2699,7 @@ List *pys_bytes_list(Str *s);   /* runtime.py's: list(b), a list[int] */
 I pys_hash_str(Str *s);                  /* the hash functions are in runtime.py */
 I pys_hash_int(I k);
 /* The hashes of keys that a descriptor describes, their comparison and the probes of their tables
-   are runtime.py's ("keys by descriptor"): this file's dynamic values and tools/dictprobe.c take
+   are runtime.py's (runtime_py/descriptors.py, "keys by descriptor"): this file's dynamic values and tools/dictprobe.c take
    them through these, and runtime.py counts what dictprobe.c counts through the probes below */
 void pys_rt_keyeq_probe(void) { DICT_KEYEQ(); }
 void pys_rt_hash_generic_probe(void) { DICT_HASH_GENERIC(); }
@@ -2710,7 +2710,7 @@ __attribute__((unused)) static inline I hitem(I k, const char *d) { return pys_r
 __attribute__((unused)) static inline uint64_t hobj(I kind, I k) { return (uint64_t)pys_rt_hobj(kind, k); }
 I pys_rt_hbig(Dict *d, Mpz *m);   /* runtime.py's */
 static uint64_t hbig(Dict *d, Mpz *m) { return (uint64_t)pys_rt_hbig(d, m); }
-/* The dict's table is runtime.py's (dicts): the probes of int and str keys, insertion, deletion,
+/* The dict's table is runtime.py's (runtime_py/dicts.py): the probes of int and str keys, insertion, deletion,
    the rebuilds, the copies and the entry points the compiler calls. A lookup's result there is an
    idx slot, or below zero where the key is not there: -1 in a dict with no table, else -2 less the
    slot an insertion of the key takes, and the keys that a descriptor describes are runtime.py's
@@ -3107,7 +3107,7 @@ Str *pys_rt_dyn_call_text(Str *(*convert)(Dyn *), Dyn *value) { return convert(v
    collector moves nothing, so neither changes while the value lives) */
 I pys_dyn_id(Dyn *x) { return DKIND(x) >= DK_STR && !(x->t->flags & DF_BOXID) ? x->v : (I)x; }
 void pys_dict_entry_del(Dict *d, I e);   /* runtime.py's */
-/* The set's table is runtime.py's (sets): its probes, insertions, resizes, merges and the entry
+/* The set's table is runtime.py's (runtime_py/sets.py): its probes, insertions, resizes, merges and the entry
    points the compiler calls, s.pop() of a promoting int too. What it asks of this file follows:
    the hash and the equality of the elements that a type descriptor describes, which may run the
    program's code, the kind of memory a table of such elements needs, and the KeyErrors, whose

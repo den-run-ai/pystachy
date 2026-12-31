@@ -83,7 +83,7 @@ class ContractLaneTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for name in ("tests", "tests/programs", "tests/programs/x", "tests/errors", "tests/errors/x",
-                     "tests/ffi", "tools", "src", "lib", "ryu", "mpz", "bin"):
+                     "tests/ffi", "tools", "src", "lib", "ryu", "mpz", "runtime_py", "bin"):
             (self.root / name).mkdir()
         copy_scripts(self.root)
         for name in ("pystachy.py", "runtime.py", "runtime.c", "tests/programs/x/example.py"):

@@ -96,7 +96,7 @@ def provenance(root: Path, compiler: str, paths: list[Path]) -> dict:
     return {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "revision": git("rev-parse", "HEAD"),
-        "working_tree_diff": git("diff", "HEAD", "--", "examples/route", "tools/example_bench.py", "pystachy.py", "src", "runtime.c", "runtime.py", "lib"),
+        "working_tree_diff": git("diff", "HEAD", "--", "examples/route", "tools/example_bench.py", "pystachy.py", "src", "runtime.c", "runtime.py", "runtime_py", "lib"),
         "python": sys.version,
         "python_executable": sys.executable,
         "platform": platform.platform(),

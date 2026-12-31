@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import check_lean_companion as companion
+from split_runtime import whole_runtime
 
 # list_identity_slow's allocation of the materialized array (big_companion makes one alike)
 IDENTITY_ALLOCATION = 'ids = pys_alloc((_rt.get(l, "List.cap") + 1) * 8)\n        _rt.put(ids, 0, kind & 11)'
@@ -32,7 +33,8 @@ class RuntimeCompanionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.runtime = companion.ROOT / "runtime.c"
         cls.source = cls.runtime.read_text()
-        cls.python = (companion.ROOT / "runtime.py").read_text(encoding="utf-8")
+        # (runtime.py with its parts as one file, which a mutant of it replaces)
+        cls.python = whole_runtime(companion.ROOT / "runtime.py")
         cls.candidate = companion.normalize_runtime(cls.runtime)
 
     def changed(self, old, new):

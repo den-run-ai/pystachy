@@ -399,7 +399,7 @@ def benchmark_suite(name, args, result, checkpoint):
 def source_hashes():
     paths = (set(ROOT.glob("*.py")) | set(HERE.glob("*.py")) | set(HERE.glob("*.c"))
              | set((HERE / "inputs").iterdir()))
-    for directory in ("src", "lib", "ports"):
+    for directory in ("src", "lib", "ports", "runtime_py"):
         paths.update((ROOT / directory).rglob("*.py"))
     paths.update((ROOT / "tools").glob("pytest_native*.py"))
     for directory in ("runtime.c", "runtime.py", "lljit.c", "ryu", "mpz"):

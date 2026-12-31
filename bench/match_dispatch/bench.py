@@ -73,7 +73,7 @@ def metadata(compiler, env, timeout):
         return execute(command, env, timeout)["stdout"].strip()
     sources = [ROOT / name for name in ("pystachy.py", "runtime.py", "runtime.c", "VERSION",
                                        "tools/bench_extended.py")]
-    for directory in ("src", "lib", "mpz", "ryu", "bench/match_dispatch"):
+    for directory in ("src", "lib", "runtime_py", "mpz", "ryu", "bench/match_dispatch"):
         sources.extend(path for path in (ROOT / directory).rglob("*")
                        if path.suffix in (".py", ".c", ".h"))
     llvm = info([sys.executable, "-c", "from pystachy import llvm_dir; print(llvm_dir())"])

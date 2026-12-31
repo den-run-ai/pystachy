@@ -148,6 +148,7 @@ def digest(path):
 
 def metadata(root, compiler, env):
     paths = [root / "pystachy.py", root / "runtime.c", root / "runtime.py"]
+    paths += sorted((root / "runtime_py").glob("*.py"))
     paths += sorted((root / "src").rglob("*.py"))
     return {"commit": run(["git", "rev-parse", "HEAD"], root, env)["stdout"].strip(),
             "status": run(["git", "status", "--porcelain"], root, env)["stdout"],

@@ -90,7 +90,7 @@ def validate_producer(report, current, root):
     if report.get("platform", {}).get("machine") != current["machine"]:
         raise ValueError("producer architecture differs from checkout")
     paths = [root / name for name in ("pystachy.py", "runtime.c", "runtime.py")]
-    paths += sorted((root / "src").rglob("*.py"))
+    paths += sorted((root / "runtime_py").glob("*.py")) + sorted((root / "src").rglob("*.py"))
     for path in paths:
         data = read_file(path)
         expected = {"lines": data.count(b"\n"), "sha256": digest(data)}

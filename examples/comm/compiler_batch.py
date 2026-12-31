@@ -460,7 +460,7 @@ def input_manifest(command, handler, sources):
         workloads[str(source)] = workload
         paths.update(Path(path) for path in workload["files"])
     for base in {ROOT, home.resolve()}:
-        for family in ("src", "lib", "mpz", "ryu"):
+        for family in ("src", "lib", "runtime_py", "mpz", "ryu"):
             for path in (base / family).rglob("*"):
                 if path.suffix in (".py", ".c", ".h", ".so") and path.is_file():
                     paths.add(path)

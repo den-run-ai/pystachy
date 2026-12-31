@@ -175,6 +175,7 @@ def provenance(compiler, env, paths):
                                 text=True, timeout=30, check=True)
         return result.stdout.strip()
     sources = [ROOT / "pystachy.py", ROOT / "runtime.py", ROOT / "runtime.c"]
+    sources += sorted((ROOT / "runtime_py").glob("*.py"))
     sources += sorted((ROOT / "src").rglob("*.py")) + sorted((ROOT / "lib").rglob("*.py"))
     sources += [p for part in ("ryu", "mpz") for p in sorted((ROOT / part).glob("*"))
                 if p.suffix in (".c", ".h")]

@@ -36,7 +36,7 @@ def sha(path):
 
 def revision(root):
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-    names = subprocess.check_output(["git", "ls-files", "-z", "pystachy.py", "runtime.py", "runtime.c", "src", "lib"], cwd=root)
+    names = subprocess.check_output(["git", "ls-files", "-z", "pystachy.py", "runtime.py", "runtime_py", "runtime.c", "src", "lib"], cwd=root)
     digest = hashlib.sha256()
     for name in sorted(x for x in names.split(b"\0") if x):
         digest.update(name + b"\0" + bytes.fromhex(sha(root / os.fsdecode(name))))

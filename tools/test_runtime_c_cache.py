@@ -86,7 +86,7 @@ class RealDriverCache(unittest.TestCase):
             root = Path(directory)
             home = root / "home"
             home.mkdir()
-            for name in ("lib", "ryu", "mpz"):
+            for name in ("lib", "ryu", "mpz", "runtime_py"):
                 (home / name).symlink_to(ROOT / name, target_is_directory=True)
             original = (ROOT / "runtime.c").read_text()
             self.assertEqual(original.count("I pys_getpid(void) { return getpid(); }"), 1)

@@ -72,7 +72,7 @@ class ShardVerificationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for name in ("tests", "tests/programs", "tests/programs/x", "tests/deviations", "tests/errors",
-                     "tests/errors/x", "src", "lib", "ryu", "mpz", "bin", "tools"):
+                     "tests/errors/x", "src", "lib", "ryu", "mpz", "runtime_py", "bin", "tools"):
             (self.root / name).mkdir()
         copy_scripts(self.root, (*SCRIPTS, "tools/ci_sample.py"))
         for name in ("pystachy.py", "runtime.py", "runtime.c", "tests/programs/x/example.py",
@@ -220,10 +220,10 @@ case $(cat mock-mode) in
 esac
 ''')
         suite.chmod(0o755)
-        # (a PR's opt-in row runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
+        # (a PR's opt-in row runs runtime-cache: tests/cache.sh's 113 native and 104 hosted checks)
         cache = self.root / "tests/cache.sh"
         cache.write_text(f"#!{sys.executable}\nimport sys\n"
-                         'print(97 if sys.argv[1].endswith("/pystachy2") else 99, "passed, 0 failed")\n')
+                         'print(113 if sys.argv[1].endswith("/pystachy2") else 104, "passed, 0 failed")\n')
         cache.chmod(0o755)
         self.env = {**os.environ, "PY": str(compiler), "LC_ALL": "C.UTF-8", "PYSTACHY_LLVM": str(self.root / "bin"),
                     "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"]}
@@ -312,12 +312,12 @@ esac
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-native-aot-2"])
         self.assertEqual(report["steps"][1]["selected_cases"], shards[2])
-        # (opt-in runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
+        # (opt-in runs runtime-cache: tests/cache.sh's 113 native and 104 hosted checks)
         result, report, logs = self.run_group("opt-in", profile="pr")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "runtime-cache"])
         cache_step = report["steps"][-1]
-        self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]), ("pass", 196, 196))
+        self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]), ("pass", 217, 217))
         self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
         # (the fourth's runs the back-out check and the restart oracle on the PR sample's first half)
         result, report, logs = self.run_group("native-aot-3", profile="pr")

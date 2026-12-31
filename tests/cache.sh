@@ -2,7 +2,8 @@
 # The cached runtime's rules (#24; docs/runtime-in-subset.md §1.4), with a private PYSTACHY_HOME, a copy
 # of the compiler and LLVM tools behind wrappers (PYSTACHY_LLVM) that count the runtime's builds
 # (llvm-as compiles nothing else) and can fail, kill or edit a source in the middle of one. The program
-# prints a message of runtime.py and one of runtime.c, which show what its runtime was built from.
+# prints a message of a part of runtime.py (runtime_py/bytes.py, RTP) and one of runtime.c, which show
+# what its runtime was built from.
 #   - The cache is used again while nothing it is built from changes, also through another path to
 #     the same tools, and by the AOT tier.
 #   - The AOT tier builds its precompiled runtime (the object, the interface and the late step's
@@ -13,8 +14,16 @@
 #   - On Linux, the JIT tier's shared library is cached beside the .o, which lli loads, made again from
 #     the .o where it is missing (no runtime is built then), and replaced with its entry; a run that
 #     may not execute it (its file system mounted noexec since: here its mode) links the .o instead.
-#   - It is built again, and the new entry replaces the old, when runtime.py changes by an edit of the
-#     same size whose mtime is set back, when runtime.c changes, when a file it includes from ryu/ or mpz/
+#   - Every file of the runtime written in the subset, runtime.py and each part it names, is in its
+#     identity: a same-size edit of one, its mtime set back, misses the cache, and the files put back
+#     find it again; a file of runtime_py/ that runtime.py does not name is in none (the control: an
+#     edit of it misses nothing, as an edit of a part left out of the identity would miss nothing).
+#     A home that lacks a part that runtime.py names fails the run, which names the part. The native
+#     compiler edits every file and runs the control and the missing part; the CPython-hosted one,
+#     whose runs cost seconds each, runtime.py and the last part (tools/test_runtime_parts.py checks
+#     its driver's identity of every file, with no program run).
+#   - It is built again, and the new entry replaces the old, when a part of runtime.py changes by an
+#     edit of the same size whose mtime is set back, when runtime.c changes, when a file it includes from ryu/ or mpz/
 #     changes (the home's: the runs start in a directory whose ryu/d2s.c does not compile), when they
 #     change while the runtime is built (the edits set their mtimes back: the build is of the bytes it
 #     read, and the next run builds the new ones), when a tool changes and when the compiler changes
@@ -59,26 +68,31 @@ mkdir -p "$T/home" "$T/bin" "$T/llvm" "$T/llvmj" "$T/tmp" "$T/d1/pystachy" "$T/d
 trap 'rm -rf "$T"' EXIT
 H=$T/home
 B=$H/build
-cp runtime.c runtime.py pyembed.c pyext.c lljit.c "$H/" && cp -R lib ryu mpz "$H/" && cp "$from" "$T/bin/$me" && cp "$from" "$T/base" || exit 1
+cp runtime.c runtime.py pyembed.c pyext.c lljit.c "$H/" && cp -R lib ryu mpz runtime_py "$H/" && cp "$from" "$T/bin/$me" && cp "$from" "$T/base" || exit 1
 if [ -n "$PY" ] && [ -d src ]; then
   cp -R src "$T/bin/" && mkdir -p "$T/bin/lib" && cp lib/_pystachy_cache.py "$T/bin/lib/" || exit 1
 fi
 # the runs start in $T: a runtime.c that took its includes from there would not compile
 printf '#error "ryu/d2s.c of the current directory"\n' > "$T/ryu/d2s.c" || exit 1
 printf '#error "mpz/mpz.c of the current directory"\n' > "$T/mpz/mpz.c" || exit 1
-# The runtime.py sentinel uses bytes.index's error; the runtime.c one, float %'s by zero (int()'s
-# and str.index's errors are runtime.py's).
+# The sentinel of the runtime written in the subset uses bytes.index's error (in the part RTP); the
+# runtime.c one, float %'s by zero (int()'s and str.index's errors are runtime.py's parts').
 # Keep the two messages in distinct source files so each edit proves independent invalidation.
 # the edits: the same size, other messages
-sed 's/subsection not found/subsection NOT found/g' runtime.py > "$T/NOT.py"
+RTP=runtime_py/bytes.py
+[ "$(grep -l 'subsection not found' runtime.py runtime_py/*.py)" = $RTP ] || { echo "tests/cache.sh: bytes.index's error is not $RTP's alone"; exit 1; }
+sed 's/subsection not found/subsection NOT found/g' $RTP > "$T/NOT.py"
 sed 's/float modulo by zero/float MODULO by zero/g' runtime.c > "$T/MODULO.c"
-cp runtime.py "$T/orig.py" && cp runtime.c "$T/orig.c" || exit 1
+cp $RTP "$T/orig.py" && cp runtime.c "$T/orig.c" || exit 1
 for f in py c; do
   e=NOT.py; [ $f = c ] && e=MODULO.c
   if cmp -s "$T/orig.$f" "$T/$e" || [ "$(wc -c < "$T/orig.$f")" != "$(wc -c < "$T/$e")" ]; then
-    echo "tests/cache.sh: cannot make a same-size edit of runtime.$f"; exit 1
+    echo "tests/cache.sh: cannot make a same-size edit of $([ $f = c ] && echo runtime.c || echo $RTP)"; exit 1
   fi
 done
+# the files of the runtime written in the subset: runtime.py and the parts it names
+RTFILES="runtime.py $(sed -n 's/^from runtime_py\.\([A-Za-z0-9_]*\) import \*$/runtime_py\/\1.py/p' runtime.py)"
+[ "$(echo $RTFILES | wc -w)" -gt 2 ] || { echo "tests/cache.sh: runtime.py names no parts"; exit 1; }
 printf 'try:\n    print(b"abc".index(b"z"))\nexcept ValueError as e:\n    print(e)\ntry:\n    print(1.0 %% float(len("x") - 1))\nexcept ZeroDivisionError as e:\n    print(e)\n' > "$T/prog.py"
 P0="subsection not found"; P1="subsection NOT found"
 C0="float modulo by zero"; C1="float MODULO by zero"
@@ -86,7 +100,8 @@ C0="float modulo by zero"; C1="float MODULO by zero"
 : > "$T/aotbuilt"
 : > "$T/loaded"
 : > "$T/jbuilt"
-# The wrappers: llvm-as counts the builds; llvm-link fails (CACHE_FAIL) or runs edit.sh (CACHE_EDIT)
+# The wrappers: llvm-as counts the builds; clang fails the runtime's build of runtime.c (CACHE_FAIL_C);
+# llvm-link fails (CACHE_FAIL) or runs edit.sh (CACHE_EDIT)
 # when it links the runtime (not a program: --only-needed); opt kills the compiler once it has written
 # the runtime's bitcode (CACHE_KILL), and the shell that ran opt, unless that shell exec'd it, or
 # removes the cached JIT runner once it has run (CACHE_RM_RUNNER: after the run's check of it), and
@@ -104,7 +119,7 @@ if [ \"\$1\" = -O2 ] && [ -n \"\$CACHE_KILL\" ]; then '$real' \"\$@\"; p=\$PPID
   case \$(ps -o comm= -p \$p) in sh | dash | bash) p=\"\$p \$(ps -o ppid= -p \$p)\" ;; esac; kill -9 \$p; exit 1; fi
 if [ -n \"\$CACHE_RM_RUNNER\" ]; then '$real' \"\$@\" || exit; rm -f '$B'/lljit-*-????????????????; exit 0; fi" ;;
     lli) hook="kind=o; for arg do case \"\$arg\" in -dlopen=/dev/fd/[0-9]*) kind=so ;; esac; done; echo \"\$kind\" >> '$T/loaded'" ;;
-    clang) hook="case \" \$* \" in *'/lljit.c '*) echo >> '$T/jbuilt' ;; esac"; realdir=$(dirname "$real") ;;
+    clang) hook="case \" \$* \" in *'/lljit.c '*) echo >> '$T/jbuilt' ;; *' -x c '*'/runtime.c '*) [ -z \"\$CACHE_FAIL_C\" ] || exit 1 ;; esac"; realdir=$(dirname "$real") ;;
     *) hook=: ;;
   esac
   printf '#!/bin/sh\n%s\nexec %s "$@"\n' "$hook" "'$real'" > "$T/llvm/$t" && chmod +x "$T/llvm/$t" || exit 1
@@ -217,11 +232,49 @@ same "$E" "and writes no runtime entry"
 check "the same tools through another path (a symbolic link): the cache is used" "$out" 0 LLVM="$T/llvm2"
 same "$E" "the same entry"
 
-edit "$H/runtime.py" "$T/NOT.py"
-if [ "$H/runtime.py" -nt "$T/ref" ] || [ "$H/runtime.py" -ot "$T/ref" ] || [ "$(wc -c < "$H/runtime.py")" != "$(wc -c < "$T/ref")" ]; then
-  bad "the edit of runtime.py did not keep its size and mtime"; fi
+# missed FILE: a same-size edit of the home's FILE, its mtime set back, misses the cache: the run
+# builds the runtime, which fails as clang fails at runtime.c (CACHE_FAIL_C, at once), where a hit
+# would run the program. FILE is put back, with its mtime, after it
+missed() {
+  sed '1s/ part / PART /' "$H/$1" > "$T/part.edit"
+  if cmp -s "$H/$1" "$T/part.edit" || [ "$(wc -c < "$H/$1")" != "$(wc -c < "$T/part.edit")" ]; then
+    echo "tests/cache.sh: cannot make a same-size edit of $1"; return 2
+  fi
+  cp -p "$H/$1" "$T/part.orig" && edit "$H/$1" "$T/part.edit" || return 2
+  m_got=$( (export CACHE_FAIL_C=1; pys run prog.py) 2>&1)
+  m_st=$?
+  cat "$T/part.orig" > "$H/$1" && touch -r "$T/part.orig" "$H/$1" || return 2
+  [ $m_st != 0 ] && echo "$m_got" | grep -q "cannot build the runtime"
+}
+# (the native compiler's runs take a fraction of a second, the hosted one's seconds: each file with
+# the first, runtime.py and the last part with the second)
+probe=$RTFILES
+[ -z "$PY" ] || probe="runtime.py $(sed -n 's/^from runtime_py\.\([A-Za-z0-9_]*\) import \*$/runtime_py\/\1.py/p' runtime.py | tail -n 1)"
+for f in $probe; do
+  if missed $f; then ok "a same-size edit of $f, its mtime set back, misses the cache"
+  else bad "a same-size edit of $f, its mtime set back, finds the cache: $f is not in the runtime's identity"; fi
+done
+if [ -z "$PY" ]; then
+  printf '"""Not a part of the runtime: runtime.py does not name it."""\n' > "$H/runtime_py/unnamed.py"
+  if missed runtime_py/unnamed.py; then bad "the control: an edit of a file that runtime.py does not name misses the cache"
+  else ok "the control: an edit of a file that runtime.py does not name misses nothing (nor would one of a part left out of the identity)"; fi
+  rm -f "$H/runtime_py/unnamed.py"
+  mv "$H/runtime_py/strs.py" "$T/strs.py" || exit 1
+  got=$(pys run prog.py 2>&1)
+  st=$?
+  if [ $st != 0 ] && echo "$got" | grep -q "cannot find runtime_py/strs.py in .*runtime.py names it"; then ok "a home without a part that runtime.py names: the run fails, naming it"
+  else bad "a home without runtime_py/strs.py: status $st, $got"; fi
+  mv "$T/strs.py" "$H/runtime_py/strs.py" || exit 1
+fi
+clean "the misses leave no partial or temporary file"
+check "the files put back, the cache is used" "$out" 0
+same "$E" "the same entry"
+
+edit "$H/$RTP" "$T/NOT.py"
+if [ "$H/$RTP" -nt "$T/ref" ] || [ "$H/$RTP" -ot "$T/ref" ] || [ "$(wc -c < "$H/$RTP")" != "$(wc -c < "$T/ref")" ]; then
+  bad "the edit of $RTP did not keep its size and mtime"; fi
 out=$(printf '%s\n%s' "$P1" "$C0")
-check "an edit of runtime.py of the same size, its mtime set back: built again" "$out" 1
+check "an edit of $RTP of the same size, its mtime set back: built again" "$out" 1
 npairs 1 "the new entry replaces the old"
 if [ "$(nprecompiled)" = 0 ]; then ok "and removes the old runtime's precompiled runtime"; else bad "the old precompiled runtime is left: $(precompiled)"; fi
 if pys build prog.py -o "$T/prog" && [ "$("$T/prog")" = "$out" ] && [ "$(nprecompiled)" = 3 ]; then ok "the next AOT build builds the new runtime's"
@@ -235,10 +288,10 @@ printf '/* an edit */\n' >> "$H/mpz/mpz.c"
 check "an edit of mpz/mpz.c, which runtime.c includes: built again, from the home's mpz/" "$(printf '%s\n%s' "$P1" "$C1")" 1
 check "and used then" "$(printf '%s\n%s' "$P1" "$C1")" 0
 # edits while the runtime is built, after its sources were read, both with their mtimes set back
-cat "$T/orig.py" > "$H/runtime.py"
-cp -p "$H/runtime.py" "$T/ref.py" && cp -p "$H/runtime.c" "$T/ref.c" || exit 1
-printf '%s\n' "cat '$T/NOT.py' > '$H/runtime.py' && touch -r '$T/ref.py' '$H/runtime.py' && cat '$T/orig.c' > '$H/runtime.c' && touch -r '$T/ref.c' '$H/runtime.c'" > "$T/edit.sh"
-check "runtime.py and runtime.c edited while the runtime is built: it holds what was read" "$(printf '%s\n%s' "$P0" "$C1")" 1 CACHE_EDIT=1
+cat "$T/orig.py" > "$H/$RTP"
+cp -p "$H/$RTP" "$T/ref.py" && cp -p "$H/runtime.c" "$T/ref.c" || exit 1
+printf '%s\n' "cat '$T/NOT.py' > '$H/$RTP' && touch -r '$T/ref.py' '$H/$RTP' && cat '$T/orig.c' > '$H/runtime.c' && touch -r '$T/ref.c' '$H/runtime.c'" > "$T/edit.sh"
+check "$RTP and runtime.c edited while the runtime is built: it holds what was read" "$(printf '%s\n%s' "$P0" "$C1")" 1 CACHE_EDIT=1
 check "the next run builds the edited sources" "$out" 1
 check "and the run after it uses them" "$out" 0
 E=$(entries)
@@ -395,7 +448,7 @@ sleep 3
 E=$(entries)
 
 # last, as it leaves a partial file and a temporary directory behind (as a killed build does)
-cat "$T/orig.py" > "$H/runtime.py"
+cat "$T/orig.py" > "$H/$RTP"
 got=$( (export CACHE_KILL=1; pys run prog.py) 2>&1)
 st=$?
 if [ $st != 0 ]; then ok "a build killed after opt ends the run"; else bad "a killed build: status 0, $got"; fi

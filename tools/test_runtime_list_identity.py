@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 
+from split_runtime import whole_runtime
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLANG = shutil.which(str(Path(os.environ["PYSTACHY_LLVM"]) / "clang") if os.environ.get("PYSTACHY_LLVM") else "clang")
@@ -115,7 +117,7 @@ class RuntimeListIdentityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        source = (ROOT / "runtime.py").read_text(encoding="utf-8")
+        source = whole_runtime(ROOT / "runtime.py")  # (with its parts, as one file)
         declaration = "@_rt.unchecked\ndef pys_list_identity(l: _rt.Ptr, kind: int) -> None:\n"
         if source.count(declaration) != 1:
             raise AssertionError("numeric-list identity wrapper definition not found exactly once")

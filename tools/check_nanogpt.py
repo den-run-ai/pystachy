@@ -362,7 +362,7 @@ print("NANOGPT_LAST_TIME", times)
 
 def source_hashes():
     paths = [ROOT / "pystachy.py", ROOT / "runtime.py", ROOT / "runtime.c", Path(__file__)]
-    for directory in (ROOT / "src", ROOT / "lib", ROOT / "examples" / "nanogpt", ROOT / "examples" / "ndarray"):
+    for directory in (ROOT / "runtime_py", ROOT / "src", ROOT / "lib", ROOT / "examples" / "nanogpt", ROOT / "examples" / "ndarray"):
         paths.extend(directory.rglob("*.py"))
     return {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(paths)) if path.is_file()}
 
@@ -436,7 +436,7 @@ def main(argv=None):
     env["PYSTACHY_PATH"] = os.pathsep.join(paths)
     env["PYTHONPATH"] = os.pathsep.join(paths)
     revision = execute(["git", "rev-parse", "HEAD"], env, args.timeout)
-    status = execute(["git", "status", "--porcelain", "--", "pystachy.py", "runtime.py", "runtime.c", "src", "lib", "examples/nanogpt", "examples/ndarray", "tools/check_nanogpt.py"], env, args.timeout)
+    status = execute(["git", "status", "--porcelain", "--", "pystachy.py", "runtime.py", "runtime_py", "runtime.c", "src", "lib", "examples/nanogpt", "examples/ndarray", "tools/check_nanogpt.py"], env, args.timeout)
     report = {"schema": 1, "platform": platform.platform(), "machine": platform.machine(),
               "controller_python": sys.version, "thread_environment": {k: env[k] for k in THREAD_ENV},
               "runtime_environment": {k: env[k] for k in ("PYSTACHY_LLVM", "PYSTACHY_GC", "PYSTACHY_GC_MIN", "PYSTACHY_GC_STRESS", "PYSTACHY_GC_STRESS_PROGRAM", "PYSTACHY_OPT", "PYSTACHY_CFLAGS") if k in env},

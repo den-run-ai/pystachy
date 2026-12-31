@@ -509,16 +509,38 @@ class Unchecked(ast.NodeTransformer):
         return node
 
 
-def load(path, name="runtime"):
-    """runtime.py as a CPython module whose @_rt.unchecked functions check their arithmetic."""
-    import types
+def runtime_files(path):
+    """runtime.py's path, then those of the parts it names (src/pystachy_compiler/runtime_parts.py)."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from src.pystachy_compiler.runtime_parts import runtime_files as files
     with open(path, encoding="utf-8") as f:
-        tree = ast.parse(f.read(), path)
-    tree = ast.fix_missing_locations(Unchecked().visit(tree))
+        return files(path, f.read())
+
+
+def part_import(st):
+    # an import of the parts (from runtime_py.NAME import ...): runtime.py's of a whole part, or a
+    # part's of another part's names, which the one module holds already
+    return isinstance(st, ast.ImportFrom) and st.level == 0 and (st.module or "").startswith("runtime_py.")
+
+
+def load(path, name="runtime"):
+    """runtime.py, with the parts it names, as one CPython module whose @_rt.unchecked functions
+    check their arithmetic. Each file is compiled under its own name, so that a traceback names it
+    and its line; a part's docstring and its imports of the parts are left out, as the compiler
+    leaves them (Loader.include_parts)."""
+    import types
     mod = types.ModuleType(name)
     mod.__file__ = os.path.abspath(path)
     sys.modules[name] = mod
-    exec(compile(tree, path, "exec"), mod.__dict__)
+    for i, file in enumerate(runtime_files(path)):
+        with open(file, encoding="utf-8") as f:
+            tree = ast.parse(f.read(), file)
+        doc = i > 0 and tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant)
+        tree.body = [st for j, st in enumerate(tree.body) if not (doc and j == 0) and not part_import(st)]
+        tree = ast.fix_missing_locations(Unchecked().visit(tree))
+        exec(compile(tree, file, "exec"), mod.__dict__)
     return mod
 
 
