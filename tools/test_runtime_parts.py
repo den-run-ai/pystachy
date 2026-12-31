@@ -108,6 +108,23 @@ class Parts(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("runtime_py/second.py:2: error: only runtime.py names the parts of the runtime", err)
 
+    def test_a_part_imports_only_from_parts_that_runtime_py_names(self):
+        self.write("runtime_py/second.py", SECOND.replace("from runtime_py.first import pys_probe_once",
+                                                          "from runtime_py.first import pys_probe_once\nfrom runtime_py.third import pys_probe_thrice"))
+        status, _, err = self.rt()
+        self.assertEqual(status, 1)
+        self.assertIn("runtime_py/second.py:3: error: runtime_py.third is no part that runtime.py names", err)
+
+    def test_parts_are_found_beside_runtime_py_alone(self):
+        # (not on PYSTACHY_PATH, nor in the current directory: a part there is not read)
+        (self.root / "runtime_py/second.py").rename(self.root / "elsewhere.py")
+        other = self.root / "path"
+        (other / "runtime_py").mkdir(parents=True)
+        (other / "runtime_py/second.py").write_text(SECOND, encoding="utf-8")
+        status, _, err = self.rt(env={"PYSTACHY_PATH": str(other)})
+        self.assertEqual(status, 1)
+        self.assertIn("cannot read " + str(self.root / "runtime_py/second.py"), err)
+
     def test_runtime_py_names_a_part_in_a_line_of_its_own(self):
         for text in (HEAD + "from runtime_py.first import *  # the first\nfrom runtime_py.second import *\n",
                      HEAD + "from runtime_py.first import pys_probe_once\nfrom runtime_py.second import *\n"):

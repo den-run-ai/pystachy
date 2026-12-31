@@ -4362,6 +4362,8 @@ class Loader:
                 if x.kind == "import" and x.s == "from" and len(x.kids) > 0 and part_module(x.kids[0].kids[1].s):
                     if x.kids[0].s == "*":
                         fail("only runtime.py names the parts of the runtime", x.line)
+                    if x.kids[0].kids[1].s.replace(".", "/") + ".py" not in names:
+                        fail(f"{x.kids[0].kids[1].s} is no part that runtime.py names", x.line)
                     continue
                 kids.append(x)
         if k != len(names):
