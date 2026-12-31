@@ -70,7 +70,9 @@ class RuntimeStateTests(unittest.TestCase):
         self.runtime_contract(driver.runtime_ir)
 
     def test_missing_or_inexact_restoration_is_detected(self):
-        source = inspect.getsource(driver.runtime_ir)
+        # runtime_ir passes its arguments on to runtime_parts_ir, which holds the restoration: a
+        # mutant is of both, so that its runtime_ir calls its runtime_parts_ir
+        source = inspect.getsource(driver.runtime_ir) + "\n\n" + inspect.getsource(driver.runtime_parts_ir)
         mutations = (
             ("del MODULES[\"_rt\"]", "pass"),
             ("MODULES[\"_rt\"] = old_rt", "del MODULES[\"_rt\"]"),

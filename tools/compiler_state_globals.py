@@ -124,7 +124,7 @@ RETAINED = {
     "program_cache.MEMO_ROOT": "last cache root whose static memo was loaded in this process; retained across cache attempts",
     "specs.GLUE": "loader public-name discoveries; currently retained across restarts",
     "specs.SPECSHOW": "specialization display names; currently retained across restarts",
-    "specs.MODULES": "driver builtin-module configuration; runtime_ir restores its temporary _rt entry on every exit",
+    "specs.MODULES": "driver builtin-module configuration; runtime_parts_ir restores its temporary _rt entry on every exit",
     "source_lines.PROGRAM": "driver command configuration: main sets once, before compiling, whether the program's functions get line tables",
     # Interned IR fragments: each entry is a pure function of its index, so retaining them across
     # dry runs, retries and compilations changes no output. one_num's lists are shared and must not
@@ -178,7 +178,7 @@ WRITERS = {
     "diagnostics.CHECKING": {"diagnostics.check_begin", "diagnostics.check_end", "diagnostics.check_attempt"},
     "diagnostics.CHECKFAILS": {"diagnostics.check_found", "diagnostics.check_attempt", "diagnostics.check_warnings", "driver.compile_program"},
     "diagnostics.CHECKPAST": {"diagnostics.check_attempt", "diagnostics.check_warnings", "driver.compile_program"},
-    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.restore_tables"},
+    "diagnostics.FILES": {"loader.Loader.program", "loader.Loader.parse", "loader.Loader.include_parts", "loader.restore_tables"},
     "diagnostics.DYNFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.STATICFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
     "diagnostics.INTFILES": {"loader.Loader.program", "loader.Loader.pragmas", "loader.restore_tables"},
@@ -216,7 +216,7 @@ WRITERS = {
     "specs.LINKDL": {"lower_module.gen_cextern", "builtins.gen_builtin", "driver.rewind_globals", "dynamic.gen_tried_back"},
     "specs.GLUE": {"loader.Loader.load"},
     "specs.SPECSHOW": {"templates.gen_specialize", "templates.gen_member_spec", "interfaces.gen_iface_of"},
-    "specs.MODULES": {"driver.runtime_ir", "driver.prefer_program_modules"},
+    "specs.MODULES": {"driver.runtime_parts_ir", "driver.prefer_program_modules"},
     "source_lines.PROGRAM": {"driver.main"},
     "ir.TMPNAMES": {"ir.tmpname"},
     "ir.LABELNAMES": {"ir.labelname"},
