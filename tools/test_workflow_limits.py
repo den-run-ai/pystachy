@@ -351,15 +351,23 @@ class LimitTests(unittest.TestCase):
         self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
 
     def test_wasm_tool_calls_and_their_package_run_once_on_a_short_x86_row(self):
-        # (a PR's after native-aot-0's AOT quarter; a full run's in native-2, its shortest x86 group:
-        # opt-off-0's job reached 15 minutes with them in runs 52868684326 and 52876410872)
-        job = workflows()["ci.yml"]["jobs"]["verification"]
+        # (a full run's in native-2, its shortest x86 group: opt-off-0's job reached 15 minutes with
+        # them in runs 52868684326 and 52876410872; a PR's in the second variants worker, after its
+        # configurations: native-aot-0 took 786 s with them in PR run 52899681332)
+        jobs = workflows()["ci.yml"]["jobs"]
+        job = jobs["verification"]
         steps = {step.get("name"): step for step in job["steps"]}
         wasm = steps["Run Python tool calls through both Wasm backends"]
         package = steps["Upload the code mode package"]
-        for event, group in (("pull_request", "native-aot-0"), ("push", "native-2"), ("workflow_dispatch", "native-2")):
+        for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
-                self.assertEqual(selected_rows(job, wasm["if"], event), [{"machine": "x86_64", "group": group}])
+                self.assertEqual(selected_rows(job, wasm["if"], event),
+                                 [] if event == "pull_request" else [{"machine": "x86_64", "group": "native-2"}])
+        workers = [step for step in jobs["pr-variants"]["steps"] if step.get("name") == wasm["name"]]
+        self.assertEqual([step["if"] for step in workers], ["matrix.worker == 1"])
+        self.assertEqual((workers[0]["run"], workers[0]["env"]), (wasm["run"], wasm["env"]))
+        names = [step.get("name") for step in jobs["pr-variants"]["steps"]]
+        self.assertLess(names.index("Sampled configurations on representative and changed cases"), names.index(wasm["name"]))
         # (the package the full run's step builds, uploaded from that row once)
         for event in ("push", "workflow_dispatch"):
             self.assertEqual(selected_rows(job, package["if"], event), [{"machine": "x86_64", "group": "native-2"}])
@@ -683,13 +691,13 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(probe["env"]["PYSTACHY_HOME"], "${{ github.workspace }}")
         self.assertNotIn("continue-on-error", probe)
         self.assertNotIn("continue-on-error", job)
-        # (a PR's runner parity in hosted, its shared examples in the qualification job's PR row:
-        # opt-in, which ran both, reached 15 minutes in run 52868690662)
+        # (a PR's runner parity and shared examples in the qualification job's PR row: opt-in, which
+        # ran both, reached 15 minutes in run 52868690662, and hosted 814 s with the parity in run
+        # 52899681332)
         for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
-                group = "hosted" if event == "pull_request" else "gc-aot-2"
                 self.assertEqual(selected_rows(job, probe["if"], event),
-                                 [{"machine": "x86_64", "group": group}])
+                                 [] if event == "pull_request" else [{"machine": "x86_64", "group": "gc-aot-2"}])
         oracles = [step for step in steps if "/^pytest==/p" in step.get("run", "")]
         self.assertEqual(len(oracles), 1)
         workloads = [step for step in steps if "make test-pytest-workloads" in step.get("run", "")]
@@ -700,15 +708,14 @@ class LimitTests(unittest.TestCase):
             self.assertCountEqual(selected_rows(job, workloads[0]["if"], event),
                                   [] if event == "pull_request" else
                                   [{"machine": machine, "group": "gc-aot-2"} for machine in machines])
-            owner = "hosted" if event == "pull_request" else "gc-aot-2"
             self.assertCountEqual(selected_rows(job, oracles[0]["if"], event),
-                                  [{"machine": machine, "group": group}
-                                   for machine in machines for group in (owner, "benchmarks")
-                                   if group == "benchmarks" or owner == "gc-aot-2" or machine == "x86_64"])
+                                  [{"machine": machine, "group": group} for machine in machines
+                                   for group in (("benchmarks",) if event == "pull_request" else ("gc-aot-2", "benchmarks"))])
         qualification = {step.get("name"): step for step in found["ci.yml"]["jobs"]["qualification"]["steps"]}
         pr_task = "matrix.task == 'lean-ratchet-pr'"
         for name, command in (("Workload pytest oracle dependency", "/^pytest==/p"),
                               ("Shared pytest example assertions", workloads[0]["run"]),
+                              ("Generated native pytest runner parity", probe["run"]),
                               ("Adapted pyperformance benchmark correctness",
                                "make bench-pyperformance-check BENCH_COMPILER=build/verify/pystachy2")):
             with self.subTest(qualification=name):
@@ -721,6 +728,8 @@ class LimitTests(unittest.TestCase):
         self.assertLess(order.index("Restore the verified producer and its report"),
                         order.index("Adapted pyperformance benchmark correctness"))
         self.assertLess(order.index("Workload pytest oracle dependency"), order.index("Shared pytest example assertions"))
+        self.assertLess(order.index("Workload pytest oracle dependency"), order.index("Generated native pytest runner parity"))
+        self.assertEqual(qualification["Generated native pytest runner parity"]["env"]["PYSTACHY_HOME"], "${{ github.workspace }}")
         self.assertLess(steps.index(oracles[0]), steps.index(workloads[0]))
         self.assertIn("tools/requirements-dev.txt", oracles[0]["run"])
         self.assertLess(steps.index(oracles[0]), steps.index(probe))
