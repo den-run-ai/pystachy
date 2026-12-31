@@ -1,2 +1,0 @@
-['open db', 'open cache', 'close cache', 'close db', 'cancelled']
-[exit 0]

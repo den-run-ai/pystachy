@@ -1,0 +1,8 @@
+cancelled in get, queue size 0
+cancelled True
+5
+['child 1 cancelled', 'child 2 cancelled', 'parent cancelled']
+['open db', 'open cache', 'close cache', 'close db', 'cancelled']
+['w0:0', 'w0:3', 'w1:1', 'w1:4', 'w2:2', 'w2:5']
+True
+[exit 0]
