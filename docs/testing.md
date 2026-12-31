@@ -723,7 +723,10 @@ runtime witnesses must match the standard bundle byte for byte; no path normaliz
 The check revalidates source, toolchain and run identity after the build and requires the standard
 bundle and verification report to remain unchanged. Consumers continue using the standard O2
 bundle. The separate `build/bootstrap-tier/report.json` and `make.log` are uploaded as
-qualification evidence. Build durations and final executable hashes are diagnostic; performance remains
+qualification evidence. The same `archive` row then runs Python tool calls through both Wasm
+backends with the restored compiler and uploads the code mode package (`pystachy-npm`): in a verify
+group's row they took `native-2`, `opt-off-0` and `native-0` past 15 minutes in turn, while this row
+took 323 to 370 s without them. Build durations and final executable hashes are diagnostic; performance remains
 inconclusive until controlled measurements. Lint separately executes scalar and allocating native
 programs at O0, O1 and O2, both normally and with program GC stress. These checks preserve the
 existing job/worker/time limits and do not qualify lower tiers for general application use.
@@ -783,7 +786,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | Group | Work after bootstrap |
 |---|---|
 | `hosted`, `hosted-1` | The CPython-hosted compiler against stage 2 on every corpus case, a half each (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`). `hosted` also compares `check` results (`tools/irsame.sh --check`) and runs one case in 64 and a program of each hosted-driver path after the IR end to end, JIT and AOT. |
-| `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT; x86-64 `native-2`, the shortest, then runs Python tool calls through both Wasm backends and uploads the code mode package. |
+| `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
 | `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
 | `ubsan-0`, `ubsan-1`, `ubsan-2`, `ubsan-3`, `ubsan-4` | Sanitized compiler/runtime; five disjoint fifths of the JIT/AOT suite. |

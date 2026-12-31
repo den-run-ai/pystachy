@@ -240,37 +240,6 @@ class AdapterTests(SnapshotFixture):
                           "@f.counted": 3, "@f.global_lookup": 1, "@f.smoothed": 4, "@f.pairs": 4, "@f.shifted": 2,
                           "@f.rows": 2, "@m.Cache.lookup": 1})
 
-    def test_a_keep_of_a_slot_leaves_it_private(self):
-        # (a generator keeps its locals' slots until it finishes, Gen.keep_bindings #2154: the keep
-        # reads and writes nothing, so what the function's reads of a kept slot prove stays proved;
-        # were a keep an escape of the slot, those reads would go unproved)
-        def kept(snapshot):
-            changed = []
-            for symbol, _ in access.access_functions(snapshot):
-                function = next(fn for fn in snapshot["functions"] if fn["symbol"] == symbol)
-                loads = [op for block in function["blocks"] for op in block["operations"]
-                         if op["op"] == "mem.load" and op["operands"] and op["operands"][0]["type"].startswith("&")
-                         and op["operands"][0]["value"].startswith("%")
-                         and not op["operands"][0]["value"].startswith("%t")]  # (a slot's: no field's or global's)
-                if not loads:
-                    continue
-                last = function["blocks"][-1]["operations"]
-                for load in {op["operands"][0]["value"]: op for op in loads}.values():
-                    keep = copy.deepcopy(load)
-                    keep.update(op="keep", results=[], type="", text="")
-                    last.insert(len(last) - 1, keep)
-                changed.append(symbol)
-            return changed
-        snapshot = copy.deepcopy(self.snapshot)
-        changed = kept(snapshot)
-        self.assertTrue(changed)
-        unproved = {symbol: normalize_snapshot(snapshot, symbol)[1]["unproved"] for symbol in changed}
-        self.assertEqual(sum(unproved.values()), 0, unproved)
-        without = tuple(op for op in access.SLOT_PRIVATE_OPS if op != "keep")
-        with mock.patch.object(access, "SLOT_PRIVATE_OPS", without):
-            escaped = {symbol: normalize_snapshot(snapshot, symbol)[1]["unproved"] for symbol in changed}
-        self.assertGreater(sum(escaped.values()), 0, escaped)
-
     def test_selection_and_snapshot_header_are_checked(self):
         with self.assertRaisesRegex(ValueError, "exactly one function"):
             normalize_snapshot(self.snapshot, "@f.missing")

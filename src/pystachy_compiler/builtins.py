@@ -3248,16 +3248,32 @@ def gen_int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
     if m == "from_bytes" and given[0] < 0:
         self.err("from_bytes() missing required argument 'bytes' (pos 1)")
     vals = [Val("", ""), Val("", ""), Val("", "")]  # (each given argument, evaluated in the call's order)
+    # (from_bytes() of an iterator, a generator expression, map() or range(), enumerate(), zip()
+    # and reversed(): CPython makes the iterator where the argument is, evaluates the later
+    # arguments and checks them all, then PyObject_Bytes() iterates it. Its items are traversed at
+    # the IterArg's trav, after the code at its split, which evaluates the arguments after it and
+    # makes every check below)
+    lazy: IterArg | None = None
+    back = ""
+    if m == "from_bytes":
+        bn = args[given[0]].kids[0] if args[given[0]].kind == "kw" else args[given[0]]
+        if self.iterator_call(bn) or self.is_mapcall(bn) or (bn.kind == "listcomp" and bn.s == "gen"):
+            lazy = IterArg(bn)
+            lazy.split = self.label()
     for i in range(len(args)):
         a = args[i]
         n = a.kids[0] if a.kind == "kw" else a
         k = given.index(i)
         if k == 0 and m == "from_bytes":
             # (CPython's PyObject_Bytes(), which, unlike bytes(n), makes nothing of an int or a str)
-            vals[0] = self.consume(n, "")
+            vals[0] = self.consume(n, "", lazy)
             st = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
             if st in ["int", "bool", BIG, "float", "str"]:
                 self.err(f"cannot convert '{tname(st)}' object to bytes")
+            if lazy is not None:
+                back = self.label()
+                self.br(back)
+                self.place(lazy.split)
         elif k == 0:
             vals[0] = self.expr(n, "int")
             ft = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
@@ -3293,6 +3309,9 @@ def gen_int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
         # bytes' result checks it)
         if vals[0].t != "bytes" and given[1] >= 0:
             self.rt("pys_int_from_bytes", "i64", [f"ptr {self.bytes_([]).v}", f"ptr {order.v}", f"i64 {sign}"])
+        if lazy is not None:
+            self.br(lazy.trav)
+            self.place(back)
         first = self.bytes_([self.vnode(vals[0])])
         if self.int_policy(self.line):
             return Val(self.rt("pys_big_from_bytes", BIGLL, [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), BIG)

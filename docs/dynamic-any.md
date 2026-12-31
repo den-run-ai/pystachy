@@ -1741,9 +1741,8 @@ no later object takes an `id()` that a bound local's value gave
 [dynany_identity_bound_box.py](../tests/programs/inference/dynany_identity_bound_box.py),
 [dynany_identity_bound_object.py](../tests/programs/inference/dynany_identity_bound_object.py)).
 `id()` in `lib/`, which `threading`'s reprs use, does not count. Comprehension
-variables and names that `del` or the end of an `except ... as` clause unbinds are not
-kept; a suspended generator's locals are, until it finishes
-([#2154](https://github.com/den-run-ai/pystachy/issues/2154)). `id()` of a typed object is rejected.
+variables, names that `del` or the end of an `except ... as` clause unbinds, and
+a generator function's locals are not kept. `id()` of a typed object is rejected.
 
 In a program that [tracks identity](#identity-scope), each typed numeric binding has
 a companion box slot. This covers locals, parameters, closure and comprehension

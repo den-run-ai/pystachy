@@ -122,4 +122,17 @@ eval order
 eval data
 bool
 513
+258
+['seq', 'order', 'item1', 'item2']
+513
+['seq', 'order', 'bool', 'item1', 'item2']
+3
+['order', 'seq', 'item3']
+ValueError byteorder must be either 'little' or 'big'
+['seq', 'order', 'bool']
+ValueError bytes must be in range(0, 256)
+['seq', 'order', 'item1', 'item300']
+258
+513
+['order', 'seq', 'order']
 [exit 0]
