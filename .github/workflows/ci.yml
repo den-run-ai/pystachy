@@ -154,7 +154,7 @@ jobs:
         run: python3 -m pip install "$(sed -n '/^typing_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^mypy_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^librt==/p' tools/requirements-dev.txt)" "$(sed -n '/^ast-serialize==/p' tools/requirements-dev.txt)"
 
       - name: Workload pytest oracle dependency
-        if: matrix.group == 'benchmarks' || ((github.event_name == 'pull_request' && matrix.group == 'opt-in') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
+        if: matrix.group == 'benchmarks' || ((github.event_name == 'pull_request' && matrix.group == 'hosted') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
         run: python3 -m pip install "$(sed -n '/^pytest==/p' tools/requirements-dev.txt)"
 
       # No run-id or token: download-artifact can only select this workflow run here.
@@ -296,10 +296,10 @@ jobs:
           path: build/wasm/package
           if-no-files-found: error
 
-      # These hosted/native controls run sequentially after a short GC JIT group.
-      # PRs use the second variants worker below; neither placement adds a job.
+      # These hosted/native controls run sequentially after a short GC JIT group (full runs) or
+      # after native-aot-0's group and Wasm calls (PRs); neither placement adds a job.
       - name: Runtime ABI and GC root checker controls
-        if: matrix.group == 'gc-jit-0' && matrix.machine == 'x86_64'
+        if: matrix.machine == 'x86_64' && ((github.event_name != 'pull_request' && matrix.group == 'gc-jit-0') || (github.event_name == 'pull_request' && matrix.group == 'native-aot-0'))
         run: |
           tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
@@ -399,8 +399,8 @@ jobs:
 
       - name: Native program cache invalidation and execution
         # Full runs keep this independent probe on both architectures' runtime-cache jobs.
-        # Pull requests run it in the first variants worker (pr-variants), after its configurations.
-        if: matrix.group == 'runtime-cache'
+        # Pull requests run it in native-aot-1, after its group and Lean proofs.
+        if: matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-1')
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-program-cache PROGRAM_CACHE_COMPILER=build/verify/pystachy2
@@ -411,8 +411,9 @@ jobs:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make bench-extended-check BENCH_COMPILER=build/verify/pystachy2
 
+      # (a PR's runs in the qualification job's row)
       - name: Adapted pyperformance benchmark correctness
-        if: matrix.group == 'benchmarks'
+        if: github.event_name != 'pull_request' && matrix.group == 'benchmarks'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make bench-pyperformance-check BENCH_COMPILER=build/verify/pystachy2
@@ -423,15 +424,16 @@ jobs:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make bench-match-check BENCH_COMPILER=build/verify/pystachy2
 
+      # (a PR's run in the qualification job's row)
       - name: Shared pytest example assertions
-        if: ((github.event_name == 'pull_request' && matrix.group == 'opt-in') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
+        if: github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-workloads PYTEST_WORKLOAD_COMPILER=build/verify/pystachy2 PYTEST_WORKLOAD_ARGS='--group examples'
 
       # Retain the hosted compiler and original pytest oracle without using Lint's budget.
       - name: Generated native pytest runner parity
-        if: matrix.machine == 'x86_64' && ((github.event_name == 'pull_request' && matrix.group == 'opt-in') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
+        if: matrix.machine == 'x86_64' && ((github.event_name == 'pull_request' && matrix.group == 'hosted') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-native PYTEST_NATIVE_COMPILER="$PWD/build/verify/pystachy2"
@@ -516,39 +518,19 @@ jobs:
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
-      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan): the seven
-      # sampled configurations and the controls below fill these two workers.
+      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan), and the
+      # program cache and runtime controls in native-aot-1 and native-aot-0: the seven sampled
+      # configurations fill these two workers.
       - name: Sampled configurations on representative and changed cases
         env:
           VARIANT_WORKER: ${{ matrix.worker }}
           VERIFY_BOOTSTRAP_DIR: build/ci-bootstrap
         run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"
-      # Keep program-cache and runtime controls in the variants workers, after their
-      # configurations, using the restored compiler and independent runtime caches.
-      - name: Native program cache invalidation and execution
-        if: matrix.worker == 0
-        env:
-          PYSTACHY_HOME: ${{ github.workspace }}
-        run: make test-program-cache PROGRAM_CACHE_COMPILER=build/verify/pystachy2
-      - name: Runtime ABI and GC root checker controls
-        if: matrix.worker == 1
-        run: |
-          tools/setup.sh --sanitizer
-          # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
-          # (each module in a process of its own, four at once: one process took 214 s for them all)
-          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 tools/run_test_modules.py --jobs 4 \
-            --exclude test_runtime_asan.py 'test_runtime_*.py'
-          PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
-            tools/check_cpu_buffers.sh '-fsanitize=address,undefined'
-          PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
-            tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: pr-variants-${{ matrix.worker }}
-          path: |
-            build/variants
-            build/program-cache-checks.json
+          path: build/variants
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -557,10 +539,10 @@ jobs:
   # archive, and the Lean ratchet over the whole corpus in six shards (about six minutes each, by
   # sixteen shards' 1.7 to 4.1 in verify groups); on a PR, the row its skipped job showed, the
   # Lean ratchet on its sample's programs (the release PR's 283 took 369 s, which brought
-  # native-aot-1 to its 15-minute limit on a slow runner). The ratchet compiles with the hosted
-  # compiler, without the bootstrap.
+  # native-aot-1 to its 15-minute limit on a slow runner), then pyperformance and the shared
+  # pytest examples with the verified compiler. The ratchet compiles with the hosted compiler.
   qualification:
-    name: ${{ github.event_name == 'pull_request' && 'Lean ratchet (PR sample)' || format('Full-run qualification ({0})', matrix.task) }}
+    name: ${{ github.event_name == 'pull_request' && 'PR qualification (Lean ratchet, pyperformance, pytest examples)' || format('Full-run qualification ({0})', matrix.task) }}
     if: github.event_name != 'pull_request' || needs.bootstrap.outputs.plan_x86_64 == 'code'
     needs: bootstrap
     runs-on: ubuntu-24.04
@@ -619,12 +601,12 @@ jobs:
           retention-days: 7
           overwrite: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
-        if: matrix.task == 'archive'
+        if: matrix.task == 'archive' || matrix.task == 'lean-ratchet-pr'
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
       - name: Restore the verified producer and its report
-        if: matrix.task == 'archive'
+        if: matrix.task == 'archive' || matrix.task == 'lean-ratchet-pr'
         run: |
           python3 tools/verification_bootstrap.py restore build/ci-bootstrap
           cp build/ci-bootstrap/verification.json build/verification.json
@@ -640,6 +622,34 @@ jobs:
           python3 tools/release_notes.py check "docs/releases/$release_version.md"
           python3 tools/release.py --version "$release_version" --target linux-x86_64 --output-dir build/release-smoke
           python3 tools/release_smoke.py "build/release-smoke/pystachy-$release_version-linux-x86_64.tar.gz"
+      # A PR's pyperformance and shared pytest example checks, with the verified compiler, after its
+      # Lean ratchet: full runs check them in benchmarks and gc-aot-2, but a PR's opt-in and
+      # benchmarks rows reached 15 minutes with them (run 52868690662).
+      - name: Workload pytest oracle dependency
+        if: matrix.task == 'lean-ratchet-pr'
+        run: python3 -m pip install "$(sed -n '/^pytest==/p' tools/requirements-dev.txt)"
+      - name: Adapted pyperformance benchmark correctness
+        if: matrix.task == 'lean-ratchet-pr'
+        env:
+          PYSTACHY_HOME: ${{ github.workspace }}
+        run: make bench-pyperformance-check BENCH_COMPILER=build/verify/pystachy2
+      - name: Shared pytest example assertions
+        if: matrix.task == 'lean-ratchet-pr'
+        env:
+          PYSTACHY_HOME: ${{ github.workspace }}
+        run: make test-pytest-workloads PYTEST_WORKLOAD_COMPILER=build/verify/pystachy2 PYTEST_WORKLOAD_ARGS='--group examples'
+      - name: Upload the PR's benchmark and pytest reports
+        if: ${{ !cancelled() && matrix.task == 'lean-ratchet-pr' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pr-qualification-checks
+          path: |
+            build/pyperformance-smoke.json
+            build/pytest-pyperformance.json
+            build/pytest-workloads.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - name: Upload qualification evidence
         if: ${{ always() && matrix.task == 'archive' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

@@ -19,9 +19,10 @@ import time
 from ci_sample import ROOT, expected_checks, manifest
 from verification_bootstrap import restore_bundle
 
-# (the first worker also probes the program cache, about 200 s; the second runs the runtime
-# controls, about 200 s, and the short cflags-O0)
-VARIANT_GROUPS = (("opt-1", "opt-2", "opt-3"), ("opt-4", "opt-5", "opt-6", "cflags-O0"))
+# (balanced by run 52868690662's seconds: opt-1 193, opt-2 190, opt-4 189 and the short cflags-O0
+# about 105, against opt-3 210, opt-5 194 and opt-6 199; the program cache and runtime controls
+# run in verification groups)
+VARIANT_GROUPS = (("opt-1", "opt-2", "opt-4", "cflags-O0"), ("opt-3", "opt-5", "opt-6"))
 MAX_CASE_WORKERS = 4
 SUMMARY = re.compile(r"^([0-9]+) passed, ([0-9]+) failed$")
 

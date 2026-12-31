@@ -66,7 +66,9 @@ done
                                        " ".join(pr_variants.VARIANT_GROUPS[worker]), "unset", "4"])
             self.assertEqual(call[5:], report["sample"]["cases"])
             seen.extend(report["variants"])
-        self.assertEqual(seen, ["opt-1", "opt-2", "opt-3", "opt-4", "opt-5", "opt-6", "cflags-O0"])
+        # (every configuration once, in one worker or the other)
+        self.assertEqual(len(seen), 7)
+        self.assertCountEqual(seen, ["opt-1", "opt-2", "opt-3", "opt-4", "opt-5", "opt-6", "cflags-O0"])
         self.assertEqual(self.restore.call_count, 2)
         self.restore.assert_called_with(self.root / "build/ci-bootstrap", self.root)
 

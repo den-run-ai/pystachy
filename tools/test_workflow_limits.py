@@ -465,9 +465,10 @@ class LimitTests(unittest.TestCase):
         lint_commands = "\n".join(step.get("run", "") for step in found["lint.yml"]["jobs"]["lint"]["steps"])
         self.assertNotIn("test_runtime_*.py", lint_commands)
         self.assertNotIn("check_cpu_buffers.sh", lint_commands)
+        self.assertFalse([step for step in jobs["pr-variants"]["steps"] if "test_runtime_*.py" in step.get("run", "")])
         for event in ("pull_request", "push", "workflow_dispatch"):
             selected = []
-            for name in ("verification", "pr-variants"):
+            for name in ("verification",):
                 job = jobs[name]
                 controls = [step for step in job["steps"] if "test_runtime_*.py" in step.get("run", "")]
                 self.assertEqual(len(controls), 1, name)
@@ -487,21 +488,19 @@ class LimitTests(unittest.TestCase):
                     condition = condition.replace("matrix.worker", str(row.get("worker")))
                     condition = condition.replace("&&", " and ").replace("||", " or ")
                     expression = ast.parse(condition, mode="eval")
-                    allowed = (ast.Expression, ast.BoolOp, ast.Compare, ast.Constant, ast.And, ast.Or, ast.Eq)
+                    allowed = (ast.Expression, ast.BoolOp, ast.Compare, ast.Constant, ast.And, ast.Or, ast.Eq, ast.NotEq)
                     self.assertTrue(all(isinstance(node, allowed) for node in ast.walk(expression)), condition)
                     if eval(compile(expression, "<runtime-controls condition>", "eval"), {"__builtins__": {}}, {}):
                         selected.append((name, row.get("machine"), row.get("group"), row.get("worker")))
-            expected = [("pr-variants", None, None, "1")] if event == "pull_request" else [
-                ("verification", "x86_64", "gc-jit-0", None)]
+            # (a PR's after native-aot-0's group and Wasm calls, which left the most time)
+            expected = [("verification", "x86_64", "native-aot-0" if event == "pull_request" else "gc-jit-0", None)]
             with self.subTest(event=event):
                 self.assertEqual(selected, expected)
 
     def test_runtime_discovery_omits_only_asan_and_preserves_native_controls_and_failure(self):
         jobs = workflows()["ci.yml"]["jobs"]
-        controls = [step for name in ("verification", "pr-variants") for step in jobs[name]["steps"]
-                    if "test_runtime_*.py" in step.get("run", "")]
-        self.assertEqual(len(controls), 2)
-        self.assertEqual(controls[0]["run"], controls[1]["run"])
+        controls = [step for job in jobs.values() for step in job["steps"] if "test_runtime_*.py" in step.get("run", "")]
+        self.assertEqual(len(controls), 1)  # (verification's, for full runs and PRs)
         lines = [line for line in controls[0]["run"].splitlines() if not line.lstrip().startswith("#")]
         self.assertEqual(lines, [
             "tools/setup.sh --sanitizer",
@@ -546,8 +545,9 @@ class LimitTests(unittest.TestCase):
         steps = [step for workflow in ("ci.yml", "install.yml") for job in found[workflow]["jobs"].values()
                  for step in job["steps"] if step.get("run", "").startswith("tools/setup.sh --sanitizer\n")
                  or step.get("run") == "tools/setup.sh --sanitizer"]
-        # Runtime controls in verification and pr-variants, generated ASan, and the netio smoke.
-        self.assertEqual(len(steps), 4)
+        # Runtime controls in verification (full runs' gc-jit-0, a PR's native-aot-0), generated
+        # ASan, and the netio smoke.
+        self.assertEqual(len(steps), 3)
         for workflow in found.values():
             for job in workflow["jobs"].values():
                 for step in job.get("steps", []):
@@ -649,9 +649,11 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(probe["env"]["PYSTACHY_HOME"], "${{ github.workspace }}")
         self.assertNotIn("continue-on-error", probe)
         self.assertNotIn("continue-on-error", job)
+        # (a PR's runner parity in hosted, its shared examples in the qualification job's PR row:
+        # opt-in, which ran both, reached 15 minutes in run 52868690662)
         for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
-                group = "opt-in" if event == "pull_request" else "gc-aot-2"
+                group = "hosted" if event == "pull_request" else "gc-aot-2"
                 self.assertEqual(selected_rows(job, probe["if"], event),
                                  [{"machine": "x86_64", "group": group}])
         oracles = [step for step in steps if "/^pytest==/p" in step.get("run", "")]
@@ -661,12 +663,30 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", workloads[0])
         for event in ("pull_request", "push", "workflow_dispatch"):
             machines = ["x86_64"] if event == "pull_request" else ["x86_64", "aarch64"]
-            group = "opt-in" if event == "pull_request" else "gc-aot-2"
             self.assertCountEqual(selected_rows(job, workloads[0]["if"], event),
-                                  [{"machine": machine, "group": group} for machine in machines])
+                                  [] if event == "pull_request" else
+                                  [{"machine": machine, "group": "gc-aot-2"} for machine in machines])
+            owner = "hosted" if event == "pull_request" else "gc-aot-2"
             self.assertCountEqual(selected_rows(job, oracles[0]["if"], event),
-                                  [{"machine": machine, "group": owner}
-                                   for machine in machines for owner in (group, "benchmarks")])
+                                  [{"machine": machine, "group": group}
+                                   for machine in machines for group in (owner, "benchmarks")
+                                   if group == "benchmarks" or owner == "gc-aot-2" or machine == "x86_64"])
+        qualification = {step.get("name"): step for step in found["ci.yml"]["jobs"]["qualification"]["steps"]}
+        pr_task = "matrix.task == 'lean-ratchet-pr'"
+        for name, command in (("Workload pytest oracle dependency", "/^pytest==/p"),
+                              ("Shared pytest example assertions", workloads[0]["run"]),
+                              ("Adapted pyperformance benchmark correctness",
+                               "make bench-pyperformance-check BENCH_COMPILER=build/verify/pystachy2")):
+            with self.subTest(qualification=name):
+                self.assertEqual(qualification[name]["if"], pr_task)
+                self.assertIn(command, qualification[name]["run"])
+                self.assertNotIn("continue-on-error", qualification[name])
+        for name in ("Restore the verified producer and its report",):
+            self.assertIn(pr_task, qualification[name]["if"])
+        order = list(qualification)
+        self.assertLess(order.index("Restore the verified producer and its report"),
+                        order.index("Adapted pyperformance benchmark correctness"))
+        self.assertLess(order.index("Workload pytest oracle dependency"), order.index("Shared pytest example assertions"))
         self.assertLess(steps.index(oracles[0]), steps.index(workloads[0]))
         self.assertIn("tools/requirements-dev.txt", oracles[0]["run"])
         self.assertLess(steps.index(oracles[0]), steps.index(probe))
@@ -682,11 +702,12 @@ class LimitTests(unittest.TestCase):
 
     def test_program_cache_probe_runs_once_per_machine_outside_compact_gc(self):
         # Full runs probe on both architectures' runtime-cache jobs; a pull request probes once,
-        # in the first native JIT worker, outside the contracts and compact cache/GC jobs.
+        # in native-aot-1, outside the contracts and compact cache/GC jobs.
         jobs = workflows()["ci.yml"]["jobs"]
+        self.assertFalse([step for step in jobs["pr-variants"]["steps"] if "make test-program-cache " in step.get("run", "")])
         for event in ("pull_request", "push", "workflow_dispatch"):
             selected = []
-            for name in ("verification", "pr-variants"):
+            for name in ("verification",):
                 job = jobs[name]
                 probes = [step for step in job["steps"] if "make test-program-cache " in step.get("run", "")]
                 self.assertEqual(len(probes), 1, name)
@@ -709,11 +730,11 @@ class LimitTests(unittest.TestCase):
                     self.assertTrue(all(isinstance(node, allowed) for node in ast.walk(expression)), condition)
                     if eval(compile(expression, "<program-cache condition>", "eval"), {"__builtins__": {}}, {}):
                         selected.append((name, row.get("machine"), row.get("group"), row.get("worker")))
-            expected = [("pr-variants", None, None, "0")] if event == "pull_request" else [
+            expected = [("verification", "x86_64", "native-aot-1", None)] if event == "pull_request" else [
                 ("verification", "x86_64", "runtime-cache", None), ("verification", "aarch64", "runtime-cache", None)]
             with self.subTest(event=event):
                 self.assertCountEqual(selected, expected)
-            uploads = [step for step in jobs["pr-variants"]["steps"] if step.get("uses", "").startswith("actions/upload-artifact")
+            uploads = [step for step in jobs["verification"]["steps"] if step.get("uses", "").startswith("actions/upload-artifact")
                        and "build/program-cache-checks.json" in step["with"]["path"]]
             self.assertEqual(len(uploads), 1)
 
