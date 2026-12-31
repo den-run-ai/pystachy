@@ -1,0 +1,9 @@
+KeyError
+[41, 42]
+ValueError
+NameError cannot access free variable 'k' where it is not associated with a value in enclosing scope
+[]
+ValueError
+UnboundLocalError cannot access local variable 'n' where it is not associated with a value
+[4, 5]
+[exit 0]

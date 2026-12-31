@@ -29,7 +29,8 @@ UNION = "union[int,str]"
 # definition flag guards (pick's v, pair's split optional value); boolean joins (both's chained
 # isinstance tests through a block that only passes its phi on, optional_member's not, refine's
 # or of a phi with a None test, inside's test under a with's handler); a global reloaded after its
-# None test (show) and a tuple's None item read at a variable index (item).
+# None test (show) and a tuple's None item read at a variable index (item); a dict written through
+# an optional local (build's current), whose values show reads.
 PROGRAMS = {
     "indirect": '''from typing import Callable
 
@@ -216,6 +217,29 @@ print(show())
 remember(B())
 print(show())
 print(item(0), item(1), item(2), item(3))
+''',
+    "optional_receiver": '''def build(keys: list[str]) -> dict[str, int | str]:
+    current: dict[str, int | str] | None = None
+    out: dict[str, int | str] = {}
+    for k in keys:
+        if current is None:
+            current = out
+        current[k] = len(k)
+        current[k + "!"] = k
+    return out
+
+
+def show(d: dict[str, int | str]) -> str:
+    text = ""
+    for v in d.values():
+        if isinstance(v, int):
+            text += str(v + 1)
+        else:
+            text += v
+    return text
+
+
+print(show(build(["ab", "c"])))
 ''',
     "locals": '''def pick(flag: bool, n: int) -> str:
     if flag:
@@ -640,6 +664,113 @@ class UnionMemoryTests(unittest.TestCase):
                 snapshot = copy.deepcopy(self.globals)
                 mutate(self.function(snapshot, symbol))
                 self.assertEqual(self.status(snapshot, symbol), "rejected")
+
+    def test_a_bound_methods_receiver_binds_its_containers_items(self):
+        # (lib/datetime.py's _wrap_strftime appends strs through a list's bound append, the value
+        # of type fn[d:append:list[str]]: its words are the list's items, not of unknown type,
+        # which would drop every packed key of the program)
+        self.assertEqual(guards.container_items("fn[d:append:list[str]]"), {"T": "str"})
+        self.assertEqual(guards.container_items("fn[d:update:opt[dict[str,union[int,str]]]]"),
+                         {"K": "str", "V": "union[int,str]"})
+        self.assertEqual(guards.container_items("fn[d:append]"), {})
+
+    def test_an_optional_receiver_binds_its_containers_items(self):
+        # (build writes out's values through current, an optional local: each word it stores is a
+        # value word of the dict's union, as show reads it. The key's raw str word stored as a value
+        # is no box of it: before an optional receiver bound its container's items, the write's own
+        # str type alone was taken and show's read of that word as a box was accepted)
+        for symbol in ("@f.build", "@f.show"):
+            self.assertEqual(self.status(copy.deepcopy(self.optional_receiver), symbol), "accepted")
+        snapshot = copy.deepcopy(self.optional_receiver)
+        store = next(op for _, _, op in self.operations(self.function(snapshot, "@f.build"))
+                     if op["op"] == "rt" and op["text"] == "dict.set")
+        receiver = next(op for _, _, op in self.operations(self.function(snapshot, "@f.build"))
+                        if op["results"] and f"%t{op['results'][0]}" == store["operands"][0]["value"])
+        self.assertTrue(receiver["type"].startswith("opt[dict["), receiver["type"])
+        store["operands"][2] = dict(store["operands"][1])
+        self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
+    def test_a_word_stored_into_a_receiver_of_unknown_items_is_of_unknown_type(self):
+        # (the same raw str word stored as a value, through a receiver whose items the check cannot
+        # read off its type, %ptr or dyn: the dict may be any container, so the word may be read as
+        # its union; before, its own str annotation was taken and show's read was accepted)
+        for typ in ("%ptr", "dyn"):
+            with self.subTest(receiver=typ):
+                snapshot = copy.deepcopy(self.optional_receiver)
+                operations = [op for _, _, op in self.operations(self.function(snapshot, "@f.build"))]
+                store = next(op for op in operations if op["op"] == "rt" and op["text"] == "dict.set")
+                receiver = next(op for op in operations
+                                if op["results"] and f"%t{op['results'][0]}" == store["operands"][0]["value"])
+                receiver["type"] = store["operands"][0]["type"] = typ
+                self.assertEqual(self.status(copy.deepcopy(snapshot), "@f.build"), "accepted")
+                store["operands"][2] = dict(store["operands"][1])
+                self.assertEqual(self.status(snapshot, "@f.show"), "rejected")
+
+    def test_a_closures_union_cell_is_read_in_its_domain(self):
+        # (tests/programs/language/closure_call_narrowed.py: union_isinstance's g tests its owner's
+        # int | str cell, calls cb, and reads the cell again as the str its test found. Each store
+        # into the cell is proved in its union, the owner stores it before it makes g, and only the
+        # owner stores it (ownedcells). Corruptions: g loading the cell's pointer from the word of
+        # cb's cell, the owner storing null or a raw word into the cell, the owner storing it only
+        # after g has run, and a cell ownedcells does not name)
+        snapshot = inspect(ROOT / "tests/programs/language/closure_call_narrowed.py", Path(self.temp.name) / "narrowed")
+        self.assertEqual(self.status(copy.deepcopy(snapshot), "@c.4.1"), "accepted")
+        def found(mutated, symbol, predicate):
+            return next(op for _, _, op in self.operations(self.function(mutated, symbol)) if predicate(op))
+        def cell_store(op):
+            return op["op"] == "mem.store" and op["operands"][0]["type"] == "&" + UNION
+        with self.subTest(case="another word"):
+            mutated = copy.deepcopy(snapshot)
+            found(mutated, "@c.4.1", lambda op: op["op"] == "mach.addr" and op["operands"][1]["value"] == "0")[
+                "operands"][1]["value"] = "1"
+            self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+        for value in ("null", "5"):
+            with self.subTest(case="stored", value=value):
+                mutated = copy.deepcopy(snapshot)
+                found(mutated, "@f.union_isinstance", cell_store)["operands"][1] = {"value": value, "type": UNION}
+                self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+        with self.subTest(case="read before the store"):
+            mutated = copy.deepcopy(snapshot)
+            entry = self.function(mutated, "@f.union_isinstance")["blocks"][0]["operations"]
+            store = next(op for op in entry if cell_store(op))
+            entry.remove(store)
+            call = next(op for op in entry if op["op"] == "call" and op["text"] == "@c.4.1")
+            entry.insert(entry.index(call) + 1, store)
+            self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+        with self.subTest(case="not owned"):
+            # (were the cell also stored by a nested function, cb's call might store a member
+            # other than the str g's test found)
+            mutated = copy.deepcopy(snapshot)
+            mutated["lowering"]["functions"]["@c.4.1"]["ownedcells"] = []
+            self.assertEqual(self.status(mutated, "@c.4.1"), "rejected")
+
+    def test_a_generators_returned_word_is_a_word_of_what_it_returns(self):
+        # (tests/programs/generators/gen_value_returned.py: sub_union, a Generator[int, None,
+        # int | str], returns boxes of its union, which delegate reads through gen.value and tests;
+        # main awaits a coroutine. Each gen.ret writes a word of what its generator returns, R or
+        # lowering's gret: a str's raw word, a literal word, or a generator whose R is unknown, is
+        # rejected)
+        snapshot = inspect(ROOT / "tests/programs/generators/gen_value_returned.py", Path(self.temp.name) / "returned")
+        for symbol in ("@f.delegate", "@f.main"):
+            self.assertEqual(self.status(copy.deepcopy(snapshot), symbol), "accepted")
+        def returned(fn):
+            producers = {f"%t{n}": op for _, _, op in self.operations(fn) for n in op["results"]}
+            op = next(op for _, _, op in self.operations(fn) if op["op"] == "gen.ret" and op["operands"])
+            box = producers[op["operands"][0]["value"]]
+            while not (box["op"] == "rt" and box["text"] == "ubox"):
+                box = producers[box["operands"][0]["value"]]
+            return op, box
+        for case in ("raw str word", "literal word", "unknown result"):
+            with self.subTest(case=case):
+                mutated = copy.deepcopy(snapshot)
+                sub = self.function(mutated, "@f.sub_union")
+                op, box = returned(sub)
+                if case == "unknown result":
+                    mutated["lowering"]["functions"]["@f.sub_union"]["gret"] = ""
+                else:
+                    word = box["operands"][1]["value"] if case == "raw str word" else "5"
+                    op["operands"][0] = {"value": word, "type": "%slot"}
+                self.assertEqual(self.status(mutated, "@f.delegate"), "rejected")
 
 
 if __name__ == "__main__":

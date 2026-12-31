@@ -18,7 +18,7 @@ the model does not establish that the exporter or runtime implements that model.
 | Promoting integers | Selected result-fit claims and actual checked `+`, `-`, `*` reconstruction paths | Other inline arithmetic, LLVM and integer runtime |
 | Integer storage | Low-word, tuple-tail, narrowing and complete stack-copy obligations | Exported representations, fresh allocation and stack ABI |
 | Null-check removal | Removed checks are redundant in the captured before-pass graph, including through fields, globals, closure cells and box payloads | Whole-pass equivalence, box immutability across calls, runtime effect contracts and the classes table |
-| Closed unions | Inventoried tag/payload reads have nonnull/member guards, across writes and calls where no compiled code may write a union box, through joins; fields, globals, container items, parameters and results hold members of their declared unions, each write proved (an unassigned word only where field initialization, a definition check or call order does not exclude it); payload bits are read, boxed and stored in split locals only as their box's member | Reconstruction from other tag sources, closure cells, split slot records, IR operand/item types, runtime callbacks' arguments, the adapter's dominance and call-graph analyses and box immutability's typed-memory and runtime ABI |
+| Closed unions | Inventoried tag/payload reads have nonnull/member guards, across writes and calls where no compiled code may write a union box, through joins; fields, globals, container items, closure cells, parameters and results hold members of their declared unions, each write proved (an unassigned word only where field initialization, a definition check or call order does not exclude it); payload bits are read, boxed and stored in split locals only as their box's member | Reconstruction from other tag sources, that closure cells reach closures through environments alone, split slot records, IR operand/item types, runtime callbacks' arguments, the adapter's dominance and call-graph analyses and box immutability's typed-memory and runtime ABI |
 | Field initialization | Each field a class's code reads without an "is assigned" flag test is assigned before that code can see an object under construction, through `__init__`, other calls and closures called directly or through their `Callable` (whose cells stay private until an environment escapes) by inferred contracts | Class layouts and the closure layout, that only compiled allocations make objects of the program's classes and set flags after fields, that the words stored into a list or dict subclass's header form a valid header, and raw accesses of objects under construction (escapes) |
 | Collector scanning | No list, dict or set whose item, value or key array may be atomic (unscanned) reaches a use, argument, return or store whose type lets that array hold pointers, and words that may be pointers are written only into scanned arrays, from the allocator, type hole, key kind and `empty.kind` that made it, with each memory word typed once for the program ([GC.md](GC.md)) | Runtime array kinds through copies, columns and writes, exported holes and key descriptors, declared and item types, every function of a program accepted; strings and buffers, roots and lifetime are not covered |
 
@@ -421,7 +421,15 @@ explicit role:
   call, a generator's resumption or an unknown operation. The unknown tags come
   first, so the operation's exception edge, its unwind target or its block's
   handler, has them too. A test of a cell's box then guards a later reload of the
-  cell only where nothing between may write memory. Only `dyn` values have such a
+  cell only where nothing between may write memory, but for a cell that only its
+  owner stores, which cannot run during the closure's calls: the words of the
+  function's own environment (loaded from an `env` slot whose address reaches only
+  accesses and into which only the `env` parameter is stored) that the frontend names
+  in the closure's `ownedcells` (the typed-after snapshot's lowering record), as
+  the compiler's proofs keep them (`ir.owned_cell_casts`). A call, an
+  initializer, an indirect call, a runtime function or a generator's resumption
+  keeps what such a cell holds; a store through another address, a generator's
+  own suspension and an unknown operation still forget it. Only `dyn` values have such a
   location: a cell holding a union or an optional value is the closed-union
   check's, and a function's own cells (which it allocates) have none
   ([`test_lean_boundary_cells.py`](../test_lean_boundary_cells.py), with every pass

@@ -449,6 +449,7 @@ one, whatever block defines it.
 | `gen.ret` | ends its block | 0 to 3 | 2: temporary, temporary | 0 | none | none | `%slot, %ptr, dyn` |
 | `gen.promise` | none | 0 to 1 | 1 | 0 | `t` | none | `gen -> %ptr` |
 | `gen.resume` | `U` | 1 | 0 | 0, or 2 as an invoke | none | none | `gen` |
+| `gen.value` | `rL`, `rD`, `rO` | 1 | 1 | 0 | `t` | first | `%ptr -> scalar` |
 | `gen.drop` | `A`, `I`, `rL`, `wL`, `rD`, `wD`, `rO`, `wO`, `rG`, `wG`, `rF`, `wF` | 1 | 0 | 0 | none | none | `gen` |
 
 | Type class | Admits |
@@ -743,7 +744,19 @@ where its function may bind it meanwhile
 words of it, which its consumer unpacks as the union: a `slot.pack` of a value of the union or of
 a union of fewer of its members, null where it has `None`, the first promise word of a generator
 it delegates to, or a phi or select of such words (`ircheck.yield_word_error`;
-[`suspensions.tir`](../tools/fixtures/typed_ir/suspensions.tir)). A read in an `except`
+[`suspensions.tir`](../tools/fixtures/typed_ir/suspensions.tir)). What a finished generator or
+coroutine returned, which `yield from` or `await` gives, `gen.value` reads from the word of its
+promise that holds it (`GENRET`, at the `mach.addr` of a handle's `gen.promise`): as an `int`, or
+as the packed slot `*R` that a `slot.unpack` reads, R the generator's result type
+([#2286](https://github.com/den-run-ai/pystachy/issues/2286)). The verifier holds its operand to
+that word and, where the function shows what made the handle (a coroutine's type `coro[Y,S,R]`,
+or a call of a generator function whose `gret` it knows), its type to that result type
+(`ircheck.gen_value_error`;
+[`returned_values.tir`](../tools/fixtures/typed_ir/returned_values.tir)). That the generator has
+finished, as the test of its state before the read shows, is the op's contract, which no type
+states; the frontend reads the word in one place (`gen_returned`). It lowers to the load that the
+`mach.load` it stands for printed, and the Lean checks read it as that load
+(`check_lean_boundary.as_promise_loads`). A read in an `except`
 clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs
 the general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
@@ -1424,6 +1437,13 @@ What the check takes from the frontend without proving it:
   generator or coroutine that a call may resume (`Closure.nlw`, `Closure.resumed`); the proofs
   then keep the cell's facts across any call
   ([#2277](https://github.com/den-run-ai/pystachy/issues/2277)).
+- `gen.value`'s type where the function does not show what made the handle (a generator that a
+  parameter, a container or a field holds): the generator's result type as the frontend gives
+  it, and, everywhere, that the generator has finished
+  ([#2286](https://github.com/den-run-ai/pystachy/issues/2286)). The frontend emits none such
+  today: it takes the value of `yield from` only where it delegates to a call of a generator
+  function, and `await`'s handle has its coroutine type, so every `gen.value` has a producer the
+  verifier sees.
 
 See the [testing guide](testing.md) for the full workflow. Historical corpus sizes and
 self-compile timings in the design log are not current test totals or performance claims.

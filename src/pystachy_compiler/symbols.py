@@ -81,6 +81,11 @@ class FnBuild:
         # stale_contexts), which decides how a read whose test is stale goes: from its syntax alone
         self.stalenodes: list[Node] = []
         self.stalemodes: list[str] = []
+        # the "is bound" flags of the variables that a del unbinds and that a stored generator
+        # expression reads late (generators.py's late_read): each in its cell's word after the
+        # value and its box (cell_flag_word), as the address of a bool, the function's own (the
+        # variable's lflag) or, in the generator's closure, the one its reads test (Gen.read)
+        self.delflags: dict[str, str] = {}
 
 
 class FnInfo:
@@ -268,6 +273,9 @@ class Closure:
         # the type the test narrowed it to: stale from the start, as one whose own test a yield
         # made stale is (specs.py's STALE), since the function may have bound it again
         self.seed: dict[str, str] = {}
+        # and the ones that a del in the function unbinds, whose cell holds an "is bound" flag,
+        # which each read tests (FnBuild.delflags)
+        self.dflags: dict[str, bool] = {}
 
 
 class ClassInfo:

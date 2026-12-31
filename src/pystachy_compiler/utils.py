@@ -4,7 +4,7 @@ import gc
 import os
 import sys
 import time
-from src.pystachy_compiler.diagnostics import FILES, LINES, dynamic_program, fail, where
+from src.pystachy_compiler.diagnostics import FILES, LINES, dynamic_program, fail, int_program, where
 from src.pystachy_compiler.ir import Ins
 from src.pystachy_compiler.symbols import ClassInfo, Closure, FnInfo
 from src.pystachy_compiler.llvm_abi import llvm_decl
@@ -1163,6 +1163,13 @@ def cell_boxes() -> bool:
     # cell (identity_abi: an exported function's passes no boxes, but its closures read the box
     # beside the cell all the same, #2279)
     return dynamic_program()
+
+
+def cell_flag_word() -> int:
+    # The word of a cell that holds its variable's "is bound" flag, where a del unbinds a
+    # variable that a stored generator expression reads late (FnBuild.delflags): the one after
+    # the value (two words where ints promote: bigints.py) and the box (cell_boxes)
+    return (2 if int_program() else 1) + (1 if cell_boxes() else 0)
 
 
 def numeric_identity(t: str) -> bool:

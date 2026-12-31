@@ -2,9 +2,8 @@
 # A closure tests an Any variable of the function around it, calls a Callable parameter, then
 # reads the variable: no function but its owner stores it, and the owner does not run during
 # the call, so the test still holds (#2277's Any form: the default IR check warned of the read).
-# A probe, compiled with the strict IR check, until the Lean payload check takes the closure's
-# ownedcells as the compiler's proofs do: then a differential program (CPython prints 4 -1 and
-# 5 -1), which check-lean-corpus would otherwise reject.
+# The Lean payload check keeps the cell's test across the call by the closure's ownedcells, as
+# the compiler's proofs do (check-lean-corpus proves both reads).
 from collections.abc import Callable
 from typing import Any
 

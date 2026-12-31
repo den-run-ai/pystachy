@@ -949,11 +949,24 @@ def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget), but where
     # keep asks to keep it (lib/_pystachy_coro.py's peek: coroutines.py)
     pr = self.gen_promise(h)
-    s = self.mload("int", self.maddr("int", pr, str(GENRET)))
+    a = self.maddr("int", pr, str(GENRET))
     if r == BIG:
+        s = self.mload("int", a)
         v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
     else:
-        v = self.from_word(s, r)
+        # (the word read as what the generator returns, an int or the packed slot of an r, which
+        # the IR check holds to the generator's result type where it sees what made it:
+        # ircheck.gen_value_error; the mach.load and from_word it stands for, op for op)
+        t = self.rec_type(r)
+        w = Ins("gen.value", "int" if t == "int" else "*" + t, "")
+        w.a = [Val(a, "%ptr")]
+        self.put(w, 1)
+        v = Val(tmpname(w.r[0]), "int")
+        if t != "int":
+            u = Ins("slot.unpack", t, "")
+            u.a = [Val(tmpname(w.r[0]), "*" + t)]
+            self.put(u, 1)
+            v = Val(tmpname(u.r[0]), t)
     # (and a number's identity box, which gen.ret kept: utils.return_identity)
     ia = self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False))) if return_identity(r, self.idhere()) else ""
     identity = self.mload("dyn", ia) if ia != "" else ""
@@ -1839,7 +1852,9 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
-    if x in dels or t == "" or t == NONEVAR or "?" in t:
+    if t == "" or t == NONEVAR or "?" in t:
+        return ""
+    if x in dels and not unbound_late(self, f, fbody, x, g):
         return ""
     if narrowed_at(self, x, g) != t and not seedable(self, f, x, g):
         return ""
@@ -1854,6 +1869,85 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
         self.newhints[key] = LATECELL
         return "ask"
     return ""
+
+
+def unbound_late(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
+    # may generator expression g read x, which a del of f or the end of f's except clause
+    # unbinds, from f's cell where it runs: f keeps x's "is bound" flag in the cell
+    # (FnBuild.delflags, where an earlier pass asked for the cell), which each read in g's own
+    # code tests, raising CPython's NameError where x is unbound (Closure.dflags). Not where a
+    # lambda in g names x (it reads the cell without the flag), g reads x once, as it starts
+    # (stale_test), or an except clause binds x where the generator may run in the clause
+    # (outside_clauses): one that binds x to an exception of another type makes a variable of its
+    # own for the clause (bind_as), which g would not read
+    if lambda_names(g, x) or stale_test(self, f, x, g):
+        return False
+    if except_binds(fbody, x) and not outside_clauses(self, fbody, x, g):
+        return False
+    return x not in self.cells or x in self.fn.build.delflags
+
+
+def except_binds(body: list[Node], x: str) -> bool:
+    # does an except clause of code body bind x (except E as x), not in the functions it defines
+    pending = list(body)
+    while len(pending) > 0:
+        n = pending.pop()
+        if n.kind == "except" and n.s == x:
+            return True
+        if n.kind != "def" and n.kind != "class" and n.kind != "subclass" and n.kind != "lambda":
+            pending.extend(n.kids)
+    return False
+
+
+CONSUMERS = ["next", "list", "tuple", "sorted", "sum", "set", "min", "max", "any", "all"]
+
+
+def outside_clauses(self, fbody: list[Node], x: str, g: Node) -> bool:
+    # can the generator of expression g run only outside the except clauses of the function (body
+    # fbody) that bind x: a statement of the function's own body assigns the expression (or one
+    # that g is the first iterable of: first_of) to a name, which the function declares neither
+    # global nor nonlocal, no statement that holds such a clause names (uses_name), and each
+    # statement before the last of those names only as the one argument of a builtin that takes
+    # the generator's items there and keeps no reference to it (CONSUMERS: next(g), list(g)). No
+    # code reaches the generator in a clause then, where x may be a variable of the clause's own
+    gl: dict[str, bool] = {}
+    globals_in(fbody, gl)
+    for i in range(len(fbody)):
+        st = fbody[i]
+        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and first_of(st.kids[len(st.kids) - 1], g) and st.kids[0].kind == "name":
+            name = st.kids[0].s
+            if name == x or name in gl or len([b for b in fbody if declares_nonlocal(b, name)]) > 0 or uses_name(st.kids[len(st.kids) - 1], name):
+                return False
+            # (a builtin that the program or the function binds the name of is no consumer)
+            own = [c for c in CONSUMERS if not self.bound(c) and len([b for b in fbody if binds(b, c, False) > 0]) == 0]
+            last = -1
+            for k in range(len(fbody)):
+                if except_binds([fbody[k]], x):
+                    if uses_name(fbody[k], name):
+                        return False
+                    last = k
+            for k in range(last):
+                if k != i and not consumed_only(fbody[k], name, own):
+                    return False
+            return True
+    return False
+
+
+def consumed_only(n: Node, name: str, own: list[str]) -> bool:
+    # does code n name variable name only as the one argument of a call of a builtin of own (not
+    # in a def, lambda or class of n, which may keep it: uses_name sees those too)
+    if n.kind == "call" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s in own and n.kids[1].kind == "name" and n.kids[1].s == name:
+        return True
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return not uses_name(n, name)
+    if (n.kind == "name" or n.kind == "alias") and n.s == name:
+        return False
+    if n.kind == "deco" and (n.s == name or n.s.startswith(name + ".")):
+        return False
+    for k in n.kids:
+        if not consumed_only(k, name, own):
+            return False
+    return True
 
 
 def narrowed_at(self, x: str, g: Node) -> str:
@@ -1926,6 +2020,7 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
     late: list[str] = []
     once: dict[str, bool] = {}
     seed: dict[str, str] = {}
+    dflags: dict[str, bool] = {}
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1959,6 +2054,8 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
             how = LATECELL if self.drying > 0 else late_read(self, f, fbody, x, n)
         if how == LATECELL and self.drying == 0:
             late.append(x)  # (not passed: its closure takes the cell, see below)
+            if x in self.fn.build.delflags:
+                dflags[x] = True  # (its reads test the cell's flag: unbound_late)
             nt = narrowed_at(self, x, n)
             if nt != self.ltype[x]:
                 seed[x] = nt  # (a test narrowed it here: seedable)
@@ -2027,6 +2124,7 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
         c.f.gfirst = own
         c.once = once
         c.seed = seed
+        c.dflags = dflags
         for x in late:
             c.late[x] = self.fnkey(f) + LATE + x
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])

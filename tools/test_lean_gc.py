@@ -774,5 +774,244 @@ class ContainerSubclassTests(unittest.TestCase):
         self.assertTrue(record["error"].startswith("call at"), record["error"])
 
 
+# (a set and a frozenset subclass: Tags.mark adds a str to the object, Frozen is made of a list)
+SET_SUBCLASSES = '''class Tags(set[str]):
+    def mark(self, t: str) -> None:
+        self.add(t)
+
+
+class Frozen(frozenset[str]):
+    def has(self, t: str) -> bool:
+        return t in self
+
+
+t = Tags()
+t.mark("a")
+t.add("b")
+f = Frozen(["x", "y"])
+print(sorted(t), f.has("x"), f.has("z"), len(f))
+'''
+
+
+class SetSubclassTests(unittest.TestCase):
+    """A set or frozenset subclass object is a container of its builtin view (Tags is a set[str],
+    Frozen a frozenset[str]), as a list or dict subclass is: lowering copies into its header words
+    (" set.k", " frozenset.k") the header of a new set, through set.header or frozenset.header.
+    Corruptions: a header copied from a set of int keys, a header word from another container, a
+    header word not copied, a frozenset's header read as a set's, and a use before the copy."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for set subclass controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        source = Path(cls.temp.name) / "set_subclasses.py"
+        source.write_text(SET_SUBCLASSES)
+        cls.snapshot = inspect(source, Path(cls.temp.name) / "set_subclasses")
+
+    def record(self, snapshot, symbol):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        return next(r for r in report["records"] if r["function"] == symbol)
+
+    @staticmethod
+    def made(snapshot, cls):
+        """main.init's block making a cls object, its alloc.fixed's offset and the header's source."""
+        main = ArrayKindTests.function(snapshot, "@main.init")
+        block, offset, alloc = ItemTypeTests.located(main, lambda op: op["op"] == "alloc.fixed" and op["type"] == cls)
+        source = block["operations"][offset + 1]
+        assert source["op"] == "rt" and source["text"] == "set.new", source
+        return block, offset, source
+
+    @staticmethod
+    def header_word(block, text, word):
+        return next(op for op in block["operations"] if op["op"] == "mach.addr" and op["text"] == text
+                    and op["operands"][1]["value"] == str(word))
+
+    def test_original_proves_every_use(self):
+        report, code = gc.check_all(copy.deepcopy(self.snapshot), CHECKER)
+        self.assertEqual(code, 0, [r for r in report["records"] if r["status"] != "accepted"])
+        records = {r["function"]: r for r in report["records"]}
+        for symbol in ("@main.init", "@m.Tags.mark"):
+            self.assertGreater(records[symbol]["obligations"], 0, symbol)
+
+    def test_header_copied_from_a_set_of_int_keys_is_rejected(self):
+        # (Tags.mark adds a str to the object, an atomic set's copy)
+        snapshot = copy.deepcopy(self.snapshot)
+        _, _, source = self.made(snapshot, "Tags")
+        self.assertEqual(source["operands"][0]["value"], "1")
+        source["operands"][0]["value"] = "0"
+        self.assertEqual(self.record(snapshot, "@main.init")["status"], "rejected")
+
+    def test_header_word_of_another_container_is_unsupported(self):
+        for cls, text in (("Tags", "set.header"), ("Frozen", "frozenset.header")):
+            with self.subTest(cls=cls):
+                snapshot = copy.deepcopy(self.snapshot)
+                block, offset, source = self.made(snapshot, cls)
+                block["operations"].insert(offset + 1, instruction("rt", "set[str]", "set.new", results=[9601],
+                                                                   operands=[("1", "int")]))
+                self.header_word(block, text, 5)["operands"][0]["value"] = "%t9601"
+                record = self.record(snapshot, "@main.init")
+                self.assertEqual(record["status"], "unsupported")
+                self.assertIn("not copied from one container", record["error"])
+
+    def test_header_word_not_copied_is_unsupported(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        block, _, _ = self.made(snapshot, "Tags")
+        word = self.header_word(block, "set.header", 6)
+        load = next(op for op in block["operations"] if op["op"] == "mach.load"
+                    and op["operands"][0]["value"] == f"%t{word['results'][0]}")
+        block["operations"] = [op for op in block["operations"] if not (
+            op["op"] == "mem.store" and op["operands"][1]["value"] == f"%t{load['results'][0]}")]
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "unsupported")
+        self.assertIn("not copied from one container", record["error"])
+
+    def test_a_later_header_store_through_an_optional_holder_is_unsupported(self):
+        # (main.init stores, before Tags.mark adds a str, an atomic set's header word into t's,
+        # through a holder of type Tags or opt[Tags]: an optional holder's field is its object's)
+        for holder in ("Tags", "opt[Tags]"):
+            with self.subTest(holder=holder):
+                snapshot = copy.deepcopy(self.snapshot)
+                block, _, _ = self.made(snapshot, "Tags")
+                field = block["operations"][block["operations"].index(self.header_word(block, "set.header", 5)) + 1]
+                self.assertEqual(field["op"], "field.addr")
+                main = ArrayKindTests.function(snapshot, "@main.init")
+                at, offset, mark = ItemTypeTests.located(main, lambda op: op["op"] == "call" and op["text"] == "@m.Tags.mark")
+                at["operations"][offset:offset] = [
+                    instruction("rt", "set[int]", "set.new", results=[9601], operands=[("0", "int")]),
+                    instruction("mach.addr", "%ptr", "set.header", results=[9602], operands=[("%t9601", "%ptr"), ("5", "int")]),
+                    dict(copy.deepcopy(field), results=[9603], operands=[{"value": mark["operands"][0]["value"], "type": holder}]),
+                    instruction("mach.load", "str", results=[9604], operands=[("%t9602", "%ptr")]),
+                    instruction("mem.store", "", operands=[("%t9603", "&str"), ("%t9604", "str")])]
+                record = self.record(snapshot, "@main.init")
+                self.assertEqual(record["status"], "unsupported")
+                self.assertIn("not copied from one container", record["error"])
+
+    def test_frozenset_header_read_as_a_sets_is_unsupported(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        block, _, _ = self.made(snapshot, "Frozen")
+        self.header_word(block, "frozenset.header", 3)["text"] = "set.header"
+        record = self.record(snapshot, "@main.init")
+        self.assertEqual(record["status"], "unsupported")
+        self.assertIn("not copied from one container", record["error"])
+
+    def test_use_before_the_header_copy_is_rejected(self):
+        # (Tags.mark given the new object before its header is copied: it has no tables yet)
+        snapshot = copy.deepcopy(self.snapshot)
+        block, offset, _ = self.made(snapshot, "Tags")
+        mark = next(op for b in ArrayKindTests.function(snapshot, "@main.init")["blocks"]
+                    for op in b["operations"] if op["op"] == "call" and op["text"] == "@m.Tags.mark")
+        call = dict(copy.deepcopy(mark), results=[])
+        call["operands"][0]["value"] = f"%t{block['operations'][offset]['results'][0]}"
+        block["operations"].insert(offset + 1, call)
+        self.assertEqual(self.record(snapshot, "@main.init")["status"], "rejected")
+
+
+class CoroutineResultTests(unittest.TestCase):
+    """_pystachy_coro's peek() reads the word a finished coroutine's frame keeps its result in
+    (GENRET), through a handle of static type coro[None,None,list[str]], as a list[str]
+    (tests/programs/generators/coro_peek.py). That word holds what the coroutine's gen.ret packed,
+    or null, where each generator function packs only the R its handle type declares and every
+    other store into a frame's GENRET word stores null (declared_results). Corruptions: the
+    coroutine's gen.ret packing another type than its declared R, and another store of a word into
+    a frame's GENRET word."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not CHECKER.is_file():
+            if os.environ.get("LEAN_BOUNDARY_REQUIRED") == "1":
+                raise RuntimeError("Lean checker required for coroutine result controls")
+            raise unittest.SkipTest("build the Lean boundary checker")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.snapshot = inspect(Path(__file__).resolve().parent.parent / "tests/programs/generators/coro_peek.py",
+                               Path(cls.temp.name) / "coro_peek")
+
+    def peeks(self, snapshot):
+        report, _ = gc.check_all(snapshot, CHECKER)
+        found = {r["function"]: r["status"] for r in report["records"] if r["function"].startswith("@f._pystachy_coro$peek")}
+        self.assertTrue(found)
+        return set(found.values())
+
+    def test_original_proves_each_read(self):
+        self.assertTrue(gc.program_tables(copy.deepcopy(self.snapshot))["declared_results"])
+        self.assertEqual(self.peeks(copy.deepcopy(self.snapshot)), {"accepted"})
+
+    def test_a_gen_ret_of_another_type_than_its_declared_result_is_rejected(self):
+        snapshot = copy.deepcopy(self.snapshot)
+        words = ArrayKindTests.function(snapshot, "@f.words")
+        producers = {f"%t{n}": op for block in words["blocks"] for op in block["operations"] for n in op["results"]}
+        returned = next(op for block in words["blocks"] for op in block["operations"]
+                        if op["op"] == "gen.ret" and op["operands"])
+        pack = producers[returned["operands"][0]["value"]]
+        self.assertEqual(pack["type"], "*list[str]")
+        pack["type"] = "*list[int]"  # (an atomic list's word kept as a list of strs)
+        self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+        self.assertIn("rejected", self.peeks(snapshot))
+
+    def test_another_store_into_a_frames_result_word_is_rejected(self):
+        # (peek stores its handle's word into the frame's result word: no gen.ret made it)
+        snapshot = copy.deepcopy(self.snapshot)
+        peek = next(fn for fn in snapshot["functions"] if fn["symbol"].startswith("@f._pystachy_coro$peek"))
+        for block in peek["blocks"]:
+            for offset, op in enumerate(block["operations"]):
+                if op["op"] == "mach.addr" and op["operands"][1]["value"] == "1":
+                    block["operations"].insert(offset + 1, instruction(
+                        "mach.store", "", operands=[(f"%t{op['results'][0]}", "%ptr"), (op["operands"][0]["value"], "%ptr")]))
+                    break
+            else:
+                continue
+            break
+        self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+        self.assertIn("rejected", self.peeks(snapshot))
+
+    def test_a_raw_load_of_a_frames_result_word_takes_no_type(self):
+        # (peek's read is a gen.value, which read_snapshot makes the load it stands for and lists
+        # in gen_value_reads; the same load not listed, as an async generator's consumer loads an
+        # item from that word, is given no type by the handle's R)
+        snapshot = copy.deepcopy(self.snapshot)
+        peeks = [fn for fn in snapshot["functions"]
+                 if fn["symbol"].startswith("@f._pystachy_coro$peek") and fn.get(boundary.GEN_VALUE)]
+        self.assertTrue(peeks)
+        for fn in peeks:
+            fn[boundary.GEN_VALUE] = []
+        self.assertTrue(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+        report, _ = gc.check_all(snapshot, CHECKER)
+        statuses = {r["function"]: r["status"] for r in report["records"]}
+        self.assertEqual({statuses[fn["symbol"]] for fn in peeks}, {"rejected"})
+
+    def test_a_store_into_a_frames_result_word_through_another_address_is_rejected(self):
+        # (the same store, through an address that is mach.addr(promise, 1) only by what the
+        # adapter would have to work out: a select of the promise, an address of its word 0, the
+        # promise kept in a slot, or given to a call; each makes declared_results false)
+        for case in ("select", "address of an address", "kept in a slot", "given to a call"):
+            with self.subTest(case=case):
+                snapshot = copy.deepcopy(self.snapshot)
+                peek = next(fn for fn in snapshot["functions"] if fn["symbol"].startswith("@f._pystachy_coro$peek"))
+                block, offset, op = next((block, offset, op) for block in peek["blocks"]
+                                         for offset, op in enumerate(block["operations"])
+                                         if op["op"] == "mach.addr" and op["operands"][1]["value"] == "1")
+                promise = op["operands"][0]["value"]
+                word = [instruction("mach.addr", "%ptr", "int", results=[9002], operands=[("%t9001", "%ptr"), ("1", "int")]),
+                        instruction("mach.store", "", operands=[("%t9002", "%ptr"), (promise, "%ptr")])]
+                if case == "select":
+                    made = [instruction("select", "%ptr", results=[9001],
+                                        operands=[("true", "bool"), (promise, "%ptr"), (promise, "%ptr")])] + word
+                elif case == "address of an address":
+                    made = [instruction("mach.addr", "%ptr", "int", results=[9001], operands=[(promise, "%ptr"), ("0", "int")])] + word
+                elif case == "kept in a slot":
+                    peek["slots"].append(instruction("slot", "%ptr", results=[9010]))
+                    made = [instruction("mem.store", "", operands=[("%h.9010", "&%ptr"), (promise, "%ptr")]),
+                            instruction("mem.load", "%ptr", results=[9001], operands=[("%h.9010", "&%ptr")])] + word
+                else:
+                    made = [instruction("call", "None", "@f.nothing", results=[9001], operands=[(promise, "%ptr")])]
+                block["operations"][offset + 1:offset + 1] = made
+                self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+                self.assertIn("rejected", self.peeks(snapshot))
+
+
 if __name__ == "__main__":
     unittest.main()

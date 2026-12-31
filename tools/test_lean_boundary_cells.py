@@ -138,6 +138,17 @@ class ClosureCellTests(unittest.TestCase):
         report, _ = boundary.check_all(snapshot, CHECKER)
         return next(r for r in report["functions"] if r["function"] == symbol)["status"]
 
+    @staticmethod
+    def own_words(snapshot, symbol):
+        """The words of symbol's environment the frontend names as owned cells (IFn.ownedcells)."""
+        return snapshot["lowering"]["functions"][symbol]["ownedcells"]
+
+    def unowned(self, snapshot, symbol):
+        """symbol's cells, as if a nested function also stored them (a nonlocal writer): no
+        ownedcells, so a call may write them."""
+        self.assertTrue(self.own_words(snapshot, symbol))
+        snapshot["lowering"]["functions"][symbol]["ownedcells"] = []
+
     def calling_reader(self, snapshot):
         """after_a_call's inner, with the call of label between its test and its read."""
         fn = next(fn for fn in self.readers(snapshot) if any(
@@ -168,19 +179,67 @@ class ClosureCellTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_a_call_that_writes_an_object_between_test_and_read_rejects(self):
+        # (of a cell a nested function may also store: not owned)
         snapshot = copy.deepcopy(self.snapshot)
         fn, block, at = self.calling_reader(snapshot)
+        self.unowned(snapshot, fn["symbol"])
         self.assertEqual(self.status(copy.deepcopy(snapshot), fn["symbol"]), "accepted")
         block["operations"][at]["text"] = "@f.poke"  # (its body stores b.v)
         self.assertEqual(self.status(snapshot, fn["symbol"]), "rejected")
 
-    def test_a_generator_resumed_between_test_and_read_rejects(self):
-        snapshot = copy.deepcopy(self.snapshot)
+    def resumed(self, snapshot):
+        """A gen.resume after after_a_call's inner's call of label, between its test and read."""
         fn, block, at = self.calling_reader(snapshot)
         handle = block["operations"][at]["results"][0]
         block["operations"].insert(at + 1, {"op": "gen.resume", "type": "%slot", "text": "", "immediate": 0,
                                             "descriptor": "", "results": [9001],
                                             "operands": [{"value": f"%t{handle}", "type": "%ptr"}], "targets": []})
+        return fn
+
+    def test_a_generator_resumed_between_test_and_read_rejects(self):
+        # (of a cell a nested function may also store: not owned)
+        snapshot = copy.deepcopy(self.snapshot)
+        fn = self.resumed(snapshot)
+        self.unowned(snapshot, fn["symbol"])
+        self.assertEqual(self.status(snapshot, fn["symbol"]), "rejected")
+
+    def test_an_owned_cell_keeps_its_test_across_a_call(self):
+        # A cell only its owner stores, which cannot run during the closure's calls (ownedcells),
+        # keeps its test's fact across a call that writes objects and a generator's resumption, as
+        # the typed-IR proofs keep it. Named another word, or not named, it does not.
+        snapshot = copy.deepcopy(self.snapshot)
+        fn, block, at = self.calling_reader(snapshot)
+        pointer = self.cell_loads(fn)[0]["operands"][0]["value"]
+        producers = {f"%t{n}": op for b in fn["blocks"] for op in b["operations"] for n in op["results"]}
+        word = int(producers[producers[pointer]["operands"][0]["value"]]["operands"][1]["value"])
+        self.assertIn(word, self.own_words(snapshot, fn["symbol"]))
+        block["operations"][at]["text"] = "@f.poke"
+        self.assertEqual(self.status(copy.deepcopy(snapshot), fn["symbol"]), "accepted")
+        resumed = copy.deepcopy(self.snapshot)
+        self.assertEqual(self.status(resumed, self.resumed(resumed)["symbol"]), "accepted")
+        for case, words in (("another word", [word + 7]), ("none", [])):
+            with self.subTest(case=case):
+                named = copy.deepcopy(snapshot)
+                named["lowering"]["functions"][fn["symbol"]]["ownedcells"] = words
+                self.assertEqual(self.status(named, fn["symbol"]), "rejected")
+
+    def test_an_env_slot_given_another_environment_owns_no_cell(self):
+        # ownedcells names words of the closure's own environment, the env parameter its entry
+        # stores into the env slot. Once the slot is given another environment (one loaded from
+        # memory: here, word 0 of its own), the cells loaded from it are not owned: a call
+        # between the test and the read may write them.
+        snapshot = copy.deepcopy(self.snapshot)
+        fn, block, at = self.calling_reader(snapshot)
+        block["operations"][at]["text"] = "@f.poke"
+        self.assertEqual(self.status(copy.deepcopy(snapshot), fn["symbol"]), "accepted")
+        entry = fn["blocks"][0]["operations"]
+        store = next(op for op in entry if op["op"] == "mem.store" and op["operands"][1]["value"] == "%a0")
+        slot = store["operands"][0]["value"]
+        entry[entry.index(store) + 1:entry.index(store) + 1] = [
+            operation("mem.load", [9100], [(slot, "&env")], typ="env"),
+            operation("mach.addr", [9101], [("%t9100", "%ptr"), ("0", "int")], text="int", typ="%ptr"),
+            operation("mach.load", [9102], [("%t9101", "%ptr")], typ="env"),
+            operation("mem.store", [], [(slot, "&env"), ("%t9102", "env")])]
         self.assertEqual(self.status(snapshot, fn["symbol"]), "rejected")
 
     def test_a_store_into_the_cell_or_through_another_address_rejects(self):
@@ -255,13 +314,14 @@ class ClosureCellTests(unittest.TestCase):
         return snapshot, fn["symbol"]
 
     def test_an_exception_edge_after_a_write_reaches_the_handler_without_the_cells_test(self):
-        # A call that writes an object may write the cell and then raise: its edge to the handler,
-        # as an invoke's unwind target or its block's handler, gives the cell an unknown tag too,
-        # while a call that writes nothing keeps the test's fact on that edge.
+        # A call that writes an object may write a cell that is not owned and then raise: its edge
+        # to the handler, as an invoke's unwind target or its block's handler, gives the cell an
+        # unknown tag too, while a call that writes nothing keeps the test's fact on that edge.
         for form in ("invoke", "handler"):
             for callee, status in (("@f.label", "accepted"), ("@f.poke", "rejected")):
                 with self.subTest(form=form, callee=callee):
                     snapshot, symbol = self.unwind_case(form, callee)
+                    self.unowned(snapshot, symbol)
                     self.assertEqual(self.status(snapshot, symbol), status)
 
     def test_the_cells_owner_reading_it_after_a_closure_rebinds_it_rejects(self):
