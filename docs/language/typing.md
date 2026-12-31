@@ -2001,14 +2001,16 @@ for code in [404, 500]:
 ```
 
 `None` joins a class or a `str`, `int`, `float`, `bool`, list, dict or tuple type (`hint` above
-is a `str | None`). Other pairs are errors that name both constructions and the annotation
-to write: an `int` and a `str`, an `int` and a `float` (CPython keeps the `int`), a `bool` or
-an `IntEnum` member and an `int`, and two classes. A parameter that no compiled construction
-passes keeps its "needs a type annotation" error, as does an exception class of an imported
-module. Tests: [constructions](../../tests/programs/exceptions/exc_init_join.py),
+is a `str | None`). Scalars of several types (`int`, `float`, `bool`, `str`) join into their
+union, as an [unannotated local's](#inferred-unions) do, so each value keeps its own type:
+`E(1)` and `E(2.5)` make the parameter an `int | float`. Other pairs are errors that name
+both constructions and the annotation to write: two classes (an `IntEnum` member's among
+them), and a class or a container with another type. A parameter that no compiled
+construction passes keeps its "needs a type annotation" error, as does an exception class of
+an imported module. Tests: [constructions](../../tests/programs/exceptions/exc_init_join.py),
 [handlers compiled first](../../tests/programs/exceptions/exc_init_join_handler_first.py),
 [promoting ints](../../tests/programs/exceptions/exc_init_join_bigint.py),
-[errors](../../tests/errors/exceptions/exc_init_join_types.py).
+[errors](../../tests/errors/exceptions/exc_init_join_classes.py).
 
 ### Subclasses of class templates
 

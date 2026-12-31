@@ -25,4 +25,12 @@ Kind 4 code 4
 e 5 Kind
 f 5 SubKind
 Level5 6 (6,)
+3 int (3, 'm') (3, 'm') Measure(3, 'm') True True
+2.5 float (2.5, 's') (2.5, 's') Measure(2.5, 's') False False
+True bool (True, 'm') (True, 'm') Measure(True, 'm') False True
+-1.5 True (-1.5, 'm')
+1
+missing 'b' str b True
+missing -1 int -1 False
+missing None NoneType None False
 [exit 0]

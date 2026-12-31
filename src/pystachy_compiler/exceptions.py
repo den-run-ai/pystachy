@@ -2247,11 +2247,12 @@ def gen_exc_join_key(self, cls: str, d: Node, param: str) -> str:
 def gen_join_param(self, a: str, b: str) -> str:
     # the type of a parameter that holds values of types a and b, as a join of its
     # constructions gives it (exc_join_call), or "" where none does. It joins one type with
-    # itself, a 64-bit int with a promoting one (BIG, which holds it: bigints.py), None with a
-    # class (whose type holds None) or with a str, an int, a float, a bool, a list, a dict or a
-    # tuple (that type | None), and such an optional with what its type joins. It refuses the
-    # rest, an int with a float, a bool or an enum member too, and two classes: an annotation
-    # decides those
+    # itself, a 64-bit int with a promoting one (BIG, which holds it: bigints.py), scalars (int,
+    # float, bool, str, or a union of them) into their union, as an unannotated local's values
+    # join (union_type), None with a class (whose type holds None) or with such a scalar, a
+    # list, a dict or a tuple (that type | None), and such an optional with what its type joins.
+    # It refuses the rest, two classes and a class or a container with another type among them:
+    # an annotation decides those
     if a == b:
         return a
     if (a == "int" and b == BIG) or (a == BIG and b == "int"):
@@ -2260,12 +2261,16 @@ def gen_join_param(self, a: str, b: str) -> str:
         x = b if a == "None" else a
         if x in self.classes or is_opt(x):
             return x
-        if x in ["str", "int", BIG, "float", "bool"] or is_list(x) or is_dict(x) or is_tuple(x):
+        if x in ["str", "int", BIG, "float", "bool"] or is_list(x) or is_dict(x) or is_tuple(x) or self.scalar_union(x):
             return f"opt[{x}]"
         return ""
     if is_opt(a) or is_opt(b):
         u = self.join_param(unopt(a) if is_opt(a) else a, unopt(b) if is_opt(b) else b)
         return "" if u == "" or u == "None" or is_opt(u) else u if u in self.classes else f"opt[{u}]"
+    scalars = ["int", "float", "bool", "str"]
+    if (a in scalars or self.scalar_union(a)) and (b in scalars or self.scalar_union(b)):
+        u = self.union_type([a, b])
+        return "" if u.startswith("!") else u
     return ""
 
 

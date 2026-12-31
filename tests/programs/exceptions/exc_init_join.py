@@ -2,8 +2,8 @@
 # parameters take the types its constructions pass, as if annotated. Each class below is typed
 # by another kind of construction: raises in a function, a left-out default, None with another
 # type, subclasses' super().__init__() and Base.__init__(self, ...), objects never raised, a
-# function template, a closure, a lambda and a comprehension, calls of class objects, and a
-# chain of subclasses, each typing its base
+# function template, a closure, a lambda and a comprehension, calls of class objects, a chain of
+# subclasses, each typing its base, and scalars of several types, which give their union
 
 
 class AppError(Exception):
@@ -251,3 +251,47 @@ try:
     raise Level5(6, 'w')
 except Level0 as e:
     print(type(e).__name__, e.v, e.args)
+
+
+
+class Measure(Exception):
+    def __init__(self, value, unit="m"):
+        super().__init__(value, unit)
+        self.value = value
+        self.unit = unit
+
+
+def check_measure(x: float) -> None:
+    if x < 0:
+        raise Measure(x)
+
+
+for m in [Measure(3), Measure(2.5, "s"), Measure(True)]:
+    print(m.value, type(m.value).__name__, m.args, str(m), repr(m), m.value == 3, isinstance(m.value, int))
+try:
+    check_measure(-1.5)
+except Measure as e:
+    print(e.value, e.value < 0, e)
+
+
+class Missing(Exception):
+    def __init__(self, key=None):
+        super().__init__(key)
+        self.key = key
+
+
+def find(d: dict[str, int], k: str) -> int:
+    if k not in d:
+        raise Missing(k)
+    if d[k] < 0:
+        raise Missing(-1)
+    if d[k] == 0:
+        raise Missing()
+    return d[k]
+
+
+for k in ["a", "b", "c", "z"]:
+    try:
+        print(find({"a": 1, "c": -2, "z": 0}, k))
+    except Missing as e:
+        print("missing", repr(e.key), type(e.key).__name__, e, isinstance(e.key, str))

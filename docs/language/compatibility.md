@@ -780,8 +780,8 @@ Other rejections:
   context cannot select a specialization; mixing two specializations in one variable or
   container.
 - **Exception classes:** an unannotated `__init__` parameter given types that no one type holds
-  (an `int` and a `str` or a `float`, two classes), given none by a compiled construction, or in
-  an imported module's class ([exception classes without annotations](typing.md#exception-classes-without-annotations)).
+  (two classes, or a class or a container with another type), given none by a compiled
+  construction, or in an imported module's class ([exception classes without annotations](typing.md#exception-classes-without-annotations)).
 
 ### Objects and operators
 
