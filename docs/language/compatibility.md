@@ -115,6 +115,16 @@ applies. Bytes case methods remain ASCII-only.
   ([Latin-1 large read](../../tests/deviations/io_rplus_big_read_latin1.py),
   [iteration](../../tests/deviations/io_iter_write_read.py)).
 
+- **Text positions:** a text file's `tell()` is a position in bytes, which `seek()` takes
+  back, as are 0 and `seek(0, 2)`; other offsets from the position or the end raise
+  `io.UnsupportedOperation`, and a loop's `next()` makes `tell()` raise `OSError` until a
+  `next()` finds the end or `seek()` runs, as in CPython
+  ([test](../../tests/programs/io/file_text_seek_tell.py),
+  [iteration](../../tests/programs/io/file_text_tell_next.py)). `tell()` right after a read
+  that ended at a `\r`, with `newline` `None` or `""`, raises `NotImplementedError`: CPython's
+  position then carries its decoder's state past 64 bits
+  ([deviation](../../tests/deviations/file_text_tell_after_cr.py)).
+
 - **Binary files:** `open()` supports literal binary modes. A computed binary mode
   raises `NotImplementedError` at runtime. See [binary file limits](../../lib/compatibility.md#binary-files)
   for argument/type restrictions and append buffering differences.
@@ -705,8 +715,10 @@ See [coroutine semantics](semantics.md#coroutines).
 - **Awaited values:** an `Any` value, a union, or an object of a class from which another class
   that defines its own `__await__` derives.
 - **Return types:** an unannotated coroutine that awaits itself before a return decides its
-  type; one that returns a number on one path and ends without a value on another (annotate
-  `-> int | None`).
+  type. One that returns a number and also `None`, by `return None` or a bare `return`, returns
+  `int | None` as a `def` does ([test](../../tests/programs/generators/async_return_optional_int.py));
+  one whose end its code reaches after returning a number elsewhere raises `RuntimeError` there,
+  where CPython returns `None` (annotate `-> int | None`).
 - **`StopIteration.value`** where a class of the program derives from `StopIteration` (catch it
   by that class), and using `close()`'s result.
 

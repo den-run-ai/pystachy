@@ -454,7 +454,7 @@ other restrictions are in the [language guide](../language.md#expressions).
 
 `open()` supports text modes, `buffering=`, `newline=` translation and positions for `"+"`
 modes. Files provide `read`, `readline`, `readlines`, `write`, `writelines`, `flush`, `close`,
-`fileno`, iteration, and `closed`, `name` and `mode`. See
+`fileno`, `seek`, `tell`, iteration, and `closed`, `name` and `mode`. See
 [text encodings and positions](compatibility.md#text-and-file-positions) and
 [automatic closure](compatibility.md#memory-and-resource-lifetime).
 

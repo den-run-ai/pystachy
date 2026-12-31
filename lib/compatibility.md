@@ -2140,8 +2140,9 @@ gives as bytes, are a compile-time error
   ([deviation](../tests/deviations/lib_tempfile_name.py)).
 - A named file's object is of a class template, specialized by the file it wraps: `type()` of
   it is a compile-time error ([error test](../tests/errors/library/lib_tempfile_wrapper_type.py)),
-  and its methods are those of the file that Pystachy has (a text file has no `seek()`, `tell()`
-  or `truncate()`). An object that a program drops without closing it keeps its file, where
+  and its methods are those of the file that Pystachy has (a text file has `seek()` and `tell()`,
+  [as `open()`'s do](../docs/language/compatibility.md#codecs-and-files), but no `truncate()`;
+  [test](../tests/programs/library/lib_tempfile_named_text_seek.py)). An object that a program drops without closing it keeps its file, where
   CPython deletes it as it collects the object.
 - `errors=` of a text file raises `NotImplementedError`, as Pystachy's text files are UTF-8. An
   `x` mode opens the new file as `w` does, so the file's `mode` is `w`'s.
