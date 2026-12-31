@@ -285,6 +285,9 @@ applies. Bytes case methods remain ASCII-only.
   `str` raises CPython's `TypeError` for an `x` that is no `str`; the message names `x`'s
   static type where only the run time knows its class, and an `x` that is itself a protocol
   value is compared with the characters.
+- **str iterators:** `iter()` of any str is a `str_ascii_iterator`, where CPython 3.13 makes a
+  non-ASCII str's iterator a `str_iterator`: `type()` of the two differs there, and its
+  `__name__` ([deviation](../../tests/deviations/str_iterator_name.py)).
 
 ### Errors and control flow
 
