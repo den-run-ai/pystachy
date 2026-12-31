@@ -40,7 +40,8 @@ def require_jobs(event: str, plan: str, arm_plan: str, results: list[str]) -> No
         raise ValueError(f"Missing or inconsistent CI plans: {plan!r}, {arm_plan!r}")
     if plan == "docs" and not pr:
         raise ValueError("Only a pull request can use the documentation-only plan")
-    expected = ["success", "success", "success" if pr else "skipped", "skipped" if pr else "success"]
+    # (qualification: a PR's Lean ratchet row, or a full run's archive and Lean shards)
+    expected = ["success", "success", "success" if pr else "skipped", "success"]
     if plan == "docs":
         expected = ["success", "skipped", "skipped", "skipped"]
     for name, result, wanted in zip(("bootstrap", "verification", "pr-variants", "qualification"),

@@ -10,10 +10,11 @@ elsewhere does not make up for it. A listed function that is now proved only is 
 that a change that proves functions in programs a PR's sample leaves out does not fail main;
 --update or --from-records takes it out.
 
-  python3 tools/lean_ratchet.py [--shard I/N | --cases FILE] [--jobs N] [--report OUT.json] [PROGRAM.py ...]
+  python3 tools/lean_ratchet.py [--shard I/N] [--cases FILE] [--jobs N] [--report OUT.json] [PROGRAM.py ...]
       check the programs (default: the whole corpus; with --shard the corpus's programs at
-      positions I modulo N, with --cases those FILE names one per line) and compare; exit 1 on
-      a function the baseline does not list, a failed program or check
+      positions I modulo N, with --cases those FILE names one per line, and with both the
+      programs FILE names at positions I modulo N of them) and compare; exit 1 on a function
+      the baseline does not list, a failed program or check
   python3 tools/lean_ratchet.py --update PROGRAM.py ...
       check the programs and rewrite their entries: for a change that leaves a function
       unproved, whose review says why, or that proves one
@@ -117,6 +118,9 @@ def compare(baseline, records):
 
 def selected(args, parser):
     programs = corpus.corpus()
+    if args.cases:
+        named = set(Path(args.cases).read_text().split())
+        programs = [program for program in programs if program in named]
     if args.shard:
         try:
             index, count = (int(part) for part in args.shard.split("/"))
@@ -124,10 +128,10 @@ def selected(args, parser):
             parser.error("--shard takes I/N")
         if not 0 <= index < count:
             parser.error("--shard needs 0 <= I < N")
+        # (of the corpus, or with --cases of the programs FILE names: a PR's sample in halves)
         return [program for position, program in enumerate(programs) if position % count == index]
     if args.cases:
-        named = set(Path(args.cases).read_text().split())
-        return [program for program in programs if program in named]
+        return programs
     if args.programs:
         if len(set(args.programs)) != len(args.programs):
             parser.error("duplicate programs")
@@ -207,7 +211,8 @@ def corpus_changes(commit):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("programs", nargs="*", help="check these instead of the corpus")
-    parser.add_argument("--shard", metavar="I/N", help="the corpus's programs at positions I modulo N")
+    parser.add_argument("--shard", metavar="I/N",
+                        help="the corpus's programs at positions I modulo N (with --cases, of those FILE names)")
     parser.add_argument("--cases", metavar="FILE", help="the corpus's programs that FILE names, one per line")
     parser.add_argument("--baseline", type=Path, default=BASELINE)
     parser.add_argument("--update", action="store_true", help="rewrite the checked programs' entries")
@@ -218,8 +223,8 @@ def main(argv=None):
     parser.add_argument("--report", type=Path, help="write the totals and every difference to this JSON file")
     parser.add_argument("--progress", action="store_true", help="print each checked program to stderr")
     args = parser.parse_args(argv)
-    if sum(map(bool, (args.shard, args.cases, args.programs, args.from_records))) > 1:
-        parser.error("choose one of --shard, --cases, --from-records and programs")
+    if sum(map(bool, (args.shard or args.cases, args.programs, args.from_records))) > 1:
+        parser.error("choose --shard or --cases (or both), --from-records or programs")
     if args.update and (not args.programs or set(args.programs) - set(corpus.corpus())):
         parser.error("--update needs programs of the corpus, whose entries it rewrites")
     if args.jobs < 1 or args.timeout <= 0:
@@ -274,7 +279,10 @@ def main(argv=None):
         args.report.write_text(json.dumps({
             "programs": len(records), "new": new, "stale": stale, "failed": failed,
             "seconds": round(time.monotonic() - started, 1),
-            "worker_seconds": round(sum(record.get("seconds", 0) for record in records), 1)}, indent=1) + "\n")
+            "worker_seconds": round(sum(record.get("seconds", 0) for record in records), 1),
+            # (each program's, to balance the rows that share a PR's sample)
+            "program_seconds": {record["program"]: record.get("seconds", 0) for record in records}},
+            indent=1) + "\n")
     return 1 if new or failed else 0
 
 
