@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, is_opt, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -486,11 +486,12 @@ def gen_gen_unhandle(self) -> None:
 
 
 def gen_gen_ret(self, v: Val) -> None:
-    # the generator being compiled finishes, returning v: its final suspend (and whether v is
-    # other than None, where the StopIteration of the step that finishes it tells: stop_kept)
+    # the generator being compiled finishes, returning v: its final suspend (where the program
+    # keeps the args of the StopIteration its finishing step raises, v as they hold it first:
+    # stop_kept)
     self.gen_unhandle()
     if stop_kept(self) and not self.curfn.aio:
-        self.rt("pys_gen_returned", "void", [f"i64 {stop_valued(self, v)}"])
+        stop_value(self, v)
     i = Ins("gen.ret", "", "")
     if v.t == BIG:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
@@ -940,6 +941,8 @@ def gen_gen_forget(self, p: str, identity: bool = False) -> None:
     self.mstore("int", "0", self.maddr("int", p, str(GENRET)))
     if int_program():
         self.mstore("int", "0", self.maddr("int", p, str(GENRETP)))
+    if stop_kept(self):
+        self.rt("pys_gen_retclear", "void", [])  # (and its StopIteration's args: stop_kept)
     if identity:
         self.mstore("dyn", "null", self.maddr("int", p, str(generator_slots(self.gproto, int_program(), False))))
 
@@ -1005,9 +1008,9 @@ def gen_gen_resume_enter(self, st: str) -> str:
 def gen_gen_next(self, h: Val, done: str, returned: bool = False, fresh: str = "") -> str:
     # the next step of generator h: done if it has finished (so a finished generator is never
     # resumed), else it is resumed (a ValueError if it is running: it resumed itself), and done
-    # (or fresh, if given: stop_raise) if it finishes then, its return value forgotten unless the
-    # code there reads it (returned: gen_returned). The address of its promise, where the value it
-    # yielded is
+    # if it finishes then (fresh instead, if given, which raises its StopIteration: stop_raise),
+    # its return value forgotten unless the code there reads it (returned: gen_returned). The
+    # address of its promise, where the value it yielded is
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
@@ -1021,7 +1024,7 @@ def gen_gen_next(self, h: Val, done: str, returned: bool = False, fresh: str = "
     i.a = [h]
     self.add(i)
     self.rt("pys_recursion_restore", "void", [f"i64 {resumed}"])
-    self.gen_finished(p, st, fresh if fresh != "" else done, returned)
+    self.gen_finished(p, st, fresh if fresh != "" else done, returned or fresh != "")
     return p
 
 
@@ -1241,7 +1244,7 @@ def gen_gen_next_value(self, g: Val, dflt: Val) -> Val:
         self.gen_stop()
         if fresh != "":
             self.place(fresh)
-            stop_raise(self)
+            stop_raise(self, p)
         self.place(end)
         return v
     d = self.coerce(dflt, t)
@@ -1274,28 +1277,36 @@ def gen_gen_stop(self) -> None:
 
 
 def stop_kept(self) -> bool:
-    # does the StopIteration that next(), send() or throw() raises as its step finishes a generator
-    # tell whether the generator returned a value other than None, whose CPython StopIteration(value)
-    # holds it, but not Pystachy's: in a program that reads an exception's args, with exceptions on,
-    # its args raise NotImplementedError where they are read (runtime.c's pys_gen_stopargs,
-    # tests/deviations/gen_stop_args.py); () where it returned None, as an already finished one's
+    # does the program keep the args of the StopIteration that next(), send() or throw() raises as
+    # the step it takes finishes a generator, CPython's StopIteration(value) of the value it returns
+    # (() for None, as an already finished generator's): one that reads an exception's args, with
+    # exceptions on. A generator's type does not tell what it returns, so its gen.ret keeps the
+    # value's object in the run time (runtime.c's gen_stop, a root of the collector) until that step
+    # raises it (stop_raise) or forgets it (gen_forget); str(e) and repr(e) stay "" and
+    # "StopIteration()" (tests/deviations/gen_stop_value.py)
     return EXCARGS[0] and self.eh and not self.rtmode
 
 
-def stop_valued(self, v: Val) -> str:
-    # is v, a value that a generator or coroutine returns, other than None (stop_kept): an i64
+def stop_value(self, v: Val) -> None:
+    # v, what a generator (or coroutine) returns, as the run time keeps it for its StopIteration
+    # (stop_kept): null for a value that no object value holds, whose args raise
+    # NotImplementedError where they are read; a None that v may be leaves them empty, as
+    # CPython's StopIteration()
     if v.t == "None":
-        return "0"
-    if v.t == "dyn" or is_opt(v.t) or v.t in self.classes:
-        none = self.dyn_test(v, ["None"]) if v.t == "dyn" else self.isnull(v)
-        return self.select(none, Val("0", "int"), Val("1", "int"))
-    return "1"
+        self.rt("pys_gen_retclear", "void", [])
+        return
+    box = self.dyn_id_box(v).v if self.dyn_boxable(v.t) == "" else "null"
+    self.rt("pys_gen_retval", "void", [f"ptr {box}"])
 
 
-def stop_raise(self) -> None:
-    # the StopIteration of the step that has just finished a generator (stop_kept)
+def stop_raise(self, p: str) -> None:
+    # the StopIteration of the step that has just finished the generator whose promise is at p (""
+    # for a coroutine's send(): coro_stop), its args what it returned (stop_value), which the
+    # promise then forgets
     e = Val(self.rt("pys_exc_new", "ptr", [f"ptr {self.sconst('StopIteration')}", f"ptr {self.sconst('')}", "ptr null"]), "exc")
     self.rt("pys_gen_stopargs", "void", [f"ptr {e.v}"])
+    if p != "":
+        self.gen_forget(p)
     self.throw(e)
 
 
@@ -1435,13 +1446,14 @@ def gen_gen_throw(self, g: Val, args: list[Node]) -> Val:
         self.err("generator.throw() takes one argument, the exception (throw(type, value, traceback) is deprecated and not supported)")
     e = self.exc_operand(args[0])
     done = self.label()
-    p = self.gen_throw_into(g, e, done)
+    kept = stop_kept(self)
+    p = self.gen_throw_into(g, e, done, kept)  # (done: g finished as it ran, stop_raise's)
     v = self.gen_value(p, gelem(g.t))
     end = self.label()
     self.br(end)
     self.place(done)
-    if stop_kept(self):
-        stop_raise(self)  # (done: g finished as it ran)
+    if kept:
+        stop_raise(self, p)
     else:
         self.gen_stop()
     self.place(end)
@@ -1487,7 +1499,7 @@ def gen_gen_send(self, g: Val, args: list[Node]) -> Val:
     if fresh != "":
         self.place(fresh)
         self.mstore("int", "0", sa)
-        stop_raise(self)
+        stop_raise(self, p)
     self.place(end)
     return r
 

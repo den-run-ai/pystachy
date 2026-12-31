@@ -1,0 +1,15 @@
+send (42,) 42
+finished () None
+fresh list ([5, 6, 7],) [5, 6, 7]
+throw ('caught',) caught
+None () None
+maybe True ('some',) some
+maybe False () None
+iterator () None
+coroutine ([1, 2],) [1, 2]
+Any 1
+Any send (43,) 43
+Any next ([7, 8, 9],) [7, 8, 9]
+raised (7, 8) 7
+AttributeError: 'ValueError' object has no attribute 'value'
+[exit 0]

@@ -1092,6 +1092,27 @@ def gen_exc_args_of(self, o: Val, n: Node) -> Val:
     self.notnone(o, "AttributeError: 'NoneType' object has no attribute 'args'")
     return Val(self.rt("pys_exc_oargs", "ptr", [f"ptr {o.v}"]), "vtuple[dyn]")
 
+def gen_exc_stop_value(self, o: Val, n: Node) -> Val:
+    # e.value of exception o (node n) outside the try statement that reads a coroutine's
+    # (coroutines.stop_pattern): a StopIteration's first argument, None without one, as
+    # StopIteration.__init__ sets it, an object value (runtime.c's pys_exc_stop_value), and of
+    # an exception of another class, AttributeError. Its args are those the program keeps as it
+    # reads an exception's args (exc_args_of: NeedArgs), with what a generator returned
+    # (generators.stop_kept). Where a class derives from StopIteration, whose __init__ may set
+    # value otherwise, a compile error
+    if self.rtmode:
+        self.err("the attributes of an exception (e.value) are not supported in runtime mode")
+    subs = [c for c in self.classes.values() if c.exc != "" and exc_derives(c.exc, "StopIteration")]
+    if len(subs) > 0:
+        self.err(f"e.value of an exception is not supported where a class derives from StopIteration ({short(subs[0].name)}, whose __init__ may set it otherwise); catch it by its class")
+    if not EXCARGS[0]:
+        if self.drying:
+            return Val("null", "dyn")  # (typed only: an attempt that compiles it restarts)
+        raise NeedArgs()
+    if is_opt(o.t):
+        o = self.unwrap(o, "AttributeError: 'NoneType' object has no attribute 'value'")
+    return Val(self.rt("pys_exc_stop_value", "ptr", [f"ptr {o.v}"]), "dyn")
+
 def decode_only(self, me: str) -> bool:
     # does name me of the code being compiled hold only UnicodeDecodeErrors: bound by its except
     # clauses that name that class (alone, or in a tuple of it), and by nothing else of its scope

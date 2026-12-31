@@ -507,11 +507,11 @@ or generator/async initializers retain eager formatting
   `StopIteration` terminates as `StopIteration`, not `RuntimeError`. A direct
   `raise StopIteration`/`next()` in the generator body, or any program with
   `try`/`with`, uses normal conversion ([deviation](../../tests/deviations/gen_pep479_no_try.py)).
-- **Generator return values:** `next()`/`send()`/`throw()` raise a value-less
-  `StopIteration`; `yield from` still gets the return value
-  ([deviation](../../tests/deviations/gen_stop_value.py)). Its `e.args`, and those of a
-  coroutine's that returns a non-scalar, raise `NotImplementedError` where a value other than
-  `None` was returned ([deviation](../../tests/deviations/gen_stop_args.py)).
+- **Generator return values:** the `StopIteration` that `next()`/`send()`/`throw()` raise
+  shows no value in `str()` and `repr()` ([deviation](../../tests/deviations/gen_stop_value.py));
+  its `e.args` and `e.value` hold the value, but a value that no object value holds (an
+  exception object, an object of a class deriving from a builtin container) raises
+  `NotImplementedError` where they are read ([deviation](../../tests/deviations/gen_stop_args.py)).
 - **Generator-expression setup:** the first iterable is evaluated immediately,
   but `range`/`enumerate`/`zip`/`reversed` validate arguments and dict/set iterators
   record size only on the first resume.
@@ -656,8 +656,8 @@ See [coroutine semantics](semantics.md#coroutines).
 - **Return types:** an unannotated coroutine that awaits itself before a return decides its
   type; one that returns a number on one path and ends without a value on another (annotate
   `-> int | None`).
-- **`StopIteration.value`** outside a `try` statement whose body only drives one coroutine
-  ([semantics](semantics.md#coroutines)), and using `close()`'s result.
+- **`StopIteration.value`** where a class of the program derives from `StopIteration` (catch it
+  by that class), and using `close()`'s result.
 
 ### Context managers
 

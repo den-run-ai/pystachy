@@ -1026,6 +1026,7 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_argv as exceptions_exc_argv,
     gen_exc_args_read as exceptions_exc_args_read,
     gen_exc_args_of as exceptions_exc_args_of,
+    gen_exc_stop_value as exceptions_exc_stop_value,
     gen_key_error as exceptions_key_error,
     gen_excargs_key as exceptions_excargs_key,
     gen_exc_kw as exceptions_exc_kw,
@@ -5537,6 +5538,9 @@ class Gen:
 
     def exc_args_of(self, o: Val, n: Node) -> Val:
         return exceptions_exc_args_of(self, o, n)
+
+    def exc_stop_value(self, o: Val, n: Node) -> Val:
+        return exceptions_exc_stop_value(self, o, n)
 
     def key_error(self, k: Val) -> None:
         return exceptions_key_error(self, k)
