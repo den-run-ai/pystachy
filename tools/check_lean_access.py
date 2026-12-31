@@ -36,10 +36,6 @@ sys.path.insert(0, str(ROOT))
 from src.pystachy_compiler.specs import IROPS, RUNTIME  # noqa: E402
 
 DEFAULT_CHECKER = ROOT / "tools/lean_boundary/.lake/build/bin/pystachy-access"
-# The ops that may name a slot's address without its escaping: its loads and stores, a landing's,
-# and a generator's keep of it (Gen.keep_bindings, #2154), which reads and writes nothing but holds
-# the slot in the coroutine's frame until the generator finishes.
-SLOT_PRIVATE_OPS = ("mem.load", "mem.store", "mach.load", "mach.store", "landing", "keep")
 MAX_INSTRUCTIONS = 16384
 MAX_NODES = 65536
 # (facts inferred at one point: a wide object's field cells grow quadratically, and its 130 fields
@@ -1297,12 +1293,13 @@ def normalize_program(snapshot, function, effects_of=None, derefs=None, record=N
         for target in block_edges(block):
             into.setdefault(target, []).append(block["label"])
 
-    # A slot is private when its address reaches only loads and stores of it, and keeps of it.
+    # A slot is private when its address reaches only loads and stores of it.
     escaped = set()
     for block in live_blocks:
         for op in block["operations"]:
             for position, operand in enumerate(op["operands"]):
-                if operand["value"] in slots and not (position == 0 and op["op"] in SLOT_PRIVATE_OPS):
+                if operand["value"] in slots and not (
+                        position == 0 and op["op"] in ("mem.load", "mem.store", "mach.load", "mach.store", "landing")):
                     escaped.add(operand["value"])
     private = set(slots) - escaped
     # Addresses inside memory this function allocates (check_lean_effects.fresh_addresses): a

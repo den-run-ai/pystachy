@@ -1,8 +1,0 @@
-1 1000 True
-closed 1000 False
-1 1000 True
-dropped 1000 False
-1 1000 True
-caught raised
-raised 1000 False
-[exit 0]
