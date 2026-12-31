@@ -28,8 +28,8 @@ class CaseParser(configparser.ConfigParser):
 
 
 cs = CaseParser()
-cs.read_dict({'Sect': {'Key': 1, 'other': 2.5}, 'Two': {}})
-print(cs.options('Sect'), cs['Sect']['Key'], cs.get('Sect', 'other'), cs.sections())
+cs.read_dict({'Sect': {'Opt': 1, 'other': 2.5}, 'Two': {}})
+print(cs.options('Sect'), cs['Sect']['Opt'], cs.get('Sect', 'other'), cs.sections())
 
 
 def show(text: str, strict: bool = True, allow_no_value: bool = False, empty: bool = True) -> None:

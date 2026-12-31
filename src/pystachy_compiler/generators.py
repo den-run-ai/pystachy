@@ -12,7 +12,7 @@ docs/internals.md#generators.
 """
 from __future__ import annotations
 from src.pystachy_compiler.analysis import bound_in, closure_free, comp_shared, comp_unbound, deleted, globals_in, loads_name, names_name, walrus_names
-from src.pystachy_compiler.diagnostics import FILES, NORETURNS, STRICT, dynamic_program, int_program, stub_key
+from src.pystachy_compiler.diagnostics import EXCARGS, FILES, NORETURNS, STRICT, dynamic_program, int_program, stub_key
 from src.pystachy_compiler.frames import Exit, IterArg, SeqStart
 from src.pystachy_compiler.ir import Blk, Ins, Try, Val, tmpname
 from src.pystachy_compiler.symbols import FnInfo
@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_dict, is_gen, is_list, is_set, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_dict, is_gen, is_list, is_opt, is_set, lib_source, numeric_identity, typestr
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -486,8 +486,11 @@ def gen_gen_unhandle(self) -> None:
 
 
 def gen_gen_ret(self, v: Val) -> None:
-    # the generator being compiled finishes, returning v: its final suspend
+    # the generator being compiled finishes, returning v: its final suspend (and whether v is
+    # other than None, where the StopIteration of the step that finishes it tells: stop_kept)
     self.gen_unhandle()
+    if stop_kept(self) and not self.curfn.aio:
+        self.rt("pys_gen_returned", "void", [f"i64 {stop_valued(self, v)}"])
     i = Ins("gen.ret", "", "")
     if v.t == BIG:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
@@ -999,11 +1002,12 @@ def gen_gen_resume_enter(self, st: str) -> str:
     return self.scalar("sub", [Val(entered, "int"), Val("1", "int")])
 
 
-def gen_gen_next(self, h: Val, done: str, returned: bool = False) -> str:
+def gen_gen_next(self, h: Val, done: str, returned: bool = False, fresh: str = "") -> str:
     # the next step of generator h: done if it has finished (so a finished generator is never
     # resumed), else it is resumed (a ValueError if it is running: it resumed itself), and done
-    # if it finishes then, its return value forgotten unless the code at done reads it (returned:
-    # gen_returned). The address of its promise, where the value it yielded is
+    # (or fresh, if given: stop_raise) if it finishes then, its return value forgotten unless the
+    # code there reads it (returned: gen_returned). The address of its promise, where the value it
+    # yielded is
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
@@ -1017,7 +1021,7 @@ def gen_gen_next(self, h: Val, done: str, returned: bool = False) -> str:
     i.a = [h]
     self.add(i)
     self.rt("pys_recursion_restore", "void", [f"i64 {resumed}"])
-    self.gen_finished(p, st, done, returned)
+    self.gen_finished(p, st, fresh if fresh != "" else done, returned)
     return p
 
 
@@ -1220,7 +1224,8 @@ def gen_gen_next_value(self, g: Val, dflt: Val) -> Val:
     # which nothing in it can catch, PEP 479's RuntimeError at once)
     y = gelem(g.t)
     done = self.label()
-    p = self.gen_next(g, done)
+    fresh = self.label() if dflt.v == "" and stop_kept(self) else ""
+    p = self.gen_next(g, done, False, fresh)
     v = self.gen_value(p, y)
     y = BIG if v.t == BIG else y
     t = y if dflt.v == "" else self.join(y, dflt.t)
@@ -1237,6 +1242,9 @@ def gen_gen_next_value(self, g: Val, dflt: Val) -> Val:
     self.place(done)
     if dflt.v == "":
         self.gen_stop()
+        if fresh != "":
+            self.place(fresh)
+            stop_raise(self)
         self.place(end)
         return v
     d = self.coerce(dflt, t)
@@ -1266,6 +1274,32 @@ def gen_gen_stop(self) -> None:
         self.raise_("RuntimeError", self.sconst(("coroutine" if self.curfn.aio else "generator") + " raised StopIteration"))
     else:
         self.raise_("StopIteration", self.sconst(""))
+
+
+def stop_kept(self) -> bool:
+    # does the StopIteration that next(), send() or throw() raises as its step finishes a generator
+    # tell whether the generator returned a value other than None, whose CPython StopIteration(value)
+    # holds it, but not Pystachy's: in a program that reads an exception's args, with exceptions on,
+    # its args raise NotImplementedError where they are read (runtime.c's pys_gen_stopargs,
+    # tests/deviations/gen_stop_args.py); () where it returned None, as an already finished one's
+    return EXCARGS[0] and self.eh and not self.rtmode
+
+
+def stop_valued(self, v: Val) -> str:
+    # is v, a value that a generator or coroutine returns, other than None (stop_kept): an i64
+    if v.t == "None":
+        return "0"
+    if v.t == "dyn" or is_opt(v.t) or v.t in self.classes:
+        none = self.dyn_test(v, ["None"]) if v.t == "dyn" else self.isnull(v)
+        return self.select(none, Val("0", "int"), Val("1", "int"))
+    return "1"
+
+
+def stop_raise(self) -> None:
+    # the StopIteration of the step that has just finished a generator (stop_kept)
+    e = Val(self.rt("pys_exc_new", "ptr", [f"ptr {self.sconst('StopIteration')}", f"ptr {self.sconst('')}", "ptr null"]), "exc")
+    self.rt("pys_gen_stopargs", "void", [f"ptr {e.v}"])
+    self.throw(e)
 
 
 def gen_gen_raised(self, e: Val, what: str = "generator") -> None:
@@ -1409,7 +1443,10 @@ def gen_gen_throw(self, g: Val, args: list[Node]) -> Val:
     end = self.label()
     self.br(end)
     self.place(done)
-    self.gen_stop()
+    if stop_kept(self):
+        stop_raise(self)  # (done: g finished as it ran)
+    else:
+        self.gen_stop()
     self.place(end)
     return v
 
@@ -1441,7 +1478,8 @@ def gen_gen_send(self, g: Val, args: list[Node]) -> Val:
     sa = self.maddr("int", p, str(GENSEND))
     self.mstore("%slot", self.to_slot(v), sa)
     done = self.label()
-    self.gen_next(g, done)
+    fresh = self.label() if stop_kept(self) else ""
+    self.gen_next(g, done, False, fresh)
     self.mstore("int", "0", sa)  # (taken where g resumed)
     r = self.gen_value(p, gelem(g.t))
     end = self.label()
@@ -1449,6 +1487,10 @@ def gen_gen_send(self, g: Val, args: list[Node]) -> Val:
     self.place(done)
     self.mstore("int", "0", sa)
     self.gen_stop()
+    if fresh != "":
+        self.place(fresh)
+        self.mstore("int", "0", sa)
+        stop_raise(self)
     self.place(end)
     return r
 

@@ -461,7 +461,7 @@ def gen_star_items(self, x: Node) -> Val:
     if v.t in self.classes:
         v = self.obj_iter(v, none, f"Value after * must be an iterable, not {tname(v.t)}")
         if is_gen(v.t):
-            return self.gen_list(v, "")  # (the generator its __iter__ returns: what it yields)
+            return self.gen_list(v, "")  # (an __iter__ that yields, as bytearray's, or returns a generator: its items, taken here)
     elif v.t == "str":
         return Val(self.rt("pys_str_list", "ptr", [f"ptr {v.v}"]), "list[str]")
     elif v.t == "bytes":

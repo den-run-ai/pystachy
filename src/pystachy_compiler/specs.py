@@ -1665,7 +1665,7 @@ RUNTIME: dict[str, str] = {
     "islink": "bool:str|I|", "lexists": "bool:str|I|", "samefile": "bool:str,str|R A I|", "stat_mode": "int:str,int|R A I|",
     "touch": "None:str,int,int|R A I|", "copyfile": "None:str,str|R A I|", "copymode": "None:str,str|R A I|", "rmtree": "None:str,int|R A I|",
     "getsize": "int:str|R A I|", "getmtime": "float:str|R A I|", "getctime": "float:str|R A I|",
-    "mkdtemp": "str:|R A I|", "mkstemp": "str:str,str,str|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
+    "mkdtemp": "str:|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
     "process_time": "float:|I|", "process_time_ns": "int:|I|", "sleep": "None:float|R I|", "sleep_int": "None:int|R I|",
     "select": "tuple[list[int],list[int],list[int]]:list[int],list[int],list[int],float,int|R A I rL wL|",
     "setrecursionlimit": "None:int|R I|", "getrecursionlimit": "int:|I|",
@@ -1692,21 +1692,26 @@ RUNTIME: dict[str, str] = {
     # generators: the unwind actions a suspended generator sets aside (gen.leave) and takes up
     # again when it resumes (gen.enter, which returns their depth below them); the reports of a
     # generator closed by its loop that yielded again or raised, and what one that close() closed
-    # raised (gen.closed: null if nothing)
+    # raised (gen.closed: null if nothing); whether a generator returned a value other than None,
+    # and the args of the StopIteration of the step that finished it (generators.stop_kept)
     "gen.enter": "int:%ptr|I|", "gen.leave": "%ptr:int|A I|",
     "gen.ignored": "None:str,%ptr|A I|", "gen.unraisable": "None:exc,str,%ptr|U|", "gen.closed": "exc:|I|",
+    "gen.returned": "None:int|I|", "gen.stopargs": "None:exc|I wO|",
     "personality": "%i32:%i32,%i32,int,%ptr,%ptr|I|",
     "init": "None:%i32,%ptr,%ptr,%ptr,int|A I|", "finish": "None:|U|", "exit_hook": "None:%ptr|I|", "frameaddress": "%ptr:%i32||llvm.frameaddress.p0",
     # files and the standard streams
     "write": "None:str,int|R I rF wF|", "input": "str:str|R A I rF wF|", "input_lost": "None:|R I|",
     "open": "file:str,str,opt[str],opt[str],int|R A I rF|", "std": "file:int||",
+    "open_check": "None:str,str,opt[str],opt[str],int|R A I|", "open_fd": "file:int,str,str,opt[str],opt[str],int|R A I rF|",
     "file.read": "str:S,int|R A I rF wF|", "file.readline": "str:S|R A I rF wF|", "file.readlines": "list[str]:S|R A I rF wF|",
     "file.write": "int:S,str|R A I rF wF|", "file.put": "None:S,str|R A I rF wF|",
     "file.writelines": "None:S,list[str]|R A I rL rF wF|",
     "file.flush": "None:S|R I rF wF|", "file.close": "None:S|R I rF wF|", "file.drop": "None:S|R I rF wF|",
     "file.closed": "bool:S|rF|", "file.name": "str:S|A rF|", "file.mode": "str:S|A rF|", "file.fileno": "int:S|R I rF|",
     # lib/_pystachy_bfile.py's binary files (__pys_bfile_*): a file of a binary mode, its reads and writes of bytes
-    "bopen": "file:str,str,opt[str],opt[str],opt[str],int|R A I rF|", "bfile.read": "bytes:file,int|R A I rF wF|",
+    "bopen": "file:str,str,opt[str],opt[str],opt[str],int|R A I rF|",
+    "bopen_check": "None:str,str,opt[str],opt[str],opt[str],int|R A I|", "bopen_fd": "file:int,str,str,opt[str],opt[str],opt[str],int|R A I rF|",
+    "bfile.read": "bytes:file,int|R A I rF wF|",
     "bfile.readline": "bytes:file,int|R A I rF wF|", "bfile.write": "int:file,bytes|R A I rF wF|",
     "bfile.seek": "int:file,int,int|R A I rF wF|", "bfile.tell": "int:file|R A I rF wF|", "bfile.truncate": "int:file,int|R A I rF wF|",
     "bfile.isatty": "int:file|I rF|", "bfile.seekable": "int:file|I rF|",

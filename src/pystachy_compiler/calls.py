@@ -1049,9 +1049,10 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
     # fmt.format(*args, **kwargs) of a str fmt that only the run time knows, fmt evaluated already:
     # lib's _pystachy_format formats it, with CPython's errors, each field parsed and formatted in
     # turn. The arguments are evaluated here in order, the positional ones boxed as object values
-    # into a list (a sole star's items taken once the keywords are evaluated, as CPython takes
-    # them), the keyword ones (also of ** of a **kwargs record or a dict display with str keys)
-    # into a dict; a name given twice is CPython's TypeError once all are evaluated. An attribute
+    # into a list (a star's items taken where it is evaluated, but a sole star's once the keywords
+    # are evaluated, as CPython takes them), the keyword ones (also of ** of a **kwargs record or a dict display with str keys)
+    # into a dict; a name given twice is CPython's TypeError as the group that repeats it merges
+    # (a ** group, or the run of keywords after one), before later groups run. An attribute
     # or item field raises NotImplementedError where the formatter reaches it
     # (tests/deviations/str_format_runtime_fields.py). An attempt that gets here before lib's
     # module is loaded makes the driver compile the program again with it (NeedFormats), so that
@@ -1067,11 +1068,17 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
     kws = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
     sole = len(given) == 1 and given[0].kind == "starred" and len(kws) > 0
     pos: list[Node] = []
-    for a in given:
+    for j in range(len(given)):
+        a = given[j]
         if a.kind == "starred":
             v = self.expr(a.kids[0], "")
             for t in format_item_types(self, v.t):
                 format_boxable(self, t)
+            if j + 1 < len(given) and not is_tuple(v.t) and not is_vtuple(v.t) and v.t != "str" and v.t != RANGEC:
+                # (its items taken here, before a later argument runs, as CPython's call extends
+                # its list of them: a new list of their object values, which nothing else reaches;
+                # an immutable sequence's stay as they are)
+                v = self.expr(mk("list", "", a.line, [mk("starred", "", a.line, [self.vnode(v)])]), fn.ptypes[1])
             pos.append(mk("starred", "", a.line, [self.vnode(v)]))
         else:
             pos.append(self.vnode(format_boxable_value(self, self.expr(a, held), held)))
@@ -1081,7 +1088,8 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
     groups: list[list[str]] = []
     names: list[str] = []
     values: list[Node] = []
-    for a in kws:
+    for j in range(len(kws)):
+        a = kws[j]
         group: list[str] = []
         if a.kind == "kw":
             group.append(a.s)
@@ -1117,15 +1125,19 @@ def gen_runtime_str_format(self, fmt: Val, args: list[Node], want: str) -> Val:
                 values.append(self.vnode(format_boxable_value(self, self.tget(self.kw_tuple(r), i), held)))
         groups.append(group)
         names = names + group
+        # (CPython's call merges each ** group, and each run of keywords after one, once it is
+        # evaluated: a name given twice is its TypeError there, before a later group runs)
+        if a.kind == "dstar" or j + 1 == len(kws) or kws[j + 1].kind == "dstar":
+            for i in range(len(names)):
+                if names[i] in names[:i]:
+                    self.line = line
+                    self.raise_("TypeError", self.sconst(f"str.format() got multiple values for keyword argument '{names[i]}'"))
+                    self.place(self.label())
+                    self.blk.dead = True
+                    return Val(self.sconst(""), "str")
     self.line = line
     if sole:
         items = self.expr(mk("list", "", line, pos), fn.ptypes[1])
-    for i in range(len(names)):
-        if names[i] in names[:i]:
-            self.raise_("TypeError", self.sconst(f"str.format() got multiple values for keyword argument '{names[i]}'"))
-            self.place(self.label())
-            self.blk.dead = True
-            return Val(self.sconst(""), "str")
     kids: list[Node] = []
     for i in range(len(names)):
         kids.append(mk("str", names[i], line, []))
