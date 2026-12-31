@@ -516,6 +516,7 @@ from src.pystachy_compiler.reflection import (
 from src.pystachy_compiler.builtins import (
     gen_anyall as builtins_anyall,
     gen_as_list as builtins_as_list,
+    gen_len_hint as builtins_len_hint,
     gen_obj_into as builtins_obj_into,
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
@@ -6880,6 +6881,9 @@ class Gen:
 
     def as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
         return self.list_identity(builtins_as_list(self, v, name, into, kind, fill))
+
+    def len_hint(self, v: Val) -> None:
+        return builtins_len_hint(self, v)
 
     def obj_into(self, items: Val, o: Val, kind: str, fill: str, node: Node | None = None) -> bool:
         return builtins_obj_into(self, items, o, kind, fill, node)

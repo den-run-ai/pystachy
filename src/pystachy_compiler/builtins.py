@@ -2907,6 +2907,33 @@ def gen_typed_list(self, v: Val, want: str) -> Val:
         return self.listcomp(mk("listcomp", "", line, [mk("tuple", "", line, [mk("name", x, line, []) for x in names]), target, self.vnode(v)]), w)
     return v
 
+def gen_len_hint(self, v: Val) -> None:
+    # the length hint that list(), tuple(), sorted() and list.extend() ask of object v after its
+    # __iter__, by its class's __len__, whose TypeError means that the size is unknown: only the
+    # hint's is caught, as an iterator's errors must still propagate
+    c = self.stop_catch()
+    outer = self.handler
+    self.handler = c.landing
+    block = self.label()
+    c.tr.body = block
+    self.place(block)
+    self.objlen(v)
+    self.handler = outer
+    done = self.label()
+    self.br(done)
+    e = self.landing(c.landing, c.slot, c.mark)
+    yes = self.label()
+    no = self.label()
+    kinds = ["TypeError"] + [k for k in self.classes if self.classes[k].exc != "" and self.derives(k, "TypeError")]
+    self.cbr(self.exc_match(e, "\x01" + "\x01".join(kinds) + "\x01"), yes, no)
+    self.place(no)
+    self.throw(e)
+    self.place(yes)
+    self.rt("pys_exc_restore", "void", [f"ptr {c.old}"])
+    self.br(done)
+    c.tr.exit = done
+    self.place(done)
+
 def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
     # sorted(d), max(t), ...: a dict's keys, or the items of a tuple (or NamedTuple) of one item
     # type, as a list, or the list an object's __iter__ steps through (which list() copies);
@@ -2944,31 +2971,14 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
         # (the generator its __iter__ just made, which a loop over it owns, as the call that made
         # it is the last: closed where an exception leaves the loop, owned_node)
         node = self.owned_node(items) if into is not None and is_gen(items.t) else None
-        if (name == "list" or name == "sorted" or name == "extend" or name == "tuple") and "__len__" in self.classes[v.t].methods:
-            # A length hint follows __iter__, but its TypeError means that the size
-            # is unknown. Catch only the hint; iterator errors must still propagate.
-            c = self.stop_catch()
-            outer = self.handler
-            self.handler = c.landing
-            block = self.label()
-            c.tr.body = block
-            self.place(block)
-            self.objlen(v)
-            self.handler = outer
-            done = self.label()
-            self.br(done)
-            e = self.landing(c.landing, c.slot, c.mark)
-            yes = self.label()
-            no = self.label()
-            kinds = ["TypeError"] + [k for k in self.classes if self.classes[k].exc != "" and self.derives(k, "TypeError")]
-            self.cbr(self.exc_match(e, "\x01" + "\x01".join(kinds) + "\x01"), yes, no)
-            self.place(no)
-            self.throw(e)
-            self.place(yes)
-            self.rt("pys_exc_restore", "void", [f"ptr {c.old}"])
-            self.br(done)
-            c.tr.exit = done
-            self.place(done)
+        hinted = name == "list" or name == "sorted" or name == "extend" or name == "tuple"
+        if hinted and "__len__" in self.classes[v.t].methods:
+            self.len_hint(v)
+        elif hinted and self.is_iface(v.t) and any("__len__" in c.methods and not self.is_iface(c.name) for c in self.classes.values()):
+            # (a stored interface's object, which CPython asks for its length hint after __iter__
+            # as it asks any other: each table's entry asks it where its class has __len__,
+            # iface_lenhint_entry; a program whose classes define none keeps its tables)
+            self.iface_op(v, "lenhint|", [], "None", mk("iface_lenhint", "", self.line, []), f"{name}()", [])
         if into is not None and self.obj_into(items, into, kind, fill, node):
             return Val("null", "None")
         if is_gen(items.t):
