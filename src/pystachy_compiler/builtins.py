@@ -1026,8 +1026,13 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.isinst_reads(args[1])
         if v.t == "dyn":
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)
-        if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(args[1]):
-            return self.exc_isinst(v, args[1])
+        excarg = args[1]
+        if excarg.kind == "tuple" and any(x.kind == "tuple" for x in excarg.kids) and (v.t == "exc" or v.t == "opt[exc]" or (v.t in self.classes and self.classes[v.t].exc != "")):
+            nested = mk("tuple", "", excarg.line, flat_tuple(excarg))
+            if self.exc_classes(nested):
+                excarg = nested  # (exception classes in nested tuples, (KeyError, (TypeError, ValueError)): CPython's isinstance() searches them as one tuple)
+        if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(excarg):
+            return self.exc_isinst(v, excarg)
         if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and args[1].kind == "tuple":
             # (a tuple of exception classes and other types, (bytes, BaseException, type): the
             # others decide by v's type alone, as for a tuple of them only; where they decide
@@ -1040,14 +1045,14 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
                 return Val("true", "bool")
             if decided == 0:
                 return self.exc_isinst(v, excs[0] if len(excs) == 1 else mk("tuple", "", args[1].line, excs))
-        if v.t == "opt[exc]" and self.exc_classes(args[1]):
+        if v.t == "opt[exc]" and self.exc_classes(excarg):
             # (__exit__'s exception, which may be None: not an instance)
             e0 = self.cur
             l1 = self.label()
             l2 = self.label()
             self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, l2, l1)
             self.place(l1)
-            xin = self.exc_isinst(Val(v.v, "exc"), args[1]).v
+            xin = self.exc_isinst(Val(v.v, "exc"), excarg).v
             e1 = self.cur
             self.br(l2)
             self.place(l2)

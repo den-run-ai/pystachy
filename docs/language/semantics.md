@@ -970,8 +970,11 @@ or after that handler.
 
 Calling a builtin exception class produces an exception value. Values can be stored,
 printed, converted to `str` / `repr`, formatted, raised, compared by identity, and tested
-with `isinstance()` or `type(e).__name__`. An annotation such as `Exception` names the
-builtin exception value type; it does not accept arbitrary user exception objects.
+with `isinstance()` or `type(e).__name__`; `isinstance()` takes exception classes in nested
+tuples, and other types beside them, as CPython searches them
+([test](../../tests/programs/exceptions/isinstance_exception_nested.py)). An annotation such
+as `Exception` names the builtin exception value type; it does not accept arbitrary user
+exception objects.
 `BaseException | None` (any exception class with `| None`) is an exception that may be
 `None`, which `raise` raises as CPython does (`TypeError` for `None`), and
 `type[BaseException]` an exception class's class object ([exception classes as
