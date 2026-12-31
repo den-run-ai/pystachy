@@ -1710,18 +1710,19 @@ rejected such calls at compile time
 ([deviation](../../tests/deviations/int_for_float_int_ops.py)). A `float` argument, as in
 `10.0`, computes in floats.
 
-This applies to direct calls of module-level functions, of ordinary methods and of
-hand-written constructors, an exception class's included, whose fields then hold the `int` too.
+This applies to direct calls of module-level functions, of ordinary methods, of static and
+class methods (`C.m(1)`, `obj.m(1)`, `cls.m(1)`, inherited too,
+[test](../../tests/programs/numbers/int_for_float_static_method.py)) and of hand-written
+constructors, an exception class's included, whose fields then hold the `int` too.
 A method of an inheritance hierarchy is compiled so for each override that the object's class
 selects, inherited or its own ([test](../../tests/programs/numbers/int_for_float_override.py)).
 A default value that is an `int` or a `bool` (`x: float = 1`, or a global's `int`) is kept so
 too, where a call leaves the argument out
 ([test](../../tests/programs/numbers/int_for_float_default.py)).
-Other special methods, properties, static and class
-methods, closures, generators, cached functions, `*args`, methods and constructors of class
-templates, values called through a `Callable` and methods called through a
-[protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the
-`int`, as container items and parameter defaults do.
+Other special methods, properties, closures, generators, cached functions, `*args`,
+methods and constructors of class templates, values called through a `Callable` and methods
+called through a [protocol's value](#protocols-and-stored-interfaces) keep the annotated type
+and reject the `int`, as container items do.
 
 ### Variadic arguments
 

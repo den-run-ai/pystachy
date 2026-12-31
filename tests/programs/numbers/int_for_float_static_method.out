@@ -1,0 +1,8 @@
+1 0.5 int / 1 0.5 int / 1.5 0.75 float
+3.0 2 / 4.5 3 / 6 3 / 8 2
+Calc 10 / Calc 10 / Calc 1.0
+Calc 3 / Calc 3 / Calc 9 / Calc 1.25
+4 2.0 int | Calc 10 | Calc 3 / 6 3.0 int | Calc 14 | Calc 3
+<Shade.DARK: 'dark'> DARK / <Shade.LIGHT: 'light'> LIGHT / 'x' X / <Shade.LIGHT: 'light'> True / 't' 2
+9 / 9 / 4 / Derived 1 / Derived 4 / Base 2.5
+[exit 0]

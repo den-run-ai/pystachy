@@ -2734,16 +2734,16 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     # does an argument of type t compile f again, for a parameter j annotated float, int or str
     # that takes it as it is (ann_takes): an int (a promoting one too) or a bool for a float, the
     # member of an IntEnum, IntFlag or StrEnum class for an int or a str; a function's or an
-    # ordinary method's, whose body then reads the argument, as CPython's does. A list/dict
-    # subclass likewise retains its class for a compatible container annotation, and a tuple
-    # is the Sequence[T] it is (seq_parameter).
+    # ordinary method's, a static method's or a class method's, whose body then reads the
+    # argument, as CPython's does. A list/dict subclass likewise retains its class for a
+    # compatible container annotation, and a tuple is the Sequence[T] it is (seq_parameter).
     if j in f.joins:
         return False  # (a parameter that its constructions type, which takes their types: exc_join_call)
     if bparameter(self, f, j, t) or seq_parameter(self, f, j, t):
         return True
     if f.ptypes[j] not in ANNTYPES or not ann_takes(self, f.ptypes[j], t) or j == f.vararg or j == f.kwarg or len(f.node.kids) < 3:
         return False
-    if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or f.deco != "":
+    if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or (f.deco != "" and f.deco != "staticmethod" and f.deco != "classmethod"):
         return False
     # (a constructor too, whose fields join: join_hint; but the one @dataclass writes, whose
     # parameters are its fields: pcoerce)
