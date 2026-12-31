@@ -774,7 +774,9 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
         parts: list[Node] = []
         for x in tail:
             parts.append(mk("starred", "", line, [x.kids[0]]) if x.kind == "starred" else x)
-        seq = self.expr(mk("list", "", line, parts), "")
+        # (of Any items where *args takes them: its items as object values, whatever their types)
+        anyrest = fi.vararg >= 0 and fi.varelem == "dyn" and npre[0] + len(lead) >= last
+        seq = self.expr(mk("list", "", line, parts), "list[dyn]" if anyrest else "")
         if not is_list(seq.t):
             self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported here (a tuple's items are)")
     k0 = npre[0] + len(lead)
@@ -822,6 +824,11 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
             # *args: the items past the positional parameters, as a runtime-length tuple
             rest = self.expr(mk("slice", "", line, [self.vnode(seq), mk("int", str(m), line, []), mk("omit", "", line, [])]), "")
             et = elem(rest.t)
+            if fi.varelem == "dyn" and et != "dyn" and self.dyn_boxable(et) == "":
+                # (an *args of Any items, *args: object: the items as object values, a new list of
+                # them, as each would be one passed alone)
+                rest = self.expr(mk("list", "", line, [mk("starred", "", line, [self.vnode(rest)])]), "list[dyn]")
+                et = "dyn"
             if unopt(et) == BIG or not self.vtuple_holds(et):
                 # (the remedy only for a function of the program's own modules, which it can change to
                 # take the list: not for one of lib's, whose parameters are CPython's)
