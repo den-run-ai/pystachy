@@ -2303,7 +2303,7 @@ def gen_exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
             self.newhints["excsite:" + key] = where(self.line)
         if cur != "":
             raise Rejoin()  # (the next pass compiles the class with the join)
-        f.ptypes[j] = joined
+        self.set_param(f, "ptypes", j, joined)  # (logged: a body compiled again from before it gives it back)
         vals[j] = self.pcoerce(vals[j], joined, f, j)
     return False
 
