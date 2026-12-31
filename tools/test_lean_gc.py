@@ -968,6 +968,21 @@ class CoroutineResultTests(unittest.TestCase):
         self.assertFalse(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
         self.assertIn("rejected", self.peeks(snapshot))
 
+    def test_a_raw_load_of_a_frames_result_word_takes_no_type(self):
+        # (peek's read is a gen.value, which read_snapshot makes the load it stands for and lists
+        # in gen_value_reads; the same load not listed, as an async generator's consumer loads an
+        # item from that word, is given no type by the handle's R)
+        snapshot = copy.deepcopy(self.snapshot)
+        peeks = [fn for fn in snapshot["functions"]
+                 if fn["symbol"].startswith("@f._pystachy_coro$peek") and fn.get(boundary.GEN_VALUE)]
+        self.assertTrue(peeks)
+        for fn in peeks:
+            fn[boundary.GEN_VALUE] = []
+        self.assertTrue(gc.program_tables(copy.deepcopy(snapshot))["declared_results"])
+        report, _ = gc.check_all(snapshot, CHECKER)
+        statuses = {r["function"]: r["status"] for r in report["records"]}
+        self.assertEqual({statuses[fn["symbol"]] for fn in peeks}, {"rejected"})
+
     def test_a_store_into_a_frames_result_word_through_another_address_is_rejected(self):
         # (the same store, through an address that is mach.addr(promise, 1) only by what the
         # adapter would have to work out: a select of the promise, an address of its word 0, the
