@@ -29,6 +29,10 @@ Reductions are in `reductions/`. Each was reproduced at least twice with the rc.
 | M6 | `tempfile.NamedTemporaryFile("w+")` + `seek()` (alpha.2) | `m6_namedtemporaryfile_seek.py` | `hello` | unsupported call | error inside `lib/_pystachy_tempfile.py:187`: 'file' has no method 'seek' (`open(p, "w+").seek()` is unsupported in both releases) |
 | M7 | `heapq.merge()` with no iterables (alpha.2 extended merge) | `m7_heapq_merge_noargs.py` | `[]` | rejected | error inside `lib/heapq.py:450`: cannot iterate over tuple[] |
 | M8 | `async for` over a class whose `__aiter__` is `return self` unannotated (alpha.1) | `m8_async_for_aiter_unannotated.py` | `2 1 0` | asyncio unsupported | error: object from `__aiter__` "does not implement __anext__: NoneType"; annotating `-> "Countdown"` compiles and matches; the sync `__iter__` analog compiles unannotated |
+| M9 | star import in an import cycle (alpha.2, #2155) | `m9_star_import_cycle_diag/` (run `main.py`) | `['EARLY']` | rejected | error says `'RESULT' of module sa is read here` at `from sa import *`; that name is not bound yet and CPython does not read it |
+| M10 | assigning `e.args` of a user exception class | `m10_exc_args_assign_diag.py` | `('changed',)` | same message | error says "BaseException's attribute args is not supported (str(e) and repr(e) are)", outdated now that reading `e.args` works; for a builtin class the message is accurate ("assigning ... is not supported; reading them is") |
+| M11 | `async def` method in a `Protocol` | `m11_protocol_async_method_diag.py` | `a` | asyncio unsupported | error calls it "unsupported decorator @async on read"; there is no decorator |
+| M12 | run-time list unpacked into an `async def`'s parameters (alpha.2 star calls x alpha.1 coroutines) | `m12_star_list_into_async_def.py` | `3 7` / `3` | rejected | the `def` calls compile; `add(*xs)` of the `async def` is rejected ("unpacking a list[int] ... is not supported"); the same for `*map(...)`, where the message still says `list[int]` |
 
 ## Observed documented deviations (not findings)
 
