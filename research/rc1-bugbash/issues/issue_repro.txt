@@ -1,0 +1,264 @@
+### A.py
+--- CPython 3.13.18
+(1,)
+('x',)
+[exit 0]
+--- v0.14.0 run
+issues/A.py:2: error: parameter 'a' of '__init__' needs a type annotation
+[exit 1]
+--- rc.1 run (1)
+issues/A.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+IndexError: pop from empty list
+[exit 1]
+--- rc.1 run (2)
+issues/A.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+IndexError: pop from empty list
+[exit 1]
+--- rc.1 build
+issues/A.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+IndexError: pop from empty list
+[exit 1]
+
+### B1.py
+--- CPython 3.13.18
+[2, 1, 0]
+[exit 0]
+--- v0.14.0 run
+issues/B1.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+issues/B1.py:15: error: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType
+[exit 1]
+--- rc.1 run (2)
+issues/B1.py:15: error: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType
+[exit 1]
+--- rc.1 build
+issues/B1.py:15: error: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType
+[exit 1]
+
+### B2.py
+--- CPython 3.13.18
+2
+[exit 0]
+--- v0.14.0 run
+issues/B2.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+issues/B2.py:6: error: maybe() returns int and ends without a value elsewhere: annotate it async def maybe(...) -> int | None (compiling maybe(int) for the call at issues/B2.py:8)
+[exit 1]
+--- rc.1 run (2)
+issues/B2.py:6: error: maybe() returns int and ends without a value elsewhere: annotate it async def maybe(...) -> int | None (compiling maybe(int) for the call at issues/B2.py:8)
+[exit 1]
+--- rc.1 build
+issues/B2.py:6: error: maybe() returns int and ends without a value elsewhere: annotate it async def maybe(...) -> int | None (compiling maybe(int) for the call at issues/B2.py:8)
+[exit 1]
+
+### B3.py
+--- CPython 3.13.18
+3 7
+[exit 0]
+--- v0.14.0 run
+issues/B3.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+issues/B3.py:6: error: unpacking a list[int] into the arguments of __main__.add() is not supported (a tuple's items are)
+[exit 1]
+--- rc.1 run (2)
+issues/B3.py:6: error: unpacking a list[int] into the arguments of __main__.add() is not supported (a tuple's items are)
+[exit 1]
+--- rc.1 build
+issues/B3.py:6: error: unpacking a list[int] into the arguments of __main__.add() is not supported (a tuple's items are)
+[exit 1]
+
+### B4.py
+--- CPython 3.13.18
+a
+[exit 0]
+--- v0.14.0 run
+issues/B4.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+issues/B4.py:4: error: Protocol Source: unsupported decorator @async on read
+[exit 1]
+--- rc.1 run (2)
+issues/B4.py:4: error: Protocol Source: unsupported decorator @async on read
+[exit 1]
+--- rc.1 build
+issues/B4.py:4: error: Protocol Source: unsupported decorator @async on read
+[exit 1]
+
+### C.py
+--- CPython 3.13.18
+0,1,4,9
+1 2
+[exit 0]
+--- v0.14.0 run
+issues/C.py:5: error: unpacking a Generator[int] into the arguments of print() is not supported (a tuple's items are)
+[exit 1]
+--- rc.1 run (1)
+issues/C.py:5: error: sequence item 0: expected str instance, int found
+[exit 1]
+--- rc.1 run (2)
+issues/C.py:5: error: sequence item 0: expected str instance, int found
+[exit 1]
+--- rc.1 build
+issues/C.py:5: error: sequence item 0: expected str instance, int found
+[exit 1]
+
+### D.py
+--- CPython 3.13.18
+hello 5
+[exit 0]
+--- v0.14.0 run
+issues/D.py:3: error: unsupported call tempfile.NamedTemporaryFile(str)
+[exit 1]
+--- rc.1 run (1)
+<rc1>/libexec/pystachy/lib/_pystachy_tempfile.py:187: error: 'file' has no method 'seek' (compiling _pystachy_tempfile._TemporaryFileWrapper.seek(tuple[int]) for the call at issues/D.py:5)
+[exit 1]
+--- rc.1 run (2)
+<rc1>/libexec/pystachy/lib/_pystachy_tempfile.py:187: error: 'file' has no method 'seek' (compiling _pystachy_tempfile._TemporaryFileWrapper.seek(tuple[int]) for the call at issues/D.py:5)
+[exit 1]
+--- rc.1 build
+<rc1>/libexec/pystachy/lib/_pystachy_tempfile.py:187: error: 'file' has no method 'seek' (compiling _pystachy_tempfile._TemporaryFileWrapper.seek(tuple[int]) for the call at issues/D.py:5)
+[exit 1]
+
+### D2.py
+--- CPython 3.13.18
+5
+hello
+[exit 0]
+--- v0.14.0 run
+issues/D2.py:6: error: 'file' has no method 'tell'
+[exit 1]
+--- rc.1 run (1)
+issues/D2.py:6: error: 'file' has no method 'tell'
+[exit 1]
+--- rc.1 run (2)
+issues/D2.py:6: error: 'file' has no method 'tell'
+[exit 1]
+--- rc.1 build
+issues/D2.py:6: error: 'file' has no method 'tell'
+[exit 1]
+
+### E1.py
+--- CPython 3.13.18
+3 aa
+[exit 0]
+--- v0.14.0 run
+issues/E1.py:3: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+--- rc.1 run (1)
+issues/E1.py:5: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+--- rc.1 run (2)
+issues/E1.py:5: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+--- rc.1 build
+issues/E1.py:5: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+
+### E2.py
+--- CPython 3.13.18
+('b',)
+[exit 0]
+--- v0.14.0 run
+issues/E2.py:5: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+--- rc.1 run (1)
+issues/E2.py:5: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+--- rc.1 run (2)
+issues/E2.py:5: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+--- rc.1 build
+issues/E2.py:5: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+
+### E3.py
+--- CPython 3.13.18
+True
+[exit 0]
+--- v0.14.0 run
+issues/E3.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+--- rc.1 run (1)
+issues/E3.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+--- rc.1 run (2)
+issues/E3.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+--- rc.1 build
+issues/E3.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+
+### main.py
+--- CPython 3.13.18
+['EARLY']
+[exit 0]
+--- v0.14.0 run
+issues/E4/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+--- rc.1 run (1)
+issues/E4/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+--- rc.1 run (2)
+issues/E4/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+--- rc.1 build
+issues/E4/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+
+### F.py
+--- CPython 3.13.18
+[3]
+[exit 0]
+--- v0.14.0 run
+issues/F.py:2: error: module 'queue' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no queue.py on the module path
+[exit 1]
+--- rc.1 run (1)
+<rc1>/libexec/pystachy/lib/reprlib.py:196: error: cannot infer what _repr_iterable() returns: it calls itself before a return statement does; annotate its return type (compiling reprlib.Repr.repr_set(set[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:94; compiling reprlib.Repr.repr1(dyn, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:172; compiling reprlib.Repr._pieces(list[dyn], int, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:146; compiling reprlib.Repr._repr_iterable(list[dyn], int, str, str, int, str) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:184; compiling reprlib.Repr.repr_list(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:92; compiling reprlib.Repr.repr1(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:78; compiling reprlib.Repr.repr(list[dyn]) for the call at issues/F.py:8)
+[exit 1]
+--- rc.1 run (2)
+<rc1>/libexec/pystachy/lib/reprlib.py:196: error: cannot infer what _repr_iterable() returns: it calls itself before a return statement does; annotate its return type (compiling reprlib.Repr.repr_set(set[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:94; compiling reprlib.Repr.repr1(dyn, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:172; compiling reprlib.Repr._pieces(list[dyn], int, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:146; compiling reprlib.Repr._repr_iterable(list[dyn], int, str, str, int, str) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:184; compiling reprlib.Repr.repr_list(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:92; compiling reprlib.Repr.repr1(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:78; compiling reprlib.Repr.repr(list[dyn]) for the call at issues/F.py:8)
+[exit 1]
+--- rc.1 build
+<rc1>/libexec/pystachy/lib/reprlib.py:196: error: cannot infer what _repr_iterable() returns: it calls itself before a return statement does; annotate its return type (compiling reprlib.Repr.repr_set(set[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:94; compiling reprlib.Repr.repr1(dyn, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:172; compiling reprlib.Repr._pieces(list[dyn], int, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:146; compiling reprlib.Repr._repr_iterable(list[dyn], int, str, str, int, str) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:184; compiling reprlib.Repr.repr_list(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:92; compiling reprlib.Repr.repr1(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:78; compiling reprlib.Repr.repr(list[dyn]) for the call at issues/F.py:8)
+[exit 1]
+
+### F2.py
+--- CPython 3.13.18
+[]
+[exit 0]
+--- v0.14.0 run
+<v14>/libexec/pystachy/lib/heapq.py:414: error: cannot infer the type of 'h', an empty list so far: annotate it (h: list[T] = []) (compiling heapq.merge(tuple[], None, bool) for the call at issues/F2.py:2)
+[exit 1]
+--- rc.1 run (1)
+<rc1>/libexec/pystachy/lib/heapq.py:450: error: cannot iterate over tuple[] (compiling heapq.merge(tuple[], None, bool) for the call at issues/F2.py:2)
+[exit 1]
+--- rc.1 run (2)
+<rc1>/libexec/pystachy/lib/heapq.py:450: error: cannot iterate over tuple[] (compiling heapq.merge(tuple[], None, bool) for the call at issues/F2.py:2)
+[exit 1]
+--- rc.1 build
+<rc1>/libexec/pystachy/lib/heapq.py:450: error: cannot iterate over tuple[] (compiling heapq.merge(tuple[], None, bool) for the call at issues/F2.py:2)
+[exit 1]
+
+### F3.py
+--- CPython 3.13.18
+b'\x01\x02'
+[exit 0]
+--- v0.14.0 run
+issues/F3.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+--- rc.1 run (1)
+issues/F3.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+--- rc.1 run (2)
+issues/F3.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+--- rc.1 build
+issues/F3.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+

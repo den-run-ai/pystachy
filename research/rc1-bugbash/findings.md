@@ -115,3 +115,17 @@ Other clean rejections of common code (accurate messages): `asyncio.gather(*(cor
 - Real threads, I/O streams, subprocesses (rejected by design); Ctrl-C/SIGINT paths.
 - Timing-dependent asyncio (real delays) beyond a few probes; GC stress for AOT executables.
 - Full traceback text of uncaught errors (only the final line and exit status compared).
+
+## Issues filed (at the coordinator's request)
+
+| Group | Findings | Issue |
+|---|---|---|
+| A | M1 | #2297 Stop the compiler traceback after an __init__ annotation error |
+| B | M8, M3, M12, M11 | #2298 Compile async shapes whose sync twins compile |
+| C | M2 | #2302 Compile print() of a starred generator with non-str items |
+| D | M6 | #2299 Add seek() and tell() to text-mode files |
+| E | M5, M9, M10, M13 | #2300 Name the actual cause in four compile errors |
+| F | M4, M7, M14 | #2301 Compile reprlib, heapq.merge() and IntEnum.to_bytes() edges |
+
+Each reduction was rerun on the rc.1 archive before posting (`issues/issue_repro.txt` holds the
+outputs); each body passed `tools/check_submission.py`'s `validate()` before and after posting.
