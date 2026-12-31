@@ -4875,6 +4875,13 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         # sequence: the sequence repeats itself by the member's __index__() (arith), not by the
         # reflected method lib/enum.py gives the member for numbers on its left
         return Val("", "")
+    if op == "+" and a.t == "str" and b.t in self.classes and self.enum_builtin(b.t) == "str" and " enum str" in self.classes[b.t].fpos:
+        # str + a StrEnum member: CPython's str concatenates the member as the str it is, its
+        # payload (not _value_, which code may rebind), and no reflected method runs (str has
+        # none, so the member's class gives none: lib/enum.py); a None one is str's TypeError
+        self.notnone(b, 'TypeError: can only concatenate str (not "NoneType") to str')
+        held = self.mem_load(Val(self.fgep(b, self.classes[b.t].fpos[" enum str"]), "&str"))
+        return self.arith("+", a, held, shown)
     if m != "" and op != "==" and op != "!=" and b.t in self.classes and (a.t == "int" or a.t == "float" or a.t == "bool" or a.t == BIG) and rm in self.classes[b.t].methods:
         # A builtin number on the left has no method for an object: CPython calls the object's
         # reflected method, with the operands evaluated left to right as they are here. No class is

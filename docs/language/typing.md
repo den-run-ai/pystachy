@@ -948,8 +948,12 @@ is ([test](../../tests/programs/classes/enum_int_default.py)). Tests:
 [records](../../tests/programs/library/lib_enum_int_records.py) and
 [`StrEnum`](../../tests/programs/library/lib_enum_str_store.py).
 
-The member then supports what its class supports here (see the [enum limits](../../lib/compatibility.md#enum)):
-a method of `int` or `str` it lacks is an error that names the call or the store, and so is a
+The member then supports what its class supports here (see the [enum limits](../../lib/compatibility.md#enum)).
+A `StrEnum` member has `str`'s operations, which give `str`s: a `str` on its left
+concatenates its text (`"c:" + s`), and its methods, items, iteration and repetition read it
+([test](../../tests/programs/classes/enum_str_member_ops.py)); slicing it and passing it where
+a `str` is expected (`"x".find(s)`, `[s, "x"]`, `s in text`) are errors that name its `.value`.
+A method of `int` or `str` it lacks is an error that names the call or the store, and so is a
 method call on the union, which needs narrowing first. Its `.value` there compiles the code as
 annotated. Items of containers (`list[int]`), a conditional expression of a member and an
 `int`, unions such as `int | None` and the cases listed above for `float` still reject a

@@ -603,6 +603,118 @@ class StrEnum(ReprEnum):
     def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
         return self._value_.encode(encoding, errors)
 
+    # (str's other operations, which CPython's member has as a str: of its value, whose results
+    # are strs, not members. Not str + member, which the compiler makes of the member's payload:
+    # str has no __radd__, and so has no member here)
+    def __mul__(self, n: int) -> str:
+        return self._value_ * n
+
+    def __rmul__(self, n: int) -> str:
+        return n * self._value_
+
+    def __getitem__(self, i):
+        return self._value_[i]
+
+    def __iter__(self):
+        return iter(self._value_)
+
+    def strip(self, chars: str | None = None) -> str:
+        if chars is None:
+            return self._value_.strip()
+        return self._value_.strip(chars)
+
+    def lstrip(self, chars: str | None = None) -> str:
+        if chars is None:
+            return self._value_.lstrip()
+        return self._value_.lstrip(chars)
+
+    def rstrip(self, chars: str | None = None) -> str:
+        if chars is None:
+            return self._value_.rstrip()
+        return self._value_.rstrip(chars)
+
+    def split(self, sep: str | None = None, maxsplit: int = -1) -> list[str]:
+        if sep is None:
+            return self._value_.split(maxsplit=maxsplit)
+        return self._value_.split(sep, maxsplit)
+
+    def rsplit(self, sep: str | None = None, maxsplit: int = -1) -> list[str]:
+        if sep is None:
+            return self._value_.rsplit(maxsplit=maxsplit)
+        return self._value_.rsplit(sep, maxsplit)
+
+    def splitlines(self, keepends: bool = False) -> list[str]:
+        return self._value_.splitlines(keepends)
+
+    def replace(self, old: str, new: str, count: int = -1) -> str:
+        return self._value_.replace(old, new, count)
+
+    def find(self, sub: str) -> int:
+        return self._value_.find(sub)
+
+    def rfind(self, sub: str) -> int:
+        return self._value_.rfind(sub)
+
+    def index(self, sub: str) -> int:
+        return self._value_.index(sub)
+
+    def rindex(self, sub: str) -> int:
+        return self._value_.rindex(sub)
+
+    def count(self, sub: str) -> int:
+        return self._value_.count(sub)
+
+    def join(self, items: list[str]) -> str:
+        return self._value_.join(items)
+
+    def title(self) -> str:
+        return self._value_.title()
+
+    def capitalize(self) -> str:
+        return self._value_.capitalize()
+
+    def casefold(self) -> str:
+        return self._value_.casefold()
+
+    def swapcase(self) -> str:
+        return self._value_.swapcase()
+
+    def center(self, width: int, fillchar: str = " ") -> str:
+        return self._value_.center(width, fillchar)
+
+    def ljust(self, width: int, fillchar: str = " ") -> str:
+        return self._value_.ljust(width, fillchar)
+
+    def rjust(self, width: int, fillchar: str = " ") -> str:
+        return self._value_.rjust(width, fillchar)
+
+    def zfill(self, width: int) -> str:
+        return self._value_.zfill(width)
+
+    def removeprefix(self, prefix: str) -> str:
+        return self._value_.removeprefix(prefix)
+
+    def removesuffix(self, suffix: str) -> str:
+        return self._value_.removesuffix(suffix)
+
+    def isalpha(self) -> bool:
+        return self._value_.isalpha()
+
+    def isdigit(self) -> bool:
+        return self._value_.isdigit()
+
+    def isalnum(self) -> bool:
+        return self._value_.isalnum()
+
+    def isspace(self) -> bool:
+        return self._value_.isspace()
+
+    def isupper(self) -> bool:
+        return self._value_.isupper()
+
+    def islower(self) -> bool:
+        return self._value_.islower()
+
 
 class _IntMixin(IntEnum):
     # (an enum class of int and Enum, class C(int, Enum), which the compiler makes as one derived
