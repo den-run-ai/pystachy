@@ -1,7 +1,7 @@
 """The contracts group's steps run side by side in tests/verify.sh's lanes (deterministic doubles):
 every step is reported once, in the plan's order, with its fields; the lanes of each phase really
-overlap, and compile-limits runs beside the SIGINT lane only; the steps that take SIGINT run in the
-shell's own lane, where SIGINT is not ignored; a failed step, or a lane that ends before its steps
+overlap (rtcheck's lane beside the SIGINT lane, then beside three more), and compile-limits runs alone,
+last; the steps that take SIGINT run in the shell's own lanes, where SIGINT is not ignored; a failed step, or a lane that ends before its steps
 report, fails the group instead of shortening its report; TERM or Ctrl-C ends every process of the
 lanes and of runtime-cache's background run of tests/cache.sh, not the lanes' shells alone; where ps
 lists no process, the lanes run in the foreground, one after another, where Ctrl-C ends them."""
@@ -21,9 +21,9 @@ from verify_doubles import STAGE, copy_scripts
 ROOT =Path(__file__).resolve().parent.parent
 # in each phase, each lane's first step waits for the others' (a barrier): run one after another,
 # they would time out
-BARRIERS = [["compilelimits", "ffi"], ["re_probe", "unicode_audit", "rtcheck", "jitprobe"]]
-# what may run while compile-limits does: the shell's lane beside it
-BESIDE_LIMITS = {"compilelimits", "ffi", "selectprobe", "boxprobe"}
+BARRIERS = [["rtcheck", "ffi"], ["re_probe", "unicode_audit", "jitprobe"]]
+# what may run while compile-limits does: nothing else
+BESIDE_LIMITS = {"compilelimits"}
 SUMMARY = {
     "check_ir": "the IR check and llvm-as accept the IR of 5 programs",
     "check_runtime": "12 RUNTIME entries, 3 exception classes: ok",
@@ -193,10 +193,10 @@ else:
         self.assertEqual((self.root / "floatprobe-modes").read_text().splitlines(), ["0", "1"])
         for name in sum(BARRIERS, []):  # (each met the others of its phase: the lanes overlapped)
             self.assertTrue((self.root / f"started-{name}").exists(), name)
-        self.assertFalse((self.root / "beside-limits").exists())  # (only the shell's lane beside it)
+        self.assertFalse((self.root / "beside-limits").exists())  # (nothing beside it)
         # the steps that take SIGINT run where it is not ignored
         how = self.disposition()
-        for name in ("ffi", "selectprobe"):
+        for name in ("ffi", "selectprobe", "jitprobe"):
             self.assertEqual(how[name], {"default"}, name)
 
     def test_a_failed_step_fails_the_group_and_the_others_still_report(self):

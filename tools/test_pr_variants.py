@@ -93,7 +93,8 @@ done
         self.runner(body="printf '%s\\n' '5 passed, 0 failed' > build/variants/opt-1.log\n")
         code, report = self.run_worker()
         self.assertEqual(code, 1)
-        self.assertEqual([step["result"] for step in report["steps"]], ["pass", "fail", "fail", "fail"])
+        self.assertEqual([step["result"] for step in report["steps"]],
+                         ["pass"] + ["fail"] * (len(pr_variants.VARIANT_GROUPS[0]) - 1))
 
     def test_bad_bootstrap_is_not_rebuilt_or_ignored_and_emits_failed_report(self):
         self.restore.side_effect = ValueError("bootstrap checkout identity differs")

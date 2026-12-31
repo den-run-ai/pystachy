@@ -2097,8 +2097,13 @@ does, is a call of `lib/_pystachy_tempfile.py`'s function for it: the runtime
 makes the file as CPython's `_mkstemp_inner()` does (exclusively, with mode `0o600`, named in
 `gettempdir()` or `dir` by the prefix, `"tmp"`, 8 of `[a-z0-9_]` and the suffix:
 [mode test](../tests/programs/library/lib_tempfile_mode.py); `tools/fileprobe.c` checks that it
-never takes the name of a file that exists), and the module
-opens it with the class CPython's `open()` makes for the mode. A named file's object reads, writes,
+never takes the name of a file that exists), and the module makes the file object of that
+descriptor, with no second open by name, in the class CPython's `open()` makes for the mode, after
+the checks `open()` makes first, so that a mode it rejects makes no file and an `"x"` mode is the
+file's mode, as in CPython. A name replaced in between (by another process, in a shared directory)
+redirects nothing: the object writes the file that was made, through a symbolic link put at its name
+too ([test](../tests/programs/library/lib_tempfile_descriptor.py); `tools/fileprobe.c` puts the link
+there between the two). A named file's object reads, writes,
 seeks and iterates through its file's methods, has its `name` and `file`, and deletes the file as
 it is closed, at the end of a `with` statement (also after an exception), never with
 `delete=False`, and only at the end of the `with` statement with `delete_on_close=False`; buffering,
