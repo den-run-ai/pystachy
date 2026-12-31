@@ -437,12 +437,19 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("if", control)  # Includes docs-only PRs, main and manual runs.
         self.assertNotIn("continue-on-error", control)
         commands = "\n".join(step.get("run", "") for step in steps)
-        for pattern in ("test_*verif*.py", "test_compiler_state*.py", "check-fast", "check-recordings"):
+        for pattern in ("test_compiler_state*.py", "check-fast", "check-recordings"):
             self.assertEqual(commands.count(pattern), 1, pattern)
+        # (the verification suite once, as two processes that together run each of its modules once)
+        split = "test_*verif*.py=test_*verification*.py,test_verify_*.py"
+        self.assertEqual(commands.count("test_*verif*.py"), 2)
         lines = control["run"].splitlines()
         self.assertEqual(lines[0], "python3 -m unittest discover -s tools -p test_lint_controls.py")
-        self.assertEqual(lines[-1], "python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "
-                                    "\"${tasks[@]}\" 'test_*verif*.py' 'test_compiler_state*.py'")
+        self.assertEqual(lines[-2:], ["python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "
+                                      "\"${tasks[@]}\" \\",
+                                      f"  --split '{split}' 'test_*verif*.py' 'test_compiler_state*.py'"])
+        import lint_controls
+        self.assertEqual(lint_controls.split_patterns("test_*verif*.py", split.split("=")[1].split(","),
+                                                      ROOT / "tools"), split.split("=")[1].split(","))
         # Nothing runs after the queue, so no command escapes its overlap or its failure.
         self.assertIs(steps[-1], control)
         queued = lines[lines.index("done <<'TASKS'") + 1:lines.index("TASKS")]
@@ -456,7 +463,7 @@ class LimitTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [
             "tools/lint_controls.py", "--make", "check-fast lint", "--jobs", "4",
             *(arg for task in expected for arg in ("--task", task)),
-            "test_*verif*.py", "test_compiler_state*.py",
+            "--split", split, "test_*verif*.py", "test_compiler_state*.py",
         ])
         # check-fast's Lean boundary tests still require the checker that Lint built first.
         self.assertEqual(control["env"]["LEAN_BOUNDARY_REQUIRED"],

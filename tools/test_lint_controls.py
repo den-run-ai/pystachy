@@ -31,8 +31,10 @@ if Path(sys.argv[0]).name == "make":  # The fake make that setUp puts first on P
 else:
     assert sys.argv[1:-1] == ["discover", "-s", "tools", "-p"], sys.argv
     pattern = sys.argv[-1]
-    assert pattern in ("test_*verif*.py", "test_compiler_state*.py"), pattern
-    name = "state" if pattern == "test_compiler_state*.py" else "verification"
+    names = {"test_*verif*.py": "verification", "test_compiler_state*.py": "state",
+             "test_*verification*.py": "verification", "test_verify_*.py": "verify"}  # (--split's halves)
+    assert pattern in names, pattern
+    name = names[pattern]
 names = os.environ.get("LINT_SUITES", "verification,state").split(",")
 root = Path.cwd()
 (root / (name + ".pid")).write_text(str(os.getpid()))
@@ -229,6 +231,44 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(lint_controls.run_controls(PATTERNS), 143)
         self.assertEqual(len(children), 2)
         self.assertEqual([child.returncode for child in children], [-signal.SIGKILL] * 2)
+
+    def test_a_split_suite_runs_as_two_processes_that_name_its_modules_each_once(self):
+        split = "test_*verif*.py=test_*verification*.py,test_verify_*.py"
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in ("test_a_verification.py", "test_verify_b.py", "test_compiler_state_c.py"):
+            (tools / name).write_text("")
+        command = [*self.command[:2], "--split", split, *PATTERNS]
+        for failed in ("", "verify", "verification,state"):
+            with self.subTest(failed=failed):
+                self.clean()
+                result = subprocess.run(command, cwd=self.root,
+                                        env=dict(self.env, LINT_FAIL=failed, LINT_SUITES="verification,verify,state"),
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 7 if failed else 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["verification complete", "verify complete", "state complete"])
+                self.assertEqual(len(list(self.root.glob("*.started"))), 3)
+                self.assert_reaped()
+        # (a module the suite names that neither half does, one that both do, or a half that names
+        # another suite's module fails before anything starts)
+        for extra, halves in (("test_verifier_d.py", "test_*verification*.py,test_verify_*.py"),
+                              ("", "test_*verif*.py,test_verify_*.py"),
+                              ("", "test_*verification*.py,test_*.py"),
+                              ("", "test_*verification*.py")):
+            with self.subTest(extra=extra, halves=halves):
+                self.clean()
+                if extra:
+                    (tools / extra).write_text("")
+                result = subprocess.run([*self.command[:2], "--split", "test_*verif*.py=" + halves, *PATTERNS],
+                                        cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("--split", result.stderr)
+                self.assertEqual(list(self.root.glob("*.started")), [])
+                if extra:
+                    (tools / extra).unlink()
+        with self.assertRaisesRegex(ValueError, "does not run"):
+            lint_controls.suite_commands(PATTERNS, splits={"test_other*.py": ["a", "b"]})
 
     def test_more_than_two_suites_are_rejected_before_launch(self):
         for targets in ((), ("check-fast", "lint")):
