@@ -1695,9 +1695,11 @@ RUNTIME: dict[str, str] = {
     # generators: the unwind actions a suspended generator sets aside (gen.leave) and takes up
     # again when it resumes (gen.enter, which returns their depth below them); the reports of a
     # generator closed by its loop that yielded again or raised, and what one that close() closed
-    # raised (gen.closed: null if nothing)
+    # raised (gen.closed: null if nothing); whether a generator returned a value other than None,
+    # and the args of the StopIteration of the step that finished it (generators.stop_kept)
     "gen.enter": "int:%ptr|I|", "gen.leave": "%ptr:int|A I|",
     "gen.ignored": "None:str,%ptr|A I|", "gen.unraisable": "None:exc,str,%ptr|U|", "gen.closed": "exc:|I|",
+    "gen.returned": "None:int|I|", "gen.stopargs": "None:exc|I wO|",
     "personality": "%i32:%i32,%i32,int,%ptr,%ptr|I|",
     "init": "None:%i32,%ptr,%ptr,%ptr,int|A I|", "finish": "None:|U|", "exit_hook": "None:%ptr|I|", "frameaddress": "%ptr:%i32||llvm.frameaddress.p0",
     # files and the standard streams

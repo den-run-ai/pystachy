@@ -1,0 +1,11 @@
+display TypeError: str.format() got multiple values for keyword argument 'a'
+raising TypeError: str.format() got multiple values for keyword argument 'a'
+eval a in run
+eval b in run
+run TypeError: str.format() got multiple values for keyword argument 'a'
+eval b in second
+two groups TypeError: str.format() got multiple values for keyword argument 'a'
+sole star TypeError: str.format() got multiple values for keyword argument 'a'
+kwargs TypeError: str.format() got multiple values for keyword argument 'x'
+fine 1 2
+[exit 0]

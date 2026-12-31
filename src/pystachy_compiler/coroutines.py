@@ -13,7 +13,7 @@ None (a bare yield in __await__), and send() sends None. See docs/internals.md#c
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import int_program, shown
 from src.pystachy_compiler.frames import Exit
-from src.pystachy_compiler.generators import binds, yield_snapshot
+from src.pystachy_compiler.generators import binds, stop_kept, stop_raise, stop_valued, yield_snapshot
 from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
@@ -300,6 +300,10 @@ def gen_coro_stop(self, o: Val, r: str) -> None:
     self.stop_keep(v)
     if v.t in ["int", "float", "bool", "str", BIG]:
         self.throw(self.exc_value("StopIteration", [v]))
+    elif stop_kept(self) and v.t != "None":
+        # (args that raise NotImplementedError where they are read, but for None's)
+        self.rt("pys_gen_returned", "void", [f"i64 {stop_valued(self, v)}"])
+        stop_raise(self)
     else:
         self.raise_("StopIteration", self.sconst(""))
 
