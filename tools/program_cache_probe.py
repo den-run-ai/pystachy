@@ -744,8 +744,9 @@ def check_runtime_identity(p: Probe) -> None:
     for name in ("runtime.c", "runtime.py", "VERSION", "REVISION", "pyembed.c", "pyext.c"):
         if (p.home / name).exists():
             shutil.copy2(p.home / name, home / name)
-    for name in ("ryu", "mpz"):
-        shutil.copytree(p.home / name, home / name)
+    for name in ("ryu", "mpz", "runtime_py"):
+        if (p.home / name).exists():
+            shutil.copytree(p.home / name, home / name)
     (home / "lib").symlink_to(p.home / "lib", target_is_directory=True)
     runtime = home / "runtime.c"
     runtime.write_bytes(runtime.read_bytes() + b"\n/* program-cache-runtime-A */\n")

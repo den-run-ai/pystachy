@@ -6,6 +6,8 @@
 !pystachy.py
 !runtime.c
 !runtime.py
+!runtime_py/
+!runtime_py/**
 !pyext.c
 !pyembed.c
 !LICENSE

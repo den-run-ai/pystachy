@@ -383,11 +383,13 @@ verify:
 # runtime.py (with runtime_py/, its parts, where REF has them), lib/ and stage-2 compiler, built as
 # above and rebuilt only for another commit; each compiler uses the runtime.c and lib/ beside it.
 REF ?= HEAD
+# A REF from before runtime.py named its parts compiles them joined as one file (IRSAME_OLD_RUNTIME)
+IRSAME_OLD_RUNTIME = $$( [ -f build/ref/src/pystachy_compiler/runtime_parts.py ] || { $(PY) tools/split_runtime.py --join > build/ref/runtime-joined.py && echo build/ref/runtime-joined.py; } )
 irsame: pystachy ref
-	PYSTACHY_HOME= tools/irsame.sh build/ref/pystachy ./pystachy $(FILES)
+	PYSTACHY_HOME= IRSAME_OLD_RUNTIME=$(IRSAME_OLD_RUNTIME) tools/irsame.sh build/ref/pystachy ./pystachy $(FILES)
 
 irsame-py: ref
-	PYSTACHY_HOME= tools/irsame.sh "$(PY) build/ref/pystachy.py" "$(PY) pystachy.py" $(FILES)
+	PYSTACHY_HOME= IRSAME_OLD_RUNTIME=$(IRSAME_OLD_RUNTIME) tools/irsame.sh "$(PY) build/ref/pystachy.py" "$(PY) pystachy.py" $(FILES)
 
 ref:
 	@c=$$(git rev-parse --verify --quiet '$(REF)^{commit}') || { echo "REF=$(REF) is not a commit"; exit 1; }; \

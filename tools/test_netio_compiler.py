@@ -296,7 +296,7 @@ class CompilerPipeTests(unittest.TestCase):
 
     def test_consumed_source_inventory_includes_runtime_support(self):
         recorded = dogfood.sources()
-        for path in ("runtime.c", "runtime.py", "mpz/mpz.c", "ryu/d2s.c", "ryu/ryu.h",
+        for path in ("runtime.c", "runtime.py", "runtime_py/lists.py", "mpz/mpz.c", "ryu/d2s.c", "ryu/ryu.h",
                      "examples/netio/drain.py", "tools/rt_cpython/ffi.py"):
             self.assertIn(path, recorded)
 

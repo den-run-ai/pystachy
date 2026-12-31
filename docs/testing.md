@@ -1184,6 +1184,11 @@ documentation-only PRs use the existing plan that skips native verification.
 `make check-repository`, included in `check-fast`, rejects root `research` paths in
 the Git index and tests the gate against temporary repositories. It checks tracked
 files even when ignored; local untracked experiments are outside the merge gate.
+It also fails on a tracked hand-written source above 512,000 bytes, past which GitHub
+shows a file without highlighting, but for the generated data files that
+[`check_repository_hygiene.py`](../tools/check_repository_hygiene.py) names, and on parts of
+`runtime.py` that disagree with [`split_runtime.py`](../tools/split_runtime.py)'s table
+([the files of `runtime.py`](runtime-in-subset.md#the-files-of-runtimepy)).
 Review still checks for research dumps, transient handoffs and unapplied patches
 in other directories; curated reports and maintained tests are allowed.
 [`check_doc_links.py`](../tools/check_doc_links.py) checks that every relative link in the

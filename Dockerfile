@@ -24,6 +24,7 @@ WORKDIR /src
 COPY Makefile pystachy.py runtime.c runtime.py pyext.c pyembed.c lljit.c LICENSE THIRD_PARTY_NOTICES VERSION ./
 COPY src/ ./src/
 COPY lib/ ./lib/
+COPY runtime_py/ ./runtime_py/
 COPY ryu/ ./ryu/
 COPY mpz/ ./mpz/
 COPY tools/install.py ./tools/install.py

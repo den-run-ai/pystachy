@@ -54,6 +54,7 @@ class ReleaseTests(unittest.TestCase):
         (self.source / "ryu/LICENSE-Boost").write_text("fixture license\n", encoding="utf-8")
         (self.source / "mpz/mpz.c").write_text("/* packed integer fixture */\n", encoding="utf-8")
         (self.source / "mpz/README.md").write_text("fixture provenance\n", encoding="utf-8")
+        (self.source / "runtime_py/part.py").write_text("def pys_fixture() -> int: ...\n", encoding="utf-8")
         self.target = release.binary_target(self.source / "pystachy")
         self.commit = "a" * 40
         self.epoch = 1700000000
@@ -98,7 +99,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((directory / "libexec/pystachy/REVISION").read_text(), self.commit + "\n")
         self.assertTrue((directory / "libexec/pystachy/lib/module.py").is_file())
         self.assertTrue((directory / "libexec/pystachy/ryu/LICENSE-Boost").is_file())
-        for name in ("mpz/mpz.c", "mpz/README.md"):
+        for name in ("mpz/mpz.c", "mpz/README.md", "runtime_py/part.py"):
             self.assertEqual((directory / "libexec/pystachy" / name).read_bytes(), (self.source / name).read_bytes())
         self.assertEqual((directory / "LICENSE").read_bytes(), (self.source / "LICENSE").read_bytes())
         self.assertTrue(os.access(directory / "bin/pystachy", os.X_OK))

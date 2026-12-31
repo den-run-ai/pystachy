@@ -231,7 +231,7 @@ def sources():
     paths = [check.ROOT / name for name in ("VERSION", ".python-version")]
     for pattern in ("*.py", "*.c", "*.h"):
         paths.extend(check.ROOT.glob(pattern))
-    for name in ("src", "lib", "tools/rt_cpython"):
+    for name in ("src", "lib", "runtime_py", "tools/rt_cpython"):
         paths.extend((check.ROOT / name).rglob("*.py"))
     for name in ("ryu", "mpz"):
         paths.extend(path for path in (check.ROOT / name).rglob("*") if path.suffix in (".c", ".h"))

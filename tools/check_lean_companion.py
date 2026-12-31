@@ -5,7 +5,7 @@ The contract covers an initialized companion, successful in-bounds stores and
 successful reserve/slice copies. Materialization, allocation-time liveness,
 callbacks and the concrete allocator/collector remain outside the proof. The
 bounded adapters fail closed on unknown shapes and are part of the trusted base:
-Python's AST of the functions, which runtime.py defines (the companion's
+Python's AST of the functions, which runtime.py's parts define (the companion's
 materialization, getter and store, and the list constructor, growth and slice
 copy), and clang's layout of the List header, which runtime.c defines.
 """
@@ -22,6 +22,7 @@ import subprocess
 import sys
 
 import check_lean_alias as alias
+from split_runtime import runtime_paths, whole_runtime
 from src.pystachy_compiler.specs import RTRECORDS
 
 ROOT = alias.ROOT
@@ -254,7 +255,8 @@ def normalize_runtime(path, python=None):
     alias.require(record == ["len", "cap", "a*", "ids*"] and [layout[name] for name in ("length", "capacity", "raw", "field")]
                   == [8 * record.index(name) for name in record], "runtime.py's List record is not the companion header")
     reference, _ = python_functions(PY_CONTRACTS)
-    actual, declared = python_functions(Path(python or ROOT / "runtime.py").read_text(encoding="utf-8"))
+    # (the runtime written in the subset as one text: runtime.py's, with the parts it names)
+    actual, declared = python_functions(whole_runtime(Path(python or ROOT / "runtime.py")))
     alias.require(sorted(declared) == sorted(ALLOCATORS), "runtime.py does not declare both allocators")
     for name in PY_FUNCTIONS:
         alias.require(name in actual, "missing companion function: " + name)
@@ -279,6 +281,18 @@ def normalize_runtime(path, python=None):
                       "source_offset": 1, "target_offset": 1, "copy_extra": 0}}
 
 
+def runtime_py_digest(path):
+    # the SHA-256 of the runtime written in the subset: of each file's path, from runtime.py's
+    # directory, its length and its bytes, runtime.py's first and then its parts'
+    digest = hashlib.sha256()
+    paths = [Path(p) for p in runtime_paths(path)]
+    for p in paths:
+        data = p.read_bytes()
+        name = "runtime.py" if p == paths[0] else p.parent.name + "/" + p.name
+        digest.update(f"{name}\0{len(data)}\0".encode() + data)
+    return digest.hexdigest()
+
+
 def checked(candidate, checker=CHECKER):
     result = subprocess.run([str(checker)], input=json.dumps(candidate), text=True, capture_output=True, timeout=10)
     alias.require(result.returncode in {0, 1}, "Lean companion checker error: " + result.stdout + result.stderr)
@@ -298,7 +312,7 @@ def main(argv=None):
         accepted = checked(candidate, args.checker)
         print(json.dumps({"status": "accepted" if accepted else "rejected", "checked": True,
                           "runtime_sha256": hashlib.sha256(args.runtime.read_bytes()).hexdigest(),
-                          "runtime_py_sha256": hashlib.sha256(args.runtime_py.read_bytes()).hexdigest(),
+                          "runtime_py_sha256": runtime_py_digest(args.runtime_py),
                           "candidate": candidate,
                           "scope": "Initialized numeric-list companion: identity readback and tracing after direct stores, reserve growth and contiguous slice/copy.",
                           "trusted": "Python AST and C layout adapters, the compiler's lowering of runtime.py's fields and words, initialized live indices, valid nonoverflowing extents, materialization and allocation-time liveness, called helpers, allocator and collector implementations."}))
