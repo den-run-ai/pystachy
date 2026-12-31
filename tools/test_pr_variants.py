@@ -10,6 +10,11 @@ from unittest.mock import patch
 
 import ci_sample
 import pr_variants
+from test_workflow_limits import ROOT as CHECKOUT, selected_rows, workflows
+
+
+def yaml_text():
+    return (CHECKOUT / ".github/workflows/ci.yml").read_text()
 
 
 class PRVariantTests(unittest.TestCase):
@@ -49,9 +54,10 @@ done
             code = pr_variants.run_worker(worker, self.root, self.environment)
         return code, json.loads((self.root / "build/variants/report.json").read_text())
 
-    def test_two_workers_cover_each_configuration_once_and_use_native_bootstrap(self):
+    def test_the_groups_cover_each_configuration_once_and_use_native_bootstrap(self):
         seen = []
-        for worker in (0, 1):
+        self.assertEqual(len(pr_variants.VARIANT_GROUPS), 3)
+        for worker in range(len(pr_variants.VARIANT_GROUPS)):
             code, report = self.run_worker(worker)
             self.assertEqual(code, 0, report)
             self.assertEqual(report["profile"], "pr")
@@ -66,9 +72,30 @@ done
                                        " ".join(pr_variants.VARIANT_GROUPS[worker]), "unset", "4"])
             self.assertEqual(call[5:], report["sample"]["cases"])
             seen.extend(report["variants"])
-        self.assertEqual(seen, ["opt-1", "opt-2", "opt-3", "opt-4", "opt-5", "opt-6", "cflags-O0"])
-        self.assertEqual(self.restore.call_count, 2)
+        # (every configuration once, in one group or another)
+        self.assertEqual(len(seen), 7)
+        self.assertCountEqual(seen, ["opt-1", "opt-2", "opt-3", "opt-4", "opt-5", "opt-6", "cflags-O0"])
+        self.assertEqual(self.restore.call_count, 3)
         self.restore.assert_called_with(self.root / "build/ci-bootstrap", self.root)
+
+    def test_ci_runs_each_group_once_on_a_pr(self):
+        # (the first two in the variants workers' matrix, the third in native-aot-3 after its
+        # verify group, with the bootstrap that group restored; full runs run none of them)
+        jobs = workflows()["ci.yml"]["jobs"]
+        workers = jobs["pr-variants"]
+        self.assertEqual(workers["strategy"]["matrix"]["worker"], ["0", "1"])
+        self.assertIn('run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"', yaml_text())
+        steps = [step for step in jobs["verification"]["steps"] if "tools/pr_variants.py" in step.get("run", "")]
+        self.assertEqual([step["run"] for step in steps], ["python3 tools/pr_variants.py --worker 2"])
+        self.assertEqual(steps[0]["env"]["VERIFY_BOOTSTRAP_DIR"], "build/ci-bootstrap")
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertEqual(selected_rows(jobs["verification"], steps[0]["if"], event),
+                                 [{"machine": "x86_64", "group": "native-aot-3"}] if event == "pull_request" else [])
+        order = [step.get("name") for step in jobs["verification"]["steps"]]
+        self.assertLess(order.index("Verify group"), order.index(steps[0]["name"]))
+        upload = next(step for step in jobs["verification"]["steps"] if step.get("name") == "Upload group report")
+        self.assertIn("build/variants", upload["with"]["path"].splitlines())
 
     def test_missing_incorrect_duplicate_and_nonterminal_summaries_fail(self):
         for log in ("", "4 passed, 0 failed", "4 passed, 1 failed", "5 passed, 0 failed\n5 passed, 0 failed",
@@ -122,7 +149,7 @@ done
         for value in ("0", "-1", "all", "", None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 pr_variants.case_workers(value)
-        for worker in (-1, 2, "0", True):
+        for worker in (-1, len(pr_variants.VARIANT_GROUPS), "0", True):
             with self.subTest(worker=worker), self.assertRaises(ValueError):
                 pr_variants.run_worker(worker, self.root, self.environment)
 
