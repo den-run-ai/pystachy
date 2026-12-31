@@ -4,7 +4,7 @@ from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts, promoting_arg
 from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
-from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
+from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, int_program, shown, where
 from src.pystachy_compiler.frames import FmtArgs
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
@@ -650,6 +650,14 @@ def runtime_pack(self, t: str) -> bool:
     return is_list(t) or is_vtuple(t) or t == "str" or t == RANGEC or (is_dict(t) and not is_kw(t)) or is_set(t) or is_gen(t)
 
 
+def pack_kind(t: str) -> str:
+    # item type t as packed_call's messages name it: in a program with promoting ints, a
+    # promoting int's and a 64-bit int's apart, which typestr() names alike
+    if int_program() and (unopt(t) == BIG or unopt(t) == "int"):
+        return ("promoting int" if unopt(t) == BIG else "64-bit int") + (" | None" if is_opt(t) else "")
+    return typestr(t)
+
+
 def pack_list(self, v: Val, fresh: bool) -> Val:
     # the items of pack v (runtime_pack) as a list: a list itself, or (fresh) a new list of its
     # items, as CPython takes them into a call's argument tuple; any other pack's items as a new
@@ -829,13 +837,16 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
                 # them, as each would be one passed alone)
                 rest = self.expr(mk("list", "", line, [mk("starred", "", line, [self.vnode(rest)])]), "list[dyn]")
                 et = "dyn"
+            # (the remedy only for a function of the program's own modules, which it can change to
+            # take the list: not for one of lib's, whose parameters are CPython's)
+            remedy = "" if lib_file(fi.node.line, self.libdir) else "; pass the list itself as one argument"
             if unopt(et) == BIG or not self.vtuple_holds(et):
-                # (the remedy only for a function of the program's own modules, which it can change to
-                # take the list: not for one of lib's, whose parameters are CPython's)
-                remedy = "" if lib_file(fi.node.line, self.libdir) else "; pass the list itself as one argument"
-                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {typestr(et)} items, which a tuple of run-time length cannot hold ({VTUPLE_ITEMS}){remedy}")
+                what = "promoting ints" if unopt(et) == BIG else f"{pack_kind(et)} items"
+                held = "" if unopt(et) == BIG else f" ({VTUPLE_ITEMS})"
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {what}, which a tuple of run-time length cannot hold{held}{remedy}")
             if fi.varelem != "" and fi.varelem != et:
-                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} takes {typestr(fi.varelem)} items, not {typestr(et)}")
+                bigs = f"; a tuple of run-time length cannot hold promoting ints{remedy}" if unopt(fi.varelem) == BIG else ""
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} takes {pack_kind(fi.varelem)} items, not {pack_kind(et)}{bigs}")
             rest = self.list_identity(rest)
             vt = Val(self.rt("pys_vtuple_new", "ptr", [f"ptr {rest.v}"]), self.ctype("vtuple", [et]))
             items.append(mk("starred", "packed", line, [self.vnode(vt)]))
