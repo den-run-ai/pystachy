@@ -484,6 +484,18 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 if dynh.v != "":
                     return self.dyn_method_found(receiver, f.s, pos + kws, dynh)
                 return self.call(mk("call", n.s, n.line, [f] + pos + kws), want, resultsoft, typeargs)
+        if who == "dict()" and (a.kind == "dstar" or ai + 1 == len(ka) or ka[ai + 1].kind == "dstar"):
+            # (the builtin dict(), whose keywords a display would let repeat: CPython's TypeError
+            # as the group that repeats a name merges, before a later group runs; what follows
+            # is unreachable)
+            names = [k.s for k in kws]
+            dup = [names[j] for j in range(len(names)) if names[j] in names[:j]]
+            if len(dup) > 0:
+                self.line = n.line
+                self.raise_("TypeError", self.sconst(f"dict() got multiple values for keyword argument '{dup[0]}'"))
+                self.place(self.label())
+                self.blk.dead = True
+                kws = [k for k in kws if k.s != dup[0]] + [k for k in kws if k.s == dup[0]][:1]
     out = pos + kws
     if printing and len([a for a in out if a.kind == "starred"]) > 0:
         return self.print_star(n, out)
