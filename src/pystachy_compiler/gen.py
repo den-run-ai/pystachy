@@ -572,6 +572,7 @@ from src.pystachy_compiler.builtins import (
     gen_reverse_arg as builtins_reverse_arg,
     gen_bytes_ as builtins_bytes_,
     gen_bytes_method as builtins_bytes_method,
+    gen_int_bytes as builtins_int_bytes,
     gen_reverse_val as builtins_reverse_val,
     gen_stream_start as builtins_stream_start,
     gen_update as builtins_update,
@@ -6985,6 +6986,9 @@ class Gen:
 
     def bytes_method(self, o: Val, m: str, args: list[Node]) -> Val:
         return builtins_bytes_method(self, o, m, args)
+
+    def int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
+        return builtins_int_bytes(self, o, m, args)
 
     def bkind(self, t: str) -> str:
         return builtin_bases_bkind(self, t)

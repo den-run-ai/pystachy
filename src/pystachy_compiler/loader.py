@@ -75,6 +75,7 @@ from src.pystachy_compiler.specs import (
     ANNKINDS,
     BOPENS,
     TEMPCALLS,
+    OSSTATS,
     CBUILTIN,
     CTYPES,
     GENERICS,
@@ -3312,7 +3313,7 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
     # NamedTemporaryFile() through a name of mods (tempfile.TemporaryFile(...)) or funcs (bound by
     # from tempfile import ...), whose mode is a literal or which gives none (a binary file's
     # "w+b"), of gettempdir() without arguments, of mkstemp(), or of mkdtemp() with arguments (the
-    # builtin's takes none), without a star argument; else ""
+    # builtin's takes none), or of TemporaryDirectory(), without a star argument; else ""
     if n.kind != "call" or len(n.kids) == 0:
         return ""
     f = n.kids[0]
@@ -3323,7 +3324,7 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
         what = funcs[f.s]
     if what == "gettempdir":
         return "_pys_tempfile_gettempdir" if len(n.kids) == 1 else ""
-    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1):
+    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1) or what == "TemporaryDirectory":
         return "" if any([a.kind == "starred" or a.kind == "dstar" for a in n.kids[1:]]) else "_pys_tempfile_" + what
     if what != "TemporaryFile" and what != "NamedTemporaryFile":
         return ""
@@ -3369,8 +3370,9 @@ def bare_calls(n: Node, name: str) -> int:
 
 def tempfile_calls(n: Node) -> None:
     # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
-    # mode is a literal or which give none, of gettempdir() and mkstemp(), and of mkdtemp() with
-    # arguments (without, it is the builtin's, as the compiler's own call is), through a name that a top-level
+    # mode is a literal or which give none, of gettempdir() and mkstemp(), of mkdtemp() with arguments
+    # (without, it is the builtin's, as the compiler's own call is), and of TemporaryDirectory()
+    # (lib/_pystachy_tempdir.py's class, whose module only such a call loads), through a name that a top-level
     # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
     # tempfile import NamedTemporaryFile as N), where tempfile is the builtin module (no module of
     # the program's own replaces it): each is made a call of the TEMPCALLS name for its
@@ -3387,7 +3389,7 @@ def tempfile_calls(n: Node) -> None:
             if a.kind != "alias" or len(a.kids) == 0:
                 continue
             mod = st.s == "" and a.kids[0].s == "tempfile"
-            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp"]
+            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp", "tempfile.TemporaryDirectory"]
             if (not mod and not fn) or bind_count(n.kids, a.s) != 2 or local_binds(n, a.s):
                 continue
             if mod:
@@ -3422,8 +3424,11 @@ def tempfile_calls(n: Node) -> None:
     while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
         at += 1
     first = min([used[k] for k in used])
-    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in TEMPCALLS if k in used]) + "\n"
-    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
+    files = [k for k in TEMPCALLS if k in used and k != "_pys_tempfile_TemporaryDirectory"]
+    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in files]) + "\n" if len(files) > 0 else ""
+    if "_pys_tempfile_TemporaryDirectory" in used:
+        src += "from _pystachy_tempdir import TemporaryDirectory as _pys_tempfile_TemporaryDirectory\n"
+    n.kids = n.kids[:at] + Parser(Lexer(src, first).file()).module().kids + n.kids[at:]
 
 
 def bytearray_import(n: Node) -> None:
@@ -3479,6 +3484,141 @@ def strptime_import(n: Node) -> None:
     line = n.kids[at].line if at < len(n.kids) else n.line
     src = "import _strptime as _pys_strptime\n"
     n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
+
+
+def os_stat_name(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
+    # (os_stat_calls) the OSSTATS name for call n of the builtin os's stat() or lstat() through a name
+    # of mods (os.stat(...)) or funcs (bound by from os import stat), without a star argument or a
+    # keyword other than path and follow_symlinks (dir_fd stays os's, which the compiler rejects); else ""
+    if n.kind != "call" or len(n.kids) == 0:
+        return ""
+    f = n.kids[0]
+    what = ""
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in mods:
+        what = f.s
+    elif f.kind == "name" and f.s in funcs:
+        what = funcs[f.s]
+    if what != "stat" and what != "lstat":
+        return ""
+    for a in n.kids[1:]:
+        if a.kind == "starred" or a.kind == "dstar" or (a.kind == "kw" and a.s != "path" and a.s != "follow_symlinks"):
+            return ""
+    return "_pys_os_" + what
+
+
+def os_stat_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], sites: list[Node]) -> None:
+    # (os_stat_calls) the calls in tree n that os_stat_name() names
+    for k in n.kids:
+        os_stat_sites(k, mods, funcs, sites)
+    if os_stat_name(n, mods, funcs) != "":
+        sites.append(n)
+
+
+def os_stat_result_ref(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> bool:
+    # (os_stat_calls) whether n reads the builtin os's stat_result: os.stat_result through a name of
+    # mods, or a name of funcs that from os import stat_result binds
+    if n.kind == "attr" and n.s == "stat_result" and len(n.kids) == 1 and n.kids[0].kind == "name" and n.kids[0].s in mods:
+        return True
+    return n.kind == "name" and n.s in funcs and funcs[n.s] == "stat_result"
+
+
+def os_stat_result_refs(n: Node, mods: dict[str, bool], funcs: dict[str, str], refs: list[Node]) -> None:
+    # (os_stat_result_sites) the reads of os's stat_result in annotation n
+    if os_stat_result_ref(n, mods, funcs):
+        refs.append(n)
+        return
+    for k in n.kids:
+        os_stat_result_refs(k, mods, funcs, refs)
+
+
+def os_stat_result_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], refs: list[Node]) -> None:
+    # (os_stat_calls) the reads of os's stat_result in tree n where CPython's is a class that nothing
+    # calls, subclasses or reads an attribute of: in a def's annotations and an annotated
+    # assignment's, and as the second argument of isinstance() and issubclass() (or in its tuple)
+    if n.kind == "def":
+        for prm in n.kids[0].kids:
+            os_stat_result_refs(prm.kids[0], mods, funcs, refs)
+        os_stat_result_refs(n.kids[1], mods, funcs, refs)
+    elif n.kind == "annassign" and len(n.kids) > 1:
+        os_stat_result_refs(n.kids[1], mods, funcs, refs)
+    elif (n.kind == "call" and len(n.kids) == 3 and n.kids[0].kind == "name" and (n.kids[0].s == "isinstance" or n.kids[0].s == "issubclass")
+          and n.kids[1].kind not in ["kw", "starred", "dstar"] and n.kids[2].kind not in ["kw", "starred", "dstar"]):
+        second = n.kids[2]
+        for e in second.kids if second.kind == "tuple" else [second]:
+            if os_stat_result_ref(e, mods, funcs):
+                refs.append(e)
+    for k in n.kids:
+        os_stat_result_sites(k, mods, funcs, refs)
+
+
+def os_stat_calls(n: Node) -> None:
+    # the calls of the builtin os's stat() and lstat() in module body n, a module of the program's
+    # (lib's, whose genericpath and posixpath call them in functions that programs using those
+    # modules do not compile, keep os's), through a name that only top-level imports bind (import
+    # os, import os.path, import os as o, from os import stat as s):
+    # each is made a call of the OSSTATS name for its function, lib/_pystachy_osstat.py's, and each read
+    # of os.stat_result as a class (os_stat_result_sites) that name for the class, imported
+    # after the module's docstring and __future__ imports; a from import whose name is only called so
+    # drops it. Another use stays os's, which the compiler rejects as before
+    mods: dict[str, bool] = {}
+    funcs: dict[str, str] = {}
+    imports: dict[str, int] = {}  # (how many import statements bind each name so)
+    for st in n.kids:
+        for a in st.kids if st.kind == "import" else NOKIDS:
+            if a.kind != "alias" or len(a.kids) != 2:
+                continue
+            mod = st.s == "" and (a.kids[1].s == "os" or (a.s == "os" and a.kids[1].s.startswith("os.")))
+            fn = st.s == "from" and a.kids[1].s == "os" and (a.kids[0].s == "os.stat" or a.kids[0].s == "os.lstat" or a.kids[0].s == "os.stat_result")
+            if not mod and not fn:
+                continue
+            imports[a.s] = (imports[a.s] if a.s in imports else 0) + 1
+            if mod:
+                mods[a.s] = True
+            else:
+                funcs[a.s] = a.kids[0].s[len("os."):]
+    for nm in list(imports):
+        if bind_count(n.kids, nm) != 2 * imports[nm] or local_binds(n, nm) or (nm in mods and nm in funcs):
+            if nm in mods:
+                del mods[nm]
+            if nm in funcs:
+                del funcs[nm]
+    if len(mods) == 0 and len(funcs) == 0:
+        return
+    sites: list[Node] = []
+    os_stat_sites(n, mods, funcs, sites)
+    refs: list[Node] = []
+    os_stat_result_sites(n, mods, funcs, refs)
+    for nm in list(funcs):
+        made = len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]) + len([r for r in refs if r.kind == "name" and r.s == nm])
+        if name_reads(n, nm) != made:
+            del funcs[nm]  # (named other than by a call that can be made or as a class: os's name, rejected as before)
+    sites = [c for c in sites if c.kids[0].kind == "attr" or c.kids[0].s in funcs]
+    refs = [r for r in refs if r.kind == "attr" or r.s in funcs]
+    if len(sites) == 0 and len(refs) == 0:
+        return
+    used: dict[str, int] = {}
+    for c in sites:
+        name = os_stat_name(c, mods, funcs)
+        c.kids[0] = mk("name", name, c.kids[0].line, [])
+        if name not in used or c.line < used[name]:
+            used[name] = c.line
+    for r in refs:
+        # (a class, os.stat_result: lib/_pystachy_osstat.py's, the name of r's node in place)
+        r.kind = "name"
+        r.s = "_pys_os_stat_result"
+        r.kids = []
+        if r.s not in used or r.line < used[r.s]:
+            used[r.s] = r.line
+    for st in n.kids:
+        if st.kind == "import" and st.s == "from":
+            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or len(a.kids) != 2 or a.kids[1].s != "os"]
+    n.kids = [st for st in n.kids if st.kind != "import" or st.s != "from" or len(st.kids) > 0]
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    first = min([used[k] for k in used])
+    src = "from _pystachy_osstat import " + ", ".join([OSSTATS[k] + " as " + k for k in OSSTATS if k in used]) + "\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
 
 
 def import_family(n: Node, fam: dict[str, bool]) -> bool:
@@ -3750,6 +3890,7 @@ class Loader:
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
         tempfile_calls(m.body)
+        os_stat_calls(m.body)
         binary_opens(m.body)
         self.libstrptime = not self.rtmode and len(self.dirs) > 0 and self.lib_module("datetime") and self.lib_module("_strptime")
         if not self.rtmode and len(self.dirs) > 0:
@@ -4200,6 +4341,8 @@ class Loader:
         tb_import(self.parsed[key])
         safepoint()
         tempfile_calls(self.parsed[key])
+        if not self.in_lib(path):
+            os_stat_calls(self.parsed[key])  # (lib's own, CPython's genericpath and posixpath, keep os's)
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])

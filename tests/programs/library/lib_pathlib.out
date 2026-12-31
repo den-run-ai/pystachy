@@ -16,6 +16,9 @@ True /x True
 True False False
 12 print('hi')
  True
+12 True stat_result True True
+True True
+FileNotFoundError
 ['.hidden', 'main.py', 'pkg']
 ['src/main.py']
 ['src/main.py', 'src/pkg/util.py']

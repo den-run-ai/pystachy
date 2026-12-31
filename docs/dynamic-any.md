@@ -1476,9 +1476,11 @@ can still need an explicit `list[Any]` destination.
   call never needs. Typed code rejects a `Callable | None` key over objects at compile time
   (`tests/deviations/dynany_key_none_objects.py`).
 
-- A builtin type's method that typed code does not support either (`int.to_bytes()`,
-  `int.as_integer_ratio()`) raises `AttributeError` where it is called through an `Any` value;
-  typed code rejects it at compile time. Supported builtin methods evaluate their arguments
+- A builtin type's method that typed code does not support either (`int.as_integer_ratio()`)
+  raises `AttributeError` where it is called through an `Any` value; typed code rejects it at
+  compile time. `int.to_bytes()`, which typed code compiles, raises `NotImplementedError` through
+  an `Any` value, and `int.from_bytes()` through one is a compile-time error, as its bytes cannot
+  become an `Any` value. Supported builtin methods evaluate their arguments
   before raising CPython's positional arity `TypeError`, while missing attributes fail before
   argument evaluation (`tests/programs/inference/dynany_builtin_arity.py`). A str's
   `replace()` takes its count and a dict's `setdefault()` a key alone, as CPython's do

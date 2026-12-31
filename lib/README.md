@@ -100,7 +100,7 @@ described [below](#unchanged-cpython-files).
 
 | Module | Origin | Supported APIs | Main limitation |
 |---|---|---|---|
-| 🟡 `random` | Adapted CPython on a subset `_random` (`_pyrandom`) | Seeded `Random` and module functions, integers, sequences, distributions, state | Int, bool and float seeds; 63-bit `getrandbits`; no subclasses |
+| 🟡 `random` | Adapted CPython on a subset `_random` (`_pyrandom`) | Seeded `Random` and module functions, integers, sequences, distributions, `randbytes()`, state | Int, bool and float seeds; 63-bit `getrandbits`; no subclasses |
 | 🟡 `statistics` | Adapted CPython | `fmean`, geometric mean, medians, quantiles, mode, `covariance`, `linear_regression`, `correlation` (of floats) | Selected numeric types and APIs; no `mean` or variances, which sum exactly past 64 bits (use `fmean`); `kde` now passes its `match` dispatch but still needs heterogeneous function storage |
 | 🧪 `decimal` | Subset implementation on [promoting ints](../docs/python-int.md) (`lib/decimal.py`) | `Decimal` from text, ints, floats and Decimals; context-rounded arithmetic with Decimals and ints, `sum()`, comparison, hashing, `quantize()`, rounding in all eight modes, `sqrt()`, `exp()`, `ln()`, `log10()`, powers, the specification's other operations, formatting; `Context` and its operation methods, `getcontext()`, `localcontext()` | Fixed traps and no flags; a wide `int` passed in raises `OverflowError`; no subclasses or tuple constructor; see [limits](compatibility.md#decimal) |
 | 🟡 `fractions` | Adapted CPython on [promoting ints](../docs/python-int.md) | `Fraction` from ints, strings, floats, Decimals and Fractions; arithmetic, comparisons and hashing with ints, floats and complex numbers; rounding, formatting, `limit_denominator()` | No `numbers` base; an `int` operand of an operator is 64-bit; see [limits](compatibility.md#fractions) |
@@ -121,7 +121,7 @@ their `_ns` forms and `sleep()`.
 
 `sys`, `os`, `os.path`, `tempfile`, `errno` and `select` are compiler builtins with
 [selected APIs](../docs/language/modules.md#builtin-modules-and-files); `tempfile`'s temporary files
-are [`_pystachy_tempfile`](compatibility.md#tempfile)'s. The
+and directories are [`_pystachy_tempfile`](compatibility.md#tempfile)'s and `_pystachy_tempdir`'s. The
 [POSIX select guide](../docs/select.md) describes `select.select()` on integer descriptor lists,
 which a file's `fileno()` gives; other `select` APIs remain unsupported.
 
@@ -133,7 +133,7 @@ which a file's `fileno()` gives; other `select` APIs remain unsupported.
 | 🟡 `argparse` | Subset implementation | `ArgumentParser` with literal declarations, typed result fields, help and errors | Fixed schemas only. See [supported forms](compatibility.md#argparse) |
 | 🟢 `getopt` | Adapted CPython | `getopt`, `gnu_getopt`, `GetoptError` | `longopts` must be `list[str]`; untranslated messages |
 | 🟡 `platform` | Subset implementation, on the system's `uname(2)` | `uname()` and its `system()`, `node()`, `release()`, `version()` and `machine()`; `python_implementation()` (`'Pystachy'`), `python_version()`, `python_version_tuple()` | No `platform()`, `processor()`, `architecture()`, `libc_ver()` or the functions of CPython's build; `uname()` has five items; see [limits](compatibility.md#platform) |
-| 🟡 `pathlib` | Subset implementation of CPython's package, for POSIX | `PurePath`, `PurePosixPath`, `Path` and `PosixPath`: joining, parts, names and suffixes, `with_*()`, `relative_to()`, `match()`, comparisons; `exists()`, `is_dir()`, `is_file()`, `read_text()`, `write_text()`, `read_bytes()`, `write_bytes()`, `open()`, `iterdir()`, `glob()`, `rglob()`, `mkdir()`, `touch()`, `unlink()`, `rmdir()`, `rename()`, `replace()`, `absolute()`, `resolve()`, `expanduser()`, `cwd()`, `home()` | At most eight segments per constructor call; `open()` and `os` take `str(path)`; no Windows paths, `stat()` or binary `open()`; see [limits](compatibility.md#pathlib) |
+| 🟡 `pathlib` | Subset implementation of CPython's package, for POSIX | `PurePath`, `PurePosixPath`, `Path` and `PosixPath`: joining, parts, names and suffixes, `with_*()`, `relative_to()`, `match()`, comparisons; `stat()`, `lstat()`, `exists()`, `is_dir()`, `is_file()`, `read_text()`, `write_text()`, `read_bytes()`, `write_bytes()`, `open()`, `iterdir()`, `glob()`, `rglob()`, `mkdir()`, `touch()`, `unlink()`, `rmdir()`, `rename()`, `replace()`, `absolute()`, `resolve()`, `expanduser()`, `cwd()`, `home()` | At most eight segments per constructor call; `open()` and `os` take `str(path)`; no Windows paths or binary `open()`; see [limits](compatibility.md#pathlib) |
 | 🟡 `glob` | POSIX subset | `glob()` and `iglob()` on text paths (`root_dir`, `recursive`, `include_hidden`); `escape()` and `has_magic()` on text and bytes | No `dir_fd` or `translate()`; see [limits](compatibility.md#glob) |
 | 🟡 `shutil` | Subset implementation | `copyfileobj()`, `copyfile()`, `copymode()`, `copy()`, `move()`, `rmtree()`, `Error`, `SameFileError` | No `copytree()`, `copy2()`, archives or `which()`; see [limits](compatibility.md#shutil) |
 
@@ -258,7 +258,9 @@ is never imported there. `_pystachy_bfile.py` holds the binary files that `open(
 (the compiler imports it where a module calls `open()` so: loader.py's `binary_opens`), and
 `_pystachy_tempfile.py` the builtin `tempfile`'s `TemporaryFile()`, `NamedTemporaryFile()`,
 `gettempdir()`, `mkstemp()` and `mkdtemp()` with arguments (the compiler imports it where a module
-calls them: loader.py's `tempfile_calls`). `_strptime.py`, CPython's adapted, is what `datetime.strptime()` imports (the compiler imports it where a module that imports `datetime` reads an attribute named `strptime`: loader.py's `strptime_import`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
+calls them: loader.py's `tempfile_calls`), and `_pystachy_tempdir.py` its `TemporaryDirectory()`, which only a call of it
+loads. `_pystachy_osstat.py` holds the builtin `os`'s `stat()`,
+`lstat()` and their `stat_result` (loader.py's `os_stat_calls`). `_strptime.py`, CPython's adapted, is what `datetime.strptime()` imports (the compiler imports it where a module that imports `datetime` reads an attribute named `strptime`: loader.py's `strptime_import`). `types.py` binds `TracebackType` from `_pystachy_types.py`, `MappingProxyType`
 from `_pystachy_mappingproxy.py` and CPython's other names of `types` from `_pystachy_typenames`, the
 compiler's, which only it may import. `_collections_abc` has no file here: it is the compiler's builtin
 `collections.abc`, as CPython's `collections` makes it `collections.abc`. `_pystachy_collections_abc.py`

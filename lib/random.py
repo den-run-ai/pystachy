@@ -54,7 +54,7 @@ from math import log as _log, exp as _exp, pi as _pi, e as _e, ceil as _ceil
 from math import sqrt as _sqrt, acos as _acos, cos as _cos, sin as _sin
 from math import tau as TWOPI, floor as _floor, isfinite as _isfinite
 from math import fabs as _fabs, lgamma as _lgamma, log2 as _log2
-# Pystachy port: os.urandom() is imported with SystemRandom (below)
+# Pystachy port: no os.urandom(), which only SystemRandom uses (below)
 # Pystachy port: Pystachy has Sequence in collections.abc only
 try:
     from _collections_abc import Sequence as _Sequence
@@ -330,7 +330,16 @@ class Random(_random.Random):
 
     def randbytes(self, n):
         """Generate n random bytes."""
-        return self.getrandbits(n * 8).to_bytes(n, 'little')
+        # Pystachy port: getrandbits(n * 8).to_bytes(n, 'little') a 32-bit word at a time, in the
+        # order getrandbits() draws its words (the least significant first, the last one's top
+        # bits), so that no int passes 64 bits: the same bytes of the same draws
+        if n <= 0:
+            return self.getrandbits(n * 8).to_bytes(n, 'little')
+        words, rem = divmod(n, 4)
+        chunks = [self.getrandbits(32).to_bytes(4, 'little') for _ in range(words)]
+        if rem:
+            chunks.append(self.getrandbits(8 * rem).to_bytes(rem, 'little'))
+        return b''.join(chunks)
 
 
     ## -------------------- integer methods  -------------------
@@ -966,50 +975,10 @@ class Random(_random.Random):
 ## --------------- Operating System Random Source  ------------------
 
 
-# Pystachy port: made where os.urandom() imports (Pystachy has none), and then in __all__:
-# Pystachy compiles no subclass of Random, as making one calls Random.__init_subclass__()
-try:
-    from os import urandom as _urandom
-
-    class SystemRandom(Random):
-        """Alternate random number generator using sources provided
-        by the operating system (such as /dev/urandom on Unix or
-        CryptGenRandom on Windows).
-
-         Not available on all systems (see os.urandom() for details).
-
-        """
-
-        def random(self):
-            """Get the next random number in the range 0.0 <= X < 1.0."""
-            return (int.from_bytes(_urandom(7)) >> 3) * RECIP_BPF
-
-        def getrandbits(self, k):
-            """getrandbits(k) -> x.  Generates an int with k random bits."""
-            if k < 0:
-                raise ValueError('number of bits must be non-negative')
-            numbytes = (k + 7) // 8                       # bits / 8 and rounded up
-            x = int.from_bytes(_urandom(numbytes))
-            return x >> (numbytes * 8 - k)                # trim excess bits
-
-        def randbytes(self, n):
-            """Generate n random bytes."""
-            # os.urandom(n) fails with ValueError for n < 0
-            # and returns an empty bytes string for n == 0.
-            return _urandom(n)
-
-        def seed(self, *args, **kwds):
-            "Stub method.  Not used for a system random number generator."
-            return None
-
-        def _notimplemented(self, *args, **kwds):
-            "Method should not be called for a system random number generator."
-            raise NotImplementedError('System entropy source does not have state.')
-        getstate = setstate = _notimplemented
-
-    __all__.insert(1, "SystemRandom")
-except ImportError:
-    pass
+# Pystachy port: no SystemRandom, though os.urandom() exists: Pystachy compiles no subclass of
+# Random, as making one calls Random.__init_subclass__(), so CPython's class (a random() and a
+# getrandbits() over os.urandom(), a randbytes() that is os.urandom(), and no state) is not made
+# here, nor named in __all__ (lib/compatibility.md); secrets draws from os.urandom() itself
 
 
 # ----------------------------------------------------------------------

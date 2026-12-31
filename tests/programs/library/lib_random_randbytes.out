@@ -1,0 +1,11 @@
+b'\xf5\xb1e"' b'' b'JX\xb7\x91j\xf1\xd8'
+1 cd
+3 bb86c3
+8 d1c427103c344c41
+9 89eb2f1e7bd5d47ec2
+16 a3d811736110e5781bcccea696762e61
+33 16c6e9c92d99bf358c2e0718822ce47ca8c74107e66cb0e4b2b3f4d58d82ca636e
+b'|v\x9f' 39d8644199c0e5bdbcfbc85b 203
+True 1000
+ValueError: number of bits must be non-negative
+[exit 0]

@@ -1490,6 +1490,113 @@ static void list_narrow(List *l) { if (list_has_big(l)) pys_fail(NARROW); }   /*
    tuple of ints in the layout of a tuple of promoting ints (the compiler's bigints.held): a tuple of
    theirs whose int, also one of a tuple it holds, is -2**63 has that int's Mpz word (titem), which
    a tuple of 64-bit ints lacks, so the compiler stores a copy of such a tuple there */
+/* ---------- int.to_bytes() and int.from_bytes(), as CPython 3.13's int_to_bytes_impl and
+   int_from_bytes_impl: the byteorder's ValueError first, then the length's, then the value's
+   OverflowError. A 64-bit int (pys_int_*) and a promoting int past 64 bits (pys_mpz_*, for
+   runtime.py's pys_big_to_bytes and pys_big_from_bytes, over its 30-bit digits, as mpz.c's ZBITS) */
+static int byteorder_little(Str *o) {
+  if (o->len == 6 && !memcmp(o->s, "little", 6)) return 1;
+  if (o->len == 3 && !memcmp(o->s, "big", 3)) return 0;
+  pys_fail("ValueError: byteorder must be either 'little' or 'big'");
+}
+static Str *bytes_of_length(I n) {   /* a new bytes of n zero bytes, whose caller writes them */
+  if ((uint64_t)n > (uint64_t)INT64_MAX - sizeof(Str) - 1) pys_fail("MemoryError: ");
+  Str *s = pys_alloc_atomic((I)sizeof(Str) + n + 1);   /* (zeroed: dict_hash, chars1 and NUL) */
+  s->len = n;
+  s->chars1 = n < 2 ? n + 1 : 0;
+  return s;
+}
+/* x.to_bytes(length, byteorder, signed=sign) of a 64-bit int */
+Str *pys_int_to_bytes(I x, I length, Str *order, I sign) {
+  int little = byteorder_little(order);
+  if (length < 0) pys_fail("ValueError: length argument must be non-negative");
+  if (x < 0 && !sign) pys_fail("OverflowError: can't convert negative int to unsigned");
+  if (length < 8) {
+    I bits = 8 * length;
+    int fits = bits == 0 ? x == 0 : sign ? x >= -((I)1 << (bits - 1)) && x < ((I)1 << (bits - 1)) : x < ((I)1 << bits);
+    if (!fits) pys_fail("OverflowError: int too big to convert");
+  }
+  Str *s = bytes_of_length(length);
+  for (I i = 0; i < length; i++) {   /* (byte i counts from the least significant) */
+    unsigned char b = i < 8 ? (unsigned char)((uint64_t)x >> (8 * i)) : x < 0 ? 0xff : 0;
+    s->s[little ? i : length - 1 - i] = (char)b;
+  }
+  return s;
+}
+/* int.from_bytes(b, byteorder, signed=sign) in a module whose ints are 64-bit: its value, or
+   OverflowError where it does not fit (CPython's int grows) */
+I pys_int_from_bytes(Str *b, Str *order, I sign) {
+  int little = byteorder_little(order);
+  I n = b->len;
+  const unsigned char *p = (const unsigned char *)b->s;
+#define BYTE_AT(k) p[little ? (k) : n - 1 - (k)]   /* (byte k from the least significant) */
+  if (n == 0) return 0;
+  int neg = sign && (BYTE_AT(n - 1) & 0x80);
+  I k = n;   /* the bytes that hold the value: less the sign's repeated ones at the top */
+  if (!sign) while (k > 0 && BYTE_AT(k - 1) == 0) k--;
+  else while (k > 1 && BYTE_AT(k - 1) == (neg ? 0xff : 0) && ((BYTE_AT(k - 2) & 0x80) != 0) == neg) k--;
+  if (k > 8) pys_fail(OVF);
+  uint64_t u = 0;
+  for (I i = k; i-- > 0;) u = (u << 8) | BYTE_AT(i);
+#undef BYTE_AT
+  if (!sign && u > (uint64_t)INT64_MAX) pys_fail(OVF);
+  if (neg && k < 8) u |= ~(uint64_t)0 << (8 * k);   /* (sign-extended) */
+  return (I)u;
+}
+static unsigned mpz_byte(const Mpz *a, I i) {   /* byte i (from the least significant) of |a| */
+  I n = zn(a), bit = 8 * i, d = bit / 30, off = bit % 30;
+  uint64_t w = d < n ? a->d[d] : 0;
+  if (d + 1 < n) w |= (uint64_t)a->d[d + 1] << 30;
+  return (unsigned)(w >> off) & 0xff;
+}
+/* x.to_bytes(length, byteorder, signed=sign) of an int past 64 bits (Mpz ap) */
+Str *pys_mpz_to_bytes(void *ap, I length, Str *order, I sign) {
+  Mpz *a = ap;
+  int little = byteorder_little(order);
+  if (length < 0) pys_fail("ValueError: length argument must be non-negative");
+  int neg = a->size < 0;
+  if (neg && !sign) pys_fail("OverflowError: can't convert negative int to unsigned");
+  I nb = pys_mpz_bit_length(a);   /* (of |x|) */
+  int pow2 = 1;   /* is |x| a power of two: then -|x| fits in nb bits, signed */
+  for (I i = 0; i + 1 < zn(a); i++) if (a->d[i]) pow2 = 0;
+  uint32_t top = a->d[zn(a) - 1];
+  if (top & (top - 1)) pow2 = 0;
+  int fits = length > (INT64_MAX - 1) / 8 ? 1 : !sign ? nb <= 8 * length : nb <= 8 * length - 1 || (neg && pow2 && nb == 8 * length);
+  if (!fits) pys_fail("OverflowError: int too big to convert");
+  Str *s = bytes_of_length(length);
+  unsigned carry = 1;   /* (a negative x's two's complement: its magnitude's bytes inverted, plus 1) */
+  for (I i = 0; i < length; i++) {
+    unsigned b = mpz_byte(a, i);
+    if (neg) { b = (~b & 0xff) + carry; carry = b >> 8; b &= 0xff; }
+    s->s[little ? i : length - 1 - i] = (char)b;
+  }
+  return s;
+}
+/* int.from_bytes(b, byteorder, signed=sign) as an Mpz, which runtime.py's pys_big_from_bytes demotes
+   where it fits */
+void *pys_mpz_from_bytes(Str *b, Str *order, I sign) {
+  int little = byteorder_little(order);
+  I n = b->len;
+  const unsigned char *p = (const unsigned char *)b->s;
+  int neg = sign && n && (p[little ? n - 1 : 0] & 0x80);
+  if (n > (INT64_MAX - 64) / 8) pys_fail("OverflowError: mpz is too large");
+  Mpz *r = zalloc((8 * n + 29) / 30 + 1);
+  uint64_t acc = 0;
+  int bits = 0;
+  unsigned carry = 1;   /* (a negative value's magnitude: its bytes inverted, plus 1) */
+  I d = 0;
+  for (I i = 0; i < n; i++) {
+    unsigned byte = p[little ? i : n - 1 - i];
+    if (neg) { byte = (~byte & 0xff) + carry; carry = byte >> 8; byte &= 0xff; }
+    acc |= (uint64_t)byte << bits;
+    bits += 8;
+    while (bits >= 30) { r->d[d++] = (uint32_t)(acc & 0x3FFFFFFF); acc >>= 30; bits -= 30; }
+  }
+  if (bits) r->d[d++] = (uint32_t)acc;
+  ztrim(r, d, neg);
+  return r;
+}
+
 static I mpz_cmp_float(Mpz *m, double d) {   /* m, past 64 bits, against d, exactly and allocating nothing: -1, 0, 1, or 2 for a NaN */
   if (isnan(d)) return 2;
   if (isinf(d)) return d > 0 ? -1 : 1;
@@ -4731,6 +4838,26 @@ static double stat_secs(struct timespec t) {   /* CPython's float of a time, sec
   double f = t.tv_nsec * 1e-9;                 /* statements, which clang does not fuse into an FMA */
   return t.tv_sec + f;
 }
+/* os.stat(p), os.lstat(p) unless follow, for lib/_pystachy_osstat.py's stat_result: struct stat's
+   fields as CPython's holds them on Linux, st_mode, st_ino, st_dev, st_nlink, st_uid, st_gid and
+   st_size, each time's seconds and nanoseconds (access, modification, change), st_blksize,
+   st_blocks and st_rdev; CPython's errors, named by the path */
+List *pys_stat_fields(Str *p, I follow) {
+  struct stat st;
+  if (nul(p)) pys_fail(follow ? "ValueError: stat: embedded null character in path" : "ValueError: lstat: embedded null character in path");
+  if (follow ? stat(p->s, &st) : lstat(p->s, &st)) oserr(p->s);
+#ifdef __APPLE__
+  struct timespec a = st.st_atimespec, m = st.st_mtimespec, c = st.st_ctimespec;
+#else
+  struct timespec a = st.st_atim, m = st.st_mtim, c = st.st_ctim;
+#endif
+  I v[16] = {(I)st.st_mode, (I)st.st_ino, (I)st.st_dev, (I)st.st_nlink, (I)st.st_uid, (I)st.st_gid, (I)st.st_size,
+             (I)a.tv_sec, (I)a.tv_nsec, (I)m.tv_sec, (I)m.tv_nsec, (I)c.tv_sec, (I)c.tv_nsec,
+             (I)st.st_blksize, (I)st.st_blocks, (I)st.st_rdev};
+  List *l = pys_list_new_atomic(16);
+  for (int i = 0; i < 16; i++) pys_list_append(l, v[i]);
+  return l;
+}
 I pys_getsize(Str *p) { return stat1(p).st_size; }
 #ifdef __APPLE__
 double pys_getmtime(Str *p) { return stat_secs(stat1(p).st_mtimespec); }
@@ -6763,10 +6890,9 @@ I pys_open_excl(Str *path) {
   if (fd < 0) oserr(path->s);
   return fd;
 }
-/* os.urandom(n), for lib/secrets.py and lib/_pystachy_tempfile.py alone (Pystachy's os has none): n
-   bytes of getentropy(), 256 at a time, as CPython's os.urandom() reads getrandom(). A negative n
-   raises CPython's ValueError, and a system without entropy to give its OSError (never a weaker
-   source) */
+/* os.urandom(n), which secrets and tempfile's names draw from too: n bytes of getentropy(), 256 at
+   a time, as CPython's os.urandom() reads getrandom(). A negative n raises CPython's ValueError,
+   and a system without entropy to give its OSError (never a weaker source) */
 Str *pys_urandom(I n) {
   if (n < 0) pys_fail("ValueError: negative argument not allowed");
   Buf b = {0};

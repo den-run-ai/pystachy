@@ -42,5 +42,5 @@ try:
 except TypeError as e:
     print("TypeError:", e)
 
-# SystemRandom, made where os.urandom() imports, is not in __all__: CPython prints True 26.
+# SystemRandom, which lib/random does not make, is not in __all__: CPython prints True 26.
 print("SystemRandom" in random.__all__, len(random.__all__))

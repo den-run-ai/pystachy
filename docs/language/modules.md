@@ -389,6 +389,13 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
 - `tuple.index()` with start and stop, and `tuple.count()`, also of NamedTuples and
   runtime-length tuples.
 - `int.bit_length()` and `int.bit_count()`, including on a `bool`.
+- `x.to_bytes(length=1, byteorder="big", *, signed=False)` and `int.from_bytes(bytes,
+  byteorder="big", *, signed=False)`, with the byte order by position or by name, of `bytes` and
+  of lists and tuples of ints, also of a receiver narrowed from an `Optional`; every argument is
+  evaluated before any is converted, and the errors come in CPython's order
+  ([test](../../tests/programs/numbers/int_bytes.py)). Without the
+  [promoting-int](../python-int.md) opt-in, a `from_bytes()` value past 64 bits raises
+  `OverflowError` ([deviation](../../tests/deviations/int_from_bytes_64bit.py)).
 - `x.__repr__()`, `x.__str__()`, `x.__len__()`, `x.__hash__()` and `x.__bool__()` of a builtin
   value, as `repr(x)`, `str(x)`, `len(x)`, `hash(x)` and `bool(x)`, where its type defines the
   method. A value that may be `None`, such as an `int | None`, answers for `None` as CPython
@@ -435,11 +442,11 @@ other restrictions are in the [language guide](../language.md#expressions).
 | `sys` | `argv`, `warnoptions`, `exit`, `stdin`/`stdout`/`stderr` (files), `maxsize`, `maxunicode`, `platform`, `implementation.name` (`"pystachy"`), `prefix`/`base_prefix`/`exec_prefix`/`base_exec_prefix`; see [runtime values](compatibility.md#modules-and-libraries). `setrecursionlimit`/`getrecursionlimit` enforce [native recursion limits](compatibility.md#recursion). |
 | `sys.version_info` | CPython 3.13.16's items and `major`, `minor`, `micro`, `releaselevel`, `serial`; see [representation differences](compatibility.md#modules-and-libraries). |
 | `sys.float_info` | `max`, `max_exp`, `max_10_exp`, `min`, `min_exp`, `min_10_exp`, `dig`, `mant_dig`, `epsilon`, `radix`, `rounds`, matching CPython for IEEE 754 doubles. `sys.float_info` itself is not a value. |
-| `os` | `system`, `execv`, `set_inheritable`, `dup`, `dup2` (two descriptors), `close`, `getpid`, `getcwd`, `chdir` (a `str` path), `getenv`, `remove`, `unlink`, `rmdir`, `mkdir`, `makedirs` (`mode` and `exist_ok` by position or by name, in that order), `listdir`, `rename`, `replace`, `fspath`, `fsdecode` and `fsencode` (a `str` or `bytes` argument; the file system encoding is UTF-8 with `surrogateescape`); `name`, `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `linesep`, `devnull`. |
+| `os` | `system`, `execv`, `set_inheritable`, `dup`, `dup2` (two descriptors), `close`, `getpid`, `getcwd`, `chdir` (a `str` path), `getenv`, `remove`, `unlink`, `rmdir`, `mkdir`, `makedirs` (`mode` and `exist_ok` by position or by name, in that order), `listdir`, `rename`, `replace`, `fspath`, `fsdecode` and `fsencode` (a `str` or `bytes` argument; the file system encoding is UTF-8 with `surrogateescape`); `stat` and `lstat` called with a path (also `follow_symlinks=`), which are [lib/_pystachy_osstat.py](../../lib/compatibility.md#osstat)'s; `urandom`, the system's `getentropy()`; `name`, `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `linesep`, `devnull`. |
 | `os.environ` | `os.environ[name]` reads (`KeyError` for a name that is not set), assignments and `del`; `name in os.environ`; `get(name)` and `get(name, default)`; direct `__setitem__(name, value)` and `pop(name, default)` calls, with `str` arguments. They read and update the process environment and `os.getenv()` together; `pop` requires an explicit `str` default. The mapping itself (iteration, `items()`, a value passed on) and saved bound methods are unsupported. |
 | `os.path` | `exists`, `lexists`, `isdir`, `isfile`, `islink`, `samefile`, `realpath`, `join`, `normcase`, `getsize`, `getmtime`, `getctime`; of `str` paths, `basename`, `dirname`, `split`, `splitext`, `isabs`, `normpath`, `abspath`, `relpath`, `expanduser` and `splitdrive`; `commonprefix` and `commonpath` (of a `list[str]` or a tuple of `str`); `sep`, `curdir`, `pardir`, `extsep`, `pathsep`, `devnull`. |
 | `time` | `time`, `time_ns`, `monotonic`, `perf_counter`, `process_time`, their `_ns` forms, and `sleep`. |
-| `tempfile` | `mkdtemp`; `gettempdir`, `mkstemp`, `mkdtemp` with arguments, and `TemporaryFile` and `NamedTemporaryFile` called with a literal mode or none, which are [lib/_pystachy_tempfile.py](../../lib/compatibility.md#tempfile)'s. A program's own `tempfile.py` or `tempfile/__init__.py` in its directory or on `PYSTACHY_PATH` replaces the builtin module, as under CPython, which imports that file. |
+| `tempfile` | `mkdtemp`; `gettempdir`, `mkstemp`, `mkdtemp` with arguments, `TemporaryFile` and `NamedTemporaryFile` called with a literal mode or none, which are [lib/_pystachy_tempfile.py](../../lib/compatibility.md#tempfile)'s, and `TemporaryDirectory` called, lib/_pystachy_tempdir.py's. A program's own `tempfile.py` or `tempfile/__init__.py` in its directory or on `PYSTACHY_PATH` replaces the builtin module, as under CPython, which imports that file. |
 | `errno` | The errno constants. |
 | `select` | `select()` of `list[int]` file descriptors and an optional positional timeout; pass a file's `fileno()` rather than the file itself. No `poll`, `epoll`, `fileno()` objects or keyword arguments; see the [POSIX contract](../select.md). |
 | `math` | Functions and constants with CPython's domain and range errors; restrictions below. |

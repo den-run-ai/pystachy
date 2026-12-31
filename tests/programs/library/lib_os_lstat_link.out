@@ -1,0 +1,5 @@
+True False True
+True 12 True
+True
+FileNotFoundError [Errno 2] No such file or directory: 'DIR/link'
+[exit 0]

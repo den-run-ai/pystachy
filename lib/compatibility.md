@@ -742,8 +742,8 @@ or two ASCII `str`s in time that depends on the second one's length only.
 ### `secrets`
 
 `secrets` is CPython 3.13.16's `Lib/secrets.py` with marked edits. Its functions draw from
-`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`, private to this
-module and `tempfile`'s; Pystachy's `os` has none): `token_bytes()`, `token_hex()`,
+`os.urandom()`, which is the system's `getentropy()` (the runtime's `pys_urandom`):
+`token_bytes()`, `token_hex()`,
 `token_urlsafe()`, `randbelow()`, `randbits()`, `choice()` of a sequence and `compare_digest()`
 (`hmac`'s, which compares every byte of the second argument and raises CPython's `TypeError`s
 for a non-ASCII `str` and for a `str` with `bytes`) give CPython's lengths, alphabets, ranges and
@@ -1629,8 +1629,10 @@ replace it. `binomialvariate` calls `math.lgamma`, provided by the native runtim
   `int | float`: its low bound where the mode's fraction of the range divides by zero, as in
   CPython, and a float otherwise.
 
-Seeds of `str`, `bytes` or `bytearray` (SHA-512 into a long integer), `randbytes`,
-`SystemRandom` (absent from `__all__`), subclasses of `Random` (its
+`randbytes(n)` gives CPython's bytes for any `n`: it takes `getrandbits(n * 8)` a 32-bit word at
+a time, as `getrandbits()` draws them ([test](../tests/programs/library/lib_random_randbytes.py)).
+Seeds of `str`, `bytes` or `bytearray` (SHA-512 into a long integer),
+`SystemRandom` (absent from `__all__`, though `os.urandom()` exists), subclasses of `Random` (its
 `__init_subclass__` chooses how they draw integers) and pickling are unsupported.
 An integer passed as `choices`' weights is a compile error rather than CPython's
 hint to pass `k=`.
@@ -2121,9 +2123,18 @@ gives as bytes, are a compile-time error
 
 - A mode that is not a literal is a compile-time error, as it decides whether the file is a text
   or a binary one ([error test](../tests/errors/library/lib_tempfile_mode_variable.py)), as are
-  the functions as values and calls through an import in a function. `SpooledTemporaryFile`,
-  `TemporaryDirectory` (whose cleanup needs `weakref.finalize`) and the module's other names
-  remain unsupported.
+  the functions as values and calls through an import in a function. `SpooledTemporaryFile` and
+  the module's other names remain unsupported.
+- `TemporaryDirectory()` (`lib/_pystachy_tempdir.py`, which only a call of it loads) makes its
+  directory as `mkdtemp()` does (`suffix`, `prefix`, `dir`), gives its name to a `with` statement
+  and removes it with everything in it at the statement's end, also when the body raises, unless
+  `delete=False`, and by `cleanup()`, as CPython does
+  ([test](../tests/programs/library/lib_tempfile_tempdir.py)). It has no finalizer: an object
+  dropped without either keeps its directory, where CPython removes it when the object is
+  collected (with a `ResourceWarning`). A removal that fails for permissions is not retried after
+  resetting them, as CPython's is (`shutil.rmtree()` here takes no `onexc`): it raises, or with
+  `ignore_cleanup_errors=True` leaves what it could not remove. The class as a value, and a
+  subclass of it, are compile-time errors.
 - `TemporaryFile()`'s file is named by the absolute path of the file it made and deleted at once,
   where CPython's is named by its descriptor, an int
   ([deviation](../tests/deviations/lib_tempfile_name.py)).
@@ -2139,6 +2150,37 @@ gives as bytes, are a compile-time error
   keeps the directory that `mkdtemp()` found ([deviation](../tests/deviations/lib_tempfile_tempdir.py)).
   Assigning `tempfile.tempdir` is unsupported.
 
+### `os.stat()`
+
+`os.stat()` and `os.lstat()` are `lib/_pystachy_osstat.py`'s, which the compiler calls for a call of
+them in a module of the program's through a name that only top-level imports bind (`import os`,
+`import os.path`, `from os import stat`), with a path and, of `stat()`, `follow_symlinks=`. Lib's
+own modules keep the builtin `os`'s, so `genericpath`'s and `posixpath`'s functions that call
+them stay uncompiled. Their
+`os.stat_result` holds the file's `struct stat` as CPython's does on Linux: the ten items (`st_mode`
+to `st_ctime`, the times in whole seconds) by index, `stat.ST_*` and iteration, and as
+attributes, with the times as floats (seconds plus nanoseconds times `1e-9`, CPython's
+computation, so `st_mtime` equals `os.path.getmtime()`) and nanoseconds, `st_blksize`,
+`st_blocks` and `st_rdev`; its `repr()`, `==` and `hash()` are CPython's, and `stat.S_IS*()` take
+its `st_mode` ([test](../tests/programs/library/lib_os_stat.py),
+[symbolic links](../tests/programs/library/lib_os_lstat_link.py)). The errors are CPython's.
+`pathlib`'s `Path.stat(follow_symlinks=)` and `Path.lstat()` are `os.stat()`'s
+([test](../tests/programs/library/lib_pathlib.py)). `os.stat_result` names the class in
+annotations, of a def's parameters and result and of an annotated assignment (also in a subscript
+or a union: `dict[str, os.stat_result]`), and as the second argument of `isinstance()` and
+`issubclass()`, through `os`, another name of it or `from os import stat_result`.
+
+- A path is a `str` or an object with `__fspath__()`, such as `pathlib`'s; bytes, a descriptor and
+  `dir_fd=` are compile-time errors, as are the functions as values
+  ([error test](../tests/errors/library/lib_os_stat_value.py)). Slices of a `stat_result` are
+  unsupported.
+- `os.stat_result` elsewhere (in a string annotation, called, subclassed, or read through, as
+  `os.stat_result.n_fields`) stays the builtin `os`'s, which the compiler rejects
+  ([error test](../tests/errors/library/lib_os_stat_result_quoted.py)).
+- A `stat_result` is no tuple: `isinstance(r, tuple)` is false
+  ([deviation](../tests/deviations/lib_os_stat_tuple.py)), and its attributes can be assigned,
+  where CPython's are read-only.
+
 ### `pathlib`
 
 `pathlib` is Pystachy's own subset (`lib/pathlib.py`) of CPython 3.13.16's package, for POSIX: its
@@ -2151,7 +2193,8 @@ gives as bytes, are a compile-time error
   `in`, iteration), `name`, `suffix`, `suffixes`, `stem`, `with_name()`, `with_stem()`,
   `with_suffix()`, `relative_to()` (also `walk_up`), `is_relative_to()`, `is_absolute()`,
   `match()`, equality, hashing and ordering, with CPython's errors.
-- Concrete paths: `exists()`, `is_dir()`, `is_file()`, `is_symlink()` (CPython's errors for
+- Concrete paths: `stat()` and `lstat()` (`os.stat()`'s: [`os.stat()`](#osstat)), `exists()`,
+  `is_dir()`, `is_file()`, `is_symlink()` (CPython's errors for
   what they do not ignore), `open()`, `read_text()`, `write_text()`, `iterdir()`, `glob()` and
   `rglob()` (CPython 3.13's selectors and order, hidden files included; given `case_sensitive`,
   literal parts too match the directory's entries:

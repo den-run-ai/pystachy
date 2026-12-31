@@ -567,18 +567,18 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if tsig[1] == "int":
             return Val(self.rt(tsig[0], "i64", tvs), "int")
         return Val(self.rt(tsig[0], rtt(tsig[1]), tvs), tsig[1])
-    if name == "__pys_urandom":
-        # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
-        # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled
-        randfiles = {"secrets": "secrets.py", "_pystachy_tempfile": "_pystachy_tempfile.py"}
-        if self.curfn.mod not in randfiles or not lib_source(self.curfn.node.line, self.libdir, randfiles[self.curfn.mod]):
+    if name == "__pys_stat_fields":
+        # os.stat()'s fields for lib/_pystachy_osstat.py alone (runtime.c's pys_stat_fields): the
+        # path's struct stat, followed through a symbolic link where follow is true
+        if self.curfn.mod != "_pystachy_osstat" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_osstat.py"):
             self.err(f"name '{name}' is not defined")
-        if len(args) != 1 or args[0].kind in ["kw", "starred", "dstar"]:
+        if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
             self.err(f"name '{name}' is not defined")
-        v = self.expr(args[0], "int")
-        if v.t != "int":
-            self.err(f"invalid argument to private random primitive {name}: expected int, got {typestr(v.t)}")
-        return Val(self.rt("pys_urandom", rtt("bytes"), ["i64 " + v.v]), "bytes")
+        statpath = self.expr(args[0], "str")
+        statfollow = self.expr(args[1], "int")
+        if statpath.t != "str" or statfollow.t != "int":
+            self.err(f"invalid argument to private stat primitive {name}: expected str and int, got {typestr(statpath.t)} and {typestr(statfollow.t)}")
+        return Val(self.rt("pys_stat_fields", "ptr", [f"ptr {statpath.v}", f"i64 {statfollow.v}"]), "list[int]")
     if name.startswith("__pys_complex_"):
         # lib/_pystachy_complex.py's primitives, in that module only: runtime.c's division, power,
         # absolute value and hash of complex numbers, each given as its two floats
@@ -3219,6 +3219,88 @@ def gen_bytes_method(self, o: Val, m: str, args: list[Node]) -> Val:
             per = self.as_int(per)
     sep = self.unwrap(sep, "TypeError: object of type 'NoneType' has no len()")
     return Val(self.rt("pys_bytes_hex_sep", "ptr", [f"ptr {o.v}", f"ptr {sep.v}", f"i64 {chars}", f"i64 {per.v}"]), "str")
+
+def gen_int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
+    # o.to_bytes(length=1, byteorder="big", *, signed=False) of an int o (a bool, a promoting int),
+    # and int.from_bytes(bytes, byteorder="big", *, signed=False), where o is the class int: their
+    # arguments by position and by name as CPython takes them, evaluated in order, with its
+    # TypeErrors here and its other errors as the program runs (runtime.c's pys_int_to_bytes and
+    # pys_int_from_bytes, whose result past 64 bits raises OverflowError; in a module whose ints
+    # promote, runtime.py's pys_big_from_bytes, and pys_big_to_bytes of a promoting int)
+    fname = m + "()"
+    if any(a.kind == "starred" or a.kind == "dstar" for a in args):
+        self.err(f"int.{m}() of unpacked arguments is not supported")
+    names = ["length" if m == "to_bytes" else "bytes", "byteorder", "signed"]
+    given = [-1, -1, -1]  # (the index in args of each)
+    npos = len([a for a in args if a.kind != "kw"])
+    for i in range(len(args)):
+        a = args[i]
+        k = i
+        if a.kind == "kw":
+            if a.s not in names:
+                self.err(f"{fname} got an unexpected keyword argument '{a.s}'")
+            k = names.index(a.s)
+        elif i >= 2:
+            self.err(f"{fname} takes at most 2 positional arguments ({npos} given)")
+        if given[k] >= 0:
+            self.err(f"argument for {fname} given by name ('{names[k]}') and position ({k + 1})")
+        given[k] = i
+    if m == "from_bytes" and given[0] < 0:
+        self.err("from_bytes() missing required argument 'bytes' (pos 1)")
+    vals = [Val("", ""), Val("", ""), Val("", "")]  # (each given argument, evaluated in the call's order)
+    for i in range(len(args)):
+        a = args[i]
+        n = a.kids[0] if a.kind == "kw" else a
+        k = given.index(i)
+        if k == 0 and m == "from_bytes":
+            # (CPython's PyObject_Bytes(), which, unlike bytes(n), makes nothing of an int or a str)
+            vals[0] = self.consume(n, "")
+            st = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
+            if st in ["int", "bool", BIG, "float", "str"]:
+                self.err(f"cannot convert '{tname(st)}' object to bytes")
+        elif k == 0:
+            vals[0] = self.expr(n, "int")
+            ft = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
+            if ft != "int" and ft != "bool" and ft != BIG:
+                self.err(f"'{tname(ft)}' object cannot be interpreted as an integer")
+        elif k == 1:
+            vals[1] = self.expr(n, "str")
+            ot = unopt(vals[1].t) if is_opt(vals[1].t) else vals[1].t
+            if ot != "str":
+                self.err(f"{fname} argument 'byteorder' must be str, not {tname(ot)}")
+        else:
+            vals[2] = self.expr(n, "")
+    # (once all are evaluated, CPython's Argument Clinic converts them in the parameters' order: the
+    # length to a C ssize_t, the byteorder's type, then signed's truth, which can run __bool__())
+    first = Val("1", "int")  # (the length, or the bytes)
+    if m == "to_bytes" and given[0] >= 0:
+        first = self.unwrap(vals[0], "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        if first.t == BIG:
+            self.guard(self.scalar("xor", [Val(self.big_fits([first]), "bool"), Val("true", "bool")]),
+                       "OverflowError: Python int too large to convert to C ssize_t")
+            first = self.big_lo(first)
+        else:
+            first = self.as_int(first)
+    order = Val(self.sconst("big"), "str")
+    if given[1] >= 0:
+        order = self.unwrap(vals[1], f"TypeError: {fname} argument 'byteorder' must be str, not None")
+    sign = "0"
+    if given[2] >= 0:
+        sign = self.scalar_cast('zext', Val(self.truth(vals[2]), 'bool'), 'int')
+    if m == "from_bytes":
+        # (int_from_bytes_impl() checks the byteorder's value before PyObject_Bytes() of the bytes,
+        # which can raise or run the program's code where they are not bytes already: the empty
+        # bytes' result checks it)
+        if vals[0].t != "bytes" and given[1] >= 0:
+            self.rt("pys_int_from_bytes", "i64", [f"ptr {self.bytes_([]).v}", f"ptr {order.v}", f"i64 {sign}"])
+        first = self.bytes_([self.vnode(vals[0])])
+        if self.int_policy(self.line):
+            return Val(self.rt("pys_big_from_bytes", BIGLL, [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), BIG)
+        return Val(self.rt("pys_int_from_bytes", "i64", [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "int")
+    if o.t == BIG:
+        return Val(self.rt("pys_big_to_bytes", "ptr", [f"i64 {self.big_lo(o).v}", f"ptr {self.big_hi(o).v}", f"i64 {first.v}",
+                                                       f"ptr {order.v}", f"i64 {sign}"]), "bytes")
+    return Val(self.rt("pys_int_to_bytes", "ptr", [f"i64 {self.as_int(o).v}", f"i64 {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "bytes")
 
 def gen_reverse_arg(self, n: Node, name: str) -> str:
     return self.reverse_val(self.expr(n, "bool"), name)

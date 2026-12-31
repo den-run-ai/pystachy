@@ -16,9 +16,9 @@ or named_text() (loader.py's tempfile_calls), a call of tempfile.gettempdir() on
 gettempdir(), one of tempfile.mkstemp() one of mkstemp(), and one of tempfile.mkdtemp() with
 arguments one of mkdtemp() (without, it stays the builtin's); repr() names _TemporaryFileWrapper as
 tempfile's. mkstemp() and mkdtemp() are CPython's, for str arguments: their names come from
-os.urandom() (__pys_urandom), and mkstemp()'s file from runtime.c's pys_open_excl, the os.open()
-of _mkstemp_inner() (__pys_tempfile_open). The __pys_* calls are compiler primitives, private to
-this module. The docstrings are CPython's.
+os.urandom(), and mkstemp()'s file from runtime.c's pys_open_excl, the os.open() of
+_mkstemp_inner() (__pys_tempfile_open). The __pys_tempfile_* calls are compiler primitives,
+private to this module. The docstrings are CPython's.
 """
 
 import os
@@ -337,7 +337,7 @@ def _candidate_name() -> str:
     characters = "abcdefghijklmnopqrstuvwxyz0123456789_"
     name = ""
     while len(name) < 8:
-        for b in __pys_urandom(8 - len(name)):
+        for b in os.urandom(8 - len(name)):
             if b < 222:
                 name += characters[b % 37]
     return name
