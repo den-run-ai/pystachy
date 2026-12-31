@@ -116,3 +116,50 @@ attempt(lambda: int.from_bytes(arg_items("data", [300]), arg_order("order", "mid
 attempt(lambda: int.from_bytes(arg_items("data", [300]), byteorder=arg_order("order", "big")))
 attempt(lambda: int.from_bytes(b"\x01", arg_order("order", None), signed=Sign()))
 attempt(lambda: int.from_bytes(byteorder=arg_order("order", "little"), bytes=arg_items("data", [1, 2]), signed=Sign()))
+
+
+# (from_bytes() of an iterator makes it where the argument is, evaluates and checks the later
+# arguments, and only then iterates it: of a generator expression, map(), range() and reversed(),
+# by position and by name)
+fb_log: list[str] = []
+
+
+def fb_item(x: int) -> int:
+    fb_log.append("item%d" % x)
+    return x
+
+
+def fb_order(v: str) -> str:
+    fb_log.append("order")
+    return v.lower()
+
+
+def fb_seq(xs: list[int]) -> list[int]:
+    fb_log.append("seq")
+    return xs
+
+
+class FbSign:
+    def __bool__(self) -> bool:
+        fb_log.append("bool")
+        return False
+
+
+attempt(lambda: int.from_bytes((fb_item(x) for x in fb_seq([1, 2])), fb_order("BIG")))
+print(fb_log)
+fb_log.clear()
+attempt(lambda: int.from_bytes(map(fb_item, fb_seq([1, 2])), byteorder=fb_order("Little"), signed=FbSign()))
+print(fb_log)
+fb_log.clear()
+attempt(lambda: int.from_bytes(byteorder=fb_order("BIG"), bytes=(fb_item(x) for x in fb_seq([3]))))
+print(fb_log)
+fb_log.clear()
+attempt(lambda: int.from_bytes((fb_item(x) for x in fb_seq([1, 2])), fb_order("middle"), signed=FbSign()))
+print(fb_log)
+fb_log.clear()
+attempt(lambda: int.from_bytes(map(fb_item, fb_seq([1, 300])), fb_order("big")))
+print(fb_log)
+fb_log.clear()
+attempt(lambda: int.from_bytes(range(3), fb_order("BIG")))
+attempt(lambda: int.from_bytes(reversed(fb_seq([1, 2])), fb_order("big")))
+print(fb_log)
