@@ -10,4 +10,5 @@ NameError name 'a' is not defined
 failed: a
 1
 NameError name 'x' is not defined
+42
 [exit 0]

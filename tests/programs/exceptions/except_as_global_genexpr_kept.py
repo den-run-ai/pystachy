@@ -2,7 +2,9 @@
 # expression consumed in place, before the clause or in it; a stored one that has finished before
 # it; a lambda called before the clause, or after it (CPython's NameError), also one defined in
 # the clause, or one the clause stores under another name or in a list without calling it; a
-# global bound again; and a generator of another global. Compare except_as_global_genexpr.py and
+# global bound again; a generator of another global; and a generator under a name that a
+# statement before the try binds to another one, which the clause runs. Compare
+# except_as_global_genexpr.py and
 # tests/errors/exceptions/except_as_global_*.py.
 from collections.abc import Callable
 a = "start"
@@ -45,3 +47,11 @@ try:
     print(gx())
 except NameError as err:
     print("NameError", err)
+
+w = 1
+gw = (w for _ in range(1))
+gw = (42 for _ in range(1))
+try:
+    raise ValueError("w")
+except ValueError as w:
+    print(next(gw))

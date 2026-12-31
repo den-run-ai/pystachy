@@ -2054,9 +2054,96 @@ def clause_reader(top: list[Node], h: Node, x: str) -> str:
         pending.extend(n.kids)
     body = h.kids[1]
     for v in sorted(held):
-        if v != x and runs_name(body, v, held[v] == "gen"):
+        if v != x and runs_name(body, v, held[v] == "gen") and not overwritten(top, h, x, v):
             return v + ("()" if held[v] == "lambda" else "")
     return clause_runs(body, x)
+
+
+def overwritten(top: list[Node], h: Node, x: str, v: str) -> bool:
+    # (clause_reader) is what name v holds where except clause h of module code top runs no
+    # lambda or generator expression that reads x: a statement of the block that holds h's try
+    # statement, before it, assigns v a value that cannot be such code (kills) or unbinds it
+    # (del v), and no statement after that one, up to h's try statement and in it, binds v to
+    # such code. Only those statements of the block run between the two, also where the block is
+    # a loop's; an assignment in a branch or a loop of its own is not one of the block's, and
+    # keeps v's
+    stmts = try_block(top, h)
+    bound: dict[str, bool] = {}
+    local_names(top, bound)
+    k = -1
+    for j in range(len(stmts)):
+        if len([kid for kid in stmts[j].kids if kid is h]) > 0:
+            k = j
+    last = -1
+    for j in range(k):
+        if kills(stmts[j], x, v, bound):
+            last = j
+    if last < 0:
+        return False
+    for j in range(last + 1, k + 1):
+        if binds_reader(stmts[j], x, v):
+            return False
+    return True
+
+
+def try_block(stmts: list[Node], h: Node) -> list[Node]:
+    # (overwritten) the statements of the block, in code stmts, that holds the try statement of
+    # except clause h, outside defs and classes; [] if none
+    for st in stmts:
+        if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
+            continue
+        if len([kid for kid in st.kids if kid is h]) > 0:
+            return stmts
+        found = block_holding(st, h)
+        if len(found) > 0:
+            return found
+    return []
+
+
+def block_holding(n: Node, h: Node) -> list[Node]:
+    # (try_block) the block in node n's blocks, and its branches' (except, elif, case), that
+    # holds the try statement of h; [] if none
+    for kid in n.kids:
+        found = try_block(kid.kids, h) if kid.kind == "block" else block_holding(kid, h)
+        if len(found) > 0:
+            return found
+    return []
+
+
+def kills(st: Node, x: str, v: str, bound: dict[str, bool]) -> bool:
+    # (overwritten) does statement st, whatever it holds, give name v a value that reads neither
+    # x nor a name that module code binds (bound), which could hold a lambda or a generator that
+    # reads x (another name for one, a function that makes one), but only builtins and its own
+    # comprehensions' names, or unbind it: an assignment to v or to a tuple or list target that
+    # holds v, or a del
+    k = st.kind
+    names: list[str] = []
+    if (k == "assign" and len(st.kids) == 2) or (k == "annassign" and len(st.kids) == 3):
+        if st.kids[0].kind == "name" or st.kids[0].kind == "tuple" or st.kids[0].kind == "list":
+            names_in(st.kids[0], names)
+        reads: dict[str, bool] = {}
+        free_reads(st.kids[len(st.kids) - 1], {}, reads)
+        return v in names and x not in reads and len([r for r in reads if r in bound]) == 0
+    if k == "del":
+        for t in st.kids:
+            if t.kind == "name" or t.kind == "tuple" or t.kind == "list":
+                names_in(t, names)
+        return v in names
+    return False
+
+
+def binds_reader(n: Node, x: str, v: str) -> bool:
+    # (overwritten) does code n, outside the defs, classes and lambdas it defines, assign name v
+    # a lambda or generator expression that reads x where it runs, as clause_reader holds them
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return False
+    if k == "assign" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s == v and runs_late(n.kids[1], x):
+        return True
+    for kid in n.kids:
+        if binds_reader(kid, x, v):
+            return True
+    return False
 
 
 def runs_name(n: Node, v: str, gen: bool) -> bool:

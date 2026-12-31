@@ -442,7 +442,10 @@ or generator/async initializers retain eager formatting
   for the handler. It is rejected where a function reads the global, or where the handler
   calls a lambda, or iterates a generator expression, of module code that reads it: those
   would read the global, not the exception
-  ([test](../../tests/errors/exceptions/except_as_global_genexpr.py)). A lambda or generator
+  ([test](../../tests/errors/exceptions/except_as_global_genexpr.py)). A name that a statement
+  before the `try`, in the same block, binds again to a value made only of builtins and
+  constants no longer holds such code there
+  ([test](../../tests/programs/exceptions/except_as_global_genexpr_kept.py)). A lambda or generator
   that the handler reaches another way (through another name, a container or a function) is
   not seen, and reads the global's value from before the clause. After the handler, a
   lambda or a generator that reads the global raises CPython's `NameError`
