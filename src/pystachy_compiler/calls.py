@@ -4,6 +4,7 @@ from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts, promoting_arg
 from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
+from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, int_program, shown, where
 from src.pystachy_compiler.frames import FmtArgs
 from src.pystachy_compiler.generators import fresh_yield_context
@@ -48,6 +49,8 @@ from src.pystachy_compiler.utils import (
     is_tuple,
     is_union,
     is_vtuple,
+    gelem,
+    selem,
     elem,
     kw_names,
     kw_types,
@@ -749,8 +752,8 @@ def packed_target(self, f: Node, receiver: Val, npre: list[int], why: list[str])
             held = receiver.t
     if fi is None or fi.prop or fi.deco != "" or fi.vartup != "" or fi.pyexport or fi.extern or fi.bad != "":
         return None
-    if len([k for k in fi.node.kids if k.kind == "deco"]) > 0:
-        return None
+    if len([k for k in fi.node.kids if k.kind == "deco" and not (k is fi.node.kids[3] and is_async(fi.node))]) > 0:
+        return None  # (a decorated def; an async def's call, which makes its coroutine, is as a def's)
     if held != "" and packed_overridden(self, held, fi):
         why[0] = f": a class deriving from {short(held)} defines its own {fi.name}(), whose parameters may differ; pass the arguments one by one"
         return None
@@ -1318,8 +1321,12 @@ def gen_print_star(self, n: Node, args: list[Node]) -> Val:
     sep: Node = mk("str", " ", n.line, [])
     parts: list[Node] = []
     kws: list[Node] = []
+    packs: list[int] = []
     for a in args:
-        if a.kind == "starred":
+        if a.kind == "starred" and a.s == "runtime":
+            packs.append(len(parts))  # (a generator's, a set's or a tuple's items: below)
+            parts.append(a.kids[0])
+        elif a.kind == "starred":
             parts.append(a.kids[0])  # (a list comprehension of the strs of the list's items)
         elif a.kind == "kw":
             sv = self.vnode(self.expr(a.kids[0], "str" if a.s == "sep" or a.s == "end" else ""))
@@ -1329,11 +1336,57 @@ def gen_print_star(self, n: Node, args: list[Node]) -> Val:
                 kws.append(mk("kw", a.s, a.line, [sv]))
         else:
             parts.append(mk("list", "", n.line, [mk("call", "", n.line, [mk("name", "str", n.line, []), self.vnode(self.expr(a, ""))])]))
+    for i in packs:
+        # (a pack of runtime_pack's whose items are not strs: a list of them, as CPython's call
+        # takes them all, a sole one's once the keywords are evaluated, before print makes the str
+        # of any; others are new lists already, taken where they stand: gen_star_call. Strs, and
+        # Any values, which str.join() checks, are joined as they are)
+        v = self.vnodes[int(parts[i].s)]
+        it = pack_item(v.t)
+        if it == "str" or it == "dyn":
+            continue
+        if not strs_plainly(it):
+            # (print() writes each item's str as it makes it, which the join below does not)
+            self.err(f"unpacking a {typestr(v.t)} into the arguments of print() is not supported: str() of its {typestr(it)} items may run the program's code, which print() runs between its writes (items that are numbers, strs, bytes, None or containers of these are supported)")
+        xs = self.vnode(pack_list(self, v, False))
+        item = made_var("__pys_item", n.line)
+        parts[i] = mk("listcomp", "", n.line, [mk("call", "", n.line, [mk("name", "str", n.line, []), item]), item, xs])
     joined: Node = parts[0]
     for x in parts[1:]:
         joined = mk("binop", "+", n.line, [joined, x])
     line = mk("call", "", n.line, [mk("attr", "join", n.line, [sep]), joined])
     return self.call(mk("call", n.s, n.line, [mk("name", "print", n.line, []), line] + kws), "")
+
+def pack_item(t: str) -> str:
+    # the type of the items of pack type t that print_star takes (runtime_pack): a list's, a tuple's
+    # of any length, a set's or a generator's
+    if is_list(t):
+        return elem(t)
+    if is_vtuple(t):
+        return targs(t)[0]
+    if is_set(t):
+        return selem(t)
+    if is_gen(t):
+        return gelem(t)
+    return "dyn"
+
+
+def strs_plainly(t: str) -> bool:
+    # does str() of a value of type t run no code of the program's: a number, a str, a bytes, None,
+    # and tuples, lists, sets and dicts of these (whose str() is their items' repr())
+    u = unopt(t)
+    if u in ["int", "float", "bool", "str", "bytes", "None", BIG]:
+        return True
+    if is_tuple(u) and not is_vtuple(u):
+        return all(strs_plainly(x) for x in targs(u))
+    if is_list(u) or is_vtuple(u):
+        return strs_plainly(elem(u) if is_list(u) else targs(u)[0])
+    if is_set(u):
+        return strs_plainly(selem(u))
+    if is_dict(u) and not is_kw(u):
+        return strs_plainly(targs(u)[0]) and strs_plainly(targs(u)[1])
+    return False
+
 
 def gen_not_callable(self, name: str, t: str) -> None:
     # a call of variable name's value (c() for an object c), of type t: CPython's TypeError,
@@ -2159,6 +2212,9 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         return Val(self.rt("pys_bytes_fromhex", "ptr", [f"ptr {s.v}"]), "bytes")
     if o.t == "fn[b:int]" and m == "from_bytes":
         return self.int_bytes(o, m, args)  # (int.from_bytes(), the class method: builtins.py)
+    if o.t == "fn[b:bool]" and m == "from_bytes":
+        # (bool.from_bytes(), int's class method, which gives bool(n) of int.from_bytes()'s n)
+        return Val(self.truth(self.int_bytes(Val(o.v, "fn[b:int]"), m, args)), "bool")
     if len(self.bsubn) > 0 and o.t.startswith("fn[b:") and o.t[5:-1] in CONTAINER_HEADERS and len(args) > 0 and args[0].kind in ["name", "attr"] and self.bkind(unopt(self.target_type(args[0], True))) == o.t[5:-1]:
         # list.m(o, args) of an object o of a class deriving from list, as its methods name it
         # (list.append(self, x), list.__init__(self, xs)): list's own m (builtin_bases.py)

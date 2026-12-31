@@ -477,6 +477,10 @@ class IntEnum(ReprEnum):
     def bit_length(self) -> int:
         return self._value_.bit_length()
 
+    def to_bytes(self, length=1, byteorder="big", *, signed=False) -> bytes:
+        # Pystachy port: int's method, of the member's value
+        return self._value_.to_bytes(length, byteorder, signed=signed)
+
     def __neg__(self) -> int:
         return -self._value_
 

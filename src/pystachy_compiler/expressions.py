@@ -1857,12 +1857,14 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
             et = elem(lty)  # (a list/dict subclass's family, which ctype gives its base's items)
         # (functions aside: each is a type of its own, which the error they get says)
         mixed = not given and jt == "-" and et != "dyn" and not self.dyn_policy(n.line) and len([v for v in items if is_fn(v.t) or is_callable(unopt(v.t))]) == 0
+        depth = len(self.making)
         if mixed:
             self.making.append(MIXED.replace("{}", "list display's items"))  # (an item that et does not hold: say what would)
         try:
             items = [self.list_hold(kept[i] if i in kept else items[i], et) for i in range(len(items))]
         finally:
-            if mixed:
+            # (to the depth before: an error that unwinds here may have emptied the list, gen_err)
+            while len(self.making) > depth:
                 self.making.pop()
         if len(items) >= 32:
             constant = self.list_const(n, items, lty)
@@ -1957,13 +1959,14 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         if kv[1] == BIG:
             kv[1] = "int"  # (a dict of ints, which holds promoting ints where the program's dicts do: dict_store)
         mixed = not given and jt == "-" and kv[1] != "dyn" and not self.dyn_policy(n.line) and len([b for b in vs if is_fn(b.t) or is_callable(unopt(b.t))]) == 0
+        depth = len(self.making)
         if mixed:
             self.making.append(MIXED.replace("{}", "dict display's values"))  # (a value that kv[1] does not hold: say what would)
         try:
             vs = [self.list_hold(vkept[i] if i in vkept else vs[i], kv[1]) for i in range(len(vs))]
         finally:
-            if mixed:
-                self.making.pop()
+            while len(self.making) > depth:
+                self.making.pop()  # (as a list display's)
         if self.key_problem(kv[0]) != "":
             self.err(self.key_problem(kv[0]))
         r = self.rt("pys_dict_new_atomic" if atomic_dict(self.ctype("dict", kv)) else "pys_dict_new", "ptr", [f"i64 {self.key_kind(kv[0], True)}", f"i64 {len(ks)}"], t=self.ctype("dict", kv))

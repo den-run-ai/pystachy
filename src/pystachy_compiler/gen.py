@@ -4166,8 +4166,8 @@ class Gen:
     def no_type(self, name: str) -> None:
         return variables_no_type(self, name)
 
-    def load_name(self, name: str) -> Val:
-        return variables_load_name(self, name)
+    def load_name(self, name: str, star: bool = False) -> Val:
+        return variables_load_name(self, name, star)
 
     def applies(self, st: Node, top: bool, loc: dict[str, bool]) -> bool:
         return variables_applies(self, st, top, loc)

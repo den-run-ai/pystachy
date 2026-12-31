@@ -1,0 +1,8 @@
+'a\n'
+NotImplementedError: tell() of a text file right after a read that ended at a carriage return, with newline None or "", is not supported (CPython's position then holds its decoder's state)
+'a\nb\nc' 6
+'a\r'
+NotImplementedError: tell() of a text file right after a read that ended at a carriage return, with newline None or "", is not supported (CPython's position then holds its decoder's state)
+'a\rb\r\nc' 6
+'a\n' 'b\n' 5
+[exit 0]

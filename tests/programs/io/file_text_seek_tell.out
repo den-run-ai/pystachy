@@ -1,0 +1,16 @@
+0
+14
+0 'hél' 4
+'lo\n' 7
+'wörld\n' 14
+7 'wörld\n'
+14 14 14
+UnsupportedOperation can't do nonzero cur-relative seeks
+UnsupportedOperation can't do nonzero end-relative seeks
+ValueError negative seek position -1
+ValueError invalid whence (3, should be 0, 1 or 2)
+'héLLo\nwörld\n'
+14
+'hÃ' 2
+ValueError I/O operation on closed file.
+[exit 0]

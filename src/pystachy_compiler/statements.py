@@ -2723,7 +2723,7 @@ def gen_for_seq(self, tgt: Node, seqs: list[Val], mode: str, body: list[Node], s
             at.append("")
             continue
         if s.t == "file":
-            j = self.rt("pys_file_readline", "ptr", [f"ptr {s.v}"])
+            j = self.rt("pys_file_next", "ptr", [f"ptr {s.v}"])  # (readline(), which disables tell() until the end)
             ok = self.num_cmp('!=', Val(self.mload('int', j), "int"), Val('0', "int")).v
             nx = ""
         elif s.t == "dyniter":

@@ -123,7 +123,9 @@ def gen_no_type(self, name: str) -> None:
         self.err(f"cannot infer the type of '{short(name)}', a {tname(t)} of None so far: annotate it{self.where_def(src)} ({short(src)}: {'list[T | None]' if is_list(t) else 'dict[K, V | None]'} = ...)")
     self.err(f"cannot infer the type of '{short(name)}', an empty {tname(t)} so far: annotate it{self.where_def(src)} ({short(src)}: {empty_ann(t)})")
 
-def gen_load_name(self, name: str) -> Val:
+def gen_load_name(self, name: str, star: bool = False) -> Val:
+    # (star: the copy of a variable that from M import * makes where M's code, still running the
+    # import that runs this one, has bound it: Loader's star import, which the error below names)
     if (name in self.nonevars or name in self.noneglobals) and name not in self.ltype:
         return Val("null", "None")
     if "?" in self.qtype(name) and not self.allowq and self.lookahead(name) == "":
@@ -207,6 +209,8 @@ def gen_load_name(self, name: str) -> Val:
     if name in self.mvars and owner(name) != self.curfn.mod and owner(name) not in self.inited and self.comp[owner(name)] == self.comp[self.curfn.mod]:
         # (see ahead; this module imports that one, as it reads its global: that module imports
         # this one back if both are in one component of the import graph)
+        if star:
+            self.err(f"'from {owner(name)} import *' while module {owner(name)} is still being imported (a circular import) copies its variable '{short(name)}' where that module has bound it by then, which is not supported where its code binds it later, to a value other than a constant (NAME = literal): import {owner(name)} and read {owner(name)}.{short(name)} in a function that runs after the import")
         self.err(f"'{short(name)}' of module {owner(name)} is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import")
     if name in self.mvars and owner(name) != self.curfn.mod and owner(name) not in self.inited:
         # no cycle: this module imports it later (in a function), so its code is compiled later
@@ -1012,7 +1016,7 @@ def gen_read(self, n: Node, want: str) -> Val:
         self.class_ready(n)  # (a class value is unbound before its class statement runs)
     if STALE + name in self.narrowed and name not in self.narrowed and name in self.ltype:
         return self.cell_stale(n, name)  # (a closure's variable whose test is stale: specs.py's STALE)
-    return self.load_name(name)
+    return self.load_name(name, n.pyname == "*")
 
 def gen_cell_stale(self, n: Node, name: str) -> Val:
     # read n of a closure's variable whose test is stale (specs.py's STALE): the function that owns

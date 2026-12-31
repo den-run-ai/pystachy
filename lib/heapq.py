@@ -439,6 +439,10 @@ def merge(*iterables, key=None, reverse=False):
     # a value, its order and its iterator's __next__ (and of its key): a list holds items of one
     # type. Each stream gives its first value and each next one in CPython's order, with key()
     # called after each, and the orders break ties as CPython's do
+    # Pystachy port: no iterables merge to nothing, which the code below would compile with no
+    # type for their values (the tuple of none of them has a length known as the program compiles)
+    if len(iterables) == 0:
+        return
     h = []
     its = {}
 

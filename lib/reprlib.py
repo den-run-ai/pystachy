@@ -137,7 +137,7 @@ class Repr:
         # cannot be an Any value (sep is one, as indent is)
         return sep.join(['', *pieces, ''])[1:-len(indent) or None]
 
-    def _repr_iterable(self, x, level, left, right, maxiter, trail=''):
+    def _repr_iterable(self, x, level, left, right, maxiter, trail='') -> str:  # Pystachy port: (annotated, as repr1() is: an Any item's repr may call it again for its own type)
         n = len(x)
         if level <= 0 and n:
             s = self.fillvalue
