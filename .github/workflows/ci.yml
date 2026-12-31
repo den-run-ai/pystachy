@@ -107,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' || '["x86_64","aarch64"]') }}
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7","backout-8","backout-9"]') }}
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","python-free-4","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","ubsan-5","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-ir-3","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7","backout-8","backout-9"]') }}
         # (the back-out checks compare the hosted frontend's IR and state, which no target changes:
         # x86-64 runs them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
         exclude:
@@ -145,18 +145,18 @@ jobs:
         # New groups keep the full setup until their dependencies have been checked.
         run: |
           case "$VERIFY_GROUP" in
-            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0123]|gc-self|gc-ir-[012]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-9]|safety-0|opt-in)
+            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0-4]|gc-self|gc-ir-[0123]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-9]|safety-0|opt-in)
               tools/setup.sh --minimal ;;
-            ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;
+            ubsan-[0-5]|safety-1) tools/setup.sh --sanitizer ;;
             *) tools/setup.sh --verify ;;
           esac
 
       - name: Opt-in, widening and Lean corpus CPython dependencies
-        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-2') || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1') && matrix.machine == 'x86_64')
+        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-2') || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-3') && matrix.machine == 'x86_64')
         run: python3 -m pip install "$(sed -n '/^typing_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^mypy_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^librt==/p' tools/requirements-dev.txt)" "$(sed -n '/^ast-serialize==/p' tools/requirements-dev.txt)"
 
       - name: Workload pytest oracle dependency
-        if: matrix.group == 'benchmarks' || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2')
+        if: matrix.group == 'benchmarks' || (github.event_name != 'pull_request' && (matrix.group == 'gc-aot-0' || (matrix.machine == 'x86_64' && matrix.group == 'hosted-1')))
         run: python3 -m pip install "$(sed -n '/^pytest==/p' tools/requirements-dev.txt)"
 
       # No run-id or token: download-artifact can only select this workflow run here.
@@ -187,14 +187,15 @@ jobs:
           PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
             tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'
 
-      # Exhaustive Lean corpora stay in full verification; every PR retains the kernel,
-      # checker negative controls and bounded union/null proofs in Lint and native-aot-1
-      # (scaling in full runs, about 5 minutes): contracts took 10 and timed out on slow runners
-      # (#2043).
+      # Exhaustive Lean corpora stay in full verification, in four quarters (gc-jit-1 and three
+      # gc-ir rows); every PR retains the kernel, checker negative controls and bounded union/null
+      # proofs in Lint and native-aot-1 (python-int-optin-2 in full runs, beside scaling's storage
+      # proofs): contracts took 10 minutes and timed out on slow runners (#2043), and scaling took up
+      # to 14.4 with both proofs and the stack-size controls.
       # Each proof command uses two local processes and finishes before the next begins.
       # The pinned release archive is for x86_64 Linux.
       - name: Cache the pinned Lean release archive
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1')
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         timeout-minutes: 3
         with:
@@ -202,7 +203,7 @@ jobs:
           key: lean-${{ runner.os }}-${{ runner.arch }}-7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d
 
       - name: Lean proofs of compiler guard obligations
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'scaling' || matrix.group == 'native-aot-1')
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')
         env:
           VERIFY_GROUP: ${{ matrix.group }}
         run: |
@@ -212,18 +213,21 @@ jobs:
           case "$VERIFY_GROUP" in
             gc-jit-1)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 0/3 --report build/verify/lean-corpus.json'
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 0/4 --report build/verify/lean-corpus.json'
               PATH="$lean_bin:$PATH" \
                 make check-lean-int LEAN_INT_FLAGS='--jobs 2 --report build/verify/lean-int.json' ;;
             gc-ir-0)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 1/3 --report build/verify/lean-corpus.json' ;;
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 1/4 --report build/verify/lean-corpus.json' ;;
             gc-ir-1)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 2/3 --report build/verify/lean-corpus.json' ;;
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 2/4 --report build/verify/lean-corpus.json' ;;
+            gc-ir-3)
+              PATH="$lean_bin:$PATH" \
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 3/4 --report build/verify/lean-corpus.json' ;;
           esac
           case "$VERIFY_GROUP" in
-            native-aot-1|scaling)
+            native-aot-1|python-int-optin-2)
               PATH="$lean_bin:$PATH" \
                 make check-lean-guards LEAN_GUARD_FLAGS='--jobs 2 --report build/verify/lean-guards.json tools/lean_boundary/examples/null_guards.py tools/lean_boundary/examples/null_reloads.py tools/lean_boundary/examples/union_effects.py tools/lean_boundary/examples/union_guards.py tools/lean_boundary/examples/union_split.py tools/lean_boundary/examples/union_memory.py tools/lean_boundary/examples/union_defaults.py tools/lean_boundary/examples/gc_arrays.py tools/lean_boundary/examples/field_init.py' ;;
           esac
@@ -254,9 +258,10 @@ jobs:
         if: matrix.machine == 'aarch64' && matrix.group == 'opt-off-2'
         run: python3 -m unittest discover -s tools -p test_unwind_stop.py -v
 
-      # (PRs: the second variants worker, below)
+      # (PRs: the second variants worker, below; full runs: dynany-optin-0, 535 s on x86-64 in run
+      # 52929148566, since scaling with them and the Lean proofs took up to 863 s)
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
-        if: matrix.group == 'scaling'
+        if: matrix.group == 'dynany-optin-0'
         run: |
           python3 -m unittest discover -s tools -p test_runtime_thread.py
           python3 -m unittest discover -s tools -p test_stack_floor.py
@@ -309,17 +314,18 @@ jobs:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make bench-match-check BENCH_COMPILER=build/verify/pystachy2
 
-      # (a PR's run in the qualification job's row)
+      # (a PR's run in the qualification job's row; full runs' in gc-aot-0, 510 s on x86-64 in run
+      # 52929148566, where gc-aot-2 with them and the parity check took 675, and up to 847 before)
       - name: Shared pytest example assertions
-        if: github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'
+        if: github.event_name != 'pull_request' && matrix.group == 'gc-aot-0'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-workloads PYTEST_WORKLOAD_COMPILER=build/verify/pystachy2 PYTEST_WORKLOAD_ARGS='--group examples'
 
       # Retain the hosted compiler and original pytest oracle without using Lint's budget (a PR's
-      # in the qualification job's row).
+      # in the qualification job's row; full runs' beside the hosted IR oracle's second half).
       - name: Generated native pytest runner parity
-        if: matrix.machine == 'x86_64' && github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'
+        if: matrix.machine == 'x86_64' && github.event_name != 'pull_request' && matrix.group == 'hosted-1'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-native PYTEST_NATIVE_COMPILER="$PWD/build/verify/pystachy2"
@@ -782,9 +788,9 @@ jobs:
           path: build/wasm/package
           if-no-files-found: error
       # A PR's generated ASan controls, pyperformance, shared pytest examples and runner parity, with the
-      # verified compiler, after its Lean ratchet: full runs check them in gc-jit-0, benchmarks and
-      # gc-aot-2, but a PR's safety-1, opt-in and benchmarks rows reached 15 minutes or nearly with
-      # them (runs 52868690662 and 52887671164).
+      # verified compiler, after its Lean ratchet: full runs check them in gc-jit-0, benchmarks,
+      # gc-aot-0 and hosted-1, but a PR's safety-1, opt-in and benchmarks rows reached 15 minutes or
+      # nearly with them (runs 52868690662 and 52887671164).
       - name: Generated user and runtime ASan controls
         if: matrix.task == 'lean-ratchet-pr'
         run: |

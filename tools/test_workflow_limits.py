@@ -348,7 +348,7 @@ class LimitTests(unittest.TestCase):
                                       [(machine, group) for machine, group in itertools.product(("x86_64", "aarch64"), groups)
                                        if machine == "x86_64" or group not in alone])
         pr_groups = {row["group"] for row in matrix_rows(job, "pull_request")}
-        self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
+        self.assertFalse({"python-free-3", "python-free-4", "ubsan-4", "ubsan-5", "gc-ir-3"} & pr_groups)
 
     def test_wasm_tool_calls_and_their_package_run_once_on_a_short_x86_row(self):
         # (a full run's in the qualification job's archive row, after the bootstrap it restores: in x86
@@ -626,7 +626,7 @@ class LimitTests(unittest.TestCase):
         # Sanitizer groups must not wait on an apt mirror for BLAS packages or a runtime the image has.
         verification = workflows()["ci.yml"]["jobs"]["verification"]
         toolchain = next(step for step in verification["steps"] if step.get("name") == "LLVM 18 toolchain")
-        self.assertIn("ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;", toolchain["run"])
+        self.assertIn("ubsan-[0-5]|safety-1) tools/setup.sh --sanitizer ;;", toolchain["run"])
         base = ["git", "make", "python3"]
         runtime = ["libclang-rt-18-dev"]
         blas = ["libblas3", "libopenblas0-pthread"]
@@ -685,9 +685,30 @@ class LimitTests(unittest.TestCase):
                          for group in ("runtime-cache", *(f"{family}-{index}"
                                                          for family in ("dynany-optin", "python-int-optin")
                                                          for index in range(3)))] +
-                        [{"machine": "x86_64", "group": group} for group in ("gc-jit-1", "gc-ir-0", "gc-ir-1")])
+                        [{"machine": "x86_64", "group": group} for group in ("gc-jit-1", "gc-ir-0", "gc-ir-1", "gc-ir-3")])
             with self.subTest(event=event):
                 self.assertCountEqual(selected_rows(job, install["if"], event), expected)
+
+    def test_stack_size_controls_run_once_per_machine_on_short_rows(self):
+        # (a PR's in the second variants worker; full runs' in dynany-optin-0, 535 s on x86-64 in run
+        # 52929148566, where scaling with them and the bounded Lean proofs took up to 863 s)
+        jobs = workflows()["ci.yml"]["jobs"]
+        commands = ("test_runtime_thread.py", "test_stack_floor.py", "test_runtime_signatures.py")
+        owners = {name: [step for step in job.get("steps", [])
+                         if all(f"-p {command}" in step.get("run", "") for command in commands)]
+                  for name, job in jobs.items()}
+        self.assertEqual({name: len(steps) for name, steps in owners.items() if steps},
+                         {"verification": 1, "pr-variants": 1})
+        verification = owners["verification"][0]
+        variants = owners["pr-variants"][0]
+        for event in ("pull_request", "push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertCountEqual(selected_rows(jobs["verification"], verification["if"], event),
+                                      [] if event == "pull_request" else
+                                      [{"machine": machine, "group": "dynany-optin-0"} for machine in ("x86_64", "aarch64")])
+        self.assertIn("matrix.worker == 1", variants["if"])
+        self.assertNotIn("continue-on-error", verification)
+        self.assertNotIn("continue-on-error", variants)
 
     def test_native_pytest_parity_runs_once_with_oracle_on_short_pr_worker(self):
         found = workflows()
@@ -702,11 +723,12 @@ class LimitTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", job)
         # (a PR's runner parity and shared examples in the qualification job's PR row: opt-in, which
         # ran both, reached 15 minutes in run 52868690662, and hosted 814 s with the parity in run
-        # 52899681332)
+        # 52899681332. Full runs' parity beside the hosted IR oracle's second half, their examples in
+        # gc-aot-0: gc-aot-2 with both took 675 to 847 s in x86-64 runs to 52929148566)
         for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
                 self.assertEqual(selected_rows(job, probe["if"], event),
-                                 [] if event == "pull_request" else [{"machine": "x86_64", "group": "gc-aot-2"}])
+                                 [] if event == "pull_request" else [{"machine": "x86_64", "group": "hosted-1"}])
         oracles = [step for step in steps if "/^pytest==/p" in step.get("run", "")]
         self.assertEqual(len(oracles), 1)
         workloads = [step for step in steps if "make test-pytest-workloads" in step.get("run", "")]
@@ -716,10 +738,11 @@ class LimitTests(unittest.TestCase):
             machines = ["x86_64"] if event == "pull_request" else ["x86_64", "aarch64"]
             self.assertCountEqual(selected_rows(job, workloads[0]["if"], event),
                                   [] if event == "pull_request" else
-                                  [{"machine": machine, "group": "gc-aot-2"} for machine in machines])
+                                  [{"machine": machine, "group": "gc-aot-0"} for machine in machines])
             self.assertCountEqual(selected_rows(job, oracles[0]["if"], event),
                                   [{"machine": machine, "group": group} for machine in machines
-                                   for group in (("benchmarks",) if event == "pull_request" else ("gc-aot-2", "benchmarks"))])
+                                   for group in (("benchmarks",) if event == "pull_request" else ("gc-aot-0", "benchmarks"))] +
+                                  ([] if event == "pull_request" else [{"machine": "x86_64", "group": "hosted-1"}]))
         qualification = {step.get("name"): step for step in found["ci.yml"]["jobs"]["qualification"]["steps"]}
         pr_task = "matrix.task == 'lean-ratchet-pr'"
         for name, command in (("Workload pytest oracle dependency", "/^pytest==/p"),

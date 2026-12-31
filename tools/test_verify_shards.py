@@ -14,12 +14,13 @@ from test_verify_case_weights import reference_shards
 from verify_doubles import SCRIPTS, STAGE, copy_scripts
 
 ROOT = Path(__file__).resolve().parent.parent
+# (six cases: each of the six UBSan shards holds one, since an empty shard fails)
 CASES = ["tests/programs/x/example.py", "tests/programs/x/syntax_example.py", "tests/deviations/example.py",
-         "tests/errors/x/example.py", "tests/errors/x/syntax_example.py"]
+         "tests/deviations/other.py", "tests/errors/x/example.py", "tests/errors/x/syntax_example.py"]
 # the fixture's tests/case_weights.txt (tests/errors/x/syntax_example.py takes the rejections' default),
 # by which tests/corpus.sh's corpus_shard balances the shards
 WEIGHTS = {"tests/programs/x/example.py": 5000, "tests/programs/x/syntax_example.py": 3000,
-           "tests/deviations/example.py": 2000, "tests/errors/x/example.py": 10}
+           "tests/deviations/example.py": 2000, "tests/deviations/other.py": 1500, "tests/errors/x/example.py": 10}
 DEFAULTS = {"program": 1000, "rejection": 10}
 # group, its suite step, the modes it reports, and the modes of each tests/run.sh run that makes its checks
 SHARDS = [("native-0", "tests-native-0", ["jit", "aot"], ["jit aot"]),
@@ -31,12 +32,14 @@ SHARDS = [("native-0", "tests-native-0", ["jit", "aot"], ["jit aot"]),
           ("python-free-0", "python-free-0", None, ["jit aot"]), ("python-free-1", "python-free-1", None, ["jit aot"]),
           ("python-free-2", "python-free-2", None, ["jit aot"]),
           ("python-free-3", "python-free-3", None, ["jit aot"]),
+          ("python-free-4", "python-free-4", None, ["jit aot"]),
           ("ubsan-0", "ubsan-0", ["aot", "jit"], ["aot", "jit"]), ("ubsan-1", "ubsan-1", ["aot", "jit"], ["aot", "jit"]),
           ("ubsan-2", "ubsan-2", ["aot", "jit"], ["aot", "jit"]),
           ("ubsan-3", "ubsan-3", ["aot", "jit"], ["aot", "jit"]),
-          ("ubsan-4", "ubsan-4", ["aot", "jit"], ["aot", "jit"])]
+          ("ubsan-4", "ubsan-4", ["aot", "jit"], ["aot", "jit"]),
+          ("ubsan-5", "ubsan-5", ["aot", "jit"], ["aot", "jit"])]
 # how many shards each suite has: the group kind-I runs shard I
-SHARD_COUNTS = {"native": 3, "opt-off": 3, "python-free": 4, "ubsan": 5}
+SHARD_COUNTS = {"native": 3, "opt-off": 3, "python-free": 5, "ubsan": 6}
 # the kinds of program the hosted sample holds the first of (tests/verify.sh's hosted_strata): a source
 # and the sidecar that make one
 STRATA = [("ffi", "import ffi\n", None), ("full", "# fixture\n", ".full"), ("in", "# fixture\n", ".in"),
@@ -69,7 +72,7 @@ class ShardVerificationTests(unittest.TestCase):
             (self.root / name).mkdir()
         copy_scripts(self.root, (*SCRIPTS, "tools/ci_sample.py"))
         for name in ("pystachy.py", "runtime.py", "runtime.c", "tests/programs/x/example.py",
-                     "tests/programs/x/syntax_example.py", "tests/deviations/example.py"):
+                     "tests/programs/x/syntax_example.py", "tests/deviations/example.py", "tests/deviations/other.py"):
             (self.root / name).write_text("# fixture\n")
         (self.root / "tests/errors/x/example.py").write_text("# error: mock rejection\n")
         (self.root / "tests/case_weights.txt").write_text(
@@ -197,7 +200,7 @@ checks=0
 for file; do
   echo "selected: $file"
   case "$file" in
-    tests/programs/x/example.py|tests/deviations/example.py|tests/programs/[as]/*.py) checks=$((checks + m)) ;;
+    tests/programs/x/example.py|tests/deviations/example.py|tests/deviations/other.py|tests/programs/[as]/*.py) checks=$((checks + m)) ;;
     tests/programs/x/syntax_example.py) checks=$((checks + m + 1)) ;;
     tests/errors/x/example.py) checks=$((checks + 1)) ;;
     tests/errors/x/syntax_example.py) checks=$((checks + 2)) ;;
@@ -375,7 +378,7 @@ esac
                 self.assertEqual("PYSTACHY_OPT=-all" in logs[name], group.startswith("opt-off"))
                 if group.startswith("opt-off"):
                     self.assertEqual(step["PYSTACHY_OPT"], ["-all"])
-                self.assertEqual(report["sources"]["suite_checks"], 10)  # (CASES's checks in JIT and AOT)
+                self.assertEqual(report["sources"]["suite_checks"], 12)  # (CASES's checks in JIT and AOT)
                 observed[group] = cases
         for kind, shards in SHARD_COUNTS.items():
             parts = [observed[f"{kind}-{index}"] for index in range(shards)]
@@ -383,9 +386,9 @@ esac
             self.assertCountEqual([case for part in parts for case in part], CASES)
 
     def test_local_aliases_run_all_their_shards(self):
-        for group, prefix, total in (("native", "tests-native", 10),
-                                     ("opt-off", "tests-opt-off", 10), ("python-free", "python-free", 10),
-                                     ("ubsan", "ubsan", 14)):
+        for group, prefix, total in (("native", "tests-native", 12),
+                                     ("opt-off", "tests-opt-off", 12), ("python-free", "python-free", 12),
+                                     ("ubsan", "ubsan", 16)):
             steps = [f"{prefix}-{index}" for index in range(SHARD_COUNTS[group])]
             with self.subTest(group=group):
                 result, report, _ = self.run_group(group)
@@ -448,7 +451,7 @@ esac
         # every case's IR, messages and status (tools/irsame.sh) in two disjoint halves, both syntax cases'
         # check (tools/irsame.sh --check), and end to end, JIT and AOT, shard 0 of 64 (the plain program
         # alone here) and the first program of each kind
-        cases = 5 + 1 + 2 * len(STRATA) + 1
+        cases = len(CASES) + 1 + 2 * len(STRATA) + 1
         halves = ((cases + 1) // 2, cases // 2)
         self.assertEqual((step["ir_cases"], step["ir_identical"], step["check_cases"], step["check_identical"]),
                          (halves[0], True, 2, True))
@@ -462,7 +465,8 @@ esac
         self.assertEqual(parts, [whole[0::2], whole[1::2]])
         self.assertIn(f"{halves[1]} programs identical", logs["tests-cpython-1"])
         self.assertEqual((report["sources"]["corpus_cases"], report["sources"]["syntax_cases"]), (cases, 2))
-        self.assertEqual((report["sources"]["test_programs"], report["sources"]["rejection_tests"]), (cases - 4, 3))
+        # (the corpus's other cases: its two deviations and three rejections)
+        self.assertEqual((report["sources"]["test_programs"], report["sources"]["rejection_tests"]), (cases - 5, 3))
         self.assertEqual((step["reference"], step["modes"], step["sample_index"], step["sample_count"]),
                          ("stage2", ["jit", "aot"], 0, 64))
         strata = {kind: f"tests/programs/s/{kind}.py" for kind, _, _ in STRATA}
@@ -512,7 +516,7 @@ esac
                 self.assertEqual((step["passed"], step["failed"]), (step["expected"], 0))
 
     def test_ubsan_shards_need_an_instrumented_runtime(self):
-        for group in ("ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4"):
+        for group in (f"ubsan-{index}" for index in range(SHARD_COUNTS["ubsan"])):
             with self.subTest(group=group):
                 result, report, logs = self.run_group(group, "plain-runtime")
                 self.assertNotEqual(result.returncode, 0)
