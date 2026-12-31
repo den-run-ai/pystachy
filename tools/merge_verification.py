@@ -72,7 +72,7 @@ HOSTED_IR_SHARDS = 2
 # from the facts its last attempt compiled with to the same IR, or be rejected so with the same
 # messages, its IR checked; a whole shard of the corpus holds some that restart. A PR runs backout-0 and
 # backout-1 on the PR sample's halves (the cases at positions I modulo PR_BACKOUT_SHARDS of it)
-BACKOUT_SHARDS = 8
+BACKOUT_SHARDS = 10
 PR_BACKOUT_SHARDS = 2
 BACKOUT_STEPS = tuple(f"backout-{index}" for index in range(BACKOUT_SHARDS))
 BACKOUT_MODES = ("bodies", "admit", "decl")

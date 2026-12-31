@@ -706,7 +706,9 @@ its cases heaviest first (`tests/case_weights.txt`), so that no long case starts
 [`inference_restarts.py --oracle`](../tools/inference_restarts.py), on those cases: each that restarts
 must compile in one attempt from the facts its last attempt compiled with, to the same IR, or be
 rejected so with the same status and messages, with `PYSTACHY_IRCHECK=1`.
-Full runs still check the whole corpus in eight groups.
+Full runs still check the whole corpus in ten groups: in eight, the shards took 525 to 891 s of their
+900 (full run 52887681317, whose backout-6 was cut at its limit), most of it the `decl` mode's
+compiles, so ten keep each near 700 s on the slowest of those runners.
 
 The two variants workers, and `native-aot-3` for `cflags-O0`, reuse the same verified bootstrap as the verification groups.
 Every consumer checks source bytes, commit, architecture, toolchain,
@@ -795,7 +797,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
 | `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side; then native thread-stack controls and, on x86-64, the bounded Lean null/union proofs. |
-| `backout-0` through `backout-7` | Each checks an eighth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. Each also runs the restart oracle ([`inference_restarts.py --oracle`](../tools/inference_restarts.py)) on its cases: every case that restarts compiles once from its final facts as its attempts did, and a shard holds at least one. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` on its selected cases instead, in the opt-in worker. |
+| `backout-0` through `backout-9` | Each checks a tenth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. Each also runs the restart oracle ([`inference_restarts.py --oracle`](../tools/inference_restarts.py)) on its cases: every case that restarts compiles once from its final facts as its attempts did, and a shard holds at least one. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` and `backout-1` on the halves of its selected cases instead, in `native-aot-3` and `benchmarks`. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
 all three identity thirds and every execution shard; case selection and stress intervals
