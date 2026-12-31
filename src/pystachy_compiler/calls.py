@@ -418,7 +418,15 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             for x in a.kids[0].kids:
                 pos.append(x if pure_arg(x) else self.vnode(self.expr(x, aw)))  # (*[a, b] of a display: its items)
         elif a.kind == "starred":
-            v = self.expr(a.kids[0], "")
+            x = a.kids[0]
+            lazy = (self.iterator_call(x) and x.kids[0].s != "range") or self.is_mapcall(x)  # (a generator expression is a generator: below)
+            if lazy and sole and len([k for k in ka if not (k.kind == "kw" and pure_arg(k.kids[0]))]) > 0:
+                # (CPython takes a sole star's items once the keywords are evaluated, which would
+                # run them before the iterator's first item)
+                self.err(f"*{x.kids[0].s}(...) as the only positional argument of {who if who != '' else 'a call'}, with keyword arguments that are not constants, is not supported (CPython takes its items after it evaluates them): pass *list(...)")
+            # (an iterator's items, as a new list taken where the star stands, as CPython's call
+            # extends its arguments with them: a list a star unpacks as below)
+            v = self.consume(x, "") if lazy else self.expr(x, "")
             self.line = a.line
             v = self.unwrap(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
             if v.t == RANGEC:
