@@ -397,6 +397,14 @@ jobs:
         if: matrix.group == 'ubsan-0' || matrix.group == 'safety-1'
         run: python3 -m unittest discover -s tools -p test_runtime_ubsan.py
 
+      # A PR's third group of sampled configurations, cflags-O0 alone (tools/pr_variants.py; about
+      # 105 s in run 52868690662, which left either variants worker above 700 s with it).
+      - name: Sampled configuration cflags-O0 on representative and changed cases
+        if: github.event_name == 'pull_request' && matrix.group == 'native-aot-3'
+        env:
+          VERIFY_BOOTSTRAP_DIR: build/ci-bootstrap
+        run: python3 tools/pr_variants.py --worker 2
+
       - name: Native program cache invalidation and execution
         # Full runs keep this independent probe on both architectures' runtime-cache jobs.
         # Pull requests run it in native-aot-1, after its group and Lean proofs.
@@ -473,6 +481,7 @@ jobs:
             build/pytest-controls.json
             build/pytest-upstream-bundled.json
             build/verification.json
+            build/variants
             build/extended-smoke.json
             build/program-cache-checks.json
             build/verify/*.log
@@ -519,8 +528,8 @@ jobs:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
       # The native JIT quarters run in verification groups (tests/verify.sh's PR plan), and the
-      # program cache and runtime controls in native-aot-1 and native-aot-0: the seven sampled
-      # configurations fill these two workers.
+      # program cache and runtime controls in native-aot-1 and native-aot-0: six of the seven
+      # sampled configurations fill these two workers, and native-aot-3 runs cflags-O0.
       - name: Sampled configurations on representative and changed cases
         env:
           VARIANT_WORKER: ${{ matrix.worker }}

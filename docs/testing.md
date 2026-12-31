@@ -681,8 +681,8 @@ from the budget. Each test runner uses at most four processes within its worker.
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
 | Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter and native pytest runner qualification. The first safety worker compares the other half, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters and followed by Wasm tool calls and runtime ABI, cache and GC controls; the second worker then runs the bounded Lean null/union proofs, native thread-stack controls and native program-cache invalidation and execution, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
-| Native JIT and variants (variants workers) | 2 | Seven sampled configurations, four and three, balanced by measured time, each worker's runtimes built side by side first. The job keeps its name. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters and followed by Wasm tool calls and runtime ABI, cache and GC controls; the second worker then runs the bounded Lean null/union proofs, native thread-stack controls and native program-cache invalidation and execution, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases, then the sampled `cflags-O0` configuration. |
+| Native JIT and variants (variants workers) | 2 | Six of the seven sampled configurations, three each, balanced by measured time, each worker's runtimes built side by side first; the fourth native AOT worker runs the seventh, `cflags-O0`. The job keeps its name. |
 | Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half. |
 | Contracts | 1 | The fourth JIT quarter, then complete IR/runtime/FFI and behavioral contract checks. |
@@ -708,7 +708,7 @@ must compile in one attempt from the facts its last attempt compiled with, to th
 rejected so with the same status and messages, with `PYSTACHY_IRCHECK=1`.
 Full runs still check the whole corpus in eight groups.
 
-The two variants workers reuse the same verified bootstrap as the verification groups.
+The two variants workers, and `native-aot-3` for `cflags-O0`, reuse the same verified bootstrap as the verification groups.
 Every consumer checks source bytes, commit, architecture, toolchain,
 workflow run and artifact hashes. Runtime caches stay private; Python-free and sanitized builds
 remain independent. Pip downloads are cached by the pinned dependency files.
