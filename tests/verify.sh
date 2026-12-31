@@ -181,22 +181,24 @@ plan() {
       # (the hosted IR oracle's first half, with its end-to-end sample, nears 11 minutes alone)
       hosted) echo 'bootstrap tests-cpython tests-native-jit-0'; return ;;
       native-aot-0) echo 'bootstrap tests-native-jit-1 tests-native-aot-0'; return ;;
-      # (with the bounded Lean proofs, the thread-stack controls and the program cache probe)
-      native-aot-1) echo 'bootstrap tests-native-aot-1'; return ;;
-      # (the two runtime-cache lanes, side by side)
-      native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
+      # (then the bounded Lean proofs)
+      native-aot-1) echo 'bootstrap tests-native-jit-3 tests-native-aot-1'; return ;;
+      # (the opt-in checks of the PR sample, which grow with its changed cases, beside a quarter whose
+      # row has no other step: runtime-cache's fixed 430 s took this row to 827 s in PR run 52887671164)
+      native-aot-2) echo 'bootstrap tests-native-aot-2 dynany-optin-0 python-int-optin-0'; return ;;
       # (with a half of the back-out check on the PR sample: state a PR adds must be taken back with the rest)
-      native-aot-3) echo 'bootstrap tests-native-aot-3 backout-0'; return ;;
+      native-aot-3) echo 'bootstrap tests-native-aot-3 gc-jit-0 backout-0'; return ;;
       # (the hosted IR oracle's other half; the Python-free rebuild runs beside it)
       safety-0) echo 'bootstrap tests-cpython-1 python-free-0'; return ;;
       # (the sanitized rebuild runs beside a JIT quarter and opt-off)
       safety-1) echo 'bootstrap tests-native-jit-2 tests-opt-off-0 ubsan-0 scaling-0'; return ;;
-      opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening scaling-1'; return ;;
-      # (the AOT GC suite after GC self-compilation, which runs alone within its bound; the JIT one
-      # runs in contracts, after its JIT quarter: with both, gc-self took 713 s in run 52868690662)
-      gc-self) echo 'bootstrap gc-self gc-aot-0'; return ;;
-      benchmarks) echo 'bootstrap benchmarks example-cli backout-1'; return ;;
-      contracts) echo "bootstrap tests-native-jit-3 gc-jit-0 $CONTRACT_STEPS"; return ;;
+      # (the two runtime-cache lanes, side by side, a fixed cost)
+      opt-in) echo 'bootstrap runtime-cache annotation-widening scaling-1'; return ;;
+      # (GC self-compilation alone, within its bound: the GC suites of the PR sample, which grow with
+      # its changed cases, run in native-aot-3 and benchmarks)
+      gc-self) echo 'bootstrap gc-self'; return ;;
+      benchmarks) echo 'bootstrap gc-aot-0 benchmarks example-cli backout-1'; return ;;
+      contracts) echo "bootstrap $CONTRACT_STEPS"; return ;;
       # (local aliases, no CI groups: a native quarter alone)
       tests-native-jit-[0-3]|tests-native-aot-[0-3]) echo "bootstrap $1"; return ;;
       bootstrap) ;; # shared below
@@ -535,7 +537,7 @@ x=""
 step bootstrap $r "$s" "$L" "$x"
 fi
 
-# Self-compilation has its own CI runner (a PR's gc-self job too, whose AOT GC suite runs after it ends);
+# Self-compilation has its own CI runner (a PR's gc-self job too);
 # all/local runs can overlap earlier checks.
 # Bound it separately from the CI job,
 # leaving time to write/upload a failed report. timeout forwards TERM to its process group,

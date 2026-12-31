@@ -328,7 +328,7 @@ os.execv(command[0], [*command, "--kill-after=0.2s", "0.2s" if mode == "timeout"
         for text in ("gc-self: started", "limit 10m", "gc-self: finished after", "gc statistics"):
             self.assertIn(text, logs["gc-self"])
 
-    def test_pr_gc_self_runs_alone_and_an_aot_quarter_takes_the_two_cache_lanes(self):
+    def test_pr_gc_self_runs_alone_and_opt_in_takes_the_two_cache_lanes(self):
         # GC self-compilation, which grows with the compiler, has a PR job to itself; the two
         # runtime-cache lanes follow the third AOT quarter, the shortest, so neither shares the
         # 15-minute job limit with the other
@@ -364,24 +364,27 @@ print((97 if name == "native" else 99), "passed, 0 failed")
         listed = subprocess.run(["sh", "tests/verify.sh", "--list"], cwd=self.root, env=self.env,
                                 text=True, capture_output=True, timeout=60)
         plans = {line.split()[0]: line.split()[1:] for line in listed.stdout.splitlines()}
-        self.assertEqual(plans["native-aot-2"], ["bootstrap", "tests-native-aot-2", "runtime-cache"])
-        # (the GC suites run after the self-compilation, which runs alone while it does)
-        self.assertEqual(plans["gc-self"], ["bootstrap", "gc-self", "gc-aot-0"])
-        # (and the JIT one in contracts, after its JIT quarter: gc-self reached 713 s with both, in
-        # PR run 52868690662)
-        self.assertEqual(plans["contracts"][:4], ["bootstrap", "tests-native-jit-3", "gc-jit-0", "check-ir"])
+        # (the two cache lanes, a fixed cost, in opt-in, whose other checks are short; the self-
+        # compilation alone in gc-self; the PR sample's GC suites, which grow with its changed cases,
+        # after an AOT quarter and before benchmarks: PR run 52887671164 took native-aot-2 to 827 s
+        # with runtime-cache, and the rows with the GC suites near 860 s)
+        self.assertEqual(plans["opt-in"], ["bootstrap", "runtime-cache", "annotation-widening", "scaling-1"])
+        self.assertEqual(plans["gc-self"], ["bootstrap", "gc-self"])
+        self.assertEqual(plans["native-aot-3"], ["bootstrap", "tests-native-aot-3", "gc-jit-0", "backout-0"])
+        self.assertEqual(plans["benchmarks"][:3], ["bootstrap", "gc-aot-0", "benchmarks"])
+        self.assertNotIn("gc-jit-0", plans["contracts"])
         self.assertNotIn("cache-gc", plans)
         self.assertEqual([group for group, steps in plans.items()
                           if group != "all" and "runtime-cache" in steps and "gc-self" in steps], [])
         # (the quarter's corpus run needs the real suite: the fixture's plan keeps its cache step)
-        self.mutate_verify("native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'",
-                           "native-aot-2) echo 'bootstrap runtime-cache'")
+        self.mutate_verify("opt-in) echo 'bootstrap runtime-cache annotation-widening scaling-1'",
+                           "opt-in) echo 'bootstrap runtime-cache'")
         for serial in (False, True):
             with self.subTest(serial=serial):
                 self.env["VERIFY_MOCK_SERIAL"] = "1" if serial else ""
                 for name in ("native", "hosted"):
                     (self.root / ("started-" + name)).unlink(missing_ok=True)
-                result, report, logs = self.run_group("native-aot-2")
+                result, report, logs = self.run_group("opt-in")
                 self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "runtime-cache"])
                 cache_step = report["steps"][1]
                 self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
@@ -389,9 +392,7 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                                  ("pass", 196, 196), logs["runtime-cache"])
                 self.assertNotIn("gc-self", result.stdout)
                 self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
-        # (the GC suites need the real suite: the fixture's plan keeps the self-compilation alone; the
-        # suites' own tests run them)
-        self.mutate_verify("gc-self) echo 'bootstrap gc-self gc-aot-0'", "gc-self) echo 'bootstrap gc-self'")
+        # (the self-compilation alone; the GC suites' own tests run them)
         for mode in ("pass", "mismatch", "timeout"):
             with self.subTest(mode=mode):
                 result, report, logs = self.run_group("gc-self", mode)

@@ -681,14 +681,14 @@ from the budget. Each test runner uses at most four processes within its worker.
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
 | Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter and native pytest runner qualification. The first safety worker compares the other half, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters and followed by Wasm tool calls and runtime ABI, cache and GC controls; the second worker then runs the bounded Lean null/union proofs, native thread-stack controls and native program-cache invalidation and execution, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases, then the sampled `cflags-O0` configuration. |
-| Native JIT and variants (variants workers) | 2 | Six of the seven sampled configurations, three each, balanced by measured time, each worker's runtimes built side by side first; the fourth native AOT worker runs the seventh, `cflags-O0`. The job keeps its name. |
-| Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
-| Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half. |
-| Contracts | 1 | The fourth JIT quarter and the selected cases JIT with GC stress, then complete IR/runtime/FFI and behavioral contract checks. |
-| Compiler GC | 1 | Collector-stressed self-compilation, alone while it runs, within its own 10-minute bound; then the selected cases AOT with GC stress (JIT in contracts: with both, the row took 713 s in run 52868690662). |
-| Benchmarks | 1 | Correctness, BLAS and large upstream regex; the back-out check on the selected cases' other half. Pyperformance correctness runs in the qualification row. |
-| Qualification | 1 | The Lean ratchet on the selected cases' programs, after the bootstrap, in a row of its own: with the rest of a native AOT worker it reached 15 minutes; then, with the restored compiler, pyperformance correctness and the shared pytest example APIs, which brought the benchmarks and opt-in rows to 15 minutes. Main/manual CI run its O0 bootstrap comparison, native archive smoke and whole-corpus ratchet rows instead. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT: the first after the second of the **complete** corpus's JIT quarters and followed by Wasm tool calls; the second after the fourth JIT quarter and followed by the bounded Lean null/union proofs; the third followed by the selected programs with dynamic `Any` and with promoting ints, against fresh CPython oracles; the fourth followed by the selected cases JIT with GC stress, the back-out check on half of the selected cases and the sampled `cflags-O0` configuration. |
+| Native JIT and variants (variants workers) | 2 | Six of the seven sampled configurations, three each, balanced by measured time, each worker's runtimes built side by side first; the fourth native AOT worker runs the seventh, `cflags-O0`. Then the first checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls and native thread-stack controls: fixed costs beside the only steps of these rows that grow with a PR's changed cases. The job keeps its name. |
+| Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half and unwind stress. |
+| Opt-in compatibility | 1 | Both runtime-cache checks, side by side; annotation widening and scaling's second half. |
+| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
+| Compiler GC | 1 | Collector-stressed self-compilation, alone, within its own 10-minute bound. |
+| Benchmarks | 1 | The selected cases AOT with GC stress; correctness, BLAS and large upstream regex; the back-out check on the selected cases' other half. Pyperformance correctness runs in the qualification row. |
+| Qualification | 1 | The Lean ratchet on the selected cases' programs, after the bootstrap, in a row of its own: with the rest of a native AOT worker it reached 15 minutes; then, with the restored compiler, the generated ASan controls, pyperformance correctness and the shared pytest example APIs, which brought the safety, benchmarks and opt-in rows to or near 15 minutes. Main/manual CI run its O0 bootstrap comparison, native archive smoke and whole-corpus ratchet rows instead. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
 | Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates the title and description. |
 
@@ -730,13 +730,17 @@ Both modes retain every corpus case; the inexpensive rejection and parser checks
 The aggregate requires every exact case/mode pair once and the producer's bootstrap identity,
 including the native baselines deferred by opt-in checks. Each JIT quarter shares a job whose
 other steps leave room for it (step times of PR runs 52829965355, 52856419955 and 52868690662 on the
-release PR's sample of 388 cases, whose runners differed in speed by up to 1.5 times). CI creates 16 job
-rows, including the qualification row; all PR workflows together create 19.
+release PR's sample of 388 cases, whose runners differed in speed by up to 1.5 times). The steps
+whose time grows with a PR's changed cases (the sampled configurations, the opt-in, GC-stress,
+optimizer-off, UBSan, Python-free and back-out checks and the Lean ratchet) share rows with as
+little fixed cost as possible, so that each such row keeps room for about 150 changed cases (PR
+run 52887671164, with none, gives the fixed costs). CI creates 16 job rows, including the
+qualification row; all PR workflows together create 19.
 The compact cache/GC group finishes both parallel cache checks before starting its
 collector-stressed self-compilation, preserving the latter's ten-minute bound without
 three competing compiler processes.
-Native program-cache checks run last in `native-aot-1`, with the stage-2 compiler that its
-verify group restored. [Issue #1178](https://github.com/den-run-ai/pystachy/issues/1178)
+Native program-cache checks run last in the first variants worker, with the stage-2 compiler
+that `tools/pr_variants.py` restored. [Issue #1178](https://github.com/den-run-ai/pystachy/issues/1178)
 records historical slow jobs and the measured headroom acceptance criteria; configured
 limits alone do not establish current run times.
 
@@ -1161,10 +1165,10 @@ and `rt`, and stage 3's one inference attempt) and the scripts the bootstrap run
 `tools/self_compile_once.sh`, `tests/verify.sh` and the Makefile. A change to the
 bootstrap's interface is then made in that module, not in each double.
 
-Generated-user and generated-runtime ASan controls run in the existing x86-64
-`safety-1` worker on code PRs and `gc-jit-0` on main pushes and manual runs, using
+Generated-user and generated-runtime ASan controls run in the qualification job's PR row on
+code PRs and `gc-jit-0` on main pushes and manual runs, using
 LLVM 18 and its compiler-rt runtime. All four tests in `tools/test_runtime_asan.py` run there;
-every other `test_runtime_*.py` file runs in `native-aot-0` on PRs, after its Wasm tool calls,
+every other `test_runtime_*.py` file runs in the second variants worker on PRs
 and the x86-64 `gc-jit-0` job on full runs, each module in a process of its own, four at once
 (`tools/run_test_modules.py`, which fails when any module does; in one process they took 214 s,
 130 of them `test_runtime_c_cache.py`). Those controls retain real-driver C-cache

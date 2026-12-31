@@ -212,7 +212,7 @@ case $(cat mock-mode) in
 esac
 ''')
         suite.chmod(0o755)
-        # (a PR's third AOT quarter then runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
+        # (a PR's opt-in row runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
         cache = self.root / "tests/cache.sh"
         cache.write_text(f"#!{sys.executable}\nimport sys\n"
                          'print(97 if sys.argv[1].endswith("/pystachy2") else 99, "passed, 0 failed")\n')
@@ -279,11 +279,35 @@ esac
 
     def test_pr_native_aot_workers_run_their_quarters_and_the_steps_beside_them(self):
         shards = reference_shards(CASES, WEIGHTS, DEFAULTS, 4)[0]
-        # (the third quarter's job runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
+        # (the plans: the third quarter beside the PR sample's opt-in checks, the fourth beside its JIT
+        # GC suite and back-out half, and runtime-cache's two lanes in opt-in)
+        listed = subprocess.run(["sh", "tests/verify.sh", "--list"], cwd=ROOT, env={**os.environ, "VERIFY_PROFILE": "pr"},
+                                text=True, capture_output=True, timeout=60, check=True)
+        plans = {line.split()[0]: line.split()[1:] for line in listed.stdout.splitlines()}
+        self.assertEqual(plans["native-aot-2"], ["bootstrap", "tests-native-aot-2", "dynany-optin-0", "python-int-optin-0"])
+        self.assertEqual(plans["native-aot-3"], ["bootstrap", "tests-native-aot-3", "gc-jit-0", "backout-0"])
+        self.assertEqual(plans["opt-in"][:2], ["bootstrap", "runtime-cache"])
+        # (this fixture's compiler runs neither the opt-in nor the GC suites, whose own tests run them:
+        # its plans keep the quarters and the steps checked here)
+        script = self.root / "tests/verify.sh"
+        text = script.read_text()
+        for old, new in (("native-aot-2) echo 'bootstrap tests-native-aot-2 dynany-optin-0 python-int-optin-0'",
+                          "native-aot-2) echo 'bootstrap tests-native-aot-2'"),
+                         ("native-aot-3) echo 'bootstrap tests-native-aot-3 gc-jit-0 backout-0'",
+                          "native-aot-3) echo 'bootstrap tests-native-aot-3 backout-0'"),
+                         ("opt-in) echo 'bootstrap runtime-cache annotation-widening scaling-1'",
+                          "opt-in) echo 'bootstrap runtime-cache'")):
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        script.write_text(text)
         result, report, logs = self.run_group("native-aot-2", profile="pr")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-native-aot-2", "runtime-cache"])
+        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-native-aot-2"])
         self.assertEqual(report["steps"][1]["selected_cases"], shards[2])
+        # (opt-in runs runtime-cache: tests/cache.sh's 97 native and 99 hosted checks)
+        result, report, logs = self.run_group("opt-in", profile="pr")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "runtime-cache"])
         cache_step = report["steps"][-1]
         self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]), ("pass", 196, 196))
         self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
