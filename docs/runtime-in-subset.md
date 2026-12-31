@@ -510,7 +510,8 @@ LLVM tool identities. Host CPU information is included for flags such as
 When a new runtime is published, old entries in its group are removed, with their
 precompiled AOT runtimes.
 
-`runtime-py.hashes` memoizes file hashes with size, mtime and ctime. Recently
+`runtime-py.hashes` memoizes file hashes with size, mtime and ctime, the last 256
+(`HASHES_KEPT`), more than a run of the CPython-hosted compiler hashes. Recently
 modified files are hashed again to avoid coarse timestamp races. Builds use
 private temporary files and publish complete artifacts by rename. If compiler or
 tool inputs change during a build, its result is used privately rather than

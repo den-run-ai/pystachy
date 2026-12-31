@@ -2356,6 +2356,13 @@ def settled(st: str, now: float) -> bool:
     return len(t) == 3 and now - max(float(t[1]), float(t[2])) > 2
 
 
+# runtime-py.hashes keeps the hashes of the files hashed last, at most this many: more than a run of
+# the CPython-hosted compiler hashes (its 72 modules, the runtime's 19 files with runtime.py's 10
+# parts, lljit.c and itself), so that none of them is read and hashed again at every run, which
+# cost about 150 ms a run at the 64 kept before
+HASHES_KEPT = 256
+
+
 def hashed(p: str, memo: dict[str, str], now: float, need: bool) -> tuple[str, str]:
     # (the bytes of file p, read as RAW, one character each, and their fnv(); "" for both if p cannot
     # be read). memo maps the fnv() of p's real path to that hash with p's stat3() as it was read,
@@ -2376,7 +2383,7 @@ def hashed(p: str, memo: dict[str, str], now: float, need: bool) -> tuple[str, s
     h = fnv(s)
     if st != "" and stat3(p) == st and settled(st, now):
         if k in memo:
-            del memo[k]  # (to the end: the cache file keeps the 64 hashes learnt last)
+            del memo[k]  # (to the end: the cache file keeps the HASHES_KEPT hashes learnt last)
         memo[k] = f"{h} {st}"
     return (s, h)
 
@@ -3598,7 +3605,7 @@ def main() -> None:
     if pub and peo[2] != "":
         old = f"{q(cache)}/runtime-py-{lin}-{'?' * 16}.pyembed.o"
         mvs.append(f"mv -f {q(peo[2])} {q(peo[0])}; for f in {old}; do [ \"$f\" = {q(peo[0])} ] || rm -f \"$f\"; done")
-    learnt = "".join([f"{k} {memo[k]}\n" for k in [k for k in memo][-64:]])
+    learnt = "".join([f"{k} {memo[k]}\n" for k in [k for k in memo][-HASHES_KEPT:]])
     hp = f"{hf}.{os.getpid()}.{own}"
     if learnt != known:
         try:
