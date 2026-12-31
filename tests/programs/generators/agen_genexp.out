@@ -15,5 +15,7 @@ count 1
 count 0
 constructed 1
 constructed before it runs 0
+receiver read first 100
+receiver read first, keyword 200
 done
 [exit 0]

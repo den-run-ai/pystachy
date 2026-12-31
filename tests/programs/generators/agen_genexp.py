@@ -2,6 +2,8 @@
 # an async first clause over an async generator's call (made where the loop iterates it, its
 # arguments evaluated here) or over an object of an async iterator class (constructed here), an
 # await in the element, an if clause, a later async clause, a method, a break that skips else.
+# A method's receiver is read before the call's arguments, which may bind its name to another
+# object, as CPython resolves the method before evaluating them.
 import asyncio
 
 
@@ -40,6 +42,24 @@ class Bag:
             yield i + 100
 
 
+class Tag:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    async def each(self, skip: int):
+        await asyncio.sleep(0)
+        yield self.n + skip
+
+
+def rebind() -> int:
+    global tag
+    tag = Tag(200)
+    return 0
+
+
+tag = Tag(100)
+
+
 async def main() -> None:
     async for y in (x * 10 async for x in items(3)):
         print("async first", y)
@@ -62,6 +82,10 @@ async def main() -> None:
         print("count", y)
     async for y in (x * 3 async for x in Count(1)):
         print("constructed before it runs", y)
+    async for v in (w async for w in tag.each(rebind())):
+        print("receiver read first", v)
+    async for v in (w async for w in tag.each(skip=rebind())):
+        print("receiver read first, keyword", v)
     print("done")
 
 
