@@ -44,7 +44,7 @@ from src.pystachy_compiler.specs import (
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, has_kind, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
-from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, slice_iterator, slice_takes_iterator
+from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, items_join_extend, items_join_wanted, slice_iterator, slice_takes_iterator
 from src.pystachy_compiler.utils import (
     clsof,
     is_clsval,
@@ -854,6 +854,8 @@ def gen_stmt_main(self, n: Node) -> None:
     if k == "expr":
         if n.kids[0].kind == "yield":
             self.yield_stmt(n.kids[0])  # (a generator's yield, or yield from)
+        elif n.kids[0].kind == "call" and len(n.kids[0].kids) == 2 and n.kids[0].kids[0].kind == "attr" and n.kids[0].kids[0].s == "extend" and items_join_extend(self, n.kids[0].kids[0].kids[0], n.kids[0].kids[1]):
+            return  # (xs.extend([2.5]) of a variable's own list of ints: a join drops it, items_join_extend)
         elif n.kids[0].kind != "str" and n.kids[0].kind != "ellipsis":
             self.stmtexpr = n.kids[0]  # (whose value is dropped: g.close() as a statement)
             self.expr(n.kids[0], "")  # (a string or ... alone does nothing)
@@ -897,7 +899,10 @@ def gen_stmt_main(self, n: Node) -> None:
             net = self.none_field_empty(t0, ekind)
         if nonempty and net == "" and not self.is_global(t0.s):
             self.err(f"cannot infer the type of '{t0.s}' from None and an empty {ekind}; annotate it ({t0.s}: {ekind}[{'K, V' if ekind == 'dict' else 'T'}] | None = None)")
-        if net != "":
+        ij = self.items_join(n)
+        if ij != "":
+            self.assign(t0, self.expr(val, ij))  # (a container an earlier pass gave ints and floats: of their union, items_join)
+        elif net != "":
             # (x = None, then x = [], o.name = [] of a field given None: what the fill after it
             # shows types the container, which the variable or field holds as T | None from here
             # on, as if annotated so)
@@ -1210,6 +1215,10 @@ def gen_stmt_main(self, n: Node) -> None:
                 v = self.iter_ret(n.kids[0]) if self.curfn.iters else self.retval(n.kids[0], self.ret)
             finally:
                 self.fn.build.iddefer = False
+            if self.curfn.rguess != "" and v.t != self.curfn.rguess:
+                # (a return of another type than an earlier pass guessed the function returns:
+                # the guess declines, templates.py's instance, as an error would decline it)
+                self.err(f"cannot infer what {short(self.curfn.name)}() returns: it calls itself before a return statement does; annotate its return type")
             if v.t == "None" and "?" in self.ret and self.qforward.get(self.curfn.ll, False):
                 self.adopt(empty_result_type(self.ret, self.curfn.rctx))
             if "?" in self.ret and "?" not in v.t and same_kind(v.t, self.ret):
@@ -1677,6 +1686,8 @@ def gen_augassign(self, n: Node) -> None:
         self.store_name(t.s, Val(cur.v, self.qtype(t.s)))
     elif t.kind == "name" and op == "+" and self.owns(t.s):
         self.str_append(t, n.kids[1], "+=")
+    elif t.kind == "name" and op == "+" and items_join_extend(self, t, n.kids[1]):
+        return  # (xs += [2.5] of a variable's own list of ints: a join drops it, items_join_extend)
     elif t.kind == "name":
         fn = self.fn
         held = fn.build.scalar_reads
@@ -1806,7 +1817,10 @@ def gen_augassign(self, n: Node) -> None:
             i = self.coerce(self.as_int(self.big_index(got, ix)), "int")
             o = self.unwrap(o, sub)
             cur = self.list_item(o, i)
-            r = self.list_hold(self.inplace(op, cur, n.kids[1]), et)
+            nv = self.inplace(op, cur, n.kids[1])
+            if items_join_wanted(self, t.kids[0], o.t, nv.t):
+                return  # (xs[i] += 0.5 of a variable's own list of ints: a join drops the store)
+            r = self.list_hold(nv, et)
             if indexed:
                 # (an object: CPython's store asks it for its __index__() again)
                 got = self.dyn_index(ix, noindex, True) if ix.t == "dyn" else self.index_of(ix, noindex)
@@ -1853,7 +1867,10 @@ def gen_augassign(self, n: Node) -> None:
                 cur = self.big_dict_value(o, self.rt("pys_dict_entry", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])))
             else:
                 cur = self.held_value(self.from_slot(self.rt("pys_dict_getitem", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])), kv[1]))  # (a tuple of ints: bigints.held)
-            r = self.list_hold(self.inplace(op, cur, n.kids[1]), kv[1])
+            nv = self.inplace(op, cur, n.kids[1])
+            if items_join_wanted(self, t.kids[0], o.t, nv.t):
+                return  # (d[k] += 0.5 of a variable's own dict of ints: a join drops the store)
+            r = self.list_hold(nv, kv[1])
             self.dict_store(o.v, key, r, kv)
         elif o.t in self.classes:
             # o[k] op= v: o.__setitem__(k, o.__getitem__(k) op v), k evaluated once (a tuple
@@ -2394,11 +2411,32 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
                     self.for_seq(tgt, [v], "", body, "0", hide, arg)
             return
     self.gencall = ""
+    loop = f"tuple-loop:{self.fnkey(self.curfn)}:{it.line}:{len(it.kids)}" if it.kind == "tuple" else ""
     if it.kind == "set" and folds(mk("tuple", "", it.line, it.kids)):
         # (CPython iterates the frozenset constant it makes of a display of constants)
         seq = self.set_display(it, "", True)
+    elif it.kind == "tuple" and self.hint_has(loop) and not self.is_declined(loop):
+        # a tuple display that the loop steps through where it is written, whose items an earlier
+        # pass found of several types that iterable rejects (for obj in (Base(), Leap()), for v
+        # in (1, 2.5)): nothing else sees the tuple, so the loop is compiled over a list display
+        # of its items, which join (their base class, T | None, a scalar union), evaluated in the
+        # same order. An error in that loop declines the attempt, and the next pass rejects the
+        # tuple as before
+        previous = self.xtry
+        self.xtry = loop
+        try:
+            self.for_(mk(n.kind, n.s, n.line, [tgt, mk("list", "", it.line, it.kids)] + n.kids[2:]), hide, arg)
+        finally:
+            self.xtry = previous
+        return
     else:
         ev = self.expr(it, "")
+        if it.kind == "tuple" and self.mixed_items(ev.t) and not self.hint_has(loop) and not self.last_pass():
+            self.newhints[loop] = "1"  # (the next pass compiles the loop over a list display, above)
+            raise Rejoin()
+        if it.kind == "tuple" and self.mixed_items(ev.t) and self.is_declined(loop) and self.hint_has("why:" + loop):
+            # (rejected as iterable rejects it, naming why the list display's loop failed)
+            self.err(f"cannot iterate over {typestr(ev.t)}: its items have different types; as a list display it fails with: {self.hint('why:' + loop)}")
         if ev.t == RANGEC:
             # a range object: its numbers, as for x in range(start, stop, step) takes them
             self.notnone(ev, "TypeError: 'NoneType' object is not iterable")
@@ -2427,6 +2465,21 @@ def gen_for_(self, n: Node, hide: list[str], arg: IterArg | None = None) -> None
         taken.used[0] = self.expr(mk("name", ".n", it.line, []), "int").v
     self.for_seq(tgt, [seq], "", body, "0", hide, arg, taken)
     self.close_temp(it, seq)
+
+def gen_mixed_items(self, t: str) -> bool:
+    # is t a tuple whose items' types iterable rejects in a loop: they differ, and are not class
+    # objects of classes with a base in common, nor 64-bit and promoting ints
+    if not is_tuple(t) or t == "tuple[]" or "..." in t:
+        return False
+    ts = targs(t)
+    if all(x == ts[0] for x in ts) or (BIG in ts and all(x == "int" or x == BIG for x in ts)):
+        return False
+    if all(is_clsval(x) for x in ts):
+        jt = ts[0]
+        for x in ts[1:]:
+            jt = self.join(jt, x) if jt != "" else ""
+        return jt == ""
+    return True
 
 def gen_iterable(self, v: Val, msg: str = "TypeError: 'NoneType' object is not iterable") -> Val:
     # what a for loop steps through (for_seq): a tuple as it is, whose items must then share

@@ -12,8 +12,10 @@ from src.pystachy_compiler.analysis import (
     chk_names,
     closure_free,
     deleted,
+    fresh_container,
     genexp_names,
     genexp_walrus,
+    gives_back,
     globals_in,
     inert_table,
     lambda_def,
@@ -21,6 +23,7 @@ from src.pystachy_compiler.analysis import (
     local_names,
     nested_defs,
     none_display,
+    number_kinds,
     none_sites,
     only_none,
     own_container,
@@ -33,7 +36,7 @@ from src.pystachy_compiler.analysis import (
     typed_default,
     walrus_values,
 )
-from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, where
+from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, int_lists, where
 from src.pystachy_compiler.dynamic import DYN, DYNINT, DYNTESTED, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
 from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
@@ -2580,21 +2583,23 @@ def gen_none_field_empty(self, x: Node, kind: str) -> str:
         return t
     return ""
 
-def gen_items_remedy(self, target: Node, container: str, vt: str) -> None:
+def gen_items_remedy(self, target: Node, container: str, vt: str) -> bool:
     # the error for a value of type vt stored into container, a list (an item) or a dict (a
     # value), whose items have another of the scalar types int, float and str, which no
     # conversion takes: one that names their union, to annotate the container target names (a
     # variable, or o.name of an object's field) with. Nothing where the store may succeed, or
     # where target's own type is not container (a class deriving from list, which such an
-    # annotation would not take)
+    # annotation would not take). True where a join drops the store instead (items_join_wanted)
+    if items_join_wanted(self, target, container, vt):
+        return True
     it = elem(container) if is_list(container) else targs(container)[1] if is_dict(container) else ""
     scalars = ["int", "float", "str"]
     if it not in scalars or vt not in scalars or it == vt or self.widens(vt, it) or self.converts(vt, it) or self.boxes(vt, it):
-        return
+        return False
     if self.joinkind != "" or self.drying > 0 or self.curfn.ll in self.guessed:
-        return  # (a store a join may widen, coerce's join_hint; one dry() types; or a container whose type is a guess, which coerce's error names)
+        return False  # (a store a join may widen, coerce's join_hint; one dry() types; or a container whose type is a guess, which coerce's error names)
     if target.kind == "name" and target.s in self.curfn.params:
-        return  # (a parameter's type is its argument's or its annotation's: coerce's error, as before)
+        return False  # (a parameter's type is its argument's or its annotation's: coerce's error, as before)
     ot = self.qtype(target.kids[0].s) if target.kind == "attr" and target.kids[0].kind == "name" else ""
     if target.kind == "name" and self.qtype(target.s) == container and self.own_binding(target.s):
         label = short(target.s)
@@ -2603,18 +2608,95 @@ def gen_items_remedy(self, target: Node, container: str, vt: str) -> None:
         label = target.kids[0].s + "." + target.s
         at = "self." + target.s  # (the field, annotated where a method assigns it)
     else:
-        return  # (an object of a class deriving from list or dict, a narrowed variable, an item, a container another holds too: coerce's error, as before)
+        return False  # (an object of a class deriving from list or dict, a narrowed variable, an item, a container another holds too: coerce's error, as before)
     u = " | ".join([s for s in scalars if s == it or s == vt])
     ann = f"list[{u}]" if is_list(container) else f"dict[{typestr(targs(container)[0])}, {u}]"
     self.err(f"expected {typestr(it)}, got {typestr(vt)}: '{label}' holds {typestr(it)} {'items' if is_list(container) else 'values'}; annotate {'it' if at == label else 'the field'} with their union ({at}: {ann} = ...)")
+    return False
 
-def gen_own_binding(self, name: str) -> bool:
+def items_join_wanted(self, target: Node, container: str, vt: str) -> bool:
+    # a store of a value of type vt into container, a list (an item) or a dict (a value) that a
+    # variable target holds as its own (own_binding), where the items and vt together are ints
+    # and floats, and the store fails: unless this is the last pass, the next pass types the
+    # variable's bindings with their union, as if annotated so (items_join), in the function's
+    # attempt, which any error declines, and the store is dropped (as coerce's join_hint drops
+    # one). Not where the function annotates the variable, or returns or yields what reads it,
+    # nor where a module opts in to promoting ints, which a list of ints holds whole and the
+    # union would hold in 64 bits (docs/python-int.md)
+    it = elem(container) if is_list(container) else targs(container)[1] if is_dict(container) else ""
+    ms = (umembers(it) if is_union(it) else [it]) + (umembers(vt) if is_union(vt) else [vt])
+    if it == vt or len([m for m in ms if m != "int" and m != "float"]) > 0 or "int" not in ms or "float" not in ms:
+        return False
+    if self.widens(vt, it) or self.converts(vt, it) or self.boxes(vt, it):
+        return False  # (a store that may succeed)
+    if target.kind != "name" or target.s in self.curfn.params or self.joinkind != "" or self.drying > 0 or self.curfn.ll in self.guessed or int_lists() or self.rtmode or self.last_pass():
+        return False
+    attempt = f"items-join:{self.fnkey(self.curfn)}"
+    key = attempt + ":" + target.s
+    if self.hint_has(key) or self.is_declined(attempt) or self.qtype(target.s) != container or not self.own_binding(target.s, True) or self.items_kept(target.s):
+        return False
+    u = self.union_type(["int", "float"])
+    self.newhints[key] = self.ctype("list", [u]) if is_list(container) else self.ctype("dict", [targs(container)[0], u])
+    self.newhints["items-join"] = "1"  # (that some binding has one: what items_join asks first)
+    return True
+
+def items_join_extend(self, target: Node, display: Node) -> bool:
+    # xs += D or xs.extend(D), D a list display of int and float literals (number_kinds), of a
+    # variable xs whose list's items are the other kind: items_join_wanted's join, which drops
+    # the statement as it drops a store; False where nothing joins (the statement as before)
+    if target.kind != "name" or display.kind != "list":
+        return False
+    kinds = number_kinds(display)
+    t = self.qtype(target.s)
+    if kinds == "-" or not is_list(t) or "?" in t:
+        return False
+    it = elem(t)
+    vt = "float" if it == "int" and "float" in kinds else "int" if it == "float" and "int" in kinds else ""
+    return vt != "" and items_join_wanted(self, target, t, vt)
+
+def gen_items_kept(self, name: str) -> bool:
+    # does the function or module code compiled here annotate variable name, or return or yield
+    # a value that reads it (gives_back): what code outside the function would then take
+    body = self.curfn.node.kids[2].kids if self.curfn.node.kind == "def" else self.curfn.node.kids
+    if ann_target(body, name):
+        return True
+    for st in body:
+        if gives_back(st, name):
+            return True
+    return False
+
+def gen_items_join(self, n: Node) -> str:
+    # the container type, list[int | float] or dict[K, int | float], that an earlier pass found
+    # assignment n's variable takes ints and floats in (items_remedy), for n's new container, as
+    # if annotated so; else "". The function's attempt it begins (one for all such variables of
+    # the function) lasts to the function's end (gen_function restores xtry): any error there
+    # declines it, and the next pass reports the store as before. Where a join of rows of numbers
+    # began one already (expressions.py's number_rows_attempt), this join is made in it
+    t0 = n.kids[0]
+    if len(n.kids) != 2 or t0.kind != "name" or not fresh_container(n.kids[1]) or self.curfn is None or not self.hint_has("items-join"):
+        return ""
+    attempt = f"items-join:{self.fnkey(self.curfn)}"
+    if not join_attempt(self.xtry) or not self.hint_has(attempt + ":" + t0.s) or self.is_declined(attempt):
+        return ""
+    if self.xtry == "":
+        self.xtry = attempt
+    return self.hint(attempt + ":" + t0.s)
+
+
+def join_attempt(xtry: str) -> bool:
+    # may a join of ints and floats begin its attempt where attempt xtry is the one under way:
+    # none, or one of those joins' own (items_join, number_rows_attempt), which the two share so
+    # that one never declines the other; not another kind, whose error must decline it alone
+    return xtry == "" or xtry.startswith("items-join:") or xtry.startswith("number-rows:")
+
+def gen_own_binding(self, name: str, extend: bool = False) -> bool:
     # does variable name, a local of the function compiled here or a global that module code
-    # reads, hold a container of its own (own_container): what items_remedy's annotation types
+    # reads, hold a container of its own (own_container, which extend passes on): what
+    # items_remedy's annotation types
     if name in self.ltype and self.curfn.node.kind == "def":
-        return own_container(self.curfn.node.kids[2].kids, name)
+        return own_container(self.curfn.node.kids[2].kids, name, extend)
     if name not in self.ltype and self.curfn.name == "<module>" and self.curfn.node.kind == "block":
-        return own_container(self.curfn.node.kids, name)
+        return own_container(self.curfn.node.kids, name, extend)
     return False  # (a global that a function reads: its bindings are elsewhere)
 
 def gen_own_field_stores(self, field: str) -> bool:
@@ -3308,18 +3390,16 @@ def gen_assign(self, t: Node, v: Val, more: bool = False) -> None:
         if is_list(unopt(o.t)):
             ix = self.ival(t.kids[1], "", True, o, nosub, True)
             o = self.unwrap(o, nosub)
-            if inferred_container_item(self, t.kids[0], o.t, v.t):
+            if inferred_container_item(self, t.kids[0], o.t, v.t) or self.items_remedy(t.kids[0], o.t, v.t):
                 return
-            self.items_remedy(t.kids[0], o.t, v.t)
             self.list_store(o, self.list_hold(v, elem(o.t)), "set", ix.v)
         elif is_dict(unopt(o.t)):
             kv = targs(unopt(o.t))
             kc = self.key_coerce(self.expr(t.kids[1], kv[0]), kv[0])
             ks = self.key_slot(kc)
             o = self.unwrap(o, nosub)
-            if inferred_container_item(self, t.kids[0], o.t, v.t):
+            if inferred_container_item(self, t.kids[0], o.t, v.t) or self.items_remedy(t.kids[0], o.t, v.t):
                 return
-            self.items_remedy(t.kids[0], o.t, v.t)
             self.dict_put(o, kc, ks, self.list_hold(v, kv[1]), kv)  # (a tuple of ints: held, bigints.py)
         elif o.t in self.classes:
             # o[k] = v: o.__setitem__(k, v), once v, o and k are evaluated (a tuple display k in

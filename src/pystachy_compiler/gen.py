@@ -1568,6 +1568,7 @@ from src.pystachy_compiler.statements import (
     gen_suppress_item as statements_suppress_item,
     gen_loop as statements_loop,
     gen_may_change as statements_may_change,
+    gen_mixed_items as statements_mixed_items,
     gen_no_class_names as statements_no_class_names,
     gen_none_operand as statements_none_operand,
     gen_none_operands as statements_none_operands,
@@ -1636,6 +1637,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_candidate as templates_recursion_candidate,
     gen_recursion_hint as templates_recursion_hint,
     gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
@@ -1717,6 +1719,8 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_items_join as variables_items_join,
+    gen_items_kept as variables_items_kept,
     gen_items_remedy as variables_items_remedy,
     gen_item_fill_calls as variables_item_fill_calls,
     gen_item_fills as variables_item_fills,
@@ -4599,11 +4603,17 @@ class Gen:
     def none_field_empty(self, x: Node, kind: str) -> str:
         return variables_none_field_empty(self, x, kind)
 
-    def items_remedy(self, target: Node, container: str, vt: str) -> None:
+    def items_remedy(self, target: Node, container: str, vt: str) -> bool:
         return variables_items_remedy(self, target, container, vt)
 
-    def own_binding(self, name: str) -> bool:
-        return variables_own_binding(self, name)
+    def own_binding(self, name: str, extend: bool = False) -> bool:
+        return variables_own_binding(self, name, extend)
+
+    def items_kept(self, name: str) -> bool:
+        return variables_items_kept(self, name)
+
+    def items_join(self, n: Node) -> str:
+        return variables_items_join(self, n)
 
     def own_field_stores(self, field: str) -> bool:
         return variables_own_field_stores(self, field)
@@ -5759,6 +5769,9 @@ class Gen:
     def iterable(self, v: Val, msg: str="TypeError: 'NoneType' object is not iterable") -> Val:
         return statements_iterable(self, v, msg)
 
+    def mixed_items(self, t: str) -> bool:
+        return statements_mixed_items(self, t)
+
     def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='', sub: bool=False) -> Val:
         return statements_ival(self, n, none, index, recv, recvnone, sub)
 
@@ -6849,6 +6862,9 @@ class Gen:
 
     def recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_hint(self, f, g)
+
+    def recursion_candidate(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_candidate(self, f, g)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)

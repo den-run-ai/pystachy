@@ -3092,6 +3092,41 @@ def given(n: Node, i: int) -> bool:
     return n.kind in "kw list tuple dict boolop".split() or (n.kind == "ifexp" and i > 0)
 
 
+def number_kinds(row: Node) -> str:
+    # the kinds of the items of list display row, if each is an int or float literal (a sign
+    # before one too): "int", "float", "int float" (in that order) or "" for none; else "-"
+    ints = False
+    floats = False
+    for e in row.kids:
+        v = e.kids[0] if e.kind == "unary" and (e.s == "-" or e.s == "+") and len(e.kids) == 1 else e
+        if v.kind == "int":
+            ints = True
+        elif v.kind == "float":
+            floats = True
+        else:
+            return "-"
+    return " ".join([k for k, has in [("int", ints), ("float", floats)] if has])
+
+
+def number_rows(items: list[Node]) -> bool:
+    # are items list displays of int and float literals (number_kinds), the first of ints alone
+    # or of floats alone, and a later one with the other kind: rows that a display typed by its
+    # first item rejects (the later row's item is not of the first's type), which their union
+    # holds (expressions.py's list and dict displays)
+    if len(items) < 2 or items[0].kind != "list":
+        return False
+    first = number_kinds(items[0])
+    if first != "int" and first != "float":
+        return False
+    other = False
+    for x in items[1:]:
+        k = number_kinds(x) if x.kind == "list" else "-"
+        if k == "-":
+            return False
+        other = other or (k != "" and k != first)
+    return other
+
+
 def fresh_container(v: Node) -> bool:
     # is v a new list, dict or set of its own: a display, a comprehension, or list(), dict() or
     # set() without arguments
@@ -3100,22 +3135,72 @@ def fresh_container(v: Node) -> bool:
     return v.kind == "call" and len(v.kids) == 1 and v.kids[0].kind == "name" and v.kids[0].s in ["list", "dict", "set"]
 
 
-def own_container(body: list[Node], name: str) -> bool:
+# builtins whose result is never an argument given to them (a number, a str, a bool, or a new
+# container): what may_be takes a call of to give back no container it reads
+FRESH_CALLS: list[str] = ["len", "sum", "sorted", "list", "tuple", "set", "frozenset", "str", "repr", "any", "all", "float", "int", "bool", "abs", "round"]
+
+
+def may_be(n: Node, name: str) -> bool:
+    # may the value of expression n be the container that variable name holds (not an item of
+    # it, a copy or a number computed from it): the name itself, an arm of a conditional or of
+    # and/or, an assignment expression's value, or what may hold it (a display holding it, a
+    # comprehension that reads it)
+    # or return it (a call of a function that is given it, but of FRESH_CALLS, min() or max() of
+    # one iterable, and the container's own methods)
+    k = n.kind
+    if k == "name":
+        return n.s == name
+    if k == "ifexp":
+        return may_be(n.kids[1], name) or may_be(n.kids[2], name)
+    if k == "boolop":
+        return len([x for x in n.kids if may_be(x, name)]) > 0
+    if k == "walrus":
+        return may_be(n.kids[0], name)
+    if k == "tuple" or k == "list" or k == "set" or k == "dict":
+        return len([x for x in n.kids if may_be(x, name)]) > 0  # (a display that holds it)
+    if k == "binop" or k == "unary" or k == "cmp" or k == "fstr":
+        return False  # (a new value: a list's + and * make a new list)
+    if (k == "index" or k == "slice" or k == "attr") and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return False  # (an item, a slice's new list or an attribute of the container)
+    if k == "call" and n.kids[0].kind == "name" and (n.kids[0].s in FRESH_CALLS or ((n.kids[0].s == "min" or n.kids[0].s == "max") and len([a for a in n.kids[1:] if a.kind != "kw"]) == 1)):
+        return False
+    if k == "call" and n.kids[0].kind == "attr" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s == name:
+        return False  # (no list or dict method returns its object)
+    return mentions(n, [name])
+
+
+def gives_back(n: Node, name: str) -> bool:
+    # does a return or yield in n (not of a function, class or lambda that n defines) give back
+    # the container that variable name holds (may_be): what code outside the function would
+    # then hold too
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return False
+    if n.kind == "return" or n.kind == "yield":
+        return len([x for x in n.kids if may_be(x, name)]) > 0
+    for k in n.kids:
+        if gives_back(k, name):
+            return True
+    return False
+
+
+def own_container(body: list[Node], name: str, extend: bool = False) -> bool:
     # does each statement of body (into its blocks) that binds variable name assign it, alone, a
     # new container (fresh_container), and none give it away (aliases) or read it in a function,
     # class or lambda it defines: so that an annotation of its binding types the one container
-    # it holds, which nothing else holds
+    # it holds, which nothing else holds. With extend, name += [...] (a list display) binds it
+    # too: it extends the list in place
     for st in body:
         if def_reads(st, name) or aliases(st, name):
             return False
         if stmt_binds(st, name):
             single = (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)
-            if not (single and st.kids[0].kind == "name" and fresh_container(st.kids[-1])):
+            grows = extend and st.kind == "augassign" and st.s == "+" and st.kids[0].kind == "name" and st.kids[1].kind == "list"
+            if not grows and not (single and st.kids[0].kind == "name" and fresh_container(st.kids[-1])):
                 return False
         for kid in st.kids:
-            if kid.kind == "block" and not own_container(kid.kids, name):
+            if kid.kind == "block" and not own_container(kid.kids, name, extend):
                 return False
-            if kid.kind == "except" and not own_container(kid.kids[1].kids, name):
+            if kid.kind == "except" and not own_container(kid.kids[1].kids, name, extend):
                 return False
     return True
 

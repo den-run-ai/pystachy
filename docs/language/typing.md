@@ -272,6 +272,24 @@ binds nothing. In the same classes, `x: ClassVar[T] = value` is the class attrib
 runtime overload dispatch. Decorators accepted on unused imported definitions are not
 necessarily supported on methods the program actually uses; see [module rules](modules.md).
 
+### Where an unannotated script needs an annotation
+
+Most small scripts compile without annotations. These are the errors they meet most, each with
+the annotation that fixes it; the error itself usually names the annotation:
+
+| Error begins with | Typical cause | Annotate |
+|---|---|---|
+| `expected int, got str: 'xs' holds int items` | a list or dict given a scalar of another type after its first items (ints and floats join by themselves in a variable's own container) | the container with the union the error names: `names: list[int \| str] = []` |
+| `cannot infer the type of an empty list` | `[]` passed to a function (`total([])`), returned inside a display, or a branch's default | the parameter: `def total(xs: list[float]):` |
+| `expected int, got float`, at a display inside another | displays in one container whose lists hold different types (`{"a": [1, 2], "b": [half]}`; rows of number literals join by themselves) | the outer container: `groups: dict[str, list[int \| float]] = {...}` |
+| `cannot infer the type of field` | a field set to `None`, `[]` or `{}` in `__init__` and read before the method that fills it | the field where `__init__` sets it: `self.best: str \| None = None` |
+| `cannot infer the type of 'memo', an empty dict so far` | a container read before its first fill, or filled only by a function it is passed to | the variable: `memo: dict[int, int] = {}` |
+| `expected Circle[int, ...], got Circle[float, ...]` | objects of one class made with arguments of different types | the `__init__` parameter: `def __init__(self, radius: float):` |
+| `deque() does not bind its type variable` | `deque()`, `Counter()` or `defaultdict(list)` made empty | the variable: `tasks: deque[str] = deque()` |
+
+Data whose items really are of many types (records of mixed values, trees of lists and ints) may
+use the module's [dynamic `Any`](../dynamic-any.md) opt-in instead.
+
 ### `object` storage
 
 A variable, field, return, container item or `Callable` position annotated `object` holds a
@@ -723,6 +741,11 @@ first float, then floats with CPython's compensated sum, and later ints as float
 is an `int`, a `float`, or an `int | float` where both are possible. `math.fsum()` and
 `math.dist()` take each item's float. A union with `str` still needs narrowing for these.
 
+`min()` and `max()` of an int and a float, or of either beside an `int | float`, with no union
+declared, compare them exactly and give the argument that wins as an `int | float`: `max(1, 2.5)` prints `2.5`, `max(3, 2.5)`
+prints `3`, and of equal values the first is kept (`max(3, 3.0)` is `3`). In a module that opts
+in to [promoting ints](../python-int.md), a promoting int beside a float is still rejected.
+
 These operations select the existing native operation by the tag. A concrete value
 keeps its native representation until it enters a union; widening a union reuses
 its box. A concrete equality/search operand may allocate a temporary box. The boxes
@@ -795,24 +818,45 @@ print(mean([1.5, 2.5]), half(4), half(5))  # 2.0 2 2.5
 returns an `int | float`. So does a conditional expression whose arms are two of `int`,
 `float` and `str`, where nothing expects a type (`return 1 if n == 0 else n / 2`); where an
 annotation or a parameter expects one, each arm must have it
-([test](../../tests/programs/inference/ifexp_scalar_union.py)). The members are `int`,
+([test](../../tests/programs/inference/ifexp_scalar_union.py)). A tuple display that a `for`
+loop or a comprehension steps through where it is written, `for obj in (Base(), Leap())` or
+`for v in (1, 2.5, "x")`, is iterated as a list display of its items, whose types join as below;
+a tuple held in a variable keeps its item types, and a loop over one of several is an error
+([test](../../tests/programs/inference/tuple_display_loop.py),
+[rejection](../../tests/errors/containers/tuple_variable_loop_mixed.py)). The members are `int`,
 `float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a
-`list[tuple[str, int | float]]`. Tuples of other lengths join into a
+`list[tuple[str, int | float]]`. Rows of number literals, `[[1, 2], [2.5]]` or
+`{"mon": [12, 15], "tue": [14, 18.5]}`, are lists of `int | float`, where the rest of the
+function compiles so ([test](../../tests/programs/containers/number_rows.py),
+[declined](../../tests/errors/containers/number_rows_declined.py)); a row that holds a variable
+keeps the first row's type, and lists in other places do not join (`list[int]` is not a
+`list[int | float]`). Tuples of other lengths join into a
 [runtime-length tuple](#supported-types) of their items' one type, where it can hold them: a
 function that returns `(n,)` or `()` returns a `tuple[int, ...]`, and `[("a", ()), ("b", (1,))]`
 makes a `list[tuple[str, tuple[int, ...]]]` (each a new tuple, as
 [conversions](compatibility.md#deviations-from-cpython) make; `(1,)` and `("a", "b")` do not join). A display whose items no inferred union holds, such as a
 list or an object among scalars, is an error that names the two remedies: an annotation with
 a [union that holds them](#mixed-scalar-and-container-unions), or the module's
-[dynamic `Any`](../dynamic-any.md) opt-in. A list's or dict's items are not joined after the
-fact: one whose items have a type already, from its display or its first fill, given a scalar of
-another type later (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`) is an error
-that names the union to annotate it with (`xs: list[int | float] = ...`;
-[rejection](../../tests/errors/containers/items_union_append.py)), where the variable or field
-holds a container of its own, one that a display or comprehension of its binding made and that
-nothing else is given ([rejection](../../tests/errors/containers/items_union_alias.py)).
+[dynamic `Any`](../dynamic-any.md) opt-in. A list or dict whose items have a type already, from
+its display or its first fill, joins a scalar of another type given later only for ints and
+floats, in a local or module variable that holds a container of its own: one that a display or
+comprehension of its binding made, that nothing else is given, and that no return or yield gives
+back (`return sum(xs) / len(xs)` or `return xs[0]` gives back no container; `return xs`, a
+conditional with it as an arm, a display holding it or a call given it may). Given a float where
+it holds ints (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`, `d[k] += 0.5`,
+or `xs += [2.5]` and `xs.extend([2.5])` with number literals), or the reverse, it holds
+`int | float` items, as if annotated so ([test](../../tests/programs/containers/items_join_int_float.py)). Where the program does not
+compile that way, as where a later `range(xs[0])` takes no float, for a str beside numbers or a
+field's container, and in a program where a module opts in to [promoting ints](../python-int.md)
+(whose lists of ints hold them whole), the store is an error that names the union to annotate
+the container with (`names: list[int | str] = ...`;
+[rejection](../../tests/errors/containers/items_union_str.py),
+[declined](../../tests/errors/containers/items_join_declined.py)), where the variable or field
+holds a container of its own ([rejection](../../tests/errors/containers/items_union_alias.py)).
+A module variable is not one of its own where a function, class or lambda of the module names
+it, even as a local of its own.
 A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a
@@ -1547,7 +1591,14 @@ Those values must have one type, read only variables whose types are known at th
 call, and none may be `None`; the function must end in a return on every path. Through
 another function of its module (mutual recursion), only literal values count. A function
 whose every return returns `None`, or what its own call returns, returns `None`
-([test](../../tests/programs/inference/recursion_void_returns.py)). The first
+([test](../../tests/programs/inference/recursion_void_returns.py)). One whose every return is
+arithmetic on its own calls and an operand that calls none of them, with its base case an empty
+iteration (`return 1 + sum(count(k) for k in n.kids)`), returns what that operand combined with
+itself gives (an int here; `[n.v] + [...]` a list), a number for any arithmetic and a str or a
+container only for `+`, where compiling it so gives exactly that type at each return; otherwise,
+as through another function of its module, the error stays
+([test](../../tests/programs/inference/recursion_own_calls.py),
+[rejection](../../tests/errors/inference/recursion_own_calls_mismatch.py)). The first
 return compiled keeps to that type, as for an annotation. A generator function that
 delegates to itself before its first yield takes its items' type from its other yields the
 same way ([tests](../../tests/programs/inference/recursion_base_after.py),
