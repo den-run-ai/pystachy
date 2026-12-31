@@ -29,9 +29,9 @@ SHARDED_STEPS = {f"{suite}-{index}": count for suite, count in
                  (("tests-native", 3), ("tests-opt-off", 3), ("python-free", 4),
                   ("ubsan", 5), ("gc-ir", 3), ("gc-jit", 2), ("gc-aot", 3))
                  for index in range(count)}
-# The PR profile keeps full native coverage in two JIT workers and four AOT workers. Each alternate configuration runs
+# The PR profile keeps full native coverage in four JIT and four AOT quarters. Each alternate configuration runs
 # the common deterministic sample in one worker; these are not partial shards of the full gate.
-PR_NATIVE_SHARDS = {"jit": 2, "aot": 4}
+PR_NATIVE_SHARDS = {"jit": 4, "aot": 4}
 PR_NATIVE_STEPS = {f"tests-native-{mode}-{index}": mode for mode, count in PR_NATIVE_SHARDS.items()
                    for index in range(count)}
 SUITE_STEPS.update(PR_NATIVE_STEPS)
@@ -65,13 +65,15 @@ HOSTED_IR_SHARDS = 2
 # positions I modulo BACKOUT_SHARDS of the corpus in C order: in each mode of BACKOUT_MODES, every
 # case must compile the same. The tool is hosted and compares frontend IR, messages, status and state,
 # which no target changes (the compiler's PLATFORM is the system, and both are little-endian Linux):
-# the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS). A PR's
-# opt-in group runs backout-0 alone on the PR sample, which holds the PR's new and changed cases, so
+# the groups run on x86-64 alone, and an aarch64 merge requires the rest (X86_ONLY_GROUPS). A PR runs
+# backout-0 and backout-1 on the halves of the PR sample, which hold the PR's new and changed cases, so
 # that state a change adds to the compiler is taken back with the rest before it merges. Each step also
 # runs tools/inference_restarts.py --oracle on its cases: every case that restarts must compile once
 # from the facts its last attempt compiled with to the same IR, or be rejected so with the same
-# messages, its IR checked; a whole shard of the corpus holds some that restart
+# messages, its IR checked; a whole shard of the corpus holds some that restart. A PR runs backout-0 and
+# backout-1 on the PR sample's halves (the cases at positions I modulo PR_BACKOUT_SHARDS of it)
 BACKOUT_SHARDS = 8
+PR_BACKOUT_SHARDS = 2
 BACKOUT_STEPS = tuple(f"backout-{index}" for index in range(BACKOUT_SHARDS))
 BACKOUT_MODES = ("bodies", "admit", "decl")
 X86_ONLY_GROUPS = frozenset(BACKOUT_STEPS)
@@ -85,16 +87,20 @@ def backout_cases(corpus_cases, index):
 def validate_backout_step(step, sources, label, selection=None):
     """A backout-I step checked its whole shard, in every mode, and found every case the same.
 
-    With a PR's SELECTION, the one step, backout-0, checked the PR sample (tests/verify.sh's
-    pr-cases.log, which holds the PR's new and changed cases): those cases, in their order."""
+    With a PR's SELECTION, backout-I checked half I of the PR sample (tests/verify.sh's pr-cases.log,
+    which holds the PR's new and changed cases): the cases at positions I modulo PR_BACKOUT_SHARDS
+    of it, in their order."""
     index = BACKOUT_STEPS.index(step["name"])
     if selection is None:
         shards = BACKOUT_SHARDS
         cases = backout_cases(integer(sources.get("corpus_cases"), f"{label}.sources.corpus_cases", 1), index)
     else:
-        shards, cases = 1, len(selection["cases"])
-        if index != 0 or step.get("selected_cases") != selection["cases"]:
-            raise ValueError(f"{label}: a PR's back-out check must be backout-0, on exactly the PR selection's cases")
+        shards = PR_BACKOUT_SHARDS
+        half = selection["cases"][index::PR_BACKOUT_SHARDS] if index < PR_BACKOUT_SHARDS else None
+        if half is None or step.get("selected_cases") != half:
+            raise ValueError(f"{label}: a PR's back-out checks must be backout-0 to backout-{PR_BACKOUT_SHARDS - 1}, "
+                             f"each on exactly its half of the PR selection's cases")
+        cases = len(half)
     report = step.get("backout")
     if (integer(step.get("shard_index"), f"{label}.shard_index") != index or
             integer(step.get("shard_count"), f"{label}.shard_count", 1) != shards or
@@ -266,7 +272,7 @@ def validate_pr_native_coverage(reports):
     steps = [step for report in reports.values() for step in report["steps"]
              if step["name"].startswith("tests-native")]
     if Counter(step["name"] for step in steps) != Counter(PR_NATIVE_STEPS.keys()):
-        raise ValueError("PR native coverage requires two complete JIT halves and four AOT quarters")
+        raise ValueError("PR native coverage requires four complete JIT quarters and four AOT quarters")
     pairs = []
     for step in steps:
         mode = PR_NATIVE_STEPS[step["name"]]

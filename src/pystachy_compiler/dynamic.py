@@ -22,6 +22,7 @@ from src.pystachy_compiler.builtin_bases import bfamily_unboxed, bstorage_join
 from src.pystachy_compiler.class_values import boxed_class_record
 from src.pystachy_compiler.diagnostics import LINES, ClassBoxes, NeedHierarchy, Rejoin, dynamic_file, dynamic_program, int_lists, int_program, json_forced, json_typed, static_file
 from src.pystachy_compiler.frames import DMemo, Reduce, Tried
+from src.pystachy_compiler.generators import stop_kept
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, MULTIRUN, own_name, retoken, short
@@ -5015,7 +5016,8 @@ def dyn_generator_arms(self, key: str, o: Val, args: list[Val]) -> None:
     # All generator state, errors and cleanup stay in the existing resume path,
     # as for send() and close(), which a method call's dispatchers find too.
     method = key[key.find(".") + 1 : key.rfind(".")] if key.startswith("call.") or key.startswith("has.") else ""
-    if key != "iter" and key != "next" and method != "send" and method != "close":
+    value = key == "nextvalue" and stop_kept(self)  # (next(g), as typed code's raises its StopIteration)
+    if key != "iter" and key != "next" and method != "send" and method != "close" and not value:
         return
     typ = Val(self.dyn_typeof(o), "dyntype")
     for t in [x for x in self.dyntypes if is_gen(x)]:
@@ -5025,6 +5027,8 @@ def dyn_generator_arms(self, key: str, o: Val, args: list[Val]) -> None:
         self.place(hit)
         if key == "iter":
             self.ret_(o)
+        elif value:
+            self.ret_(self.dyn_box(self.gen_next_value(self.dyn_payload(o, t), Val("", ""))))
         elif key == "next":
             done = self.label()
             handle = self.dyn_payload(o, t)
