@@ -685,8 +685,8 @@ from the budget. Each test runner uses at most four processes within its worker.
 | Native JIT and variants (variants workers) | 2 | Six of the seven sampled configurations, three each, balanced by measured time, each worker's runtimes built side by side first; the fourth native AOT worker runs the seventh, `cflags-O0`. The job keeps its name. |
 | Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half. |
-| Contracts | 1 | The fourth JIT quarter, then complete IR/runtime/FFI and behavioral contract checks. |
-| Compiler GC | 1 | Collector-stressed self-compilation, alone while it runs, within its own 10-minute bound; then the selected cases JIT and AOT with GC stress. |
+| Contracts | 1 | The fourth JIT quarter and the selected cases JIT with GC stress, then complete IR/runtime/FFI and behavioral contract checks. |
+| Compiler GC | 1 | Collector-stressed self-compilation, alone while it runs, within its own 10-minute bound; then the selected cases AOT with GC stress (JIT in contracts: with both, the row took 713 s in run 52868690662). |
 | Benchmarks | 1 | Correctness, BLAS and large upstream regex; the back-out check on the selected cases' other half. Pyperformance correctness runs in the qualification row. |
 | Qualification | 1 | The Lean ratchet on the selected cases' programs, after the bootstrap, in a row of its own: with the rest of a native AOT worker it reached 15 minutes; then, with the restored compiler, pyperformance correctness and the shared pytest example APIs, which brought the benchmarks and opt-in rows to 15 minutes. Main/manual CI run its O0 bootstrap comparison, native archive smoke and whole-corpus ratchet rows instead. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
@@ -729,8 +729,8 @@ PR native work uses four JIT quarters and four AOT quarters, each with one execu
 Both modes retain every corpus case; the inexpensive rejection and parser checks repeat.
 The aggregate requires every exact case/mode pair once and the producer's bootstrap identity,
 including the native baselines deferred by opt-in checks. Each JIT quarter shares a job whose
-other steps leave room for it (step times of PR runs 52829965355 and 52856419955 on the release PR's
-sample of 388 cases, whose runners differed in speed by up to 1.5 times). CI creates 16 job
+other steps leave room for it (step times of PR runs 52829965355, 52856419955 and 52868690662 on the
+release PR's sample of 388 cases, whose runners differed in speed by up to 1.5 times). CI creates 16 job
 rows, including the qualification row; all PR workflows together create 19.
 The compact cache/GC group finishes both parallel cache checks before starting its
 collector-stressed self-compilation, preserving the latter's ten-minute bound without
