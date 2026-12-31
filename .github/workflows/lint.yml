@@ -137,6 +137,8 @@ jobs:
           # Compact CI sampling and variant controls
           python3 -m unittest discover -s tools -p 'test_ci_*.py'
           python3 -m unittest discover -s tools -p 'test_pr_*.py'
+          # The runner of CI's runtime controls (tools/run_test_modules.py)
+          python3 -m unittest discover -s tools -p test_run_test_modules.py
           # Upstream port preservation (CPython)
           make port-check
           # Router benchmark validation tests
