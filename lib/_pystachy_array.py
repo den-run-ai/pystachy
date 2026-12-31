@@ -545,38 +545,51 @@ raised."""
             return NotImplemented
         return not self.__eq__(other)
 
-    def _cmp(self, other) -> int:
-        # -1, 0 or 1 as the C module's richcompare orders two arrays: by their first different
-        # items, else by their lengths
+    def _order(self, other, op: str) -> bool:
+        # an ordering comparison as the C module's array_richcompare makes it: op applied to the
+        # first two items that are not equal, else to the lengths, so that an unordered pair (a
+        # NaN's) gives False for each of <, <=, > and >=
         n = min(self._n(), other._n())
         for i in range(n):
             a = self._item(i)
             b = other._item(i)
-            if a != b:
-                return -1 if a < b else 1
-        if self._n() == other._n():
-            return 0
-        return -1 if self._n() < other._n() else 1
+            if not a == b:
+                if op == "<":
+                    return a < b
+                if op == "<=":
+                    return a <= b
+                if op == ">":
+                    return a > b
+                return a >= b
+        x = self._n()
+        y = other._n()
+        if op == "<":
+            return x < y
+        if op == "<=":
+            return x <= y
+        if op == ">":
+            return x > y
+        return x >= y
 
     def __lt__(self, other: object) -> bool:
         if not isinstance(other, array):
             return NotImplemented
-        return self._cmp(other) < 0
+        return self._order(other, "<")
 
     def __le__(self, other: object) -> bool:
         if not isinstance(other, array):
             return NotImplemented
-        return self._cmp(other) <= 0
+        return self._order(other, "<=")
 
     def __gt__(self, other: object) -> bool:
         if not isinstance(other, array):
             return NotImplemented
-        return self._cmp(other) > 0
+        return self._order(other, ">")
 
     def __ge__(self, other: object) -> bool:
         if not isinstance(other, array):
             return NotImplemented
-        return self._cmp(other) >= 0
+        return self._order(other, ">=")
 
     def __copy__(self) -> "array":
         """Return a copy of the array."""

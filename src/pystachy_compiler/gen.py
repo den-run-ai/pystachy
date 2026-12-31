@@ -4775,8 +4775,8 @@ class Gen:
     def gen_standins(self) -> dict[str, str]:
         return generators_gen_standins(self)
 
-    def gen_next(self, h: Val, done: str, returned: bool = False) -> str:
-        return generators_gen_next(self, h, done, returned)
+    def gen_next(self, h: Val, done: str, returned: bool = False, fresh: str = "") -> str:
+        return generators_gen_next(self, h, done, returned, fresh)
 
     def gen_finished(self, p: str, st: str, done: str, returned: bool) -> None:
         return generators_gen_finished(self, p, st, done, returned)
