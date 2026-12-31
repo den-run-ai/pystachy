@@ -1,0 +1,16 @@
+probe	cpython	v0.14.0	rc1_jit	rc1_aot	rc1_gc_stress	rc1_opt_all
+fa11_001_t0	ok	rejected	match	match	match	match
+fa11_009_t0	ok	rejected	match	match	match	match
+fa11_010_t0	ok	rejected	match	match	match	match
+fa11_011_t0	ok	rejected	match	match	match	match
+fa11_021_t0	ok	rejected	match	match	match	match
+fa11_026_t0	ok	rejected	match	match	match	match
+fa11_033_t0	ok	rejected	match	match	match	match
+fa11_035_t0	ok	rejected	match	match	match	match
+fa11_036_t0	ok	rejected	match	match	match	match
+fa11_037_t0	ok	rejected	match	match	match	match
+fa11_039_t0	ok	rejected	match	match	match	match
+fa11_048_t0	ok	rejected	match	match	match	match
+fa11_059_t0	ok	rejected	match	match	match	match
+fa11_061_t0	ok	rejected	match	match	match	match
+fa11_078_t0	ok	rejected	match	match	match	match
