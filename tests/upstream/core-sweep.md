@@ -222,11 +222,12 @@ The baseline's only such method is the unseeded
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`; add another only with runs that
 show it varying.
 
-The [v0.14.0 baseline](core-baseline.txt) holds 742 `PASS`, 25 `DIFFERS` and one `UNSTABLE`
-method. Its gate passes the census reports of v0.14.0 and its two candidates and fails
-v0.13.0's (exit status 3), which lacks the three gains. The
-[v0.13.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.14.0/tests/upstream/core-baseline.txt)
-held 739 `PASS` methods; its gate passed v0.14.0.
+The [v0.15.0 baseline](core-baseline.txt) holds 918 `PASS`, 35 `DIFFERS` and one `UNSTABLE`
+method. Its gate passes the census reports of v0.15.0, v0.15.0-rc.1 and v0.15.0-alpha.3 and
+fails v0.14.0's (exit status 3), which lacks the 176 gains. The
+[v0.14.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.15.0/tests/upstream/core-baseline.txt)
+held 742 `PASS` methods; its gate reported for v0.15.0 only the
+[eleven methods](#v0140-to-v0150) that v0.14.0 rejected and v0.15.0 runs to a difference.
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
@@ -492,6 +493,48 @@ differences are unchanged. The unseeded
 in every run here. The release binaries of v0.14.0-rc.1 (`15e511db`) and v0.14.0-rc.2
 (`6ec368fb`) gave v0.14.0's outcome for every method, and so did a build of rc.2's sources
 before its release.
+
+### v0.14.0 to v0.15.0
+
+The checksum-verified Linux x86-64 release binaries at `47db185c` (v0.14.0) and
+`639695b7` (v0.15.0), each with its shipped library, ran in JIT mode with LLVM 18.1.3
+on the extractor, selection and qualification file of the v0.12.0 to v0.13.0 census.
+Both reproduced all 5,905 methods, which still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.14.0 | v0.15.0 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 742 | 918 |
+| Matching only with promoting integers | 8 | 9 |
+| Compile rejection | 5,138 | 4,952 |
+| Runtime difference | 25 | 35 |
+| Timeout | 0 | 0 |
+
+No method stopped matching, and no method that v0.14.0 ran is rejected. The 176 gains
+follow the release's library and language work: `test_calendar` 34, `test_queue` 30,
+`test_base64` 12, `test_string` 11, `test_textwrap` 11, `test_graphlib` 10,
+`test_statistics` 10, `test_collections` 8, `test_configparser` 8, `test_csv` 8,
+`test_binascii` 7, `test_reprlib` 7, `test_difflib` 4, `test_struct` 4, `test_shlex` 3,
+`test_coroutines` 2, `test_with` 2, and one each in `test_heapq`, `test_math`,
+`test_opcodes`, `test_random` and `test_weakref`. The one in `test_random`,
+`MersenneTwister_TestBasicOps.test_randbelow_logic`, was a runtime difference and now
+matches with promoting integers.
+
+Eleven methods that v0.14.0 rejected now compile and run to a difference that v0.14.0
+has too; a reduced program shows each on both release binaries:
+
+| Methods | v0.14.0 rejected them for | First difference |
+| --- | --- | --- |
+| `MathTests.testFactorial` in `test_math`, `MersenneTwister_TestBasicOps.test_randbytes_getrandbits` in `test_random`, `StructTest.test_count_overflow` in `test_struct` | A function that calls itself before a return, `int.to_bytes()`, the `array` module | A value exceeds 64 bits and raises `OverflowError`. |
+| `test_queue_join` of `PyQueueTest`, `PyLifoQueueTest` and `PyPriorityQueueTest` in `test_queue` | The `queue` module | `threading.Thread.start()` raises `NotImplementedError`: a program runs one thread. |
+| `NestedWith.testNoExceptions` and `NestedWith.testEnterReturnsTuple` in `test_with` | A class template used as a value | An `__exit__` that returns `True` on one path and reaches its end on another raises `RuntimeError`. |
+| `StructTest.test_nN_code` in `test_struct` | The `array` module | `struct.pack` passed as a value, with a format known only at run time, raises `NotImplementedError`. |
+| `DictSetTest.test_abc_registry` in `test_dictviews` | `dict(a=1)` | `isinstance(d.keys(), collections.abc.KeysView)` is `False` ([#2294](https://github.com/den-run-ai/pystachy/issues/2294)). |
+| `Test_Csv.test_reader_reentrant_iterator` in `test_csv` | `tempfile.TemporaryFile` | A reader re-entered from its own iterator returns a row where CPython raises `csv.Error` ([#2295](https://github.com/den-run-ai/pystachy/issues/2295)). |
+
+The other 24 differences are unchanged. The unseeded
+`MersenneTwister_TestBasicOps.test_randrange_bug_1590891` differed with promoting integers
+in every run here. The release binaries of v0.15.0-alpha.3 (`36e2365e`) and v0.15.0-rc.1
+(`7b0139d8`) gave v0.15.0's outcome for every method.
 
 ### Delivered programs
 

@@ -286,7 +286,21 @@ pinned sdist on 28 December 2026. v0.13.0 compiled the same eleven files as on 1
 v0.14.0 also compiles `hexiom`: the empty list that it passes to `Node()` takes its element
 type from a later `append` through the field. `go` stops at the same line with another
 message: the field `color` is read before the program assigns it. The other 39 first
-errors are unchanged. The tables below still record `299d12ad`.
+errors are unchanged.
+
+### v0.14.0 to v0.15.0
+
+The v0.14.0 and v0.15.0 Linux x86-64 release binaries ran the census command on the
+pinned sdist on 31 December 2026. v0.14.0 compiled the same twelve files as on 28 December.
+v0.15.0 also compiles `coroutines`, now that `async def` compiles, and `pathlib`, whose
+paths gained `stat()`. Six files stop later: `async_generators` at an `async for` over
+an object whose `__aiter__` is an async generator, `async_tree` at a `super()` call beside
+a secondary base, `asyncio_tcp` at `import ssl`, `base64` at a loop over a tuple of
+functions, `raytrace` at a class attribute added by assignment and `scimark` at a subclass
+of a class template whose `__init__` does not call `super().__init__()` in a statement of
+its own. `regex_compile` stops at the same line, and its message now names a list
+annotation. The other 31 first errors are unchanged. The tables below still record
+`299d12ad`.
 
 <a id="sources-without-a-delivered-port"></a>
 <a id="scope-and-remaining-candidates"></a>
