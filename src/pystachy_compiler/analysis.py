@@ -2865,6 +2865,41 @@ def given(n: Node, i: int) -> bool:
     return n.kind in "kw list tuple dict boolop".split() or (n.kind == "ifexp" and i > 0)
 
 
+def number_kinds(row: Node) -> str:
+    # the kinds of the items of list display row, if each is an int or float literal (a sign
+    # before one too): "int", "float", "int float" (in that order) or "" for none; else "-"
+    ints = False
+    floats = False
+    for e in row.kids:
+        v = e.kids[0] if e.kind == "unary" and (e.s == "-" or e.s == "+") and len(e.kids) == 1 else e
+        if v.kind == "int":
+            ints = True
+        elif v.kind == "float":
+            floats = True
+        else:
+            return "-"
+    return " ".join([k for k, has in [("int", ints), ("float", floats)] if has])
+
+
+def number_rows(items: list[Node]) -> bool:
+    # are items list displays of int and float literals (number_kinds), the first of ints alone
+    # or of floats alone, and a later one with the other kind: rows that a display typed by its
+    # first item rejects (the later row's item is not of the first's type), which their union
+    # holds (expressions.py's list and dict displays)
+    if len(items) < 2 or items[0].kind != "list":
+        return False
+    first = number_kinds(items[0])
+    if first != "int" and first != "float":
+        return False
+    other = False
+    for x in items[1:]:
+        k = number_kinds(x) if x.kind == "list" else "-"
+        if k == "-":
+            return False
+        other = other or (k != "" and k != first)
+    return other
+
+
 def fresh_container(v: Node) -> bool:
     # is v a new list, dict or set of its own: a display, a comprehension, or list(), dict() or
     # set() without arguments

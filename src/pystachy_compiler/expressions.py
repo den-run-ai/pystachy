@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BSETARITH, BTRUTH, bborrow, bfamily, bopen, bparameter, bset
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, number_rows, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, NONEUSES, STRICT, dynamic_program, int_lists, shown, stub_key, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_holds_none, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -1263,6 +1263,23 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
         fn.build.scalar_reads = held
 
 
+def number_rows_attempt(self, items: list[Node]) -> bool:
+    # whether a display whose items are rows of numbers (number_rows) holds them as lists of
+    # int | float: in the function's attempt, which lasts to its end (gen_function restores
+    # xtry) and which any error there declines, so that the next compile of the function types
+    # the display by its first row, as before, and reports what that rejects. A function that
+    # code in such an attempt calls (and so compiles) joins its rows in that attempt; not one in
+    # another kind of attempt, whose error must decline that one alone
+    if not number_rows(items) or self.curfn is None:
+        return False
+    attempt = f"number-rows:{self.fnkey(self.curfn)}"
+    if self.is_declined(attempt) or (self.xtry != "" and not self.xtry.startswith("number-rows:")):
+        return False
+    if self.xtry == "":
+        self.xtry = attempt
+    return True
+
+
 def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool = False) -> Val:
     m = dyn_memo_of(self, n) if self.drying > 0 and n.memo > 0 and want == "dyn" and not returnctx and not resultsoft else None
     if m is None or not m.dried:
@@ -1762,6 +1779,12 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         items: list[Val] = []
         kept: dict[int, Val] = {}  # (tuples of promoting ints, which the list holds as they are: held)
         given = et != ""
+        if not given and not soft and not self.dyn_policy(n.line) and not int_lists() and number_rows_attempt(self, n.kids):
+            # (rows of ints and of floats: lists of their union, as if annotated so, where the
+            # first row's type would reject a later one; not in a program whose lists of ints hold
+            # promoting ints, which the union holds in 64 bits: docs/python-int.md)
+            et = self.ctype("list", [self.union_type(["int", "float"])])
+            given = True
         jt = ""
         for e in n.kids:
             v = self.expr(e, et, returnctx, resultsoft)
@@ -1853,6 +1876,9 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         vkept: dict[int, Val] = {}
         given = kv[1] != ""
         kgiven = kv[0] != ""
+        if not given and not soft and not self.dyn_policy(n.line) and not int_lists() and number_rows_attempt(self, [n.kids[i] for i in range(1, len(n.kids), 2)]):
+            kv[1] = self.ctype("list", [self.union_type(["int", "float"])])  # (values that are rows of ints and of floats: as a list display's rows)
+            given = True
         jt = ""
         kj = ""
         for i in range(0, len(n.kids), 2):

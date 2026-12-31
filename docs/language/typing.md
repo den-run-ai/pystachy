@@ -281,7 +281,7 @@ the annotation that fixes it; the error itself usually names the annotation:
 |---|---|---|
 | `expected int, got str: 'xs' holds int items` | a list or dict given a scalar of another type after its first items (ints and floats join by themselves in a variable's own container) | the container with the union the error names: `names: list[int \| str] = []` |
 | `cannot infer the type of an empty list` | `[]` passed to a function (`total([])`), returned inside a display, or a branch's default | the parameter: `def total(xs: list[float]):` |
-| `expected int, got float`, at a display inside another | displays in one container whose lists hold different types (`{"a": [1, 2], "b": [0.5]}`) | the outer container: `groups: dict[str, list[int \| float]] = {...}` |
+| `expected int, got float`, at a display inside another | displays in one container whose lists hold different types (`{"a": [1, 2], "b": [half]}`; rows of number literals join by themselves) | the outer container: `groups: dict[str, list[int \| float]] = {...}` |
 | `cannot infer the type of field` | a field set to `None`, `[]` or `{}` in `__init__` and read before the method that fills it | the field where `__init__` sets it: `self.best: str \| None = None` |
 | `cannot infer the type of 'memo', an empty dict so far` | a container read before its first fill, or filled only by a function it is passed to | the variable: `memo: dict[int, int] = {}` |
 | `expected Circle[int, ...], got Circle[float, ...]` | objects of one class made with arguments of different types | the `__init__` parameter: `def __init__(self, radius: float):` |
@@ -827,7 +827,12 @@ a tuple held in a variable keeps its item types, and a loop over one of several 
 `float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a
-`list[tuple[str, int | float]]`. Tuples of other lengths join into a
+`list[tuple[str, int | float]]`. Rows of number literals, `[[1, 2], [2.5]]` or
+`{"mon": [12, 15], "tue": [14, 18.5]}`, are lists of `int | float`, where the rest of the
+function compiles so ([test](../../tests/programs/containers/number_rows.py),
+[declined](../../tests/errors/containers/number_rows_declined.py)); a row that holds a variable
+keeps the first row's type, and lists in other places do not join (`list[int]` is not a
+`list[int | float]`). Tuples of other lengths join into a
 [runtime-length tuple](#supported-types) of their items' one type, where it can hold them: a
 function that returns `(n,)` or `()` returns a `tuple[int, ...]`, and `[("a", ()), ("b", (1,))]`
 makes a `list[tuple[str, tuple[int, ...]]]` (each a new tuple, as

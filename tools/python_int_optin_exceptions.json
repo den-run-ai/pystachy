@@ -1200,6 +1200,22 @@
       "diagnostic": "tests/programs/numbers/numeric_compare_invariant.py:6: error: expected int, got float: 'ints' holds int items; annotate it with their union (ints: list[int | float] = ...)",
       "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/number_rows.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/number_rows.py:4: error: expected int, got float",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/number_rows.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/number_rows.py:4: error: expected int, got float",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     }
   ]
 }
