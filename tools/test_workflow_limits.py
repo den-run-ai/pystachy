@@ -350,6 +350,24 @@ class LimitTests(unittest.TestCase):
         pr_groups = {row["group"] for row in matrix_rows(job, "pull_request")}
         self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
 
+    def test_wasm_tool_calls_and_their_package_run_once_on_a_short_x86_row(self):
+        # (a PR's after native-aot-0's AOT quarter; a full run's in native-2, its shortest x86 group:
+        # opt-off-0's job reached 15 minutes with them in runs 52868684326 and 52876410872)
+        job = workflows()["ci.yml"]["jobs"]["verification"]
+        steps = {step.get("name"): step for step in job["steps"]}
+        wasm = steps["Run Python tool calls through both Wasm backends"]
+        package = steps["Upload the code mode package"]
+        for event, group in (("pull_request", "native-aot-0"), ("push", "native-2"), ("workflow_dispatch", "native-2")):
+            with self.subTest(event=event):
+                self.assertEqual(selected_rows(job, wasm["if"], event), [{"machine": "x86_64", "group": group}])
+        # (the package the full run's step builds, uploaded from that row once)
+        for event in ("push", "workflow_dispatch"):
+            self.assertEqual(selected_rows(job, package["if"], event), [{"machine": "x86_64", "group": "native-2"}])
+        self.assertEqual(selected_rows(job, package["if"], "pull_request"), [])
+        order = list(steps)
+        self.assertLess(order.index("Verify group"), order.index(wasm["name"]))
+        self.assertLess(order.index(wasm["name"]), order.index(package["name"]))
+
     def test_full_qualification_does_not_block_bootstrap_consumers(self):
         jobs = workflows()["ci.yml"]["jobs"]
         bootstrap = jobs["bootstrap"]
