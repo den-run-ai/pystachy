@@ -793,7 +793,7 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `python-free-0` through `python-free-4` | Rebuild with no Python on `PATH`; five disjoint fifths of the suite with that compiler. |
 | `ubsan-0` through `ubsan-5` | Sanitized compiler/runtime; six disjoint sixths of the JIT/AOT suite. |
 | `gc-self` | Collector-stressed self-compilation and identical-IR check. |
-| `gc-ir-0` through `gc-ir-3` | Four disjoint quarters of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each quarter also compares `runtime.py`. The x86-64 `gc-ir-0`, `gc-ir-1` and `gc-ir-3` jobs then each check a quarter of the Lean corpus; `gc-jit-1` checks the other. |
+| `gc-ir-0` through `gc-ir-3` | Four disjoint quarters of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each quarter also compares `runtime.py`. The x86-64 jobs then each check a fifth of the Lean corpus; `gc-jit-1` checks the other. |
 | `gc-jit-0`, `gc-jit-1` | Two disjoint halves of the JIT suite with program GC stress, one case in 16 of each half with the compiler stressed too. Execution uses its own weighted partition, independently of the identity quarters. The x86-64 `gc-jit-0` job then runs runtime ABI, cache, GC and generated-code ASan controls. |
 | `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. `gc-aot-0` then runs the shared pytest example assertions. |
 | `dynany-optin-0` through `dynany-optin-2` | Three disjoint thirds of `tests/programs/`, opted into dynamic `Any`, compared with a fresh pinned-CPython oracle in JIT and AOT. `dynany-optin-0` then runs native thread-stack controls. |
@@ -946,7 +946,7 @@ would each take about 11.2 minutes of work, over the ten-minute target, and thre
 Identity ran in thirds since the typed-IR verifier, which the IR check runs under stress too, made
 each x86-64 half take about 11.5 minutes, against 8 on v0.6.1, and one reach the 15-minute limit.
 It runs in quarters since x86-64 thirds, with a third of the Lean corpus each, took up to 13.9
-minutes. Self-compilation, the four identity quarters and the five execution suites use separate runners
+minutes, and one reached the limit in run 52935022836. Self-compilation, the four identity quarters and the five execution suites use separate runners
 and report their own durations.
 The final gate requires all ten groups, both execution modes, the intervals (1,000 for `gc-ir`
 and the samples' compiler, 0 for the program-stressed runs' compiler, 1 for every program),
@@ -1217,10 +1217,9 @@ Lint and verification cache only the pinned release archive. `tools/setup_lean.p
 its SHA-256 on every restore, downloads a verified replacement for a missing or corrupt
 archive, and extracts a fresh toolchain. Compiled checkers and proof results are not cached.
 
-Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1`, `gc-ir-0`,
-`gc-ir-1` and `gc-ir-3` groups each run a quarter of `make check-lean-corpus` (`--shard 0/4`,
-`1/4`, `2/4` and `3/4`, every fourth program of one sorted selection) in four workers after their
-verify groups: the
+Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1` and `gc-ir-0`
+to `gc-ir-3` groups each run a fifth of `make check-lean-corpus` (`--shard 0/5` to `4/5`, every
+fifth program of one sorted selection) in four workers after their verify groups: the
 corpus tool's tests
 (`tools/test_lean_corpus.py`), then each dynamic-`Any` test program compiled by
 the hosted compiler, failing unless Lean proves every dynamic payload read guarded
@@ -1264,7 +1263,9 @@ job showed: in `native-aot-1`, after that row's AOT quarter, the release PR's 28
 checks the programs at positions I modulo N of those the file names. Each row uploads
 `lean-ratchet.json`, with each program's seconds. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
-All sweeps use two local processes within existing jobs and their 15-minute limits.
+The corpus, promoting-int and storage sweeps and the ratchet use four local processes, the bounded
+guard proofs two, within existing jobs and their 15-minute limits; storage in two took `scaling`
+to its limit in run 52935022836.
 On full runs, the corpus and integer proofs start after the verify group finishes;
 runtime-cache and program-cache probes retain their own job. This keeps those
 cache checks from sharing a time budget with the complete Lean corpora.

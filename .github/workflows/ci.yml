@@ -152,7 +152,7 @@ jobs:
           esac
 
       - name: Opt-in, widening and Lean corpus CPython dependencies
-        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-2') || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-3') && matrix.machine == 'x86_64')
+        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-2') || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-2' || matrix.group == 'gc-ir-3') && matrix.machine == 'x86_64')
         run: python3 -m pip install "$(sed -n '/^typing_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^mypy_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^librt==/p' tools/requirements-dev.txt)" "$(sed -n '/^ast-serialize==/p' tools/requirements-dev.txt)"
 
       - name: Workload pytest oracle dependency
@@ -187,15 +187,18 @@ jobs:
           PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
             tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'
 
-      # Exhaustive Lean corpora stay in full verification, in four quarters (gc-jit-1 and three
-      # gc-ir rows); every PR retains the kernel, checker negative controls and bounded union/null
-      # proofs in Lint and native-aot-1 (python-int-optin-2 in full runs, beside scaling's storage
-      # proofs): contracts took 10 minutes and timed out on slow runners (#2043), and scaling took up
-      # to 14.4 with both proofs and the stack-size controls.
-      # Each proof command uses two local processes and finishes before the next begins.
+      # Exhaustive Lean corpora stay in full verification, the dynamic-Any corpus in five fifths
+      # (gc-jit-1 and the four gc-ir quarters; a third took gc-ir-1 to the 15-minute limit in main's
+      # run 52935022836); every PR retains the kernel, checker negative controls and bounded
+      # union/null proofs in Lint and native-aot-1 (python-int-optin-2 in full runs, beside scaling's
+      # storage proofs): contracts took 10 minutes and timed out on slow runners (#2043), and scaling
+      # reached the limit with both proofs and the stack-size controls in run 52935022836.
+      # Each proof command finishes before the next begins. The corpus, promoting-int and storage
+      # sweeps use four local processes after the verify group, on an idle four-CPU runner, as the
+      # qualification job's Lean ratchet runs these checks; the bounded guard proofs use two.
       # The pinned release archive is for x86_64 Linux.
       - name: Cache the pinned Lean release archive
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-2' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         timeout-minutes: 3
         with:
@@ -203,7 +206,7 @@ jobs:
           key: lean-${{ runner.os }}-${{ runner.arch }}-7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d
 
       - name: Lean proofs of compiler guard obligations
-        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')
+        if: matrix.machine == 'x86_64' && (matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || matrix.group == 'gc-ir-2' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')
         env:
           VERIFY_GROUP: ${{ matrix.group }}
         run: |
@@ -213,18 +216,21 @@ jobs:
           case "$VERIFY_GROUP" in
             gc-jit-1)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 0/4 --report build/verify/lean-corpus.json'
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 0/5 --report build/verify/lean-corpus.json'
               PATH="$lean_bin:$PATH" \
-                make check-lean-int LEAN_INT_FLAGS='--jobs 2 --report build/verify/lean-int.json' ;;
+                make check-lean-int LEAN_INT_FLAGS='--jobs 4 --report build/verify/lean-int.json' ;;
             gc-ir-0)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 1/4 --report build/verify/lean-corpus.json' ;;
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 1/5 --report build/verify/lean-corpus.json' ;;
             gc-ir-1)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 2/4 --report build/verify/lean-corpus.json' ;;
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 2/5 --report build/verify/lean-corpus.json' ;;
+            gc-ir-2)
+              PATH="$lean_bin:$PATH" \
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 3/5 --report build/verify/lean-corpus.json' ;;
             gc-ir-3)
               PATH="$lean_bin:$PATH" \
-                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 3/4 --report build/verify/lean-corpus.json' ;;
+                make check-lean-corpus LEAN_CORPUS_FLAGS='--jobs 4 --shard 4/5 --report build/verify/lean-corpus.json' ;;
           esac
           case "$VERIFY_GROUP" in
             native-aot-1|python-int-optin-2)
@@ -234,7 +240,7 @@ jobs:
           case "$VERIFY_GROUP" in
             scaling)
               PATH="$lean_bin:$PATH" \
-                make check-lean-storage LEAN_STORAGE_FLAGS='--jobs 2 --report build/verify/lean-storage.json' ;;
+                make check-lean-storage LEAN_STORAGE_FLAGS='--jobs 4 --report build/verify/lean-storage.json' ;;
           esac
 
       - name: Require C, embedding and extension FFI coverage

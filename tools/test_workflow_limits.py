@@ -685,7 +685,7 @@ class LimitTests(unittest.TestCase):
                          for group in ("runtime-cache", *(f"{family}-{index}"
                                                          for family in ("dynany-optin", "python-int-optin")
                                                          for index in range(3)))] +
-                        [{"machine": "x86_64", "group": group} for group in ("gc-jit-1", "gc-ir-0", "gc-ir-1", "gc-ir-3")])
+                        [{"machine": "x86_64", "group": group} for group in ("gc-jit-1", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-ir-3")])
             with self.subTest(event=event):
                 self.assertCountEqual(selected_rows(job, install["if"], event), expected)
 
