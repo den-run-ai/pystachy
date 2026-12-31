@@ -417,6 +417,9 @@ def gen_ann(self, n: Node) -> str:
         BAREANN[0] = 2
         BARELINES[n.line] = True
         BARELINES[self.line] = True
+    if n.kind == "index" and (n.kids[0].kind == "name" or n.kids[0].kind == "attr") and self.typing_ref(n.kids[0]) in ("AsyncIterator", "AsyncIterable", "AsyncGenerator"):
+        # (an async generator's object leaves no async for: coroutines.agen_call)
+        return "!AsyncIterator, AsyncIterable and AsyncGenerator are supported as an async generator function's return annotation, not here: iterate an async generator where its call makes it (async for x in f(...)), or an object of a class whose __aiter__ returns one with an async def __anext__"
     return "!unsupported type annotation"
 
 def gen_galias_class(self, c: str) -> bool:

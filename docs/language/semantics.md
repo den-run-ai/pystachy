@@ -453,8 +453,8 @@ into it, runs the manager's `__exit__` as CPython does, and `contextlib.contextm
 generator through these calls (see [context managers](#context-managers)).
 
 `close()` is supported as a statement; its value (what a generator returns as it closes, in
-CPython 3.13) is not. `throw(type, value, traceback)`, async generators and frame
-introspection are not supported, nor `yield from` of an iterator that is no generator in a
+CPython 3.13) is not. `throw(type, value, traceback)` and frame introspection are not
+supported, nor `yield from` of an iterator that is no generator in a
 generator that takes a value from `send()` (CPython sends the value on to the iterator, which has
 no `send()`). A generator the program drops while it is suspended is not closed (see
 [deviations](compatibility.md#memory-and-resource-lifetime)).
@@ -464,8 +464,9 @@ no `send()`). A generator the program drops while it is suspended is not closed 
 `async def`, `await`, `async with`, `async for` and asynchronous comprehensions compile natively
 (PEP 492, PEP 530). A coroutine runs on the program's one thread and suspends only where it
 awaits; `asyncio` runs coroutines as tasks on that thread, without I/O
-([differences](../../lib/compatibility.md#asyncio)). Async generators and asynchronous generator
-expressions are not supported yet.
+([differences](../../lib/compatibility.md#asyncio)). An async generator (PEP 525) compiles where
+`async for` iterates the object its call makes, and so does an asynchronous generator expression
+(`(x async for x in it)`, or an `await` in a generator expression) where `async for` iterates it.
 
 | Form | Behavior |
 |---|---|
@@ -478,15 +479,22 @@ expressions are not supported yet.
 | `Coroutine[Y, S, R]` | An annotation of a variable, parameter, field or list item (`typing`'s or `collections.abc`'s) with `None` or `Any` as `Y` and `S` |
 | `async with A() as a, B() as b:` | Awaits `__aenter__()`, binds its value, then awaits `__aexit__()` as the block ends: with the exception that leaves it (`type, value, tb`), which a true result suppresses, or with `None, None, None` at its end and where it `break`s, `continue`s or `return`s. The managers are objects of the program's classes that define both methods, which CPython looks up before `__aenter__()` runs |
 | `async for x in it: ... else: ...` | Calls `it.__aiter__()` once, then awaits its `__anext__()` for each item until that raises `StopAsyncIteration`, which ends the loop as exhaustion does (the `else` block runs); a `StopAsyncIteration` that the body raises goes on. `it` is an object of a class that defines `__aiter__`, which returns one whose class defines `__anext__` |
+| `async def g(...)` that yields, in `async for x in g(...)` | An async generator: each step runs `g` to its next `yield` (the item) or its end (exhaustion), suspending the loop's coroutine where `g` awaits, and passing what is thrown into that coroutine (a task's cancellation) into `g`'s await. A `StopAsyncIteration` or `StopIteration` that leaves `g` is `RuntimeError: async generator raised StopAsyncIteration` (or `StopIteration`). Its type comes of `AsyncGenerator[Y, None]`, `AsyncIterator[Y]` or `AsyncIterable[Y]`, or of its first `yield`. Where the loop is left with `g` suspended (`break`, `return`, an exception, a cancellation), `g` is dropped: nothing of `g` runs then, as no `yield` of `g` may be where closing it would run code. CPython closes it later, through the event loop |
 | `[e async for x in it if c]`, `{...}`, `{k: v ...}` | Asynchronous comprehensions: `async for` clauses, first or later, mixed with `for` and `if` clauses, and `await` in the element and conditions |
 | An object without the protocol | CPython 3.13's message, at compile time where the manager's or iterable's class lacks a method (`'X' object does not support the asynchronous context manager protocol (missed __aexit__ method)`, `'async for' requires an object with __aiter__ method, got list`), and as the program runs where `__aenter__()`, `__aexit__()` or `__anext__()` gives something that is not awaitable (`'async for' received an invalid object from __anext__: int`) |
 
 A coroutine yields `None` to the code that runs it, and is sent `None`: an `__await__` that
 yields a value, `send()` of a value other than `None`, `@types.coroutine` generators and the
 coroutine's attributes (`cr_await`, `cr_frame`, `__name__`) are compile-time errors, and so are
-`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, async
-generators (an `async def` that yields) and asynchronous generator expressions
-(`(x async for x in it)`, or an `await` in a generator expression). A coroutine whose return type
+`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, an
+asynchronous generator expression anywhere but the `async for` that iterates it (`list()`,
+`sum()` and the other consumers of an iterable take none, as CPython raises `TypeError`: an async
+generator is no iterable; nor may one be stored first, `g = (await f(x) for x in xs)` before
+`[y async for y in g]`, which CPython runs), and an async generator's object anywhere but the `async for` that
+iterates it as the call makes it (stored, passed, returned or awaited; its `__anext__()`, `asend()`, `athrow()` and
+`aclose()`; `aiter()` and `anext()` of it), a `yield` whose value is read, and a `yield` in a
+`try` statement or a `with` or `async with` block of one.
+ A coroutine whose return type
 cannot hold `None` and that reaches its end, as where an `async with`'s `__aexit__` suppresses
 what its block raises, raises `RuntimeError`, as such a function does. A
 coroutine that is never awaited writes no `RuntimeWarning`, one that the program drops while it

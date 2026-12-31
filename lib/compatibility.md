@@ -2465,7 +2465,7 @@ CPython's `asyncio/futures.py`, `tasks.py`, `runners.py`, `timeouts.py`, `except
 `__init__.py` with marked edits, the messages of its C accelerator (`_asyncio`), and subset
 implementations of `events.py`, `base_events.py` and `coroutines.py` (lib/provenance.md). The
 event loop runs on the program's one thread, with no I/O: `asyncio.run()`, `Runner`, `sleep()`,
-`create_task()`, `gather()`, `wait()`, `as_completed()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
+`create_task()`, `gather()`, `wait()`, `as_completed()`, `shield()`, `wait_for()`, `timeout()`, `timeout_at()`, `Task.cancel()` with
 `CancelledError` and its message, `cancelling()` and `uncancel()`, `current_task()`,
 `all_tasks()`, `ensure_future()`, `new_event_loop()`, `get_event_loop()`, `run_until_complete()`,
 `run_forever()`, `stop()`, `call_soon()`, `call_later()` and `call_at()` with their handles, and
@@ -2490,8 +2490,11 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   out ([error test](../tests/errors/library/lib_asyncio_priority_queue.py)). A lock's, a
   condition's or a semaphore's repr shows its hash for its address.
 
-- **`gather()` takes awaitables of one type**, whose results make its list: coroutines of
-  different result types are rejected
+- **`gather()` takes awaitables of one result type**, whose results make its list: of any kinds
+  given one by one, up to eight (a task beside a coroutine, a shield, another gathering, a
+  future of the loop), each made a future in CPython's order and the same object waited for once
+  ([test](../tests/programs/library/lib_asyncio_gather_kinds.py)); more than eight must be of
+  one type. Awaitables of different result types are rejected
   ([error test](../tests/errors/library/lib_asyncio_gather_mixed.py)). A list unpacked as all of
   its arguments, `gather(*aws)`, gives its results in the list's order, `[]` for an empty list
   ([test](../tests/programs/library/lib_asyncio_gather_list.py),
@@ -2523,14 +2526,47 @@ its coroutine's steps through `lib/_pystachy_coro.py` (docs/internals.md#corouti
   ([test](../tests/programs/library/lib_asyncio_as_completed.py),
   [timeout](../tests/programs/library/lib_asyncio_as_completed_timeout.py)), and also rejects a
   single future ([error test](../tests/errors/library/lib_asyncio_as_completed_future.py)).
-- **Not supported:** `shield()`, `to_thread()`,
+- **`shield()` gives an object of its own**, which awaits as CPython's outer future does
+  ([test](../tests/programs/library/lib_asyncio_shield.py)), also for a finished task, where
+  CPython gives the task itself ([deviation](../tests/deviations/lib_asyncio_shield_done.py)).
+  `ensure_future()` gives it as it is, as it gives what `gather()` returns, and `shield()`,
+  `wait()` and `as_completed()` take both
+  ([test](../tests/programs/library/lib_asyncio_shield_futures.py)).
+- **Not supported:** `to_thread()`,
   `loop.run_in_executor()`, `run_coroutine_threadsafe()` and eager tasks raise
   `NotImplementedError` with a remedy ([deviation](../tests/deviations/lib_asyncio_not_supported.py));
-  `set_exception_handler()` too. Code that uses what `shield()` returns is rejected at
-  compile time, as a use of `None`. There are no task groups, streams, subprocesses, transports,
+  `set_exception_handler()` too. There are no task groups (`TaskGroup` raises exception groups, which a compiled program
+  cannot make), streams, subprocesses, transports,
   signal handlers or event loop policies; `iscoroutinefunction()` is missing. A coroutine is the only thing a task runs, and anything else is an error at compile
   time ([error test](../tests/errors/library/lib_asyncio_task_not_coroutine.py)), as is an
   awaitable object of another class given to `ensure_future()` or `gather()`.
+- **What core asyncio does not cover.** Sixty-four programs written as asyncio's documentation
+  uses it were compiled as JIT and AOT, under GC stress, with the IR check and with each opt-in:
+  producers and consumers ([worker pool](../tests/programs/library/lib_asyncio_worker_pool.py),
+  [broadcast](../tests/programs/library/lib_asyncio_broadcast.py)), `gather()` with a failing task, cancellation during
+  `sleep()` and `Queue.get()` ([test](../tests/programs/library/lib_asyncio_queue_get_cancel.py)), of a task that awaits
+  `gather()` ([test](../tests/programs/library/lib_asyncio_gather_cancel_outer.py)) and of nested `async with` blocks
+  ([test](../tests/programs/library/lib_asyncio_async_with_cancel.py)), `wait_for()` and timeouts, contended locks and
+  semaphores, events, nested tasks, an exception crossing three awaits
+  ([test](../tests/programs/library/lib_asyncio_await_chain.py)), a generator interleaved with a coroutine
+  ([test](../tests/programs/library/lib_asyncio_generator_mix.py)), `Runner` ([test](../tests/programs/library/lib_asyncio_runner.py)) and
+  async generators. All matched CPython but these, which are errors at compile time or raise
+  `NotImplementedError` with a remedy:
+  - `gather(..., return_exceptions=True)` and `to_thread()` raise `NotImplementedError`.
+  - A future of `loop.create_future()` that a callback sets to a value: `set_result(42)` raises
+    `NotImplementedError` in the callback, and the loop then has nothing to run. Annotated
+    `asyncio.Future[int]`, the future cannot be awaited
+    ([error test](../tests/errors/library/lib_asyncio_future_await.py)).
+  - A bare `asyncio.Queue()`, which compiles where the module opts in to
+    [dynamic `Any`](../docs/dynamic-any.md), and `PriorityQueue`, whose annotation
+    `asyncio.PriorityQueue[...]` is reported as an unsupported type annotation.
+  - `gather()` of awaitables of different result types.
+  - A set of background tasks that their done callbacks empty
+    (`task.add_done_callback(tasks.discard)`): a done callback takes a `Future`, which `discard()`
+    of a set of tasks does not take, and `tasks.discard(asyncio.current_task())` fails too, as
+    `current_task()` gives the base class of every task. Where the set's annotation names
+    `asyncio.Task[...]`, either error is reported as an unsupported type annotation there.
+  - `TaskGroup`, and `inspect.iscoroutinefunction()`.
 - **What CPython reports as objects are freed** is not reported: a task's exception that no code
   retrieved ([deviation](../tests/deviations/lib_asyncio_never_retrieved.py)), a task destroyed
   while pending and a coroutine never awaited. `get_event_loop()` without a loop makes one with no

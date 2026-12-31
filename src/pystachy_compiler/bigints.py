@@ -1054,6 +1054,8 @@ def gen_big_dict_call(self, o: Val, m: str, kx: Val, k: str, d: Val, has: bool, 
         self.place(end)
         v = Val(self.phi(ph), BIG)
     elif m == "pop":
+        if not has and k != "":
+            self.bytes_lookup(kx, targs(o.t)[0], "pys_dict_has", [f"ptr {o.v}", f"i64 {k}"], x)  # (a bytes key's KeyError: exceptions.py)
         v = Val(self.rt(self.dict_key_fn("pys_dict_big_pop", kx), BIGLL, [f"ptr {o.v}"] + self.dict_key_args(kx, k) + [f"i64 {'1' if has else '0'}", f"i64 {self.big_lo(d).v}", f"ptr {self.big_hi(d).v}"], x), BIG)
     else:
         v = Val(self.rt(self.dict_key_fn("pys_dict_big_setdefault", kx), BIGLL, [f"ptr {o.v}"] + self.dict_key_args(kx, k) + [f"i64 {self.big_lo(d).v}", f"ptr {self.big_hi(d).v}"], x), BIG)

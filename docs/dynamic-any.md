@@ -838,8 +838,8 @@ instances`), whatever its arguments (`tests/programs/inference/dynany_iterator_c
 
 Legacy iteration through `__getitem__` and the `__len__`/`__getitem__` reverse
 fallback remain unsupported, as in typed code. This prototype does not add
-`__length_hint__`, generator `throw()` through `Any` (an exception cannot become an `Any`
-value), or generator `StopIteration.value`.
+`__length_hint__`, or generator `throw()` through `Any` (an exception cannot become an `Any`
+value).
 
 A generator held in `Any` takes `send()` and `close()` as typed code compiles them: a sent
 value reaches the yield where the generator is suspended, unboxed to its send type with the

@@ -5,13 +5,14 @@ from src.pystachy_compiler.bigints import converts, promoting_arg
 from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
+from src.pystachy_compiler.frames import FmtArgs
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
-from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS, STAR_LISTS
+from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS, STAR_LISTS, MIXED_GATHERS, MIXED_GATHER_MAX
 from src.pystachy_compiler.structs import STRUCT_FNS
 from src.pystachy_compiler.syntax import Node, made_var, mk
 from src.pystachy_compiler.unions import ANNTYPES, ann_open, ann_returns, ann_site, ann_takes, field_value
@@ -224,6 +225,9 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
                 scan_args.append(("ptr " if j == 0 else "i64 ") + v.v)
             return Val(self.rt("pys_bytes_scan", "i64", scan_args), "int")
         if f.s in self.funcs:
+            mixed = gen_mixed_gather(self, n, f, args, want, resultsoft, quiet)
+            if mixed is not None:
+                return mixed
             self.copy_private(f.s)
             return self.call_fn(self.funcs[f.s], [], args, want, resultsoft=resultsoft, quietret=quiet)
         if f.s in self.aliases and f.s not in self.gtypes:
@@ -446,6 +450,8 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 self.err(f"unpacking a {typestr(v.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
         else:
             pos.append(a if pure_arg(a) else self.vnode(self.expr(a, aw)))
+    fa = FmtArgs(who)  # (the names dict()'s keywords have given: format_kw)
+    merged = 0
     for ai in range(len(ka)):
         a = ka[ai]
         if a.kind == "kw":
@@ -484,6 +490,16 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 if dynh.v != "":
                     return self.dyn_method_found(receiver, f.s, pos + kws, dynh)
                 return self.call(mk("call", n.s, n.line, [f] + pos + kws), want, resultsoft, typeargs)
+        if who == "dict()" and (a.kind == "dstar" or ai + 1 == len(ka) or ka[ai + 1].kind == "dstar"):
+            # (the builtin dict(), whose keywords a display would let repeat: CPython's TypeError
+            # as the group that repeats a name merges, before a later group runs, as str.format()'s
+            # and dict()'s other keywords check them (format_kw); what follows is unreachable)
+            self.line = n.line
+            for k in kws[merged:]:
+                if not self.format_kw(fa, k.s, Val("", "")):
+                    self.place(self.label())
+                    self.blk.dead = True
+            merged = len(kws)
     out = pos + kws
     if printing and len([a for a in out if a.kind == "starred"]) > 0:
         return self.print_star(n, out)
@@ -1155,6 +1171,63 @@ def gen_star_list(self, n: Node, f: Node, args: list[Node], want: str) -> Val | 
         return None
     kws = [a for a in args if a.kind == "kw" or a.kind == "dstar"]
     return self.expr(mk("call", "", n.line, [mk("name", helper, f.line, []), pos[0].kids[0]] + kws), want)
+
+
+def gen_mixed_gather(self, n: Node, f: Node, args: list[Node], want: str, resultsoft: bool, quiet: bool) -> Val | None:
+    # asyncio.gather(a1, ..., aN), where f is lib's function that specs.MIXED_GATHERS names, of
+    # awaitables that its loop over one type cannot take: of different static types (a task beside
+    # a coroutine, a shield beside one) or of one that is no future (a shield's, a gathering's).
+    # The arguments are evaluated in order, then each is made a future at its own type, in order,
+    # as gather() makes them: ensure_future(), which wraps a coroutine in a task and gives any
+    # other future as it is (a shield or a gathering is taken as it is: ensure_future() of CPython's,
+    # a future, would give it so), but where a coroutine is the object an earlier argument of its
+    # type gave (only such an argument may be it), that one's task, as gather()'s arg_to_fut finds
+    # it. The helper of f's module for N of them takes them and their futures, and the rest
+    # (_pystachy_gather_children). Awaitables of one type that are futures or coroutines are
+    # gather()'s, given the values (their types are their values', which no speculative typing
+    # finds: its labels would number the rest of the function apart from gather()'s own code).
+    # None where the call is another: unpacked or keyword arguments (return_exceptions) keep
+    # gather()'s code. More than MIXED_GATHER_MAX awaitables of different kinds are an error here
+    if f.s.find("$") < 0:
+        return None
+    qual = self.funcs[f.s].mod + "." + short(f.s)
+    if qual not in MIXED_GATHERS or len(args) == 0 or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
+        return None
+    prefix = f.s[: f.s.rfind("$") + 1]
+    helper = prefix + MIXED_GATHERS[qual] + str(min(len(args), MIXED_GATHER_MAX))
+    ensure = prefix + "ensure_future"
+    if helper not in self.funcs or ensure not in self.funcs:
+        return None
+    line = n.line
+    vals = [self.vnode(self.expr(a, "")) for a in args]
+    ts = [self.vnodes[int(v.s)].t for v in vals]
+    if len([t for t in ts if t != ts[0]]) == 0 and not no_future(self, ts[0]):
+        self.copy_private(f.s)
+        return self.call_fn(self.funcs[f.s], [], vals, want, resultsoft=resultsoft, quietret=quiet)
+    if len(args) > MIXED_GATHER_MAX:
+        self.err(f"asyncio.gather() of more than {MIXED_GATHER_MAX} awaitables of different kinds is not supported: gather tasks only, or coroutines only, or await some of them first")
+    kids: list[Node] = []
+    for i in range(len(args)):
+        k = vals[i] if no_future(self, ts[i]) else mk("call", "", line, [mk("name", ensure, line, []), vals[i]])
+        if is_coro(ts[i]):
+            for j in range(i - 1, -1, -1):
+                if ts[j] == ts[i]:
+                    k = mk("ifexp", "", line, [mk("cmp", "is", line, [vals[i], vals[j]]), kids[j], k])
+        kids.append(self.vnode(self.expr(k, "")))
+    # (their results make one list: of one type)
+    rs = [self.dry(mk("call", "", line, [mk("attr", "result", line, [kids[i]])])) for i in range(len(args))]
+    if len([r for r in rs if r != rs[0]]) > 0:
+        self.err(f"asyncio.gather() of awaitables of different result types ({', '.join([typestr(r) for r in rs])}) is not supported: the list of their results would hold items of different types; gather awaitables of one result type, or await each")
+    # (and each one's future, which gather() holds: a shield's or a gathering's outer future)
+    futs = [mk("attr", "_outer", line, [kids[i]]) if no_future(self, ts[i]) else kids[i] for i in range(len(args))]
+    return self.expr(mk("call", "", line, [mk("name", helper, line, [])] + kids + futs), want)
+
+
+def no_future(self, t: str) -> bool:
+    # whether an awaitable of type t is no future that gather()'s loop takes: an object of a class
+    # of lib's asyncio.tasks that holds its outer future (_PystachyShield, _PystachyGathering)
+    c = self.classes[t].origin if t in self.classes and self.classes[t].origin != "" else t
+    return c == "asyncio$tasks$_PystachyShield" or c == "asyncio$tasks$_PystachyGathering"
 
 
 def gen_star_who(self, f: Node) -> str:

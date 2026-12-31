@@ -591,7 +591,6 @@ def gen_set_kind(self, et: str) -> str:
     # what tells the tables of sets of et from those of other elements (runtime.c's Set.kind): 0
     # ints, 1 strs or bytes, else the elements' descriptor (key_kind's, by its text)
     t = "int" if et == BIG else held(narrow_type(et))
-    self.excargs_key(t)  # (a program that reads an exception's args: what its KeyError keeps)
     return "0" if t == "int" else "1" if t == "str" or t == "bytes" else self.hash_desc(t)
 
 def gen_set_rekind(self, v: Val, et: str) -> Val:
@@ -926,7 +925,10 @@ def gen_smethod(self, o: Val, m: str, args: list[Node]) -> Val:
             self.key_error(v)
             self.place(l2)
             m = "discard"
-        self.rt("pys_set_discard" if m == "discard" else "pys_set_remove", "void", [ov, "i64 " + self.to_slot(k)], kx)
+        slot = self.to_slot(k)
+        if m == "remove":
+            self.bytes_lookup(k, et, "pys_set_has", [ov, "i64 " + slot], kx)  # (a bytes element's KeyError: exceptions.py)
+        self.rt("pys_set_discard" if m == "discard" else "pys_set_remove", "void", [ov, "i64 " + slot], kx)
         return none
     if m == "pop":
         return self.held_value(self.from_slot(self.rt("pys_set_pop", "i64", [ov]), et))  # (a tuple of ints: bigints.held)
@@ -1141,7 +1143,6 @@ def gen_key_kind(self, kt: str, dictionary: bool = False, built: bool = False) -
     # The marker preserves the original slots and records Python's hash/probe
     # scheme from insertion, including deletions; equality never rehashes keys.
     kt = "int" if kt == BIG else held(narrow_type(kt))  # (a promoting int's container holds ints, a tuple of them as a list holds it: bigints.py)
-    self.excargs_key(kt)  # (a program that reads an exception's args: what its KeyError keeps)
     if dictionary and dynamic_program() and not self.rtmode:
         if kt == "str" or kt == "bytes":
             return "3"  # 1 | KTAG: !s hashes, slots and probes, without a descriptor walk
@@ -1459,6 +1460,8 @@ def gen_nonekey(self, k: Val, none: str, fn: str, av: list[str], x: str, kt: str
     # keys cannot be None (none_key: one whose keys can looks None up as any key): the result is
     # then the slot none, or with none "" KeyError: None. dt: the dict's type, which types that
     # slot where none is given and its builder gives no type
+    if fn in ["pys_dict_getitem", "pys_dict_entry", "pys_dict_pop", "pys_dict_del"]:
+        self.bytes_lookup(k, kt, "pys_dict_has", av, x)  # (a bytes key's KeyError: exceptions.py)
     if not is_opt(k.t) or none_key(kt):
         return self.rt(fn, "i64", av, x, t)
     if none == "":

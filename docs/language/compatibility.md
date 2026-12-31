@@ -354,9 +354,8 @@ immediately ([deviation](../../tests/deviations/exc_syntax_error_truth.py)).
 args hold the `bytes` it could not decode, which no object value holds: reading them raises
 `NotImplementedError`, though catching, `str(e)` and `repr(e)` are CPython's
 ([deviation](../../tests/deviations/exc_args_decode_error.py)). So do the args of a `KeyError`
-the runtime raises for a key it cannot box as an object value (an object of the program's
-classes, a `bytes`, and a `str` in a program with a table of `bytes` keys, which the runtime
-holds as strs), those of lib's exceptions whose ports do not keep CPython's args (decimal's
+the runtime raises for a key that no object value holds (an object of the program's classes,
+also in a tuple, or a `bytes`), those of lib's exceptions whose ports do not keep CPython's args (decimal's
 signals and the classes of configparser, smtplib, http.client and urllib.error, whose CPython
 `__init__` assigns `self.args`), and those of an exception lib's code makes of an argument that
 cannot be an object value (subprocess's `CalledProcessError` of its command list)
@@ -507,11 +506,11 @@ or generator/async initializers retain eager formatting
   `StopIteration` terminates as `StopIteration`, not `RuntimeError`. A direct
   `raise StopIteration`/`next()` in the generator body, or any program with
   `try`/`with`, uses normal conversion ([deviation](../../tests/deviations/gen_pep479_no_try.py)).
-- **Generator return values:** `next()`/`send()`/`throw()` raise a value-less
-  `StopIteration`; `yield from` still gets the return value
-  ([deviation](../../tests/deviations/gen_stop_value.py)). Its `e.args`, and those of a
-  coroutine's that returns a non-scalar, raise `NotImplementedError` where a value other than
-  `None` was returned ([deviation](../../tests/deviations/gen_stop_args.py)).
+- **Generator return values:** the `StopIteration` that `next()`/`send()`/`throw()` raise
+  shows no value in `str()` and `repr()` ([deviation](../../tests/deviations/gen_stop_value.py));
+  its `e.args` and `e.value` hold the value, but a value that no object value holds (an
+  exception object, an object of a class deriving from a builtin container) raises
+  `NotImplementedError` where they are read ([deviation](../../tests/deviations/gen_stop_args.py)).
 - **Generator-expression setup:** the first iterable is evaluated immediately,
   but `range`/`enumerate`/`zip`/`reversed` validate arguments and dict/set iterators
   record size only on the first resume.
@@ -641,10 +640,16 @@ See [generator semantics](semantics.md#generators).
 
 See [coroutine semantics](semantics.md#coroutines).
 
-- **Not yet:** async generators and asynchronous generator expressions; `@types.coroutine`;
+- **Not supported:** an async generator's object outside the `async for` that iterates it as
+  the call makes it, so `asend()`, `athrow()` and `aclose()` of a stored one, which would need a
+  type of its own; a `yield` whose value is read or that is in a `try` statement or a `with` or
+  `async with` block of one; an asynchronous generator expression outside the `async for` that
+  iterates it, also one stored and iterated later, `g = (await f(x) for x in xs)` then
+  `[y async for y in g]` ([error tests](../../tests/errors/generators/agen_stored.py),
+  [stored expression](../../tests/errors/generators/agen_genexp_stored.py)); `@types.coroutine`;
   the attributes of a coroutine object (`cr_await`, `cr_frame`, `__name__`); `await` in a
   parameter's default. `asyncio` is a [port](../../lib/compatibility.md#asyncio) of its event
-  loop, futures, tasks, runners and timeouts.
+  loop, futures, tasks, runners and timeouts, without task groups, which need exception groups.
 - **Protocols:** an `async with` manager or `async for` iterable that is no object of the
   program's classes, or whose class lacks `__aenter__` and `__aexit__`, or `__aiter__` (whose
   result's class lacks `__anext__`): CPython raises `TypeError` as the program runs.
@@ -656,8 +661,8 @@ See [coroutine semantics](semantics.md#coroutines).
 - **Return types:** an unannotated coroutine that awaits itself before a return decides its
   type; one that returns a number on one path and ends without a value on another (annotate
   `-> int | None`).
-- **`StopIteration.value`** outside a `try` statement whose body only drives one coroutine
-  ([semantics](semantics.md#coroutines)), and using `close()`'s result.
+- **`StopIteration.value`** where a class of the program derives from `StopIteration` (catch it
+  by that class), and using `close()`'s result.
 
 ### Context managers
 
