@@ -4237,6 +4237,11 @@ def gen_obj_iterator(self, v: Val, none: str, missing: str, name: str = "__iter_
     it = self.protocol(v, name, [])
     if f.iters:
         return it
+    if is_gen(it.t) and name == "__iter__":
+        # (a generator that __iter__ returns, as itertools.chain(...) makes one, or one that it
+        # holds: an iterator, as CPython's generators are; a loop over it does not own it)
+        self.notnone(it, "TypeError: iter() returned non-iterator of type 'NoneType'")
+        return it
     if not self.is_iterator(it.t):
         self.err(f"iter() returned non-iterator of type '{tname(it.t)}': {short(v.t)}.__iter__ must return an iterator, an object whose class defines __next__, or iter(xs) of a list xs (-> Iterator[T])")
     self.notnone(it, "TypeError: iter() returned non-iterator of type 'NoneType'")

@@ -493,7 +493,8 @@ or generator/async initializers retain eager formatting
 - **Dropped suspended generators never close**, including at exit, so their
   `finally`/`with` cleanup is lost. A generator created as a `for` iterable closes
   when that loop exits, as do its `yield from` delegates when it is closed
-  ([deviation](../../tests/deviations/gen_finalization.py)).
+  ([deviation](../../tests/deviations/gen_finalization.py)); one that a class's `__iter__`
+  returns does not ([deviation](../../tests/deviations/iter_returns_generator_close.py)).
 - **Dropped coroutines are silent and never close.** A coroutine that is never awaited writes
   no `RuntimeWarning: coroutine '...' was never awaited`, and one dropped while suspended keeps
   its `finally` cleanup unrun; `close()` closes it as CPython does

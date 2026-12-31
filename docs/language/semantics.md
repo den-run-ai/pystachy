@@ -617,8 +617,12 @@ Membership uses `__contains__`, taking its result's truth; without it, membershi
 the supported iterator.
 
 An `__iter__` returns an iterator object: its own object or another class's object with a
-`__next__` method, whose return type gives the items. Its return annotation may be omitted
-(the returns decide it), name the class (`-> "C"`, `-> Self`) or be `Iterator[T]`. Loops,
+`__next__` method, whose return type gives the items, or a generator, as `itertools.chain(...)`
+or a generator expression makes one; a loop over the object does not own such a generator, which
+something else may hold, and so does not close it where it stops early
+([test](../../tests/programs/classes/iter_returns_generator.py),
+[deviation](../../tests/deviations/iter_returns_generator_close.py)). Its return annotation may be
+omitted (the returns decide it), name the class (`-> "C"`, `-> Self`) or be `Iterator[T]`. Loops,
 comprehensions, unpacking, `x in o`, `math.dist()` and the consumers above call `__next__`
 until it raises `StopIteration` or a subclass, also from a nested `next()`; any other
 exception propagates.
