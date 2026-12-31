@@ -356,7 +356,13 @@ class LimitTests(unittest.TestCase):
         qualification = jobs["qualification"]
         self.assertEqual(matrix_rows(bootstrap, "pull_request"), [{"machine": "x86_64"}])
         self.assertEqual(matrix_rows(bootstrap, "push"), [{"machine": "x86_64"}, {"machine": "aarch64"}])
-        self.assertEqual(qualification["if"], "github.event_name != 'pull_request'")
+        # (a PR's one row, the row its skipped job showed, runs the Lean ratchet on its sample, after a
+        # code bootstrap; full runs the archive and the corpus's six Lean ratchet shards)
+        self.assertEqual(qualification["if"],
+                         "github.event_name != 'pull_request' || needs.bootstrap.outputs.plan_x86_64 == 'code'")
+        self.assertEqual(matrix_rows(qualification, "pull_request"), [{"task": "lean-ratchet-pr"}])
+        self.assertEqual(matrix_rows(qualification, "push"),
+                         [{"task": task} for task in ("archive", *(f"lean-ratchet-{n}" for n in range(6)))])
         self.assertEqual(qualification["needs"], "bootstrap")
         self.assertEqual(jobs["verification"]["needs"], "bootstrap")
         self.assertEqual(jobs["pr-variants"]["needs"], "bootstrap")

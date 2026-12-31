@@ -237,55 +237,57 @@ class CommittedTests(unittest.TestCase):
 
     def test_full_runs_check_each_shard_once_and_prs_their_sample(self):
         jobs = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
-        # (a PR's x86 native-aot-1 and hosted check the halves of the PR sample, which every PR
-        # group writes, each half once)
-        steps = {step.get("name"): step for step in jobs["verification"]["steps"]}
-        step = steps["Lean ratchet"]
-        self.assertEqual(step["if"], "matrix.machine == 'x86_64' && github.event_name == 'pull_request' && "
-                                     "(matrix.group == 'native-aot-1' || matrix.group == 'hosted')")
-        # (the PR matrix, the first list of fromJSON(github.event_name == 'pull_request' && '[...]' || '[...]'))
-        self.assertLessEqual({"hosted", "native-aot-1"},
-                             set(json.loads(jobs["verification"]["strategy"]["matrix"]["group"].split("'")[3])))
-        self.assertEqual(step["env"]["VERIFY_GROUP"], "${{ matrix.group }}")
-        cache = steps["Cache the pinned Lean release archive"]["if"]
-        self.assertIn("matrix.group == 'native-aot-1'", cache)
-        self.assertIn("(github.event_name == 'pull_request' && matrix.group == 'hosted')", cache)
-        # (the step itself, with an inert make and Lean installer)
-        with tempfile.TemporaryDirectory() as directory:
-            bin_dir = Path(directory)
-            for name, text in (("make", 'printf "%s\\n" "$@"\n'), ("python3", 'echo "$0"\n')):
-                (bin_dir / name).write_text("#!/bin/sh\n" + text)
-                (bin_dir / name).chmod(0o755)
-            halves = {}
-            for group in ("native-aot-1", "hosted", "native-aot-0"):
-                done = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-c", step["run"]], capture_output=True,
-                                      text=True, timeout=10, cwd=directory,
-                                      env={"PATH": f"{bin_dir}:/usr/bin:/bin", "VERIFY_GROUP": group})
-                if group == "native-aot-0":
-                    self.assertNotEqual(done.returncode, 0)
-                    continue
-                self.assertEqual(done.returncode, 0, done.stderr)
-                target, flags = done.stdout.splitlines()
-                self.assertEqual(target, "lean-ratchet")
-                found = re.fullmatch(r"LEAN_RATCHET_FLAGS=--cases build/verify/pr-cases\.log --shard (\d+)/2 "
-                                     r"--jobs 4 --report build/verify/lean-ratchet\.json", flags)
-                self.assertIsNotNone(found, flags)
-                halves[group] = int(found.group(1))
-        self.assertEqual(sorted(halves.values()), [0, 1])
-        # (full runs check the whole corpus in rows of their own, in the qualification job that PRs
-        # skip as one check row: lean-ratchet-I checks shard I of N, each once)
+        # (no verify group runs it: the qualification job's one PR row, the row its skipped job
+        # showed, checks the PR sample, and its full-run rows the whole corpus, shard I of N each)
+        self.assertFalse([step for step in jobs["verification"]["steps"] if "lean-ratchet" in step.get("run", "")])
         job = jobs["qualification"]
-        self.assertEqual(job["if"], "github.event_name != 'pull_request'")
-        tasks = job["strategy"]["matrix"]["task"]
-        shards = [int(task.removeprefix("lean-ratchet-")) for task in tasks if task.startswith("lean-ratchet-")]
+        self.assertEqual(job["needs"], "bootstrap")
+        self.assertEqual(job["env"]["CI_BASE_SHA"], "${{ needs.bootstrap.outputs.base }}")
+        self.assertEqual(job["steps"][0]["with"]["fetch-depth"], "2")  # (the base, the merge's first parent)
+        # (fromJSON(github.event_name == 'pull_request' && '[PR]' || '[full]'))
+        pr_tasks, full_tasks = (json.loads(part) for part in job["strategy"]["matrix"]["task"].split("'")[3:6:2])
+        self.assertEqual(pr_tasks, ["lean-ratchet-pr"])
+        shards = [int(task.removeprefix("lean-ratchet-")) for task in full_tasks if task.startswith("lean-ratchet-")]
         steps = {step.get("name"): step for step in job["steps"]}
-        run = steps["Lean ratchet"]["run"]
-        count = re.search(r"--shard \$\{TASK#lean-ratchet-\}/(\d+) ", run)
-        self.assertIsNotNone(count, run)
+        step = steps["Lean ratchet"]
+        count = re.search(r'flags="--shard \$\{TASK#lean-ratchet-\}/(\d+)"', step["run"])
+        self.assertIsNotNone(count, step["run"])
         self.assertEqual(shards, list(range(int(count.group(1)))))
-        self.assertEqual(steps["Lean ratchet"]["env"]["TASK"], "${{ matrix.task }}")
+        self.assertEqual(step["env"]["TASK"], "${{ matrix.task }}")
         for name in ("Cache the pinned Lean release archive", "Lean ratchet", "Upload Lean ratchet report"):
             self.assertIn("startsWith(matrix.task, 'lean-ratchet-')", steps[name]["if"])
+        self.assertIn("build/verify/pr-selection.json", steps["Upload Lean ratchet report"]["with"]["path"])
+        # (the step itself, with an inert make, Lean installer and PR sampler)
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory, "bin")
+            bin_dir.mkdir()
+            (bin_dir / "make").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            (bin_dir / "python3").write_text(
+                '#!/bin/sh\ncase $1 in\n  tools/setup_lean.py) echo /lean ;;\n'
+                '  tools/ci_sample.py) [ -n "$SAMPLE" ] || exit 1\n'
+                '    printf "%s\\n" "$SAMPLE" > "$3"; echo "$CI_BASE_SHA" > "$5" ;;\n  *) exit 2 ;;\nesac\n')
+            for stub in bin_dir.iterdir():
+                stub.chmod(0o755)
+            for task in ("lean-ratchet-pr", *(f"lean-ratchet-{shard}" for shard in shards), "lean-ratchet-pr"):
+                failing = task == "lean-ratchet-pr" and Path(directory, "build/verify/pr-cases.log").is_file()
+                env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "TASK": task, "CI_BASE_SHA": "a" * 40,
+                       "SAMPLE": "" if failing else "tests/programs/x/a.py"}
+                done = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-c", step["run"]], capture_output=True,
+                                      text=True, timeout=10, cwd=directory, env=env)
+                with self.subTest(task=task, failing=failing):
+                    if failing:  # (a sampler that fails fails the step, before the ratchet)
+                        self.assertNotEqual(done.returncode, 0)
+                        self.assertEqual(done.stdout, "")
+                        continue
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    selection = ("--cases build/verify/pr-cases.log" if task == "lean-ratchet-pr"
+                                 else f"--shard {task.removeprefix('lean-ratchet-')}/{len(shards)}")
+                    self.assertEqual(done.stdout.splitlines(), [
+                        "lean-ratchet",
+                        f"LEAN_RATCHET_FLAGS={selection} --jobs 4 --report build/verify/lean-ratchet.json"])
+            self.assertEqual(Path(directory, "build/verify/pr-cases.log").read_text(), "tests/programs/x/a.py\n")
+            self.assertEqual(Path(directory, "build/verify/pr-selection.json").read_text(), "a" * 40 + "\n")
+
 
 if __name__ == "__main__":
     unittest.main()

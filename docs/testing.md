@@ -510,7 +510,8 @@ Markdown/docs-only PRs run Lint and submission format checks plus a lightweight
 `Verification` check. The legacy DCO job always skips, preserving its required check name.
 The x86-64 bootstrap worker classifies the tested merge commit's
 changes against its base. The documentation plan skips toolchain setup, builds and
-verification/variant workers. The full-only qualification job skips on every PR.
+verification/variant workers. On a code PR the qualification job runs one row, the Lean
+ratchet on the PR's sample; the documentation plan skips it.
 Renaming a source file into `docs/` still selects code verification.
 Classification verifies the immutable event merge SHA and its PR-head parent. If
 GitHub generated that merge against a newer base than the event payload records,
@@ -669,8 +670,8 @@ for setup, reporting and artifact upload. A budget-limited report is marked inco
 
 ### PR budget
 
-A code PR can create **19 workflow job rows**, including the skipped full-only qualification
-and legacy DCO jobs, plus the submission format job. Lint enforces at most **19 jobs across
+A code PR can create **19 workflow job rows**, including the qualification job's one PR row
+and the skipped legacy DCO job, plus the submission format job. Lint enforces at most **19 jobs across
 all PR workflows**, **four native AOT shards and two workers per other task group**, and
 **15 minutes per job**
 (`tools/test_workflow_limits.py`). Path filters cannot hide a matrix
@@ -679,15 +680,15 @@ from the budget. Each test runner uses at most four processes within its worker.
 | PR work | Jobs | Coverage |
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
-| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter and the Lean ratchet on the second half of the selected cases. The first safety worker compares the other half, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters; the second worker then runs the Lean ratchet on the first half of the selected cases, the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
+| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter. The first safety worker compares the other half, since one job neared 15 minutes. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters; the second worker then runs the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
 | Native JIT and variants (variants workers) | 2 | Seven sampled configurations, three and four, each worker's runtimes built side by side first; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. The job keeps its name. |
 | Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half; shared pytest example APIs and native runner qualification. |
 | Contracts | 1 | The fourth JIT quarter, then complete IR/runtime/FFI and behavioral contract checks. |
 | Compiler GC | 1 | Collector-stressed self-compilation, alone while it runs, within its own 10-minute bound; then the selected cases JIT and AOT with GC stress. |
 | Benchmarks | 1 | Correctness, BLAS and large upstream regex; the back-out check on the selected cases' other half. |
-| Full-only qualification | 1 skipped | O0 bootstrap comparison and native archive smoke run on main/manual CI. |
+| Qualification | 1 | The Lean ratchet on the selected cases' programs, after the bootstrap, in a row of its own: with the rest of a native AOT worker it reached 15 minutes. Main/manual CI run its O0 bootstrap comparison, native archive smoke and whole-corpus ratchet rows instead. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
 | Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates the title and description. |
 
@@ -711,7 +712,7 @@ The two variants workers reuse the same verified bootstrap as the verification g
 Every consumer checks source bytes, commit, architecture, toolchain,
 workflow run and artifact hashes. Runtime caches stay private; Python-free and sanitized builds
 remain independent. Pip downloads are cached by the pinned dependency files.
-The separate full-run qualification job reuses that run's x86-64 bundle and runs
+On full runs the separate qualification job reuses that run's x86-64 bundle and runs
 `python3 tools/check_bootstrap_tier.py build/ci-bootstrap`.
 It forces the production Make recipe to rebuild with an O0 temporary compiler and an O2 final
 compiler, using the same checkout and a private runtime cache, with `PYSTACHY_DEBUG_LINES=0` because
@@ -730,7 +731,7 @@ The aggregate requires every exact case/mode pair once and the producer's bootst
 including the native baselines deferred by opt-in checks. Each JIT quarter shares a job whose
 other steps leave room for it (step times of PR runs 52829965355 and 52856419955 on the release PR's
 sample of 388 cases, whose runners differed in speed by up to 1.5 times). CI creates 16 job
-rows, including the skipped qualification row; all PR workflows together create 19.
+rows, including the qualification row; all PR workflows together create 19.
 The compact cache/GC group finishes both parallel cache checks before starting its
 collector-stressed self-compilation, preserving the latter's ten-minute bound without
 three competing compiler processes.
@@ -1210,14 +1211,16 @@ rewrites a program's entries, and `--from-records build/lean-report.jsonl` rewri
 whole baseline after a complete `make lean-report` of the same compiler and checkers, whose
 commit has the same corpus programs and files they import (`.path` directories included).
 Full runs check the corpus in six shards (`--shard I/6`), in the `lean-ratchet-0` to `-5`
-rows of the full-run `qualification` job, beside its `archive` row; a PR skips that job as
-one check row. The ratchet compiles with the hosted compiler, so the rows need no bootstrap.
+rows of the `qualification` job, beside its `archive` row. The ratchet compiles with the
+hosted compiler, so the rows need no bootstrap.
 Sixteen shards added 1.7 to 4.1 minutes each to verify groups (34 minutes of checks in all),
-so each row should take about six minutes. A PR checks the programs of its sample in halves
-(`--cases build/verify/pr-cases.log --shard I/2`, the programs at positions I modulo 2 of
-those it names): x86 `native-aot-1` the first and `hosted` the second, since the whole sample
-took `native-aot-1` to its 15-minute limit on a slow runner. Each uploads `lean-ratchet.json`,
-with each program's seconds. Arithmetic reports separately
+so each row should take about six minutes. A PR checks the programs of its sample
+(`--cases build/verify/pr-cases.log`, which the row selects as its verify groups do, from the
+bootstrap's `CI_BASE_SHA`) in that job's one PR row, `lean-ratchet-pr`, the row its skipped
+job showed: in `native-aot-1`, after that row's AOT quarter, the release PR's 283 programs took
+369 seconds and the job to its 15-minute limit on a slow runner. `--shard I/N` with `--cases`
+checks the programs at positions I modulo N of those the file names. Each row uploads
+`lean-ratchet.json`, with each program's seconds. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
 All sweeps use two local processes within existing jobs and their 15-minute limits.
 On full runs, the corpus and integer proofs start after the verify group finishes;
