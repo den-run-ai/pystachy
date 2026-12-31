@@ -1,22 +1,18 @@
 ## Hosted compiler coverage
 
-Commit `639695b7bc1eef875af4316cbc3f8b1f533ef1e0`: statements **94.1%** (78341 of 83219) and branches **89.9%** (40924 of 45506); 92.7% together, coverage.py's total. 5 suites, 12989 processes measured.
+Commit `ea271e991f686534e94c6220a72e5cfaa8be170f`: statements **94.1%** (78430 of 83319) and branches **89.9%** (40965 of 45552); 92.6% together, coverage.py's total. 5 suites, 12994 processes measured.
 The statements and branches of `src/pystachy_compiler/`, run by CPython; not `runtime.c`, `runtime.py`, `lib/` or the compiled programs, which run as native code ([native runtime coverage](https://github.com/den-run-ai/pystachy/blob/badges/runtime-coverage.md)).
 
 | Suite | Runs | Checks | Processes | Time | Statements | Branches |
 |---|---|---|---:|---:|---:|---:|
-| corpus | `tests/run.sh`, JIT and AOT (24 shards) | 12599 passed, 0 failed | 12623 | 11086 s | 92.0% | 87.4% |
-| ffi | `tests/ffi/run.sh`, JIT and AOT | 200 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 180 | 332 s | 42.2% | 34.5% |
-| cache | `tests/cache.sh` | 99 passed, 0 failed | 53 | 513 s | 31.7% | 23.2% |
-| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 809 tests, OK | 9 | 206 s | 47.1% | 40.3% |
-| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 124 programs | 124 | 529 s | 54.1% | 47.5% |
-| **all** | | | **12989** | | **94.1%** | **89.9%** |
+| corpus | `tests/run.sh`, JIT and AOT (24 shards) | 12601 passed, 0 failed | 12625 | 7698 s | 92.0% | 87.4% |
+| ffi | `tests/ffi/run.sh`, JIT and AOT | 200 passed, 0 failed; skipped: py_coerce (the CPython-hosted compiler's own locale coercion reaches the program) | 180 | 175 s | 42.3% | 34.6% |
+| cache | `tests/cache.sh` | 104 passed, 0 failed | 56 | 497 s | 31.8% | 23.2% |
+| unit | `tools/test_typed*.py`, `tools/test_function_summaries.py`, the native program cache's, `--emit-ir`'s, the C runtime cache's, `ctypes_schema.py`'s and `source_lines.py`'s | 809 tests, OK | 9 | 296 s | 47.1% | 40.3% |
+| ir | `tools/check_ir.sh`: `pystachy.py`, `runtime.py`, `bench/`, the `tests/ir/` contracts | the IR check and llvm-as accept the IR of 124 programs | 124 | 347 s | 54.1% | 47.5% |
+| **all** | | | **12994** | | **94.1%** | **89.9%** |
 
-The other suites run 1790 statements and 1168 branches that the corpus does not.
-
-### Changed since 7b0139d8549a99c54e5cd20f753505b5de291c0d (merge base `7b0139d8549a`)
-
-Changed statements: 0 of 0 run (-); their branches: 0 of 0 taken (-).
+The other suites run 1792 statements and 1169 branches that the corpus does not.
 
 | Module | Statements | Missed | Statements % | Branches | Missed | Branches % | Total | Corpus alone |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -39,7 +35,7 @@ Changed statements: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 | `src/pystachy_compiler/dataflow.py` | 289 | 0 | 100.0% | 196 | 3 | 98.5% | 99.4% | 70.5% |
 | `src/pystachy_compiler/declarations.py` | 4099 | 216 | 94.7% | 2748 | 228 | 91.7% | 93.5% | 92.9% |
 | `src/pystachy_compiler/diagnostics.py` | 349 | 113 | 67.6% | 132 | 73 | 44.7% | 61.3% | 59.9% |
-| `src/pystachy_compiler/driver.py` | 2706 | 1425 | 47.3% | 1456 | 1051 | 27.8% | 40.5% | 34.4% |
+| `src/pystachy_compiler/driver.py` | 2735 | 1428 | 47.8% | 1466 | 1049 | 28.4% | 41.0% | 35.0% |
 | `src/pystachy_compiler/dynamic.py` | 6598 | 304 | 95.4% | 3088 | 328 | 89.4% | 93.5% | 93.5% |
 | `src/pystachy_compiler/dynamic_proof.py` | 416 | 7 | 98.3% | 260 | 8 | 96.9% | 97.8% | 91.0% |
 | `src/pystachy_compiler/emission.py` | 1358 | 46 | 96.6% | 746 | 60 | 92.0% | 95.0% | 93.8% |
@@ -57,7 +53,7 @@ Changed statements: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 | `src/pystachy_compiler/lexer.py` | 681 | 31 | 95.4% | 374 | 30 | 92.0% | 94.2% | 94.2% |
 | `src/pystachy_compiler/llvm_abi.py` | 12 | 0 | 100.0% | 4 | 0 | 100.0% | 100.0% | 100.0% |
 | `src/pystachy_compiler/llvm_state.py` | 25 | 0 | 100.0% | 0 | 0 | - | 100.0% | 100.0% |
-| `src/pystachy_compiler/loader.py` | 6058 | 301 | 95.0% | 3902 | 334 | 91.4% | 93.6% | 93.5% |
+| `src/pystachy_compiler/loader.py` | 6104 | 304 | 95.0% | 3924 | 337 | 91.4% | 93.6% | 93.4% |
 | `src/pystachy_compiler/local_versions.py` | 60 | 0 | 100.0% | 40 | 0 | 100.0% | 100.0% | 100.0% |
 | `src/pystachy_compiler/lower_module.py` | 548 | 20 | 96.4% | 300 | 14 | 95.3% | 96.0% | 57.9% |
 | `src/pystachy_compiler/lowering.py` | 764 | 5 | 99.3% | 456 | 9 | 98.0% | 98.9% | 98.4% |
@@ -72,6 +68,7 @@ Changed statements: 0 of 0 run (-); their branches: 0 of 0 taken (-).
 | `src/pystachy_compiler/program.py` | 2706 | 112 | 95.9% | 1862 | 131 | 93.0% | 94.7% | 94.6% |
 | `src/pystachy_compiler/program_cache.py` | 584 | 69 | 88.2% | 240 | 29 | 87.9% | 88.1% | 11.8% |
 | `src/pystachy_compiler/reflection.py` | 3077 | 178 | 94.2% | 1580 | 170 | 89.2% | 92.5% | 92.4% |
+| `src/pystachy_compiler/runtime_parts.py` | 25 | 5 | 80.0% | 14 | 4 | 71.4% | 76.9% | 76.9% |
 | `src/pystachy_compiler/scalar_ir.py` | 47 | 4 | 91.5% | 22 | 4 | 81.8% | 88.4% | 73.9% |
 | `src/pystachy_compiler/scope.py` | 534 | 4 | 99.3% | 294 | 7 | 97.6% | 98.7% | 98.7% |
 | `src/pystachy_compiler/source_lines.py` | 132 | 1 | 99.2% | 58 | 2 | 96.6% | 98.4% | 90.5% |
