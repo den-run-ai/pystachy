@@ -1173,14 +1173,15 @@ def gen_key_error(self, k: Val) -> None:
     self.raise_("KeyError", self.repr(k).v)
 
 def gen_bytes_lookup(self, k: Val, kt: str, has: str, av: list[str], x: str) -> None:
-    # in a program that reads an exception's args, before a dict's or set's operation that raises
-    # KeyError for key k of a table of key type kt (av: its table and k's slot first; has: the
-    # table's membership test): where kt holds bytes, which tables hold as they hold strs, so that
-    # the run time's KeyError would give a str for it, a missing k raises the compiled KeyError
-    # first (key_error: k's repr, args unknown). Only where kt runs no user code, a hash or an
-    # equality that the test would call a second time: bytes and tuples of bytes and scalars (a
-    # tuple that holds an object is a descriptor that the run time leaves unknown: key_args)
-    if not EXCARGS[0] or not self.eh or self.rtmode or "bytes" not in kt or not hashes_plainly(kt):
+    # before a dict's or set's operation that raises KeyError for key k of a table of key type kt
+    # (av: its table and k's slot first; has: the table's membership test): where kt holds bytes,
+    # which tables hold as they hold strs, so that the run time's KeyError would show a str (and,
+    # where the program reads an exception's args, give one), a missing k raises the compiled
+    # KeyError first (key_error: k's repr, b'...', and args unknown). Only where kt runs no user
+    # code, a hash or an equality that the test would call a second time: bytes and tuples of
+    # bytes and scalars (a tuple that holds an object is a descriptor that the run time leaves
+    # unknown: key_args)
+    if self.rtmode or "bytes" not in kt or not hashes_plainly(kt):
         return
     skip = ""
     if is_opt(k.t):

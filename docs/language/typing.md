@@ -1727,7 +1727,8 @@ In dynamic-`Any` modules, a callable held in `Any` also accepts
 [runtime argument packs](../dynamic-any.md#runtime-argument-unpacking) for fixed signatures.
 
 A pack whose length only the run time knows (a list, a `tuple[T, ...]`, a range, a str, a dict's
-keys, a set or a generator) can be unpacked into a function, lambda, closure, bound method,
+keys, a set, a generator, a `bytes` (its ints), or an object whose class defines `__iter__`, as a
+`bytearray` does) can be unpacked into a function, lambda, closure, bound method,
 an object's method or an ordinary class's constructor: `f(*xs)`, `f(0, *xs, k=v)`,
 `obj.m(*xs)`, `Point(*coords)`. The arguments are evaluated first, in order: each pack is
 taken where it stands, except a sole one, which is taken once the keyword arguments are
@@ -1735,7 +1736,8 @@ evaluated, as CPython takes it. The items then fill the positional parameters, a
 that the signature does not take raises CPython's `TypeError` at the call (a missing argument,
 too many, a keyword given twice); a callee with `*args` receives the items past its positional
 parameters as a `tuple[T, ...]`, whose item type must be one a
-[runtime-length tuple](#supported-types) holds. The calls with each count compile apart and must
+[runtime-length tuple](#supported-types) holds; an `*args: object` receives them as object
+values, of any type that can be one (a mutable item stays the same object). The calls with each count compile apart and must
 return one type. `max(*xs)` and `min(*xs)` take the items as CPython's do, for items that are
 numbers, strs or objects of classes that do not iterate.
 

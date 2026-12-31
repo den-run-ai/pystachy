@@ -217,8 +217,12 @@ Comparisons with `None` are supported where the static types permit them.
 Generator expressions, `range()`, `reversed()`, `enumerate()`, `zip()`, `map()` and
 `filter()` can be direct arguments of `list`, `sorted`, `sum`, `min`, `max`, `any`,
 `all`, `math.fsum`, `math.prod`, `str.join` and `list.extend`, those that give key/value pairs
-of `dict`, the value assigned to a list slice or to a starred target, or a `*` item of a list
-or tuple display, subject to each consumer's item types. `tuple()` also accepts generator
+of `dict`, the value assigned to a list slice or to a starred target, a `*` item of a list
+or tuple display, or (but for `range()`, a value, and generator expressions, generators) a
+starred argument of a call, `f(*map(g, xs))`, whose items are taken where the star stands,
+subject to each consumer's item types. A sole starred one beside keyword arguments that are not
+constants is rejected: CPython takes its items only after it evaluates them (pass
+`*list(...)`). `tuple()` also accepts generator
 expressions and `range`/`map`/`filter`/`reversed` calls producing supported scalar or optional
 scalar items. Direct `enumerate`/`zip` items are tuples; project a scalar in a generator
 expression first ([runtime-length tuples](typing.md)).
