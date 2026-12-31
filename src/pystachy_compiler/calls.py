@@ -431,6 +431,16 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             v = self.unwrap(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
             if v.t == RANGEC:
                 self.notnone(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
+            if v.t in self.classes and v.t != RANGEC and v.t not in self.nts and "__iter__" in self.classes[v.t].methods:
+                # (an object whose class iterates, a bytearray's: its items, as a new list taken
+                # where the star stands, as CPython's call extends its arguments with them; a sole
+                # one's iteration, which may run code of the program's, CPython runs after the
+                # keywords are evaluated)
+                if sole and len([k for k in ka if not (k.kind == "kw" and pure_arg(k.kids[0]))]) > 0:
+                    self.err(f"* of a {typestr(v.t)} as the only positional argument of {who if who != '' else 'a call'}, with keyword arguments that are not constants, is not supported (CPython iterates it after it evaluates them): pass *list(...)")
+                self.notnone(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
+                it = self.obj_iter(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType", f"{who + ' argument' if who != '' else 'Value'} after * must be an iterable, not {tname(v.t)}")
+                v = self.gen_list(it, "") if is_gen(it.t) else pack_list(self, it, True)
             if is_tuple(v.t):
                 for i in range(len(targs(v.t))):
                     pos.append(self.vnode(self.tget(v, i)))

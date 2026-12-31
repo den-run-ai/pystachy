@@ -1727,7 +1727,8 @@ In dynamic-`Any` modules, a callable held in `Any` also accepts
 [runtime argument packs](../dynamic-any.md#runtime-argument-unpacking) for fixed signatures.
 
 A pack whose length only the run time knows (a list, a `tuple[T, ...]`, a range, a str, a dict's
-keys, a set or a generator) can be unpacked into a function, lambda, closure, bound method,
+keys, a set, a generator, or an object whose class defines `__iter__`, as a `bytearray` does) can
+be unpacked into a function, lambda, closure, bound method,
 an object's method or an ordinary class's constructor: `f(*xs)`, `f(0, *xs, k=v)`,
 `obj.m(*xs)`, `Point(*coords)`. The arguments are evaluated first, in order: each pack is
 taken where it stands, except a sole one, which is taken once the keyword arguments are
