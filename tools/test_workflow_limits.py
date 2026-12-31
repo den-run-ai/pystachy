@@ -12,9 +12,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import yaml
 
@@ -496,30 +496,44 @@ class LimitTests(unittest.TestCase):
                     if "test_runtime_*.py" in step.get("run", "")]
         self.assertEqual(len(controls), 2)
         self.assertEqual(controls[0]["run"], controls[1]["run"])
-        command = controls[0]["run"]
-        self.assertTrue(command.startswith("tools/setup.sh --sanitizer\n"))
-        self.assertIn('PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 -', command)
-        self.assertIn("<<'PY'\n", command)
-        script, native = command.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)
-        self.assertEqual(native.splitlines(), [
+        lines = [line for line in controls[0]["run"].splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual(lines, [
+            "tools/setup.sh --sanitizer",
+            'PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 tools/run_test_modules.py --jobs 4 \\',
+            "  --exclude test_runtime_asan.py 'test_runtime_*.py'",
             'PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \\',
             "  tools/check_cpu_buffers.sh '-fsanitize=address,undefined'",
             'PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \\',
             "  tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'",
         ])
-        paths = [*sorted((ROOT / "tools").glob("test_runtime_*.py")), Path("test_runtime_added.py")]
-        self.assertIn("test_runtime_asan.py", [path.name for path in paths])
-        expected = [path.name for path in paths if path.name != "test_runtime_asan.py"]
-        for success in (True, False):
-            with self.subTest(success=success), patch.object(Path, "glob", return_value=iter(paths)), \
-                    patch.object(unittest.defaultTestLoader, "discover", return_value=unittest.TestSuite()) as discover, \
-                    patch.object(unittest, "TextTestRunner") as runner:
-                runner.return_value.run.return_value.wasSuccessful.return_value = success
-                with self.assertRaises(SystemExit) as raised:
-                    exec(compile(script, "<CI runtime discovery>", "exec"), {})
-                self.assertEqual(raised.exception.code, not success)
-                self.assertCountEqual(discover.call_args_list,
-                                      [unittest.mock.call("tools", pattern=name) for name in expected])
+        # The runner runs every module the pattern names but ASan's, each once, and fails when one
+        # fails (a new module included); the real modules are what it would run.
+        import run_test_modules
+        names, empty = run_test_modules.modules(ROOT / "tools", ["test_runtime_*.py"], ["test_runtime_asan.py"])
+        self.assertEqual(empty, [])
+        self.assertEqual(names, sorted(path.name for path in (ROOT / "tools").glob("test_runtime_*.py")
+                                       if path.name != "test_runtime_asan.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, body in (("test_runtime_a.py", "pass"), ("test_runtime_asan.py", "self.fail('asan')"),
+                               ("test_runtime_added.py", "Path(__file__).with_suffix('.ran').write_text('')")):
+                (root / name).write_text("from pathlib import Path\nimport unittest\n"
+                                         f"class T(unittest.TestCase):\n    def test(self):\n        {body}\n")
+
+            def run(*extra):
+                return subprocess.run([sys.executable, str(ROOT / "tools/run_test_modules.py"), "--jobs", "4",
+                                       "--start-dir", directory, *extra, "test_runtime_*.py"],
+                                      capture_output=True, text=True, timeout=120)
+            passed = run("--exclude", "test_runtime_asan.py")
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+            self.assertTrue((root / "test_runtime_added.ran").exists())
+            self.assertIn("2 modules, 0 failed", passed.stdout)
+            failed = run()   # (the failing module, here the one CI leaves out, fails the step)
+            self.assertEqual(failed.returncode, 1, failed.stdout)
+            self.assertIn("3 modules, 1 failed: test_runtime_asan.py", failed.stdout)
+            (root / "test_runtime_a.py").write_text("raise ImportError('broken module')\n")
+            broken = run("--exclude", "test_runtime_asan.py")
+            self.assertEqual(broken.returncode, 1, broken.stdout)
 
     def test_runtime_setup_failures_stop_before_controls(self):
         found = workflows()

@@ -52,6 +52,18 @@ observable contract.
 | `graphlib` | `Lib/graphlib.py` | `2a29e0adee584dc76251afef1236d7bedf250aca27911f91a4d442133ce81117` |
 | `reprlib` | `Lib/reprlib.py` | `76003eea30d186a99d125decc9def6ae32c7b389d3db00f91aaf02229bf2714f` |
 | `queue` | `Lib/queue.py` | `5a368568f849096d4b619503389e3832a1a0b9a8c053f87e29da7f47db753a23` |
+| `asyncio` | `Lib/asyncio/__init__.py` | `61102f2b5f8fb832f0558cb66391f227970b3dd34ea2a621455587b4295e89a1` |
+| `asyncio.exceptions` | `Lib/asyncio/exceptions.py` | `a5971f88be14cd1417d59adf539ae48c5d818f95362a4e0eb00017e3690ab37b` |
+| `asyncio.futures` | `Lib/asyncio/futures.py` | `9ff946bcd5e008d89efca2140a400edc5ca808f7f4b89430e8222157e0118412` |
+| `asyncio.tasks` | `Lib/asyncio/tasks.py` | `a3d11a934e769de1156d65bb84fc08d2b3113c7632a010b4c7db4bbdd32c65b6` |
+| `asyncio.runners` | `Lib/asyncio/runners.py` | `6b95ce20871b9e39c260c95d51a5f21153bbf8ca8cfe2b53156b6261620652da` |
+| `asyncio.timeouts` | `Lib/asyncio/timeouts.py` | `2ae184db5190da7a7dee453557f71a8d3eb3dc2b9f3b2fb57ee658216c3fe6e2` |
+| `asyncio.locks` | `Lib/asyncio/locks.py` | `c26af87d900bf8e7f8ac686a65cc547f205c2a8cc6ff895150f56b213059f420` |
+| `asyncio.queues` | `Lib/asyncio/queues.py` | `9ce87bf63f113509d479ea25fecd25a705766d750c304a180d1bff02a0fe6f6a` |
+| `asyncio.mixins` | `Lib/asyncio/mixins.py` | `8f4a3e16eca845ebfba422550cbcee7340ec8166d2bff6b750a8ed0de6b9ae3c` |
+| `configparser` | `Lib/configparser.py` | `17735be1286d689b6002c51b6c493187bae76fcc6222e6b7386d53b7cb367e3a` |
+| `_strptime` | `Lib/_strptime.py` | `42ace512e928d00bf6642f322d6ecae9112412f9b4d2d73ab89f8db3a79d0598` |
+| `secrets` | `Lib/secrets.py` | `277000574358a6ecda4bb40e73332ae81a3bc1c8e1fa36f50e5c6a7d4d3f0f17` |
 
 `heapq` adapts its top-k routines, and its heap functions to those of `Modules/_heapqmodule.c`
 (SHA-256 `5072eb373c4963e8a19040010a86f341243708d0696907b0984b4a73db3d6bf1`), which CPython
@@ -76,14 +88,20 @@ test data of `tests/programs/upstream/upstream_tomllib_data.py` were taken from 
 `threading` and `logging` were committed unchanged from the `Python-3.13.16` release first, so the
 diff of the next commit to each is its port's edits; both opt in to dynamic `Any` and carry the
 edits lib/compatibility.md lists.
-`calendar`, `graphlib`, `reprlib` and `queue` were committed unchanged from that release first as
-well, so the later commits to each are its port's edits; `graphlib`, `reprlib` and `queue` opt in to
+`calendar`, `graphlib`, `reprlib`, `queue`, `_strptime` and `secrets` were committed unchanged
+from that release first as well, so the later commits to each are its port's edits; `graphlib`, `reprlib` and `queue` opt in to
 dynamic `Any`.
 `concurrent.futures`' three modules were committed unchanged from that release first too, with
 the package file `Lib/concurrent/__init__.py`, which stays unchanged (lib/README.md); the
 later commits to them are the port's edits. The edits take out the worker threads, their queue,
 the waiters and the locks, run a submitted call in `submit()` and make `Future` a generic class
 of its result's type; `Lib/concurrent/futures/process.py` is not taken.
+`asyncio`'s nine adapted modules were committed unchanged from the `Python-3.13.16` release first;
+the later commits to them are the port's edits. Where CPython imports its C accelerator over them
+(`Modules/_asynciomodule.c`, SHA-256
+`94c18f5ef8464044709f2d6623cb145dd88b618cc87a660c0a1f4b90f34e0cd1`), the edits take its
+messages. Its other modules are subset implementations (below), and `lib/_pystachy_coro.py`, which
+a task runs its coroutine with, is Pystachy's own.
 `datetime` is `_pydatetime`, which CPython's `Lib/datetime.py` re-exports when its C
 accelerator is missing. Where CPython's accelerator behaves differently, the edits follow
 `Modules/_datetimemodule.c` (SHA-256
@@ -108,7 +126,11 @@ CPython runs the source.
 |---|---|---|
 | `io` | `Modules/_io/stringio.c`, `Modules/_io/bytesio.c`, `Modules/_io/textio.c`, `Modules/_io/_iomodule.c` | Typed `StringIO` and `BytesIO`, with append chunks joined when read; `TextIOWrapper`, generic over its buffer's class, with the C type's chunks, decoders and messages; `IncrementalNewlineDecoder` without a decoder and `text_encoding()` |
 | `_pystachy_bfile` | `Modules/_io/_iomodule.c`, `Modules/_io/fileio.c`, `Modules/_io/bufferedio.c` | The binary files of `open()`: `FileIO`, `BufferedReader`, `BufferedWriter` and `BufferedRandom` over the runtime's files (runtime.c's `pys_bopen`), with `open()`'s argument checks and each class's messages and reprs |
+| `_pystachy_tempfile` | `Lib/tempfile.py` (SHA-256 `7350d7f75ca8d6e4752c377777a315dc26eb4ecd3b6c9c0951bffddc576f030f`) | `TemporaryFile()`, `NamedTemporaryFile()` and its `_TemporaryFileWrapper`, and `gettempdir()` of the builtin `tempfile`: the file made as `_mkstemp_inner()` makes it (`mkstemp()`, over runtime.c's `pys_open_excl`), after `_io.open()`'s checks, and opened as `_io.open()` opens its opener's descriptor (`pys_open_fd`, `pys_bopen_fd`), deleted as `_TemporaryFileCloser` deletes it; their docstrings |
 | `types` (`_pystachy_types`, `_pystachy_mappingproxy`) | `Lib/types.py` (SHA-256 `3a289bc5366e96d01017038870b5b8861b87305d351b99c688bcc681d908fa7d`), `Objects/descrobject.c` | The module's docstring and its names: `TracebackType`, as `from types import TracebackType` imports it for `__exit__`'s annotation, `MappingProxyType`, the C type `mappingproxy` of a dict, with its docstrings and messages, and the others, of which the compiler supports `GenericAlias` in `__class_getitem__ = classmethod(GenericAlias)` |
+| `asyncio.events` | `Lib/asyncio/events.py` (SHA-256 `c017571fec58a3f291da00ad160cd015612f90b1bc76407ed7ac1e36dc7a3110`) | `Handle`, `TimerHandle`, `AbstractEventLoop` without its methods, `get_running_loop()`, `_get_running_loop()`, `_set_running_loop()`, `get_event_loop()`, `set_event_loop()` and `new_event_loop()`, with their docstrings and messages, for one thread and one event loop class; no policies, child watchers, contexts or callback sources in reprs |
+| `asyncio.base_events` | `Lib/asyncio/base_events.py` (SHA-256 `8bde9b41993d4d903675fd6b74593568aa0e0d695c62138ce26fe4a2fa32234e`) | `BaseEventLoop`'s scheduling and running (`create_future()`, `create_task()`, `run_forever()`, `run_until_complete()`, `stop()`, `close()`, `time()`, `call_soon()`, `call_later()`, `call_at()`, `_run_once()`), the default exception handler and the shutdown coroutines, with their docstrings and messages; a sleep until the first timer where CPython's selector waits; no I/O, executors, signal handlers or task factories |
+| `asyncio.coroutines` | `Lib/asyncio/coroutines.py` (SHA-256 `2feec17557c230a80cc2a6391bbb1c44b9f3341820b05667e36a4eb12b749436`) | `iscoroutine()`, which the static type of its argument decides |
 | `inspect` | `Lib/inspect.py` (SHA-256 `b56e92a94bd48d89e44b8a4cdaa3a16f4d69df06c8500fce737c7cc879b0c982`) | The module's docstring, `cleandoc()`, `formatannotation()`'s branches for a class and for another value, `_ParameterKind` and the classes `Parameter` and `Signature` (their constructors' checks, properties, `replace()`, `__str__()`, `format()`, `__repr__()`, `__eq__()` and `__hash__()`) with their docstrings and comments; the markers `_empty` and `_void` are objects, and what reads live objects is left out |
 | `csv` | `Modules/_csv.c`, `Lib/csv.py` | Reader state machine, writer and dialect APIs |
 | `decimal` | `Lib/_pydecimal.py`, `Modules/_decimal/libmpdec/mpdecimal.c` | `Decimal` on integer coefficients with the Python module's rounding, arithmetic, text and hashing, its integer algorithms for `exp()`, `ln()` and `log10()` (`_ilog`, `_iexp`, `_dlog`, `_dlog10`, `_dexp`), the C library's power and the C module's messages; contexts without flags or configurable traps |
@@ -130,6 +152,7 @@ CPython runs the source.
 | `hashlib` | `Lib/hashlib.py`, `Modules/_hashopenssl.c` for the API; RFC 1321 and FIPS 180-4 for the algorithms | MD5, SHA-1, SHA-224 and SHA-256 on 32-bit words in Pystachy's ints, as one class of hash object with the C type's docstrings and `new()`'s message |
 | `hmac` | `Lib/hmac.py` for the API and docstrings; RFC 2104 for the algorithm | HMAC over `lib/hashlib.py`'s hash objects, with the hash given by name or by constructor, and a constant-time `compare_digest()` in place of `_operator`'s |
 | `atexit` (`_pystachy_atexit`) | `Modules/atexitmodule.c` (SHA-256 `a61f11e295d38463b36524e51b8eba64d5a84022bb7df7b3c0ccd8aa9fe9521b`) | `register()`, `_clear()`, `_run_exitfuncs()` and `_ncallbacks()`, with the C module's order of callbacks; `unregister()` raises `NotImplementedError` |
+| `array` (`_pystachy_array`) | `Modules/arraymodule.c` (SHA-256 `ae386e4e4de0e40978f9c9212cf65f656fc94579dd3c2ca4024fd44d2111b4c3`) | One `array` class over a list of ints or of floats, as its type code says, with the C module's conversions and range checks (also those of the `PyArg_Parse()` formats and `PyLong` conversions its setters use) and their messages, its methods' and operators' behaviour and messages, native machine sizes and the bytes of `struct`'s native formats; its docstrings |
 | `gc` (`_pystachy_gc`) | `Modules/gcmodule.c` (SHA-256 `7b9d11b17f0e1811fbbf592e73b997b7a5a70d22af22c2be95a3774c2eb6a14a`), `Include/internal/pycore_runtime_init.h` | `collect()`, which runs Pystachy's collector, with the C module's check of its generation; the settings `enable()`, `disable()`, `set_threshold()` and `set_debug()` keep, with CPython's initial values and the `TypeError`s of the C functions' argument checks; their docstrings |
 | `abc` (`_pystachy_abc`) | `Lib/abc.py` (SHA-256 `e558702a95cdce3febd289da021715d2b92bc43995b8a1bc58dfa1c3d8010287`), `Modules/_abc.c`, `Objects/typeobject.c` | `ABC`, `ABCMeta`, `abstractmethod()` and the deprecated decorators, which the compiler applies, with `object.__new__`'s `TypeError` for an abstract class; their docstrings |
 | `_pystachy_collections_abc` | `Lib/_collections_abc.py` (SHA-256 `87601195497fde3b7cea03bce396e1b713c17af3d273298d99d3bc0147f745b9`) | The classes that a class of the program derives from where its base names one of `collections.abc`: `Hashable`, `Iterable`, `Iterator`, `Reversible`, `Sized`, `Container`, `Collection`, `Set`, `MutableSet`, `Mapping`, `MappingView`, `KeysView`, `ItemsView`, `ValuesView`, `MutableMapping`, `Sequence` and `MutableSequence`, with their mixin methods and docstrings, each deriving from one class; the compiler decides `isinstance()` and `issubclass()` with them |

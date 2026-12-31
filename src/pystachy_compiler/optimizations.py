@@ -3,7 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, CheckFailed, check_begin, check_end, check_found, dynamic_program, fail, int_lists, int_program, ircheck_mode
 from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, rename_loops, tmp_number, tmpname, one_num
 from src.pystachy_compiler.ircheck import EffectSummaries
-from src.pystachy_compiler.specs import CANON_DEPTH, FXALL, FXBIT, LOOKUPS, NONEVAR, RAWW, REACH
+from src.pystachy_compiler.specs import CANON_DEPTH, FXALL, FXBIT, LOOKUPS, NONEVAR, OPTW, REACH
 from src.pystachy_compiler.utils import is_list, is_opt, is_tuple, is_union, umembers
 
 
@@ -551,7 +551,7 @@ def gen_listget(self, fn: IFn) -> int:
     # whose code (after a landing block, which only unwind edges reach, see preds) joins
     # this path only after its try statement or at a loop's test, where paths meet. How
     # many reads it rewrote
-    bad = FXBIT["wL"] | FXBIT["U"]
+    bad = FXBIT["wL"] | FXBIT["wB"] | FXBIT["U"]  # (wB: specs.OPTW)
     ranges = False
     some = False
     for lp in fn.loops:
@@ -854,7 +854,7 @@ def guard_plan(self, fn: IFn, lp: Loop, vs: Values, pl: dict[str, list[int]], at
                     return None
                 plan.inline.append(i)
     idx = self.canon(vs, lp.idx[0])
-    bad = FXBIT["wL"] | FXBIT["U"]
+    bad = FXBIT["wL"] | FXBIT["wB"] | FXBIT["U"]  # (wB: specs.OPTW)
     defined: dict[str, bool] = {}
     stored: dict[str, bool] = {}
     for l in region:
@@ -1333,7 +1333,7 @@ def gen_dictfuse(self, fn: IFn) -> int:
         for p in pl[fn.blocks[j].label]:
             if p < j:
                 last[p] = j
-    bad = FXBIT["wD"] | FXBIT["U"]
+    bad = FXBIT["wD"] | FXBIT["wB"] | FXBIT["U"]  # (wB: specs.OPTW)
     n = 0
     for j in range(len(fn.blocks)):
         b = fn.blocks[j]
@@ -1995,7 +1995,7 @@ def gen_reaching(self, vs: Values, a: str, j: int, x: int) -> str:
     slot = a.startswith("%") and "." in a
     glob = a.startswith("@")
     heap = not slot and not glob
-    stop = FXBIT["wG"] if glob else RAWW
+    stop = FXBIT["wG"] if glob else OPTW
     steps = 0
     while True:
         code = vs.fn.blocks[j].code

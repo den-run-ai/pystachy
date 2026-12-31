@@ -1,0 +1,4 @@
+NotImplementedError: dict_type= other than dict is not supported
+NotImplementedError: converters= is not supported
+NotImplementedError: allow_unnamed_section=True is not supported
+[exit 0]

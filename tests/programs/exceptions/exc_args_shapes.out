@@ -1,0 +1,11 @@
+AppError('boom', 7)
+Wrapped('a', 'b', 'c')
+from class object
+handled ('from class object',) True
+from class object
+handled ('from class object',) True
+['boom 7', 'a b c', 'from class object', 'from class object']
+0 ('kept', 2) True 2
+1 ('kept', 2) True 2
+kept! 2
+[exit 0]

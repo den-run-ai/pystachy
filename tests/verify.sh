@@ -91,7 +91,11 @@
 #                  a pointer to a box's payload keeps it, one past its end does not, with GC stress too
 #   file-buffers   tools/fileprobe.c: writable files' malloc'd buffers count as heap bytes, so files
 #                  dropped without close() run collections; every close takes back exactly what was
-#                  counted, a standard stream's are never counted (deterministic counts, no RSS)
+#                  counted, a standard stream's are never counted (deterministic counts, no RSS);
+#                  tempfile's files are their exclusive open's descriptor's (pys_open_fd and
+#                  pys_bopen_fd), which a link put at the name does not redirect; mkstemp()'s
+#                  pys_open_excl never takes an existing name and makes mode 0600; pys_urandom reads
+#                  256 bytes at a time
 #   select-io      tools/selectprobe.c: real pipe readiness, duplicate descriptors, EOF and EINTR
 #                  timeout-deadline/blocking retries, normally and with GC stress
 #   dict-probes    tools/dictprobe.c: dict lookups visit few table slots for keys that defeat a weak
@@ -133,8 +137,8 @@
 #                  IR, messages, status and state (hosted, so one architecture's); and each of those
 #                  cases that restarts compiles once from the facts its last attempt compiled with to
 #                  the same IR, or is rejected so with the same messages, its IR checked
-#                  (tools/inference_restarts.py --oracle); a PR runs backout-0 alone, in its opt-in
-#                  group, on the PR sample (pr-cases.log), which holds the PR's new and changed cases
+#                  (tools/inference_restarts.py --oracle); a PR runs backout-0 and backout-1 on the
+#                  halves of the PR sample (pr-cases.log), which hold the PR's new and changed cases
 #   scaling-0/-1   tools/scaling.py --check: both compilers compile its generated programs (500 and 1000
 #                  functions, globals, classes, modules, chained imports, breaks, elifs, ...), and the
 #                  lines the CPython-hosted compiler executes, and the items its builtin calls copy or
@@ -153,34 +157,48 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck disable=SC3045 # (ulimit -c is not POSIX, but dash, bash, ksh and busybox have it)
 ulimit -c 0 2> /dev/null  # (no core file of a crashing compiler or test program in the tree)
 ROOT=$(pwd)
-# PRs keep the complete native corpus in two JIT and four AOT workers and sample alternate configurations.
+# PRs keep the complete native corpus in four JIT and four AOT quarters and sample alternate configurations.
 # Full verification remains the default for main, releases and local runs. The report gate binds
 # this explicit profile and the independently reproduced sample; a PR report is never full evidence.
 PROFILE=${VERIFY_PROFILE:-full}
 case $PROFILE in
   full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=4; UBSAN_SHARDS=5; OPTIN_SHARDS=3; BACKOUT_SHARDS=8 ;;
-  pr) NATIVE_SHARDS=2; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=1 ;;
+  pr) NATIVE_SHARDS=4; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=2 ;;
   *) echo "verify: unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
+# the contracts' steps, which their lanes run (below), in the order a run of all records them
+CONTRACT_STEPS='check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit'
 # CI selects independent groups; a local run without arguments still runs every check.
 # --list exposes the same plan to the final CI report gate, which rejects missing groups/steps.
 plan() {
   if [ "$PROFILE" = pr ]; then
     case $1 in
-      all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0'; return ;;
-      native-jit-[01]|native-aot-[01]) echo "bootstrap tests-$1"; return ;;
-      # (the shortest quarter takes the two runtime-cache lanes; GC self-compilation has a job alone)
+      all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-jit-0 tests-native-jit-1 tests-native-jit-2 tests-native-jit-3 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3 tests-opt-off-0 runtime-cache python-free-0 ubsan-0 gc-self gc-jit-0 gc-aot-0 benchmarks example-cli dynany-optin-0 python-int-optin-0 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1'; return ;;
+      # (Rows of about equal time on the PR sample, from the step times of runs 52829965355 and
+      # 52856419955, whose runners took up to 1.5 times as long as each other: each JIT quarter joins a
+      # job whose other steps leave room for it. The variants workers run no group: their
+      # configurations and controls fill them.)
+      # (the hosted IR oracle's first half, with its end-to-end sample, nears 11 minutes alone)
+      hosted) echo 'bootstrap tests-cpython tests-native-jit-0'; return ;;
+      native-aot-0) echo 'bootstrap tests-native-jit-1 tests-native-aot-0'; return ;;
+      # (with the Lean ratchet on the PR sample, the bounded Lean proofs and the thread-stack controls)
+      native-aot-1) echo 'bootstrap tests-native-aot-1'; return ;;
+      # (the two runtime-cache lanes, side by side)
       native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
-      native-aot-3) echo 'bootstrap tests-native-aot-3 scaling-1'; return ;;
-      # (the hosted IR oracle's second half fills the lightest job: hosted alone neared 15 minutes)
-      hosted) echo 'bootstrap tests-cpython'; return ;;
-      safety-0) echo 'bootstrap tests-cpython-1 tests-opt-off-0 python-free-0 gc-jit-0'; return ;;
-      safety-1) echo 'bootstrap ubsan-0 gc-aot-0'; return ;;
-      # (with the back-out check on the PR sample: state a PR adds must be taken back with the rest)
-      opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening backout-0'; return ;;
-      gc-self) echo 'bootstrap gc-self'; return ;;
-      benchmarks) echo 'bootstrap benchmarks example-cli scaling-0'; return ;;
-      bootstrap|contracts) ;; # shared names and steps below
+      # (with a half of the back-out check on the PR sample: state a PR adds must be taken back with the rest)
+      native-aot-3) echo 'bootstrap tests-native-aot-3 backout-0'; return ;;
+      # (the hosted IR oracle's other half; the Python-free rebuild runs beside it)
+      safety-0) echo 'bootstrap tests-cpython-1 python-free-0'; return ;;
+      # (the sanitized rebuild runs beside a JIT quarter and opt-off)
+      safety-1) echo 'bootstrap tests-native-jit-2 tests-opt-off-0 ubsan-0 scaling-0'; return ;;
+      opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening scaling-1'; return ;;
+      # (the GC suites after GC self-compilation, which runs alone within its bound)
+      gc-self) echo 'bootstrap gc-self gc-jit-0 gc-aot-0'; return ;;
+      benchmarks) echo 'bootstrap benchmarks example-cli backout-1'; return ;;
+      contracts) echo "bootstrap tests-native-jit-3 $CONTRACT_STEPS"; return ;;
+      # (local aliases, no CI groups: a native quarter alone)
+      tests-native-jit-[0-3]|tests-native-aot-[0-3]) echo "bootstrap $1"; return ;;
+      bootstrap) ;; # shared below
       *) echo "verify: unknown PR group: $1" >&2; return 2 ;;
     esac
   fi
@@ -229,7 +247,7 @@ plan() {
     dynany-optin) echo 'bootstrap dynany-optin-0 dynany-optin-1 dynany-optin-2' ;; # local alias
     python-int-optin-0|python-int-optin-1|python-int-optin-2) echo "bootstrap $1" ;;
     python-int-optin) echo 'bootstrap python-int-optin-0 python-int-optin-1 python-int-optin-2' ;; # local alias
-    contracts) echo 'bootstrap check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit' ;;
+    contracts) echo "bootstrap $CONTRACT_STEPS" ;;
     benchmarks) echo 'bootstrap benchmarks example-cli' ;;
     scaling) echo 'bootstrap scaling-0 scaling-1' ;;
     backout-[0-7]) echo "bootstrap $1" ;;
@@ -241,7 +259,7 @@ plan() {
 GROUP=${1:-all}
 if [ "$GROUP" = --list ]; then
   groups='all bootstrap hosted hosted-1 native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7'
-  [ "$PROFILE" != pr ] || groups='all bootstrap hosted native-jit-0 native-jit-1 native-aot-0 native-aot-1 native-aot-2 native-aot-3 safety-0 safety-1 opt-in contracts gc-self benchmarks'
+  [ "$PROFILE" != pr ] || groups='all bootstrap hosted native-aot-0 native-aot-1 native-aot-2 native-aot-3 safety-0 safety-1 opt-in contracts gc-self benchmarks'
   for g in $groups; do
     printf '%s %s\n' "$g" "$(plan "$g")"
   done
@@ -317,11 +335,10 @@ checks() {
   c=0; m=0
   for x in $1; do m=$((m + 1)); done
   shift
-  if [ $# = 0 ]; then
-    corpus > "$V/corpus.list"
-    while IFS= read -r f; do set -- "$@" "$f"; done < "$V/corpus.list"
-  fi
-  for f; do
+  # (the files one a line, read in turn: appending each to the arguments would take time quadratic
+  # in their number, seconds for the corpus)
+  if [ $# = 0 ]; then corpus; else printf '%s\n' "$@"; fi > "$V/checks.list"
+  while IFS= read -r f; do
     [ -f "$f" ] || continue
     n=${f##*/}
     case $f in
@@ -333,10 +350,16 @@ checks() {
       tests/errors/*/*:syntax_*.py)
         case $(head -1 "$f") in "# error: ${n%.py}.py:"*) c=$((c + 1)) ;; esac ;;
     esac
-  done
+  done < "$V/checks.list"
   echo $c
 }
-ALL=$(checks "jit aot")
+# split_lines, then set -- $(cat FILE), then split_words: FILE's lines as the arguments, split at
+# newlines alone with globbing off, in time linear in their number (set -- "$@" "$f" for each line
+# takes quadratic time: seconds for the corpus's halves). A case list holds one path a line.
+NL='
+'
+split_lines() { set -f; IFS=$NL; }
+split_words() { unset IFS; set +f; }
 # shard_cases I N OUT: write the cases of shard I of N to OUT, one per line, heaviest first
 # (tests/corpus.sh's corpus_shard): on every runner the N shards are disjoint and together are the
 # whole corpus (rejection and syntax checks included), balanced by tests/case_weights.txt, which can
@@ -404,48 +427,6 @@ tests() {
   [ $np = "$want" ] || { echo "$np passed, where the suite holds $want checks (tests/verify.sh's checks)" >&2; false; }
 }
 
-# ---- bootstrap: fixed point of the self-hosting compiler
-L=$V/bootstrap.log; s=$(now); r=fail
-if [ -n "${VERIFY_BOOTSTRAP_DIR:-}" ]; then
-  # Never fall back silently: a corrupt or stale bundle is a verification failure.
-  [ "$GROUP" != bootstrap ] && [ "$GROUP" != all ] || {
-    echo 'verify: bootstrap and all must build their own fixed point' >&2; exit 2;
-  }
-  if ! $PY tools/verification_bootstrap.py restore "$VERIFY_BOOTSTRAP_DIR" > "$V/bootstrap-restore.log" 2>&1; then
-    cat "$V/bootstrap-restore.log" >&2
-    exit 1
-  fi
-  x=$($PY -c 'import json,sys; d=json.load(open(sys.argv[1])); print(", " + json.dumps(d)[1:-1])' "$V/bootstrap-reuse.json") || exit 1
-  step bootstrap pass "$s" "$V/bootstrap-restore.log" "$x"
-else
-# The compiler compiles itself without the IR check that a compilation runs by default: the check
-# takes 2.5 times as long under CPython and 1.8 times natively, and changes no IR. check-ir checks
-# the compiler's own IR, as do the other steps that compile it, each with PYSTACHY_IRCHECK=0.
-export PYSTACHY_IRCHECK=0
-{
-  $PY pystachy.py build pystachy.py -o "$V/pystachy1" &&
-    "$V/pystachy1" build pystachy.py -o "$V/pystachy2" &&
-    t0=$(now) && $PY pystachy.py ir pystachy.py -o "$V/stage1.ll" &&
-    t1=$(now) && "$V/pystachy1" ir pystachy.py -o "$V/stage2.ll" &&
-    t2=$(now) && tools/self_compile_once.sh "$V/pystachy2" "$V/stage3.ll" && t3=$(now) &&
-    cmp "$V/stage1.ll" "$V/stage2.ll" && cmp "$V/stage2.ll" "$V/stage3.ll" &&
-    echo "fixed point: stage1 == stage2 == stage3 ($(lines "$V/stage1.ll") lines of IR)" &&
-    $PY pystachy.py rt runtime.py -o "$V/rt1.ll" && "$V/pystachy1" rt runtime.py -o "$V/rt2.ll" &&
-    "$V/pystachy2" rt runtime.py -o "$V/rt3.ll" && cmp "$V/rt1.ll" "$V/rt2.ll" && cmp "$V/rt2.ll" "$V/rt3.ll" &&
-    echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($(lines "$V/rt1.ll") lines)" && r=pass
-} > "$L" 2>&1
-unset PYSTACHY_IRCHECK
-x=""
-[ $r = pass ] && x=$(printf ', "ir_identical": true, "ir_lines": %s, "ir_sha256": "%s", "native_compiler_bytes": %s, "cpython_self_compile_seconds": %s, "native_self_compile_seconds": %s' \
-  "$(lines "$V/stage1.ll")" "$(sha "$V/stage1.ll")" "$(wc -c < "$V/pystachy2" | tr -d ' ')" "$(secs "$t0" "$t1")" "$(secs "$t2" "$t3")")
-step bootstrap $r "$s" "$L" "$x"
-fi
-
-# Self-compilation has its own CI runner (a PR's gc-self job too); all/local runs can overlap
-# earlier checks.
-# Bound it separately from the CI job,
-# leaving time to write/upload a failed report. timeout forwards TERM to its process group,
-# including the compiler, so cancellation cannot leave the background self-compile running.
 gcpid=
 # jobtree PID...: those of the PIDs that are still this shell's children, and every process below them,
 # from one listing of each process's parent (POSIX ps; without it, the PIDs alone)
@@ -478,8 +459,9 @@ stop_jobs() {
   for p; do wait "$p" 2> /dev/null; done
 }
 # bgjobs: 1 where ps lists this shell's processes, as jobtree needs to find what a job started; without
-# it the background jobs below (runtime-cache's native run, the contracts' runtime builds and lanes) run
-# in the foreground instead, one after another, as every other step does, which a Ctrl-C reaches
+# it the background jobs below (the bootstrap's IR runs, the Python-free and sanitized rebuilds,
+# runtime-cache's native run, the contracts' runtime builds and lanes) run in the foreground instead,
+# one after another, as every other step does, which a Ctrl-C reaches
 bgjobs=
 if ps -A -o pid= -o ppid= 2> /dev/null | awk -v shell=$$ '$1 == shell { found = 1 } END { exit !found }'; then
   bgjobs=1
@@ -492,10 +474,71 @@ cancel_gc() {
     wait "$gcpid" 2> /dev/null
   fi
   # shellcheck disable=SC2086 # (lists of PIDs)
-  stop_jobs ${warmpid:-} ${lanepids:-} ${cachepid:-}
+  stop_jobs ${bootpids:-} ${pfpid:-} ${ubpid:-} ${warmpid:-} ${lanepids:-} ${cachepid:-}
   exit 130
 }
 trap cancel_gc INT TERM
+
+# ---- bootstrap: fixed point of the self-hosting compiler
+L=$V/bootstrap.log; s=$(now); r=fail
+if [ -n "${VERIFY_BOOTSTRAP_DIR:-}" ]; then
+  # Never fall back silently: a corrupt or stale bundle is a verification failure.
+  [ "$GROUP" != bootstrap ] && [ "$GROUP" != all ] || {
+    echo 'verify: bootstrap and all must build their own fixed point' >&2; exit 2;
+  }
+  if ! $PY tools/verification_bootstrap.py restore "$VERIFY_BOOTSTRAP_DIR" > "$V/bootstrap-restore.log" 2>&1; then
+    cat "$V/bootstrap-restore.log" >&2
+    exit 1
+  fi
+  x=$($PY -c 'import json,sys; d=json.load(open(sys.argv[1])); print(", " + json.dumps(d)[1:-1])' "$V/bootstrap-reuse.json") || exit 1
+  step bootstrap pass "$s" "$V/bootstrap-restore.log" "$x"
+else
+# The compiler compiles itself without the IR check that a compilation runs by default: the check
+# takes 2.5 times as long under CPython and 1.8 times natively, and changes no IR. check-ir checks
+# the compiler's own IR, as do the other steps that compile it, each with PYSTACHY_IRCHECK=0.
+export PYSTACHY_IRCHECK=0
+# Each build is one process at a time (the compiler, then clang's steps), so the runs that need only
+# a compiler already there go beside the build after them, each a background job of its own (in turn
+# without bgjobs): CPython's ir and rt beside stage 1's build, stage 1's beside stage 2's. A job's
+# output follows the builds' in bootstrap.log, and the fixed points are compared once all have ended.
+boot_cpython() {
+  t0=$(now) && $PY pystachy.py ir pystachy.py -o "$V/stage1.ll" && t1=$(now) &&
+    secs "$t0" "$t1" > "$V/stage1.seconds" && $PY pystachy.py rt runtime.py -o "$V/rt1.ll"
+}
+boot_stage1() { "$V/pystachy1" ir pystachy.py -o "$V/stage2.ll" && "$V/pystachy1" rt runtime.py -o "$V/rt2.ll"; }
+# boot_job NAME: boot_NAME, its output in build/verify/bootstrap-NAME.log and its exit status after it
+boot_job() { { "boot_$1"; echo "exit $?"; } > "$V/bootstrap-$1.log" 2>&1; }
+boot_bg() { if [ -n "$bgjobs" ]; then boot_job "$1" & bootpids="$bootpids $!"; else boot_job "$1"; fi; }
+bootpids=; built=0
+{
+  boot_bg cpython
+  if $PY pystachy.py build pystachy.py -o "$V/pystachy1"; then
+    boot_bg stage1
+    "$V/pystachy1" build pystachy.py -o "$V/pystachy2" &&
+      t2=$(now) && tools/self_compile_once.sh "$V/pystachy2" "$V/stage3.ll" && t3=$(now) &&
+      "$V/pystachy2" rt runtime.py -o "$V/rt3.ll" && built=1
+  fi
+  for p in $bootpids; do wait "$p"; done
+  bootpids=
+  for j in cpython stage1; do [ ! -f "$V/bootstrap-$j.log" ] || { echo "== $j"; cat "$V/bootstrap-$j.log"; }; done
+  [ $built = 1 ] && [ "$(tail -1 "$V/bootstrap-cpython.log")" = 'exit 0' ] && [ "$(tail -1 "$V/bootstrap-stage1.log")" = 'exit 0' ] &&
+    cmp "$V/stage1.ll" "$V/stage2.ll" && cmp "$V/stage2.ll" "$V/stage3.ll" &&
+    echo "fixed point: stage1 == stage2 == stage3 ($(lines "$V/stage1.ll") lines of IR)" &&
+    cmp "$V/rt1.ll" "$V/rt2.ll" && cmp "$V/rt2.ll" "$V/rt3.ll" &&
+    echo "fixed point: runtime.py's IR, rt1 == rt2 == rt3 ($(lines "$V/rt1.ll") lines)" && r=pass
+} > "$L" 2>&1
+unset PYSTACHY_IRCHECK
+x=""
+[ $r = pass ] && x=$(printf ', "ir_identical": true, "ir_lines": %s, "ir_sha256": "%s", "native_compiler_bytes": %s, "cpython_self_compile_seconds": %s, "native_self_compile_seconds": %s' \
+  "$(lines "$V/stage1.ll")" "$(sha "$V/stage1.ll")" "$(wc -c < "$V/pystachy2" | tr -d ' ')" "$(cat "$V/stage1.seconds")" "$(secs "$t2" "$t3")")
+step bootstrap $r "$s" "$L" "$x"
+fi
+
+# Self-compilation has its own CI runner (a PR's gc-self job too, whose GC suites run after it ends);
+# all/local runs can overlap earlier checks.
+# Bound it separately from the CI job,
+# leaving time to write/upload a failed report. timeout forwards TERM to its process group,
+# including the compiler, so cancellation cannot leave the background self-compile running.
 start_gc_self() {
 if want gc-self && [ -x "$V/pystachy2" ]; then
   # At 1000, self-compilation spent 23 minutes in 15,543 full-heap collections, and at 5000 the
@@ -521,6 +564,70 @@ if want gc-self && [ -x "$V/pystachy2" ]; then
 fi
 }
 start_gc_self
+
+# ---- the Python-free and sanitized rebuilds, which python-free and ubsan (below) test with
+# Each rebuild is one process at a time (the compiler, then clang's steps), as a build of the
+# bootstrap is. Unless gc-self runs (its bound wants its CPU to itself), each starts here as a
+# background job, beside the steps before its own, which keep every other CPU busy; its step waits for
+# it. Without bgjobs, or beside gc-self, each runs in its step. Each writes its status to a file.
+pf_wanted() { want python-free-0 || want python-free-1 || want python-free-2 || want python-free-3; }
+ub_wanted() { want ubsan-0 || want ubsan-1 || want ubsan-2 || want ubsan-3 || want ubsan-4; }
+tool() { # tool NAME [DIR]: symlink NAME into $NP, from DIR if given, else from $PATH
+  for d in $2 $(echo "$PATH" | tr ':' ' '); do
+    [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && { ln -s "$d/$1" "$NP/$1"; return 0; }
+  done
+  echo "tool not found: $1"; return 1
+}
+nopy() { env -i PATH="$NP" TMPDIR="${TMPDIR:-/tmp}" PYSTACHY_HOME="$V/home" ${PYSTACHY_LLVM:+PYSTACHY_LLVM="$PYSTACHY_LLVM"} ${PYSTACHY_JOBS:+PYSTACHY_JOBS="$PYSTACHY_JOBS"} "$@"; }
+# python_free_build: $NP's tools, then the compiler rebuilt with only them on PATH; writes
+# build/verify/python-free.status: 1 if built (else 0), whether python is on that PATH, the seconds
+python_free_build() {
+  pb_start=$(now); ok=1; pb_built=0; pb_py=true
+  for t in clang opt lli llvm-link llvm-as; do tool $t "$PYSTACHY_LLVM" || ok=0; done
+  # clang's system linker; the driver's shell commands (pystachy run's rmdir too); tests/run.sh; the rm,
+  # mkfifo, sleep, ln (shutil's symbolic links), ls (tempfile's file and directory modes) and uname
+  # (platform's oracle) test programs run; the native-agent example's permission preservation and
+  # bounded visible check use chmod and timeout.
+  for t in ld sh mkdir mktemp sed mv chmod timeout rm rmdir test cat cmp diff head tail grep dirname basename mkfifo sleep ln ls nproc stat cp ldd flock touch sha256sum uname; do tool $t || ok=0; done
+  echo "PATH=$NP"; ls -l "$NP" | sed 1d
+  if nopy sh -c 'command -v python3 || command -v python'; then ok=0; echo "python is reachable"
+  else pb_py=false; echo "python3, python: not found on PATH"; fi
+  [ $ok = 1 ] &&
+    nopy PYSTACHY_IRCHECK=0 "$V/pystachy2" build pystachy.py -o "$V/pystachy-nopy" && ls "$V/home/build" &&
+    nopy PYSTACHY_IRCHECK=0 "$V/pystachy-nopy" ir pystachy.py -o "$V/stage-nopy.ll" &&
+    cmp "$V/stage1.ll" "$V/stage-nopy.ll" && echo "rebuilt compiler emits the stage1 IR" &&
+    nopy "$V/pystachy-nopy" rt runtime.py -o "$V/rt-nopy.ll" && cmp "$V/rt1.ll" "$V/rt-nopy.ll" &&
+    echo "rebuilt compiler emits the rt1 IR of runtime.py" && pb_built=1
+  echo "$pb_built $pb_py $(secs "$pb_start" "$(now)")" > "$V/python-free.status"
+}
+UBSO=$("${LLVM}clang" -print-file-name="libclang_rt.ubsan_standalone-$(uname -m).so")
+# ubsan_build: the sanitized compiler and its instrumented runtime; writes build/verify/ubsan.status:
+# 1 if built (else 0), the seconds
+ubsan_build() {
+  ub_start=$(now); ub_built=0
+  echo 'int main(void) { return 0; }' | "${LLVM}clang" -x c $UBSAN - -o "$V/ubsan-probe" ||
+    { echo "clang cannot link $UBSAN: install the UBSan runtime (Ubuntu: libclang-rt-18-dev)"; false; } &&
+    PYSTACHY_IRCHECK=0 PYSTACHY_HOME="$V/ubsan-home" PYSTACHY_CFLAGS="$UBSAN" "$V/pystachy2" build pystachy.py -o "$V/pystachy-ubsan" &&
+    PYSTACHY_IRCHECK=0 "$V/pystachy-ubsan" ir pystachy.py -o "$V/stage-ubsan.ll" &&
+    cmp "$V/stage1.ll" "$V/stage-ubsan.ll" && echo "sanitized compiler emits the stage1 IR" &&
+    ls "$V/ubsan-home/build" && test -z "$(grep -L __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc)" &&
+    grep -q __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc && echo "cached runtime bitcode is instrumented" && ub_built=1
+  echo "$ub_built $(secs "$ub_start" "$(now)")" > "$V/ubsan.status"
+}
+pfpid=; ubpid=; pfs=; ubs=; NP=
+# (no status of an earlier run can stand for a build that ends without writing its own)
+rm -f "$V/python-free.status" "$V/ubsan.status"
+if [ -n "$bgjobs" ] && ! want gc-self; then
+  if pf_wanted; then
+    NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
+    python_free_build > "$V/python-free-build.log" 2>&1 &
+    pfpid=$!
+  fi
+  if ub_wanted; then
+    ubsan_build > "$V/ubsan-build.log" 2>&1 &
+    ubpid=$!
+  fi
+fi
 
 # ---- differential tests with both compilers
 # tests-cpython: the CPython-hosted compiler must compile every case of the corpus exactly as stage 2
@@ -550,8 +657,10 @@ HOSTED_BYTECODE='import glob, py_compile as c; [c.compile(p, doraise=True, inval
 # tools/merge_verification.py's HOSTED_STRATA tests the kinds alike.
 hosted_strata() {
   list=$1
-  set --
-  while IFS= read -r f; do case $f in tests/programs/*) set -- "$@" "$f" ;; esac; done < "$list"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(grep '^tests/programs/' "$list")
+  split_words
   for kind in sigint full in path ffi; do
     first=
     [ $# = 0 ] || first=$(
@@ -575,8 +684,10 @@ if want tests-cpython; then
   grep -Fx -f "$V/tests-cpython-want.log" "$V/tests-cpython-cases.log" > "$V/tests-cpython-sample.log"
   grep '/syntax_[^/]*\.py$' "$V/tests-cpython-cases.log" > "$V/tests-cpython-syntax.log"
   chk_n=$(lines "$V/tests-cpython-syntax.log")
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-ir-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/tests-cpython-ir-cases.log")
+  split_words
   cases=$#
   {
     $PY -c "$HOSTED_BYTECODE" || cases=0
@@ -629,8 +740,10 @@ fi
 if want tests-cpython-1; then
   L=$V/tests-cpython-1.log; s=$(now); r=fail; ir_n=0
   sample_cases 1 $HOSTED_IR_SHARDS "$V/tests-cpython-1-cases.log"
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/tests-cpython-1-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/tests-cpython-1-cases.log")
+  split_words
   cases=$#
   {
     $PY -c "$HOSTED_BYTECODE" || cases=0
@@ -649,7 +762,7 @@ if want tests-cpython-1; then
   step tests-cpython-1 $r "$s" "$L" ', "compiler": "CPython-hosted", "reference": "stage2", "ir_shard_index": 1, "ir_shard_count": '"$HOSTED_IR_SHARDS"', "ir_cases": '"${ir_n:-0}"', "ir_identical": '"$ir_ok"
 fi
 native_steps='tests-native-0 tests-native-1 tests-native-2'
-[ "$PROFILE" != pr ] || native_steps='tests-native-jit-0 tests-native-jit-1 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3'
+[ "$PROFILE" != pr ] || native_steps='tests-native-jit-0 tests-native-jit-1 tests-native-jit-2 tests-native-jit-3 tests-native-aot-0 tests-native-aot-1 tests-native-aot-2 tests-native-aot-3'
 for native_step in $native_steps; do
   want "$native_step" || continue
   shard=${native_step##*-}; native_shards=$NATIVE_SHARDS; modes='jit aot'; mode_json='["jit", "aot"]'
@@ -659,8 +772,10 @@ for native_step in $native_steps; do
   esac
   L=$V/$native_step.log; s=$(now); r=fail
   shard_cases "$shard" "$native_shards" "$V/$native_step-cases.log"
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/$native_step-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/$native_step-cases.log")
+  split_words
   # An empty shard must not silently invoke run.sh's whole-suite default.
   # One-mode PR groups repeat the cheap rejection/parser checks; no corpus case is filtered out.
   [ $# != 0 ] || { echo 'empty native shard' > "$L"; step "$native_step" fail "$s" "$L" ""; continue; }
@@ -710,38 +825,23 @@ step runtime-cache $r "$s" "$L" ', "compilers": ["stage2", "CPython-hosted"]'"$x
 fi
 
 # ---- python-free: the native compiler and the tests with only LLVM + POSIX tools on PATH
-# The compiler is rebuilt once; each shard runs its quarter of the corpus with it.
-if want python-free-0 || want python-free-1 || want python-free-2 || want python-free-3; then
-pfs=$(now); PB=$V/python-free-build.log; built=0; py=true
-NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
-tool() { # tool NAME [DIR]: symlink NAME into $NP, from DIR if given, else from $PATH
-  for d in $2 $(echo "$PATH" | tr ':' ' '); do
-    [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && { ln -s "$d/$1" "$NP/$1"; return 0; }
-  done
-  echo "tool not found: $1"; return 1
-}
-nopy() { env -i PATH="$NP" TMPDIR="${TMPDIR:-/tmp}" PYSTACHY_HOME="$V/home" ${PYSTACHY_LLVM:+PYSTACHY_LLVM="$PYSTACHY_LLVM"} ${PYSTACHY_JOBS:+PYSTACHY_JOBS="$PYSTACHY_JOBS"} "$@"; }
-{
-  ok=1
-  for t in clang opt lli llvm-link llvm-as; do tool $t "$PYSTACHY_LLVM" || ok=0; done
-  # clang's system linker; the driver's shell commands (pystachy run's rmdir too); tests/run.sh; the rm,
-  # mkfifo, sleep, ln (shutil's symbolic links) and uname (platform's oracle) test programs run; the
-  # native-agent example's permission preservation and bounded visible check use chmod and timeout.
-  for t in ld sh mkdir mktemp sed mv chmod timeout rm rmdir test cat cmp diff head tail grep dirname basename mkfifo sleep ln nproc stat cp ldd flock touch sha256sum uname; do tool $t || ok=0; done
-  echo "PATH=$NP"; ls -l "$NP" | sed 1d
-  if nopy sh -c 'command -v python3 || command -v python'; then ok=0; echo "python is reachable"
-  else py=false; echo "python3, python: not found on PATH"; fi
-  [ $ok = 1 ] &&
-    nopy PYSTACHY_IRCHECK=0 "$V/pystachy2" build pystachy.py -o "$V/pystachy-nopy" && ls "$V/home/build" &&
-    nopy PYSTACHY_IRCHECK=0 "$V/pystachy-nopy" ir pystachy.py -o "$V/stage-nopy.ll" &&
-    cmp "$V/stage1.ll" "$V/stage-nopy.ll" && echo "rebuilt compiler emits the stage1 IR" &&
-    nopy "$V/pystachy-nopy" rt runtime.py -o "$V/rt-nopy.ll" && cmp "$V/rt1.ll" "$V/rt-nopy.ll" &&
-    echo "rebuilt compiler emits the rt1 IR of runtime.py" && built=1
-} > "$PB" 2>&1
+# The compiler is rebuilt once (python_free_build, above, as a background job where it could start
+# early); each shard runs its quarter of the corpus with it.
+if pf_wanted; then
+PB=$V/python-free-build.log
+if [ -n "$pfpid" ]; then
+  # (a rebuild job that ended other than by finishing, killed say, has no status: the step fails)
+  pfs=$(now); wait "$pfpid" || rm -f "$V/python-free.status"; pfpid=
+else
+  pfs=$(now); NP=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-path.XXXXXX")
+  python_free_build > "$PB" 2>&1
+fi
+read -r built py pf_seconds < "$V/python-free.status" || { built=0; py=true; pf_seconds=0; }
 pft=$(ls "$NP" | while read -r t; do printf '"%s", ' "$t"; done | sed 's/, $//')
 for shard in 0 1 2 3; do
   want python-free-$shard || continue
-  # (the first shard's time includes the rebuild)
+  # (the first shard's time includes the rebuild, or what of it was left when the steps before it ended:
+  # rebuild_seconds is the rebuild's own)
   L=$V/python-free-$shard.log; s=${pfs:-$(now)}; pfs=; r=fail; suite_ok=0
   configuration_cases $shard "$PYTHON_FREE_SHARDS" "$V/python-free-$shard-cases.log"
   set --
@@ -756,29 +856,27 @@ for shard in 0 1 2 3; do
   } > "$L" 2>&1
   x=""
   [ $# = 0 ] || x=$(tests "$(checks "jit aot" "$@")" "$L" 2>> "$L") && [ $suite_ok = 1 ] && r=pass
-  step python-free-$shard $r "$s" "$L" "$(printf ', "python_on_path": %s, "path_tools": [%s], "ir_identical": %s, "shard_index": %s, "shard_count": %s' \
-    "$py" "$pft" "$(same "$V/stage1.ll" "$V/stage-nopy.ll")" "$shard" "$PYTHON_FREE_SHARDS")$x$(case_fields "$V/python-free-$shard-cases.log")"
+  step python-free-$shard $r "$s" "$L" "$(printf ', "python_on_path": %s, "path_tools": [%s], "ir_identical": %s, "rebuild_seconds": %s, "shard_index": %s, "shard_count": %s' \
+    "$py" "$pft" "$(same "$V/stage1.ll" "$V/stage-nopy.ll")" "$pf_seconds" "$shard" "$PYTHON_FREE_SHARDS")$x$(case_fields "$V/python-free-$shard-cases.log")"
 done
 rm -rf "$NP"
 fi
 
 # ---- ubsan: sanitized runtime in every program, the compiler included
-# The sanitized compiler is built once; each shard runs its fifth of the corpus in both modes.
-if want ubsan-0 || want ubsan-1 || want ubsan-2 || want ubsan-3 || want ubsan-4; then
-ubs=$(now); UB=$V/ubsan-build.log; built=0
-UBSO=$("${LLVM}clang" -print-file-name="libclang_rt.ubsan_standalone-$(uname -m).so")
-{
-  echo 'int main(void) { return 0; }' | "${LLVM}clang" -x c $UBSAN - -o "$V/ubsan-probe" ||
-    { echo "clang cannot link $UBSAN: install the UBSan runtime (Ubuntu: libclang-rt-18-dev)"; false; } &&
-    PYSTACHY_IRCHECK=0 PYSTACHY_HOME="$V/ubsan-home" PYSTACHY_CFLAGS="$UBSAN" "$V/pystachy2" build pystachy.py -o "$V/pystachy-ubsan" &&
-    PYSTACHY_IRCHECK=0 "$V/pystachy-ubsan" ir pystachy.py -o "$V/stage-ubsan.ll" &&
-    cmp "$V/stage1.ll" "$V/stage-ubsan.ll" && echo "sanitized compiler emits the stage1 IR" &&
-    ls "$V/ubsan-home/build" && test -z "$(grep -L __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc)" &&
-    grep -q __ubsan_handle "$V"/ubsan-home/build/runtime-*.bc && echo "cached runtime bitcode is instrumented" && built=1
-} > "$UB" 2>&1
+# The sanitized compiler is built once (ubsan_build, above, as a background job where it could start
+# early); each shard runs its fifth of the corpus in both modes.
+if ub_wanted; then
+UB=$V/ubsan-build.log
+if [ -n "$ubpid" ]; then
+  ubs=$(now); wait "$ubpid" || rm -f "$V/ubsan.status"; ubpid=
+else
+  ubs=$(now); ubsan_build > "$UB" 2>&1
+fi
+read -r built ub_seconds < "$V/ubsan.status" || { built=0; ub_seconds=0; }
 for shard in 0 1 2 3 4; do
   want ubsan-$shard || continue
-  # (the first shard's time includes the sanitized build)
+  # (the first shard's time includes the sanitized build, or what of it was left when the steps before
+  # it ended: rebuild_seconds is the build's own)
   L=$V/ubsan-$shard.log; s=${ubs:-$(now)}; ubs=; r=fail
   configuration_cases $shard "$UBSAN_SHARDS" "$V/ubsan-$shard-cases.log"
   set --
@@ -801,7 +899,7 @@ for shard in 0 1 2 3 4; do
   x=""
   [ $# = 0 ] || x=$(tests $(($(checks aot "$@") + $(checks jit "$@"))) "$V/ubsan-$shard-aot.log" "$V/ubsan-$shard-jit.log" 2>> "$L") &&
     [ $built = 1 ] && [ $# != 0 ] && r=pass
-  step ubsan-$shard $r "$s" "$L" ", \"cflags\": $(js "$UBSAN"), \"modes\": [\"aot\", \"jit\"], \"jit_preload\": $(js "$UBSO"), \"ir_identical\": $(same "$V/stage1.ll" "$V/stage-ubsan.ll"), \"shard_index\": $shard, \"shard_count\": $UBSAN_SHARDS$x$(case_fields "$V/ubsan-$shard-cases.log")"
+  step ubsan-$shard $r "$s" "$L" ", \"cflags\": $(js "$UBSAN"), \"modes\": [\"aot\", \"jit\"], \"jit_preload\": $(js "$UBSO"), \"ir_identical\": $(same "$V/stage1.ll" "$V/stage-ubsan.ll"), \"rebuild_seconds\": $ub_seconds, \"shard_index\": $shard, \"shard_count\": $UBSAN_SHARDS$x$(case_fields "$V/ubsan-$shard-cases.log")"
 done
 fi
 
@@ -859,8 +957,10 @@ for shard in 0 1 2; do
   gc_shard_cases $shard 3 "$V/gc-ir-$shard-cases.log"
   grep '/syntax_[^/]*\.py$' "$V/gc-ir-$shard-cases.log" > "$V/gc-ir-$shard-syntax.log"
   chk_n=$(lines "$V/gc-ir-$shard-syntax.log")
-  set --
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$V/gc-ir-$shard-cases.log"
+  split_lines
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$V/gc-ir-$shard-cases.log")
+  split_words
   cases=$#
   {
     # An empty shard must not silently invoke irsame's whole-corpus default.
@@ -1091,15 +1191,16 @@ step annotation-widening "$r" "$s" "$L" "$fields"
 fi
 
 # The contracts group's steps share no output file and read only the bootstrap's files, so on CI's
-# four vCPUs (two cores, two threads each) they run side by side, in three phases (run below, after
-# their definitions; lanes of about equal CI time, run 40719438561): check-ir and rt-abi, as each
-# uses every CPU itself; compile-limits, whose compilers must stay under ten CPU seconds
-# (a busy sibling thread would add to their CPU time), beside one lane
-# only, so each has a core; then four lanes. In the last two phases the shell runs one lane itself and
-# the others are background jobs: a background job of a shell without job control starts with SIGINT
-# and SIGQUIT ignored (POSIX), and so would every program it runs, so the steps that take SIGINT
-# (ffi's py_sigint and side_sigint, selectprobe's pending SIGINT) are in the shell's lane,
-# contracts_fg. In a lane, step keeps each step's record for the shell, which appends them to the
+# four vCPUs (two cores, two threads each) they run side by side, in four phases (run below, after
+# their definitions; lanes of about equal CI time, PR run 52829965355): check-ir and rt-abi, as each
+# uses every CPU itself; the SIGINT lane, beside which rtcheck's lane, the longest (rtcheck alone took
+# 389 s), starts and runs on through the next phase; three more lanes beside it; then compile-limits
+# alone, whose compilers must stay under ten CPU seconds (a busy sibling thread would add to their
+# CPU time). In the middle phases the shell runs one lane itself and the others are background jobs:
+# a background job of a shell without job control starts with SIGINT and SIGQUIT ignored (POSIX), and
+# so would every program it runs, so the steps that take SIGINT (ffi's py_sigint and side_sigint,
+# selectprobe's pending SIGINT, jitfdprobe's dispositions) are in the shell's lanes, contracts_fg and
+# contracts_d. In a lane, step keeps each step's record for the shell, which appends them to the
 # report in the plan's order once every lane has ended: the same steps, results and fields as one
 # after another, each with its own duration. Without bgjobs (no ps to list what a job starts), the
 # lanes and the runtime builds before them run in the foreground, one after another.
@@ -1131,6 +1232,14 @@ L=$V/inherited-ast.log; s=$(now); r=fail
 $PY tools/inheritprobe.py "$V/pystachy2" > "$L" 2>&1 && r=pass
 step inherited-ast $r "$s" "$L" ', "sizes": [80, 160, 320], "native_size": 800, "address_space_mib": 256'
 fi
+
+# ---- AOT dead code: the runtime's opt-in code in the executables, by symbol, without a size threshold
+if want aot-dead-code; then
+L=$V/aot-dead-code.log; s=$(now); r=fail
+$PY tools/aotprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" > "$L" 2>&1 && r=pass
+step aot-dead-code $r "$s" "$L" ', "opt_in_symbols": 12, "programs": ["plain", "python-int", "dynamic-any", "python-int-import", "dynamic-any-import"], "compilers": ["CPython-hosted", "stage2"]'
+fi
+
 }
 
 contracts_b() {
@@ -1186,13 +1295,6 @@ $PY tools/jitprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" > "$L
 $PY tools/jitfdprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" >> "$L" 2>&1 &&
 $PY tools/test_lljit.py >> "$L" 2>&1 && r=pass
 step jit-dead-code $r "$s" "$L" ', "unused_functions": 35, "compilers": ["CPython-hosted", "stage2"], "runners": ["lljit", "lli"]'
-fi
-
-# ---- AOT dead code: the runtime's opt-in code in the executables, by symbol, without a size threshold
-if want aot-dead-code; then
-L=$V/aot-dead-code.log; s=$(now); r=fail
-$PY tools/aotprobe.py -c "hosted=$PY -m pystachy" -c "native=$V/pystachy2" > "$L" 2>&1 && r=pass
-step aot-dead-code $r "$s" "$L" ', "opt_in_symbols": 12, "programs": ["plain", "python-int", "dynamic-any", "python-int-import", "dynamic-any-import"], "compilers": ["CPython-hosted", "stage2"]'
 fi
 
 # ---- dict-probes: table slots per dict lookup for colliding keys, sequential keys the control
@@ -1333,7 +1435,7 @@ bg() {
     fi
   done
 }
-if [ -n "$(for n in $(plan contracts); do [ "$n" = bootstrap ] || ! want "$n" || echo "$n"; done)" ]; then
+if [ -n "$(for n in $CONTRACT_STEPS; do want "$n" && echo "$n"; done)" ]; then
   rm -rf "$V/lanes"; mkdir -p "$V/lanes"
   # One runtime build per compiler before the lanes, as the steps that ran one after another found it:
   # lanes would otherwise build it at once, and compile-limits' run and build under its CPU limit
@@ -1347,16 +1449,16 @@ if [ -n "$(for n in $(plan contracts); do [ "$n" = bootstrap ] || ! want "$n" ||
   fi
   lane="cpus"; contracts_cpus
   [ -z "${warmpid:-}" ] || wait "$warmpid"; warmpid=
-  bg limits
+  bg c
   lane="fg"; contracts_fg
-  for l in $lanepids; do wait "$l"; done
-  lanepids=
-  bg a b c
+  bg a b
   lane="d"; contracts_d
   for l in $lanepids; do wait "$l"; done
-  lane=; lanepids=
-  for n in $(plan contracts); do
-    [ "$n" != bootstrap ] && want "$n" || continue
+  lanepids=
+  lane="limits"; contracts_limits
+  lane=
+  for n in $CONTRACT_STEPS; do
+    want "$n" || continue
     if [ -f "$V/lanes/$n.result" ] && [ -f "$V/lanes/$n.json" ]; then
       read -r res t log < "$V/lanes/$n.result"
       record "$n" "$res" "$t" "$log" "$(cat "$V/lanes/$n.json")"
@@ -1385,25 +1487,35 @@ done
 # ---- backout: what the compiler takes back to compile again in place, and a round from mark A,
 # leave nothing behind (tools/compiler_state_backout.py --all: every mode against one plain compile
 # of each case, all hosted). Each shard is the cases at positions I modulo BACKOUT_SHARDS of the corpus
-# (sample_cases), a PR's one the PR sample; the tool's report counts each mode's programs, which must
-# be the shard's cases. The restart oracle (tools/inference_restarts.py --oracle) runs on the same cases
+# (sample_cases), a PR's the cases at positions I modulo BACKOUT_SHARDS of the PR sample, which hold
+# its new and changed cases between them; the tool's report counts each mode's programs, which must
+# be the shard's cases. The restart oracle (tools/inference_restarts.py --oracle) runs on the same
+# cases. Both take a shard's cases heaviest first by tests/case_weights.txt (by_weight), as their
+# workers take the next case each, so that no long case starts last; the reports count, not list.
 backout_jobs=${PYSTACHY_JOBS:-$( (nproc || getconf _NPROCESSORS_ONLN) 2> /dev/null)}
+# by_weight FILE: FILE's lines heaviest first by tests/case_weights.txt (then in FILE's order; a case
+# without a weight weighs 0)
+by_weight() {
+  awk 'NR == FNR { if (NF == 2 && $1 ~ /^[0-9]+$/) w[$2] = $1; next }
+    { print (($0 in w) ? w[$0] : 0), FNR, $0 }' tests/case_weights.txt "$1" | LC_ALL=C sort -k1,1nr -k2,2n | cut -d' ' -f3-
+}
 shard=0
 while [ "$shard" -lt "$BACKOUT_SHARDS" ]; do
   if want backout-$shard; then
     L=$V/backout-$shard.log; s=$(now); r=fail; fields=
-    if [ "$PROFILE" = pr ]; then cp "$V/pr-cases.log" "$V/backout-$shard-cases.log"
+    if [ "$PROFILE" = pr ]; then awk -v i="$shard" -v n="$BACKOUT_SHARDS" '(NR - 1) % n == i' "$V/pr-cases.log" > "$V/backout-$shard-cases.log"
     else sample_cases $shard "$BACKOUT_SHARDS" "$V/backout-$shard-cases.log"; fi
     n=$(lines "$V/backout-$shard-cases.log")
+    by_weight "$V/backout-$shard-cases.log" > "$V/backout-$shard-order.log"
     rm -f "$V/backout-$shard.json" "$V/oracle-$shard.json"
     # shellcheck disable=SC2046 # (one case per line; no case's path has a space)
     if [ "$n" -gt 0 ] && $PY -I tools/compiler_state_backout.py --all --jobs "${backout_jobs:-4}" --report "$V/backout-$shard.json" \
-        $(cat "$V/backout-$shard-cases.log") > "$L" 2>&1 && [ -s "$V/backout-$shard.json" ]; then
+        $(cat "$V/backout-$shard-order.log") > "$L" 2>&1 && [ -s "$V/backout-$shard.json" ]; then
       r=pass
     fi
     # shellcheck disable=SC2046 # (as above)
     if [ "$n" -gt 0 ] && $PY -I tools/inference_restarts.py --oracle "$V/oracle-$shard-programs.json" --counts "$V/oracle-$shard.json" \
-        --jobs "${backout_jobs:-4}" $(cat "$V/backout-$shard-cases.log") >> "$L" 2>&1 && [ -s "$V/oracle-$shard.json" ]; then
+        --jobs "${backout_jobs:-4}" $(cat "$V/backout-$shard-order.log") >> "$L" 2>&1 && [ -s "$V/oracle-$shard.json" ]; then
       :
     else
       r=fail
@@ -1437,7 +1549,7 @@ ver() { "$@" 2>&1 | head -1; }
   printf '  "toolchain": {"python": %s, "clang": %s, "llvm": %s, "llvm_dir": %s},\n' "$(js "$(ver $PY --version)")" \
     "$(js "$(ver "${LLVM}clang" --version)")" "$(js "$(ver "${LLVM}opt" --version)")" "$(js "${PYSTACHY_LLVM:-PATH}")"
   corpus > "$V/report-corpus.list"
-  SUITE_CHECKS=$ALL MODE_CHECKS=$(checks jit) CORPUS_LIST=$V/report-corpus.list $PY - <<'PY'
+  SUITE_CHECKS=$(checks "jit aot") MODE_CHECKS=$(checks jit) CORPUS_LIST=$V/report-corpus.list $PY - <<'PY'
 import hashlib
 import json
 import os

@@ -1,0 +1,8 @@
+finished 0
+finished 2
+raised child 1
+cancelled 0
+cancelled 1
+cancelled 2
+outer cancelled True
+[exit 0]

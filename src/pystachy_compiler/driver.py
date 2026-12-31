@@ -7,7 +7,7 @@ import time
 from typing import Callable, TypeVar, overload
 from src.pystachy_compiler import aot_runtime, cached_run, diagnostics, program_cache
 from src.pystachy_compiler.analysis import binds, globals_in, iter_fields, iter_names
-from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, FORCEDYN, FORCEJSON, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
+from src.pystachy_compiler.diagnostics import BAREANN, BARELINES, BAREOFF, CHECKFAILS, CHECKPAST, DYNPRAGMA, EXCARGS, FORCEDYN, FORCEJSON, FORMATTED, ITERFIELDS, JSONTYPED, LINES, LISTSTUBS, MAXNEST, NONEUSES, NORETURNS, PRAGMAWARNED, STRICT, STUBS, RAW, WARNED, Again, Bare, ClassBoxes, Fallback, Found, NeedArgs, NeedFormats, NeedHandlers, NeedHierarchy, NeedSelectors, Rejoin, Untried, fail
 from src.pystachy_compiler.gen import Gen
 from src.pystachy_compiler.lexer import Lexer, host_text, utf8len
 from src.pystachy_compiler.loader import LoadedTables, Loader, loaded_tables, restore_tables
@@ -128,8 +128,10 @@ class Facts:
     # where it compiles a function again with the joins it found: Gen.joins_again).
     def __init__(self) -> None:
         # the optional imports whose except clauses an attempt keeps at run time (Loader.keeps),
-        # and that it keeps none, as after an attempt that kept some failed (Loader.nokeep)
-        self.keeps: dict[str, bool] = {}
+        # each with the statements after its imports that run before its try statement (-1: none,
+        # the imports too), and that it keeps none, as after an attempt that kept some failed
+        # (Loader.nokeep)
+        self.keeps: dict[str, int] = {}
         self.nokeep = False
         # the joins found (Gen.hints), the methods compiled without a declined specialization
         # (Gen.xnot) and the narrowings of class tuples that functions need (Gen.xwant)
@@ -162,6 +164,12 @@ class Facts:
         # (the compilation of a program that an unsupported bare container's error ended: each
         # attempt of it takes one as the container of Any items, diagnostics.BAREANN)
         self.bareann = False
+        # (the compilation of a program that formats a format string computed at run time, which
+        # loads lib's formatter, and of one that reads an exception's args, whose exceptions keep
+        # them: each attempt after the one that found it, NeedFormats and NeedArgs, sets
+        # diagnostics.FORMATTED and EXCARGS from these)
+        self.formats = False
+        self.excargs = False
 
     def inferred(self) -> None:
         # forget what earlier attempts inferred under choices that have since changed
@@ -237,12 +245,13 @@ def load_program(facts: Facts, dirs: list[str], ext: str, target: str, path: str
         ld.ext = ext
         ld.keeps = facts.keeps
         ld.nokeep = facts.nokeep
+        ld.formats = FORMATTED[0]
         WRITES.clear()
         try:
             return ld.program(path, src)
         except NeedHandlers:
             for k in ld.newkeeps:
-                facts.keeps[k] = True
+                facts.keeps[k] = ld.newkeeps[k]
             diagnostics.TRIAL = True
             rewind_globals(lambdas, libs, linkdl)
 
@@ -1836,6 +1845,18 @@ def strict_diags(g: Gen, check: CheckRun) -> list[Diag]:
     return out
 
 
+def kept_facts(facts: Facts) -> Facts:
+    # the facts that a compilation from the start keeps of those of the attempt before (after a
+    # Fallback, NeedFormats, NeedArgs or Bare): the Iterable fields' reading, the bare containers',
+    # lib's formatter and exceptions' args
+    kept = Facts()
+    kept.iterfields = facts.iterfields
+    kept.bareann = facts.bareann
+    kept.formats = facts.formats
+    kept.excargs = facts.excargs
+    return kept
+
+
 @overload
 def compile_program(path: str, src: str, dirs: list[str], ext: str, backend: None = None, target: str = "",
                     check: CheckRun | None = None) -> str: ...
@@ -1906,6 +1927,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
     CHECKPAST.clear()
     FORCEDYN.clear()
     FORCEJSON.clear()
+    FORMATTED[0] = False
+    EXCARGS[0] = False
     JSONTYPED.clear()
     ITERFIELDS[0] = 0
     BAREANN[0] = 0
@@ -1954,6 +1977,8 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             diagnostics.FINDING = check is not None
             ITERFIELDS[0] = 2 if facts.iterfields else 0  # (the first compilation reports an error in loading)
             BAREANN[0] = 3 if facts.bareann else 0
+            FORMATTED[0] = facts.formats
+            EXCARGS[0] = facts.excargs
             if reload:
                 loaded = timing_start()
                 kept = len(facts.keeps)
@@ -2025,7 +2050,11 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 ended = True
             FORCEDYN.clear()
             FORCEJSON.clear()
+            formats = facts.formats
+            excargs = facts.excargs
             facts = Facts()
+            facts.formats = formats
+            facts.excargs = excargs
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2042,11 +2071,22 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             else:
                 FORCEDYN[fell.file] = True
                 print(f"pystachy: warning: retrying with {fell.file} compiled with dynamic Any, as if it began with '{DYNPRAGMA}' ({fell.error})", file=sys.stderr)
-            second = facts.iterfields
-            third = facts.bareann
-            facts = Facts()
-            facts.iterfields = second
-            facts.bareann = third
+            facts = kept_facts(facts)
+            reload = True
+            handlers_trial = False
+            admit_trial = False
+            diagnostics.TRIAL = False
+        except (NeedFormats, NeedArgs) as need:
+            # (compiled again from the start, as after a Fallback, whose modules stay opted in, with
+            # lib's formatter of run-time formats loaded, or keeping exceptions' args: no warning,
+            # as nothing the program says changes)
+            around = None
+            WRITES.clear()
+            facts = kept_facts(facts)
+            if isinstance(need, NeedArgs):
+                facts.excargs = True
+            else:
+                facts.formats = True
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2060,8 +2100,12 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 print("pystachy: warning: retrying from the start, without those modules compiled with dynamic Any, with the Iterable fields that classes declare as stored interfaces", file=sys.stderr)
             FORCEDYN.clear()
             FORCEJSON.clear()
+            formats = facts.formats
+            excargs = facts.excargs
             facts = Facts()
             facts.iterfields = True
+            facts.formats = formats
+            facts.excargs = excargs
             reload = True
             handlers_trial = False
             admit_trial = False
@@ -2073,9 +2117,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
             # that such an annotation is unsupported)
             around = None
             WRITES.clear()
-            second = facts.iterfields
-            facts = Facts()
-            facts.iterfields = second
+            facts = kept_facts(facts)
             facts.bareann = True
             reload = True
             handlers_trial = False
@@ -2885,11 +2927,16 @@ def program_dirs(path: str, home: str) -> list[str]:
     return dirs
 
 
-def prefer_program_ffi(dirs: list[str]) -> None:
-    for d in dirs[:-1]:
-        if program_cache.tracked_isfile(d + "/ffi.py") or program_cache.tracked_isfile(d + "/ffi/__init__.py"):
-            del MODULES["ffi"]  # (the program's own ffi module comes first, as under CPython: Pystachy's is not imported then)
-            break
+def prefer_program_modules(dirs: list[str]) -> None:
+    # the builtin modules that a module of the program's own of the same name, on the module path
+    # ahead of lib/, replaces, as CPython imports that file first: ffi, and tempfile, a Python file
+    # in CPython (whose TemporaryFile() and NamedTemporaryFile() lib/_pystachy_tempfile.py then
+    # does not give the program: loader.py's tempfile_calls). Pystachy's is not imported then
+    for name in ("ffi", "tempfile"):
+        for d in dirs[:-1]:
+            if program_cache.tracked_isfile(d + "/" + name + ".py") or program_cache.tracked_isfile(d + "/" + name + "/__init__.py"):
+                del MODULES[name]
+                break
 
 
 def main() -> None:
@@ -3076,7 +3123,7 @@ def main() -> None:
     if pcexe != "":
         timing_end("driver.prepare_run", total)
         cached_run.execute(pcexe, diagnostics.SRC, argv[3:])
-    prefer_program_ffi(dirs)
+    prefer_program_modules(dirs)
     f = open(diagnostics.SRC, "r", encoding=RAW)
     ext = diagnostics.SRC[diagnostics.SRC.rfind("/") + 1 : -3] if cmd == "ext" and diagnostics.SRC.endswith(".py") else ""
     if pcroot != "":

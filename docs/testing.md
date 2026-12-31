@@ -453,7 +453,9 @@ allocation, and only that build showed `open()` keeping alive the writer it coll
 `VARIANTS="opt-1 cflags-O0"` selects variants, `FILES=...` cases, `VARIANTS_SHARD=I/N` a shard of
 the corpus (`tools/shard_cases.sh`) and `MODES=jit` one tier. The script drops the caller's
 settings that verification drops, builds each variant's runtime in a cache of its own and writes
-the logs to `build/variants/`, so run one at a time in a checkout. Each variant takes about as
+the logs to `build/variants/`, so run one at a time in a checkout. It builds the selected variants'
+runtimes (JIT, and AOT where `MODES` has it) first, `PYSTACHY_JOBS` at once, since each is one
+process at a time that the variant's workers would wait for. Each variant takes about as
 long as `make test`. The [Variants workflow](../.github/workflows/variants.yml) runs each one in
 four shards (24 consumer jobs plus one compiler producer) daily, on demand and on relevant `main` pushes. The lighter `opt-1`
 and `cflags-O0` rows share one build per shard; the slower optimizer rows run separately
@@ -677,14 +679,14 @@ from the budget. Each test runner uses at most four processes within its worker.
 | PR work | Jobs | Coverage |
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
-| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata. The first safety worker compares the other half first, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT; the second worker then runs the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth checks scaling's second half. |
-| Native JIT and variants | 2 | Disjoint halves of the **complete** corpus in JIT, then seven sampled configurations split across the same workers; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. |
-| Safety | 2 | Representative and changed cases: optimizer off, Python-free rebuild, UBSan rebuild, JIT/AOT GC stress; generated ASan controls on the second worker. |
-| Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; the back-out check on the selected cases; shared pytest example APIs and native runner qualification. |
-| Contracts | 1 | Complete IR/runtime/FFI and behavioral contract checks. |
-| Compiler GC | 1 | Collector-stressed self-compilation, alone in its job within its own 10-minute bound. |
-| Benchmarks and scaling | 1 | Correctness, scaling's first half, BLAS and large upstream regex. |
+| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter. The first safety worker compares the other half, since one job neared 15 minutes. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters; the second worker then runs the Lean ratchet on the selected cases, the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
+| Native JIT and variants (variants workers) | 2 | Seven sampled configurations, three and four, each worker's runtimes built side by side first; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. The job keeps its name. |
+| Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
+| Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half; shared pytest example APIs and native runner qualification. |
+| Contracts | 1 | The fourth JIT quarter, then complete IR/runtime/FFI and behavioral contract checks. |
+| Compiler GC | 1 | Collector-stressed self-compilation, alone while it runs, within its own 10-minute bound; then the selected cases JIT and AOT with GC stress. |
+| Benchmarks | 1 | Correctness, BLAS and large upstream regex; the back-out check on the selected cases' other half. |
 | Full-only qualification | 1 skipped | O0 bootstrap comparison and native archive smoke run on main/manual CI. |
 | `Verification` | 1 | Confirms the selected plan. For code PRs, checks reports, profiles, selection manifests, counts and job results. |
 | Lint, legacy check and submission format | 3 | Lint includes CPython port preservation and selected Lean kernel/checker controls. DCO always skips; submission format validates the title and description. |
@@ -695,16 +697,17 @@ surviving cases affected by removed or moved fixtures. Workers and the gate use 
 `CI_BASE_SHA` and independently validate the selected manifest. Secondary configurations are
 sampled; the normal native suite is not. PR reports explicitly identify the
 `pr` profile and cannot certify full verification.
-The opt-in worker also runs `backout-0`: [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py)
-on the selected cases, which hold the PR's new and changed tests. Compiler state that a change adds must
-be backed out with the rest before the change merges; the gate requires exactly the selected cases,
-each compiling the same in every mode. The same step runs the restart oracle,
+`backout-0` and `backout-1` run [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py)
+on the selected cases' halves (those at even and at odd positions), which hold the PR's new and changed
+tests between them. Compiler state that a change adds must be backed out with the rest before the change
+merges; the gate requires exactly each half's cases, each compiling the same in every mode. Each takes
+its cases heaviest first (`tests/case_weights.txt`), so that no long case starts last. The same step runs the restart oracle,
 [`inference_restarts.py --oracle`](../tools/inference_restarts.py), on those cases: each that restarts
 must compile in one attempt from the facts its last attempt compiled with, to the same IR, or be
 rejected so with the same status and messages, with `PYSTACHY_IRCHECK=1`.
 Full runs still check the whole corpus in eight groups.
 
-The two JIT/variant workers reuse the same verified bootstrap as the verification groups.
+The two variants workers reuse the same verified bootstrap as the verification groups.
 Every consumer checks source bytes, commit, architecture, toolchain,
 workflow run and artifact hashes. Runtime caches stay private; Python-free and sanitized builds
 remain independent. Pip downloads are cached by the pinned dependency files.
@@ -721,17 +724,18 @@ qualification evidence. Build durations and final executable hashes are diagnost
 inconclusive until controlled measurements. Lint separately executes scalar and allocating native
 programs at O0, O1 and O2, both normally and with program GC stress. These checks preserve the
 existing job/worker/time limits and do not qualify lower tiers for general application use.
-PR native work uses two JIT halves and four AOT quarters, each with one execution mode.
+PR native work uses four JIT quarters and four AOT quarters, each with one execution mode.
 Both modes retain every corpus case; the inexpensive rejection and parser checks repeat.
 The aggregate requires every exact case/mode pair once and the producer's bootstrap identity,
-including the native baselines deferred by opt-in checks. The JIT workers upload their native
-reports before running their existing sampled configurations in sequence. CI creates 16 job
+including the native baselines deferred by opt-in checks. Each JIT quarter shares a job whose
+other steps leave room for it (step times of PR runs 52829965355 and 52856419955 on the release PR's
+sample of 388 cases, whose runners differed in speed by up to 1.5 times). CI creates 16 job
 rows, including the skipped qualification row; all PR workflows together create 19.
 The compact cache/GC group finishes both parallel cache checks before starting its
 collector-stressed self-compilation, preserving the latter's ten-minute bound without
 three competing compiler processes.
-Native program-cache checks run last in the first JIT worker, with the stage-2 compiler
-its corpus half restored. [Issue #1178](https://github.com/den-run-ai/pystachy/issues/1178)
+Native program-cache checks run last in the first variants worker, with the stage-2 compiler
+that `tools/pr_variants.py` restored. [Issue #1178](https://github.com/den-run-ai/pystachy/issues/1178)
 records historical slow jobs and the measured headroom acceptance criteria; configured
 limits alone do not establish current run times.
 
@@ -923,7 +927,11 @@ unsharded suite: the JIT and AOT shards as many as `tests/verify.sh` counts in t
 (each report's `sources.suite_checks`; opt-off's once per `PYSTACHY_OPT` setting), and the UBSan
 fifths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
 all three of their thirds, `python-free` rebuilds the compiler once and runs its four quarters,
-and `ubsan` builds the sanitized compiler once and runs its five fifths.
+and `ubsan` builds the sanitized compiler once and runs its five fifths. Each such build is one
+process at a time; in a group without `gc-self`, it starts as a background job right after the
+bootstrap, beside the group's earlier steps, and its first shard waits for it (in that step without
+`ps`). The shard's `seconds` then count the wait and its tests, and `rebuild_seconds` the build's
+own time.
 
 Every such suite is sharded by `tests/corpus.sh`'s `corpus_shard` (`tools/shard_cases.sh` for the
 coverage and variant workflows): the cases are taken heaviest first by their weight in
@@ -943,8 +951,15 @@ python3 tools/case_weights.py x86_64-verification-native-0/verify/tests-native-0
 ```
 
 Use the `aarch64-` artifact prefix for ARM64 timings. Keep architectures in separate
-timing series. The table comes from the native halves of CI run 40753601291
-(`--keep`; they timed every case), before architecture-prefixed artifact names.
+timing series. The table was refreshed from the x86-64 native thirds of
+[CI run 52829965937](https://github.com/den-run-ai/pystachy/actions/runs/52829965937)
+(they timed all 7,403 cases), when about 230 new library-heavy cases without a weight left the
+PR's AOT quarters at 829 to 1,404 s of case time (PR run 52829965355); the refreshed table puts
+those quarters' times at 1,104 to 1,140 s. The table before it, from the native thirds of
+[CI run 52763697135](https://github.com/den-run-ai/pystachy/actions/runs/52763697135)
+(`--keep`; they timed 7,138 cases), came when the corpus outgrew the weighed half that
+`tools/test_verify_case_weights.py` requires. The table before that came from the native halves
+of CI run 40753601291 (`--keep`; they timed every case), before architecture-prefixed artifact names.
 It replaced a first table made from the 2-second file times of the promoting-int sweeps of runs
 40719438561 and 40731629369 and a one-core local run of the deviations and rejections. Judged by
 that run's opt-off halves and UBSan thirds, which it was not made from, the heaviest shard exceeds
@@ -995,18 +1010,20 @@ half of the lines the CPython-hosted compiler executes, and `scaling-1` every ot
 check every shape once. Both run in the `scaling` group with `tools/scaling.py -j`, one shape per
 CPU (`PYSTACHY_JOBS` if set): `--check` compares counts, which do not depend on the load, so its
 seconds there are informational; measure timings with `-j 1`.
-The `contracts` group runs its steps in three phases (`tests/verify.sh`'s `contracts_*` lanes), after
+The `contracts` group runs its steps in four phases (`tests/verify.sh`'s `contracts_*` lanes), after
 one runtime build per compiler so that each step finds the warm cache it found when the steps ran
-one after another: `check-ir` and `rt-abi`, which use every CPU; `compile-limits` beside one lane
-only, since each compiler invocation must stay under ten CPU seconds and a busy sibling thread
-can add to CPU time. `compile-limits.log` records user and system CPU time together for each
-invocation, including failures. The last phase runs four lanes at once.
-`contracts_d` runs `aot-dead-code` after `jit-dead-code`; both report through the aggregate gate. A
-shell's background job starts with SIGINT and SIGQUIT ignored, so the steps whose programs take
-SIGINT (`ffi`, `select-io`) are in the shell's own lane, `contracts_fg`. Each lane keeps its
+one after another: `check-ir` and `rt-abi`, which use every CPU; the SIGINT lane, beside which
+`rtcheck`'s lane, the longest (389 s of one CPU in PR run 52829965355), starts and runs on through
+the next phase, where three more lanes run; then `compile-limits` alone, since each compiler
+invocation must stay under ten CPU seconds and a busy sibling thread can add to CPU time.
+`compile-limits.log` records user and system CPU time together for each
+invocation, including failures. `contracts_a` runs `aot-dead-code` after `inherited-ast`; both report
+through the aggregate gate. A shell's background job starts with SIGINT and SIGQUIT ignored, so the
+steps whose programs take SIGINT (`ffi`, `select-io`, and `jit-dead-code`'s descriptor and disposition
+probe) are in the shell's own lanes, `contracts_fg` and `contracts_d`. Each lane keeps its
 steps' records and the shell appends them in the plan's order; a lane that ends before a step
 reports fails that step (`lane_ended`). `tools/test_verify_contracts.py` checks the order, the
-overlap, what runs beside `compile-limits`, the SIGINT disposition and both failures. `runtime-cache` runs `tests/cache.sh` for
+overlap, that nothing runs beside `compile-limits`, the SIGINT disposition and both failures. `runtime-cache` runs `tests/cache.sh` for
 the two compilers at once: each run has its own home, LLVM wrappers and temporary directory.
 On TERM, or SIGINT as Ctrl-C sends it, `tests/verify.sh` ends every process its background jobs
 started (the lanes and the background `tests/cache.sh` run, `stop_jobs`), not their shells alone,
@@ -1119,10 +1136,12 @@ bootstrap's interface is then made in that module, not in each double.
 Generated-user and generated-runtime ASan controls run in the existing x86-64
 `safety-1` worker on code PRs and `gc-jit-0` on main pushes and manual runs, using
 LLVM 18 and its compiler-rt runtime. All four tests in `tools/test_runtime_asan.py` run there;
-every other `test_runtime_*.py` file runs in the second native JIT/variant worker on PRs
-and the x86-64 `gc-jit-0` job on full runs. Those controls retain real-driver C-cache
+every other `test_runtime_*.py` file runs in the second variants worker on PRs
+and the x86-64 `gc-jit-0` job on full runs, each module in a process of its own, four at once
+(`tools/run_test_modules.py`, which fails when any module does; in one process they took 214 s,
+130 of them `test_runtime_c_cache.py`). Those controls retain real-driver C-cache
 integration, sanitizer setup, and both positive and negative CPU-buffer ownership probes.
-They run after each worker's existing checks, with at most the C-cache test's two
+They run after each worker's existing checks, the C-cache test with at most its two
 concurrent producers. This preserves code verification coverage with the same jobs,
 workers and 15-minute timeouts while keeping native controls out of Lint's budget.
 Each controls step is required by its job's result and the aggregate gate;

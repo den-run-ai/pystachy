@@ -1,0 +1,9 @@
+['a in', 'a out', 'b in', 'b out', 'c in', 'c out'] False
+False
+['x woke', 'y woke'] True
+['p got', 'q got', 'r got'] False
+BoundedSemaphore released too many times
+True
+False
+Lock is not acquired.
+[exit 0]

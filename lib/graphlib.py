@@ -49,7 +49,9 @@ class TopologicalSorter:
 
     def __init__(self, graph=None):
         self._node2info: dict[Any, _NodeInfo] = {}  # Pystachy port: (annotated)
-        self._ready_nodes: list[Any] | None = None  # Pystachy port: (annotated)
+        # Pystachy port: (annotated: without it, __bool__() and is_active() of this class template,
+        # compiled as it is specialized, read the field as None after prepare(): #2283)
+        self._ready_nodes: list[Any] | None = None
         self._npassedout = 0
         self._nfinished = 0
 

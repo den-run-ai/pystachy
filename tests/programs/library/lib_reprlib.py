@@ -1,9 +1,11 @@
 # reprlib (CPython's module, adapted: lib/reprlib.py): reprlib.repr() and Repr of strs, ints,
-# floats, tuples, lists, sets, frozensets, dicts, deques, nested containers and objects with and
-# without a __repr__ (also one that raises), with CPython's size limits; Repr's keyword arguments
-# and attributes (maxlevel, the max* sizes, fillvalue, indent as an int or a str, and its errors),
-# a Repr subclass's override of repr_int() and repr_str(), and recursive_repr() of a function
+# floats, tuples, lists, sets, frozensets, dicts, deques, arrays, nested containers and objects
+# with and without a __repr__ (also one that raises), with CPython's size limits; Repr's keyword
+# arguments and attributes (maxlevel, the max* sizes, fillvalue, indent as an int or a str, and its
+# errors), a Repr subclass's override of repr_int() and repr_str(), and recursive_repr() of a
+# function
 import reprlib
+from array import array
 from collections import deque
 from reprlib import Repr, recursive_repr
 
@@ -20,6 +22,8 @@ empty: set[int] = set()
 print(r(empty), r({1}), r({1, 2, 3, 4, 5, 6}), r({7, 1, 2, 3, 4, 5, 6}))
 print(r(frozenset(empty)), r(frozenset({1})), r(frozenset([1, 2, 3, 4, 5, 6, 7])))
 print(r(deque([1, 2, 3, 4, 5, 6, 7])), r(deque(["x"])))
+print(r(array('i')), r(array('i', [1, 2, 3, 4, 5])), r(array('i', [1, 2, 3, 4, 5, 6])), r(array('d', [1.5, 2.0])))
+print(r([array('b', [1]), array('b', [1, 2, 3, 4, 5, 6, 7])]), Repr(maxarray=2).repr(array('h', [1, 2, 3])))
 d = {"alice": 1, "bob": 2, "charles": 3, "dave": 4}
 nothing: dict[str, int] = {}
 print(r(nothing), r(d))

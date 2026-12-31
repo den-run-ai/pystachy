@@ -1012,6 +1012,22 @@ static Exc *exc_new(Str *kind, Str *msg, Str *args);
 static Exc *exc_raise(Str *kind, Str *msg);
 static Exc *exc_line(const char *m);
 static Exc *exc_exit(I c, Str *msg);
+/* a program that reads an exception's args (pys_exc_args_on): the run time's KeyErrors keep their
+   keys, its OSErrors their errno and strerror, as object values (fail_args, exc_line); bit 2: one
+   of its tables holds bytes keys, which a table holds as it holds strs, so that a key of that kind
+   is not known to be a str */
+static int exc_args_on;
+/* GC_NO_ROOT(args_unknown): an immutable empty marker that references nothing: the args of an
+   exception whose arguments no object value made here can hold (key_args, pys_exc_args) */
+static VTuple args_unknown;
+/* GC_NO_ROOT(stop_unknown): an immutable empty marker that references nothing: the args of the
+   StopIteration of a generator that returned a value (pys_gen_stopargs) */
+static VTuple stop_unknown;
+static int gen_valued;                 /* the generator that finished last returned a value other than None, which
+                                          its gen.ret tells (pys_gen_returned: generators.stop_kept) */
+static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a);
+static VTuple *key_args(I k, const char *d);
+static Exc *unicode_exc(Exc *e, Str *enc, Str *obj, I start, I end, Str *reason);
 static const char *exc_name(Exc *e, int *n);
 Str *pys_exc_repr(Exc *e);
 Str *pys_exc_type(Exc *e);
@@ -1052,9 +1068,11 @@ _Noreturn NOMERGE void pys_raise(Str *kind, Str *msg) {     /* raise kind(msg): 
   pys_finish();
   exit(1);
 }
-_Noreturn NOMERGE void pys_rt_raise_args(Str *kind, Str *msg, Str *args) {   /* runtime.py's raise of kind(...),
-                                                    whose str() is msg and whose repr() shows args */
-  if (xthrow) xthrow(exc_new(kind, msg, args));
+_Noreturn NOMERGE void pys_rt_raise_args(Str *kind, Str *msg, Str *args, Str *enc, Str *obj, I start, I end, Str *reason) {
+  /* runtime.py's raise of kind(...), whose str() is msg and whose repr() shows args: a UnicodeError of
+     encoding enc, object obj (a bytes for a UnicodeDecodeError, which no object value holds: its args
+     are unknown, pys_exc_args), start, end and reason */
+  if (xthrow) xthrow(unicode_exc(exc_new(kind, msg, args), enc, obj, start, end, reason));
   pys_raise(kind, msg);
 }
 _Noreturn NOMERGE void pys_exit(I c) { if (xthrow) xthrow(exc_exit(c, 0)); pys_finish(); exit((int)c); }   /* sys.exit(c): status c */
@@ -2638,7 +2656,8 @@ static I dbfind(Dict *d, Mpz *m, uint64_t h, I *free) {
 static inline I entry(Dict *d, I k) { return pys_dict_find(d, k); }
 __attribute__((unused)) static inline I dset(Dict *d, I k, uint64_t h, I v) { return pys_rt_dset(d, k, (I)h, v); }   /* (tools/dictprobe.c's) */
 static _Noreturn NOMERGE void keyerr(Dict *d, I k) {
-  Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, d->kind > 1 ? kdesc(d->kind) : d->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
+  const char *kd = d->kind > 1 ? kdesc(d->kind) : d->kind ? "s" : "i";
+  Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, kd); put(&b, "", 1); fail_args(b.p, key_args(k, kd));
 }
 _Noreturn NOMERGE void pys_rt_dict_keyerr(Dict *d, I k) { keyerr(d, k); }
 #define LOOKUP __attribute__((noinline))
@@ -2648,7 +2667,9 @@ static _Noreturn NOMERGE void bkeyerr(Mpz *m) {   /* the KeyError of a dict's ke
   Str *t = mpz_digits(m);   /* (past CPython's 4300 digits: what its traceback prints, which cannot write it) */
   Buf b = {0}; put(&b, "KeyError: ", 10);
   if (t) put(&b, t->s, t->len); else put(&b, "<exception str() failed>", 24);
-  put(&b, "", 1); pys_fail(b.p);
+  put(&b, "", 1);
+  I a = exc_args_on && opt_in() ? (I)pys_dyn_big(0, m) : 0;
+  fail_args(b.p, a ? pys_vtuple_from(&a, 1) : 0);
 }
 
 /* ---------- sets: CPython's setobject.c ----------
@@ -2933,6 +2954,32 @@ static Dyn *dyn_of(I v, const char *d) {
   }
   failf("TypeError: a value of descriptor %s cannot become an Any value", d);
 }
+/* can dyn_of box a slot of descriptor d: a number, a str, a box, None or one, a tuple of these (not
+   an object of a class of the program, whose box only compiled code makes) */
+static int dyn_boxes(const char *d) {
+  switch (*d) {
+  case 'i': case 'j': case 'J': case 'b': case 'f': case 'A': return 1;
+  case 's': return !(exc_args_on & 2);
+  case '?': return dyn_boxes(d + 1);
+  case 'T': {
+    I n = d[1] - '0'; const char *e = d + 2;
+    for (I i = 0; i < n; i++, e = skip(e)) if (!dyn_boxes(e)) return 0;
+    return 1;
+  }
+  }
+  return 0;
+}
+/* (k,), the args of the KeyError of key k of descriptor d, in a program that reads an exception's
+   args (else NULL); args_unknown for a key no box made here holds (an object of the program's
+   classes, a bytes, a str where a table may hold bytes: exceptions.gen_excargs_key), whose args
+   raise NotImplementedError where they are read */
+static VTuple *key_args(I k, const char *d) {
+  if (!exc_args_on) return 0;
+  opt_in();   /* (the boxes below: a program that reads args stores object values, and is no plain one) */
+  if (!dyn_boxes(d)) return &args_unknown;
+  I a = (I)dyn_of(k, d);
+  return pys_vtuple_from(&a, 1);
+}
 List *pys_dyn_list_of(List *src, Str *d) {   /* a list of boxes of src's items, of descriptor d */
   int ids = src->ids && !big_list(src);
   if (ids) pys_list_identity(src, src->ids[0]);
@@ -2977,7 +3024,8 @@ I pys_rt_dyn_set_key(Set *s, I k) {
   return (I)pys_dyn_ref(&pys_dyntype_frozenset, pys_set_copy((Set *)((Dyn *)k)->v));
 }
 _Noreturn NOMERGE void pys_rt_set_keyerr(Set *s, I k) {   /* s.remove(k) of an element s has not */
-  Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, s->kind > 1 ? ((Str *)s->kind)->s : s->kind ? "s" : "i"); put(&b, "", 1); pys_fail(b.p);
+  const char *kd = s->kind > 1 ? ((Str *)s->kind)->s : s->kind ? "s" : "i";
+  Buf b = {0}; put(&b, "KeyError: ", 10); repr(&b, k, kd); put(&b, "", 1); fail_args(b.p, key_args(k, kd));
 }
 _Noreturn NOMERGE void pys_rt_bkeyerr(Mpz *m) { bkeyerr(m); }
 /* has dict d no key k of the set's hash h (m: its Mpz past 64 bits; c: d keeps CPython's hashes) */
@@ -3577,7 +3625,12 @@ static void file_cloexec(FILE *f, Str *path) {
     int saved = errno; fclose(f); errno = saved; oserr(path->s);
   }
 }
-File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPython's checks, in its order */
+/* open() of a text mode: the file of path (fd -1), or of fd, a descriptor its caller opened (-2: only
+   the checks before the file opens, which CPython's _io.open() makes before it calls an opener).
+   tempfile's files are made from the descriptor of their exclusive open (pys_open_fd), with no
+   second open by name, which a name replaced in between would redirect: their caller made these
+   checks first (pys_open_check), so with a descriptor none fails, and the File keeps it */
+static File *open_text(int fd, Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPython's checks, in its order */
   int x = 0, r = 0, w = 0, a = 0, plus = 0, t = 0, b = 0, lat = 1;
   if (nul(mode) || (enc && nul(enc)) || (nl && nul(nl))) pys_fail("ValueError: embedded null character");
   for (I i = 0; i < mode->len; i++) {
@@ -3591,15 +3644,16 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   if (b) pys_fail("NotImplementedError: open() of a binary mode makes a binary file only where the mode is a literal (open(file, \"rb\")): this open() makes text files");   /* (loader.py's binary_opens) */
   if (nul(path)) pys_fail("ValueError: embedded null byte");
   if (!(x + r + w + a)) pys_fail("ValueError: Must have exactly one of create/read/write/append mode and at most one plus");
+  if (fd == -2) return 0;
   io_in();
   struct stat st;
-  if (GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* a writer to this file that */
-    collect();                         /* nothing refers to any more has been closed by CPython: a collection closes it first */
+  if (fd < 0 && GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* a writer to this */
+    collect();                         /* file that nothing refers to any more has been closed by CPython: a collection closes it first */
   char m[4] = {x || w ? 'w' : r ? 'r' : 'a', plus ? '+' : 0, 0, 0};
-  if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL */
-  FILE *f = fopen(path->s, m);
-  if (GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }   /* unreachable files closed */
-  if (!f) oserr(path->s);
+  if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL (fdopen() ignores it) */
+  FILE *f = fd >= 0 ? fdopen(fd, m) : fopen(path->s, m);
+  if (fd < 0 && GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }   /* unreachable files closed */
+  if (!f) { if (fd >= 0) { int e = errno; close(fd); errno = e; } oserr(path->s); }
   file_cloexec(f, path);
   if (fstat(fileno(f), &st)) memset(&st, 0, sizeof st);
   else if (S_ISDIR(st.st_mode)) { fclose(f); errno = EISDIR; oserr(path->s); }
@@ -3625,6 +3679,9 @@ File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) {   /* CPyt
   io_out();
   return o;
 }
+File *pys_open(Str *path, Str *mode, Str *enc, Str *nl, I buffering) { return open_text(-1, path, mode, enc, nl, buffering); }
+void pys_open_check(Str *path, Str *mode, Str *enc, Str *nl, I buffering) { open_text(-2, path, mode, enc, nl, buffering); }
+File *pys_open_fd(I fd, Str *path, Str *mode, Str *enc, Str *nl, I buffering) { return open_text((int)fd, path, mode, enc, nl, buffering); }
 static void usable(File *f, int rd) {  /* f is open, for reading (rd) or for writing */
   if (f->closed) closed_err();
   if (rd ? !f->rd : !f->wr) pys_fail(rd ? "io.UnsupportedOperation: not readable" : "io.UnsupportedOperation: not writable");
@@ -3902,7 +3959,9 @@ Str *pys_file_mode(File *f) { return f->mode ? f->mode : cstr(f == &std_in ? "r"
    reads and writes are at its position, as CPython's BufferedRandom moves the OS file's position to its own
    between them; a FileIO writes at once. open() checks its arguments in CPython's order (its encoding,
    errors and newline are the program's, which must be None) */
-File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering) {
+/* open() of a binary mode, as open_text(): the file of path (fd -1), of fd (pys_bopen_fd) or only
+   the checks before the file opens (-2, pys_bopen_check) */
+static File *open_binary(int fd, Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering) {
   int x = 0, r = 0, w = 0, a = 0, plus = 0, t = 0, b = 0;
   if (nul(mode) || (enc && nul(enc)) || (errs && nul(errs)) || (nl && nul(nl))) pys_fail("ValueError: embedded null character");
   for (I i = 0; i < mode->len; i++) {
@@ -3918,15 +3977,16 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   if (nl) pys_fail("ValueError: binary mode doesn't take a newline argument");
   if (nul(path)) pys_fail("ValueError: embedded null byte");
   if (!(x + r + w + a)) pys_fail("ValueError: Must have exactly one of create/read/write/append mode and at most one plus");
+  if (fd == -2) return 0;
   io_in();
   struct stat st;
-  if (GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* as pys_open: a writer to this */
-    collect();                         /* file that nothing refers to any more has been closed by CPython */
+  if (fd < 0 && GC_AUTO && nfiles && !gc_off && !stat(path->s, &st) && writing(st.st_dev, st.st_ino))   /* as pys_open: a */
+    collect();                         /* writer to this file that nothing refers to any more has been closed by CPython */
   char m[4] = {x || w ? 'w' : r ? 'r' : 'a', plus ? '+' : 0, 0, 0};
-  if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL */
-  FILE *f = fopen(path->s, m);
-  if (GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }
-  if (!f) oserr(path->s);
+  if (x) m[plus ? 2 : 1] = 'x';        /* glibc: O_EXCL (fdopen() ignores it) */
+  FILE *f = fd >= 0 ? fdopen(fd, m) : fopen(path->s, m);
+  if (fd < 0 && GC_AUTO && !f && (errno == EMFILE || errno == ENFILE) && !gc_off) { collect(); f = fopen(path->s, m); }
+  if (!f) { if (fd >= 0) { int e = errno; close(fd); errno = e; } oserr(path->s); }
   file_cloexec(f, path);
   if (fstat(fileno(f), &st)) memset(&st, 0, sizeof st);
   else if (S_ISDIR(st.st_mode)) { fclose(f); errno = EISDIR; oserr(path->s); }
@@ -3944,6 +4004,11 @@ File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering)
   files[nfiles++] = o;
   io_out();
   return o;
+}
+File *pys_bopen(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering) { return open_binary(-1, path, mode, enc, errs, nl, buffering); }
+void pys_bopen_check(Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering) { open_binary(-2, path, mode, enc, errs, nl, buffering); }
+File *pys_bopen_fd(I fd, Str *path, Str *mode, Str *enc, Str *errs, Str *nl, I buffering) {
+  return open_binary((int)fd, path, mode, enc, errs, nl, buffering);
 }
 static void buse(File *f, int rd) {    /* a binary file's read (rd) or write, at its position */
   if (rd && feof(f->f)) clearerr(f->f);   /* CPython reads again after the end: the file may have grown */
@@ -4726,7 +4791,7 @@ void pys_environ_set(Str *k, Str *v) {
   if (setenv(k->s, v->s, 1)) ioerr(errno);
 }
 static _Noreturn NOMERGE void environ_missing(Str *k) {   /* KeyError(k), as os.environ raises it for a name it has not */
-  Buf b = {0}; put(&b, "KeyError: ", 10); repr_str(&b, k); put(&b, "", 1); pys_fail(b.p);
+  Buf b = {0}; put(&b, "KeyError: ", 10); repr_str(&b, k); put(&b, "", 1); fail_args(b.p, key_args((I)k, "s"));
 }
 Str *pys_environ_get(Str *k) {                    /* os.environ[k] */
   Str *v = pys_getenv(k, 0);
@@ -4843,6 +4908,8 @@ struct Exc {                           /* GC-allocated, 16-byte aligned (exc_all
   Str *detail;                         /* uncaught: "kind: detail", even when empty; NULL: msg (pys_exc_detail) */
   struct Exc *cause;                   /* e.__cause__ (raise ... from c, PEP 479's RuntimeError), or NULL; set
                                           only in a program that reads it (pys_exc_setcause) */
+  VTuple *argv;                        /* e.args, a tuple of object values, or NULL: made from msg (pys_exc_args); set
+                                          only in a program that reads an exception's args (pys_exc_setargv) */
 };
 _Static_assert(offsetof(Exc, ue) == 0, "a landing pad's pointer is the Exc");
 #define PYS_EXC 0x5059535441434859ULL  /* the header's exception_class: "PYSTACHY" */
@@ -4875,16 +4942,23 @@ static Exc *exc_exit(I c, Str *m) {   /* sys.exit(c) of an int, or sys.exit(m) o
 }
 static Exc *exc_line(const char *m) {  /* pys_fail's "Kind: message"; the args its message does not show */
   const char *c = strstr(m, ": "), *t, *r;
-  Str *k = pys_str(m, c ? c - m : (I)strlen(m)), *s = cstr(c ? c + 2 : ""), *a = 0;
-  if (s->len > 1 && s->s[0] == '(' && !strcmp(k->s, "OverflowError")) a = pys_str(s->s + 1, s->len - 2);   /* (34, '...') */
-  else if (!strncmp(s->s, "[Errno ", 7) && (t = strstr(s->s, "] ")) && !strcmp(k->s, errcls(decint(s->s + 7)))) {
-    Buf b = {0}; int n = decint(s->s + 7);   /* an OSError, of n's class (a ValueError can show a repr like it): */
+  Str *k = pys_str(m, c ? c - m : (I)strlen(m)), *s = cstr(c ? c + 2 : ""), *a = 0, *text = 0;
+  int n = 0;
+  if (s->len > 1 && s->s[0] == '(' && !strcmp(k->s, "OverflowError")) {   /* (34, '...'), pow_fail's */
+    a = pys_str(s->s + 1, s->len - 2);
+    t = strchr(s->s, '\'');
+    if (t && s->len > 3 && s->s[s->len - 2] == '\'') { n = decint(s->s + 1); text = pys_str(t + 1, s->s + s->len - 2 - (t + 1)); }
+  } else if (!strncmp(s->s, "[Errno ", 7) && (t = strstr(s->s, "] ")) && !strcmp(k->s, errcls(decint(s->s + 7)))) {
+    Buf b = {0}; n = decint(s->s + 7);   /* an OSError, of n's class (a ValueError can show a repr like it): */
     put(&b, s->s + 7, t - s->s - 7); put(&b, ", ", 2);   /* (errno, strerror), without the filenames after */
     r = strerror(n); t += 2;                             /* strerror, which can hold ": " */
-    repr_str(&b, strncmp(t, r, strlen(r)) ? pys_str(t, s->s + s->len - t) : cstr(r));   /* another text: all of it */
+    text = strncmp(t, r, strlen(r)) ? pys_str(t, s->s + s->len - t) : cstr(r);   /* another text: all of it */
+    repr_str(&b, text);
     a = done(&b);
   }
-  return exc_new(k, s, a);
+  Exc *e = exc_new(k, s, a);
+  if (exc_args_on && text && opt_in()) { I v[2] = {(I)pys_dyn_int(n), (I)dstr(text)}; e->argv = pys_vtuple_from(v, 2); }   /* (errno, strerror) */
+  return e;
 }
 static const char *short_name(Str *k, int *n) {   /* a class's name without its module (*n: its length) */
   const char *p = k->s + k->len;
@@ -4926,6 +5000,60 @@ Str *pys_exc_qualname(Exc *e) {        /* type(e).__qualname__: a builtin class'
   return pys_str(d->s + d->len - q, q);
 }
 void pys_exc_setcause(Exc *e, Exc *c) { e->cause = c; }
+/* e.args where the program reads an exception's args (Gen's diagnostics.EXCARGS), a tuple of object
+   values. Such a program is no plain one (diagnostics.object_program): the code here that boxes
+   values, and that of the raises that keep their args (exc_line, key_args, bkeyerr, unicode_exc),
+   calls opt_in() first, so that a plain program's executable keeps none of it. Compiled code keeps what a constructor takes: pys_exc_setargv of a builtin class's Exc, and
+   in a user exception object the hidden field argv, the fourth that EXCFIELDS lists (its first,
+   ExcClass's pointer, XCLS reads), which its constructor stores (exceptions.gen_exc_keep). Of an exception the run time made from its message, () without
+   one and (msg,) with one, but what is made where it is raised: a KeyError's key (fail_args), an
+   OSError's (errno, strerror) and pow's OverflowError (exc_line), a UnicodeEncodeError's five
+   (pys_rt_raise_args), a SystemExit's code (its status, or None, a bool); a KeyError's None or str
+   key that compiled code checked is read back from its repr. A value no object value can hold, a
+   UnicodeDecodeError's bytes or a slice key, raises NotImplementedError: a deviation
+   (docs/language/compatibility.md) */
+void pys_exc_args_on(I bytes) { exc_args_on = bytes ? 3 : 1; }   /* 2: a table of the program holds bytes keys */
+static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a) {   /* pys_fail(m), of args a (NULL: from m) */
+  if (a && xthrow && !io_intr) { Exc *e = exc_line(m); e->argv = a; xthrow(e); }
+  pys_fail(m);
+}
+static Exc *unicode_exc(Exc *e, Str *enc, Str *obj, I start, I end, Str *reason) {   /* pys_rt_raise_args' e, of its args */
+  if (exc_args_on && opt_in() && strcmp(e->kind->s, "UnicodeDecodeError")) {
+    I v[5] = {(I)dstr(enc), (I)dstr(obj), (I)pys_dyn_int(start), (I)pys_dyn_int(end), (I)dstr(reason)};
+    e->argv = pys_vtuple_from(v, 5);
+  }
+  return e;
+}
+void pys_exc_setargv(Exc *e, VTuple *t) { e->argv = t ? t : &args_unknown; }   /* (NULL: not known) */
+VTuple *pys_exc_oargs(void *obj) {   /* (NULL: not known, exceptions.gen_exc_argv) */
+  VTuple *t = ((VTuple **)obj)[3];
+  if (!t) failf("NotImplementedError: e.args of this %s is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)", (*(ExcClass **)obj)->disp->s);
+  return t;
+}
+VTuple *pys_exc_args(Exc *e) {
+  I v[1];
+  opt_in();   /* (only a program that reads args calls it, which stores object values: no plain one) */
+  if (e->obj) return pys_exc_oargs(e->obj);
+  if (e->argv == &stop_unknown) failf("NotImplementedError: e.args of the StopIteration that a generator or coroutine raises as it returns a value is not supported: Pystachy does not keep the value there (r = yield from g gives it)");
+  if (e->argv == &args_unknown) failf("NotImplementedError: e.args of this %s is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)", e->kind->s);
+  if (e->argv) return e->argv;
+  Str *k = e->kind, *m = e->msg;
+  int sx = !strcmp(k->s, "SystemExit"), ke = !strcmp(k->s, "KeyError");
+  if (!m->len && (!e->args || !e->args->len)) return pys_vtuple_from(v, 0);
+  if (sx && e->has_code) {   /* (pys_exc_exit: its status, and str(code) "None", "True", "False" or the int's) */
+    v[0] = !strcmp(m->s, "None") ? (I)DNONE : !strcmp(m->s, "True") ? (I)dbool(1) : !strcmp(m->s, "False") ? (I)dbool(0) : (I)pys_dyn_int(e->code);
+    return pys_vtuple_from(v, 1);
+  }
+  if (ke && !e->args) {      /* (a key that compiled code checked: None, or a str whose repr has no escape) */
+    if (!strcmp(m->s, "None")) v[0] = (I)DNONE;
+    else if (m->len >= 2 && m->s[0] == '\'' && m->s[m->len - 1] == '\'' && !memchr(m->s + 1, '\'', m->len - 2) && !memchr(m->s, '\\', m->len))
+      v[0] = (I)dstr(pys_str(m->s + 1, m->len - 2));
+    else failf("NotImplementedError: e.args of this KeyError is not supported: its key is a value that no object value can hold; read str(e) or repr(e)");
+    return pys_vtuple_from(v, 1);
+  }
+  if (!e->args || (sx && !e->has_code)) { v[0] = (I)dstr(m); return pys_vtuple_from(v, 1); }   /* (sys.exit(m) of a str m too) */
+  failf("NotImplementedError: e.args of this %s is not supported: its arguments hold a value that no object value can hold (a bytes); read str(e) or repr(e)", k->s);
+}
 Exc *pys_exc_cause(Exc *e) { return e->cause; }
 Str *pys_exc_type(Exc *e) {            /* str(type(e)): "<class 'KeyError'>", "<class '__main__.C'>" */
   Buf b = {0}; put(&b, "<class '", 8);
@@ -5094,6 +5222,8 @@ void pys_gen_unraisable(Exc *e, Str *name, void *p) {
   fputc('\n', stderr);
 }
 Exc *pys_gen_closed(void) { Exc *e = xr.closed; xr.closed = 0; return e; }
+void pys_gen_returned(I v) { gen_valued = (int)v; }
+void pys_gen_stopargs(Exc *e) { if (gen_valued) e->argv = &stop_unknown; gen_valued = 0; }
 Exc *pys_exc_begin(void *ue, I mark) { /* a landing starts: put right what the raise left, handle the Exc */
   Exc *e = ue;
   xr.cur = e; io_busy = 0;
@@ -6607,6 +6737,35 @@ Str *pys_mkdtemp(void) {     /* like CPython: first usable of $TMPDIR $TEMP $TMP
   Buf b = {0}; put(&b, none, strlen(none));
   for (int i = 0; i < n; i++) { if (i) put(&b, ", ", 2); repr_str(&b, cstr(c[i])); }
   put(&b, "]", 2); pys_fail(b.p);
+}
+/* tempfile's os.open(file, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600), whose descriptor is not
+   inheritable, as os.open() makes it (O_CLOEXEC), for lib/_pystachy_tempfile.py's mkstemp(), whose
+   descriptor its TemporaryFile() and NamedTemporaryFile() make their files of (pys_open_fd): the
+   descriptor, or -1 where the name exists (CPython's FileExistsError, after which it tries another
+   name); any other failure raises CPython's OSError, with the name */
+I pys_open_excl(Str *path) {
+  if (nul(path)) pys_fail("ValueError: embedded null byte");
+  int fd;
+  do fd = open(path->s, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600); while (fd < 0 && errno == EINTR);
+  if (fd < 0 && errno == EEXIST) return -1;
+  if (fd < 0) oserr(path->s);
+  return fd;
+}
+/* os.urandom(n), for lib/secrets.py and lib/_pystachy_tempfile.py alone (Pystachy's os has none): n
+   bytes of getentropy(), 256 at a time, as CPython's os.urandom() reads getrandom(). A negative n
+   raises CPython's ValueError, and a system without entropy to give its OSError (never a weaker
+   source) */
+Str *pys_urandom(I n) {
+  if (n < 0) pys_fail("ValueError: negative argument not allowed");
+  Buf b = {0};
+  unsigned char r[256];
+  for (I at = 0; at < n;) {
+    I k = n - at < 256 ? n - at : 256;
+    if (getentropy(r, (size_t)k)) ioerr(errno);
+    put(&b, (const char *)r, k);
+    at += k;
+  }
+  return done(&b);
 }
 
 /* ---------- tables ---------- */

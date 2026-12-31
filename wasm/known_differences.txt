@@ -34,6 +34,8 @@ lib_ast_serialize_errors errno
 lib_glob errno
 lib_pathlib errno
 lib_shutil_copyfile_dir errno
+lib_tempfile_mkstemp errno
+lib_tempfile_named errno
 lib_traceback errno
 os_environ_invalid errno
 os_makedirs errno
@@ -78,6 +80,8 @@ lib_subprocess_mypy process
 lib_subprocess_popen process
 lib_subprocess_run process
 lib_subprocess_text process
+lib_tempfile_descriptor process
+lib_tempfile_mode process
 
 os_descriptors descriptors
 os_inheritable descriptors

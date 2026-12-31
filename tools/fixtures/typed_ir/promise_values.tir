@@ -87,3 +87,54 @@ L7:
   %t10 = slot.unpack(*float %t9) : float
   ret
 }
+
+; (an int word unpacked as a union with an int member: the word's own int type says nothing of the
+; box it holds, which may hold either member)
+function @a_word_that_no_type_declares_read_as_an_int_member(p: %ptr) -> int {
+entry:
+  %t2 = mach.load(%ptr %a0) : int
+  %t3 = slot.unpack(%slot %t2) : union[int,str]
+  ; expected-error {{union.payload needs tag int for %t3}}
+  ~%t8 %t9 = union.payload member=int (union[int,str] %t3) : *int
+  %t10 = slot.unpack(*int %t9) : int
+  ret(int %t10)
+}
+
+function @another_word_of_the_promise_read_as_an_int_member(g: gen[union[int,str]]) -> int {
+entry:
+  %t1 = gen.promise(gen[union[int,str]] %a0) : %ptr
+  %t11 = mach.addr element=int inbounds=1 (%ptr %t1, int 2) : %ptr
+  %t2 = mach.load(%ptr %t11) : int
+  %t3 = slot.unpack(%slot %t2) : union[int,str]
+  ; expected-error {{union.payload needs tag int for %t3}}
+  ~%t8 %t9 = union.payload member=int (union[int,str] %t3) : *int
+  %t10 = slot.unpack(*int %t9) : int
+  ret(int %t10)
+}
+
+; (an int word unpacked as a type that is no union has that type's domain, as its static type says:
+; a constant tuple's None item, which a loop's variable of an optional union then holds, as
+; tests/programs/containers/tuple_constant_union_items.py's under dynamic Any)
+function @a_word_unpacked_as_none_held_by_an_optional_union(p: %ptr) -> int {
+  %k.1 = slot name=k : opt[union[int,str]]
+entry:
+  %t2 = mach.load(%ptr %a0) : int
+  %t3 = slot.unpack(%slot %t2) : None
+  mem.store(&opt[union[int,str]] %k.1, opt[union[int,str]] %t3)
+  %t4 = mem.load(&opt[union[int,str]] %k.1) : opt[union[int,str]]
+  %t5 = ptr.cmp == (opt[union[int,str]] %t4, None null) : bool
+  cbr(bool %t5) -> L6, L7
+L6:
+  ret(int 0)
+L7:
+  %t8 = union.tag(union[int,str] %t4) : int
+  %t9 = num.cmp == (int %t8, int 1) : bool
+  cbr(bool %t9) -> L10, L11
+L10:
+  ret(int 1)
+L11:
+  ~%t12 %t13 = union.payload member=str (union[int,str] %t4) : *str
+  %t14 = slot.unpack(*str %t13) : str
+  %t15 = rt entry=text.len (str %t14) : int
+  ret(int %t15)
+}

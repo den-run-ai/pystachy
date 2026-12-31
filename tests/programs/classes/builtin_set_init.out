@@ -1,0 +1,9 @@
+Bag() Bag({1, 2, 3}) Bag({4, 5}) Bag({6, 7}) Bag({9})
+Bag({0, 1, 2}) Bag({0, 1, 4, 9}) Bag({1, 2}) ['e', 'h', 'l', 'o']
+Bag({8}) Bag({1}) 0
+c: 3 of 2 Counted({4, 5, 6}) c
+Lazy({0, 10, 20}) 3 [0, 10, 20]
+Reset({2, 3}) 2
+Keyed({1, 2}) 5 Keyed()
+Twice({2, 3})
+[exit 0]

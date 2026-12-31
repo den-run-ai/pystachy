@@ -531,7 +531,7 @@ class LoweringTextTests(unittest.TestCase):
   entry @f.go
 }
 
-function @f.go(n: int) -> int effects=R name=go class=Point decorator=staticmethod nullable module=m kind=lambda export pyexport extern gret=dyn rdepth=%t3 casts=[4 9] closed tupleret=2 tupleconst tuplecalls=[%t5 %t7] line=12 {
+function @f.go(n: int) -> int effects=R name=go class=Point decorator=staticmethod nullable module=m kind=lambda export pyexport extern gret=dyn rdepth=%t3 casts=[4 9] ownedcells=[0 2] closed tupleret=2 tupleconst tuplecalls=[%t5 %t7] line=12 {
 entry:
   ret(int %a0)
 }
@@ -569,7 +569,7 @@ entry:
         attributes = module["functions"][0]["attributes"]
         self.assertEqual(attributes, {"name": "go", "class": "Point", "decorator": "staticmethod", "nullable": True, "module": "m",
                                       "kind": "lambda", "export": True, "pyexport": True, "extern": True, "gret": "dyn",
-                                      "rdepth": "%t3", "casts": [4, 9], "closed": True, "tupleret": 2, "tupleconst": True,
+                                      "rdepth": "%t3", "casts": [4, 9], "ownedcells": [0, 2], "closed": True, "tupleret": 2, "tupleconst": True,
                                       "tuplecalls": ["%t5", "%t7"], "line": 12})
         self.assertEqual(module["source_files"], [{"number": "0", "path": "m.py"}, {"number": "1", "path": "lib/odd name.py"}])
         self.assertEqual((module["attributes"]["debuglines"], module["attributes"]["directory"]), (True, "/work"))

@@ -13,13 +13,13 @@ None (a bare yield in __await__), and send() sends None. See docs/internals.md#c
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import int_program, shown
 from src.pystachy_compiler.frames import Exit
-from src.pystachy_compiler.generators import binds
+from src.pystachy_compiler.generators import binds, stop_kept, stop_raise, stop_valued, yield_snapshot
 from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
-from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE
+from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENSTATE, GENVAL
 from src.pystachy_compiler.syntax import Node, has_kind, mk
-from src.pystachy_compiler.utils import cret, fbits, is_const, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, tname, typestr, unopt
+from src.pystachy_compiler.utils import coro_is, cret, fbits, is_const, lib_source, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, return_identity, tname, typestr, unopt
 
 # CPython 3.13's messages
 REUSED = "cannot reuse already awaited coroutine"
@@ -239,14 +239,14 @@ def gen_await_handle(self, h: Val, r: str, callee: FnInfo | None) -> Val:
     return res
 
 
-def gen_coro_returned(self, h: Val, r: str) -> Val:
+def gen_coro_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # what finished coroutine (or __await__'s generator) h returned, of type r: an int, in a
     # program where a module opts in to promoting ints, is read with its pointer (GENRETP: null
     # where it fits, as a coroutine of a module that does not opt in leaves it), and narrowed
     # where this module does not promote its ints, as a generator's value is (gen_value)
     if r != "int" or not int_program():
-        return self.gen_returned(h, r)
-    v = self.gen_returned(h, BIG)
+        return self.gen_returned(h, r, keep)
+    v = self.gen_returned(h, BIG, keep)
     return v if self.read_policy() else self.big_narrow(v)
 
 
@@ -300,6 +300,10 @@ def gen_coro_stop(self, o: Val, r: str) -> None:
     self.stop_keep(v)
     if v.t in ["int", "float", "bool", "str", BIG]:
         self.throw(self.exc_value("StopIteration", [v]))
+    elif stop_kept(self) and v.t != "None":
+        # (args that raise NotImplementedError where they are read, but for None's)
+        self.rt("pys_gen_returned", "void", [f"i64 {stop_valued(self, v)}"])
+        stop_raise(self)
     else:
         self.raise_("StopIteration", self.sconst(""))
 
@@ -432,11 +436,14 @@ def gen_stop_keep(self, v: Val) -> None:
     if b.stoptype == "":
         b.stoptype = v.t
         b.stopslot = "none" if v.t == "None" else self.alloca(v.t, "")
+        b.stopid = self.alloca("dyn", "") if return_identity(v.t, self.idhere()) else ""
     elif b.stoptype != v.t:
         b.stoptype = "?"  # (sends of coroutines that return different types: not read)
         return
     if v.t != "None":
         self.mstore(v.t, v.v, b.stopslot)
+    if b.stopid != "":
+        self.mem_store(Val(b.stopid, "&dyn"), self.dyn_id_arg(v))  # (its identity box: gen_returned)
 
 
 def gen_stop_read(self, n: Node) -> Val:
@@ -448,7 +455,8 @@ def gen_stop_read(self, n: Node) -> Val:
         return Val("", "")
     if b.stoptype == "None":
         return Val("null", "None")
-    return Val(self.mload(b.stoptype, b.stopslot), b.stoptype)
+    v = Val(self.mload(b.stoptype, b.stopslot), b.stoptype)
+    return yield_snapshot(self, v, self.mem_load(Val(b.stopid, "&dyn")).v) if b.stopid != "" else v
 
 
 def not_awaitable(kind: str, t: str) -> str:
@@ -596,3 +604,65 @@ def gen_async_for(self, n: Node, hide: list[str] | None = None) -> None:
         ends.extend(brks)
     self.narrowed = meet(ends)
     self.place(l3)
+
+
+def gen_coro_prim(self, name: str, args: list[Node]) -> Val:
+    # lib/_pystachy_coro.py's step primitives, in that module only, which asyncio's Task uses to
+    # run its coroutine (a step that tells it has finished, and its value, without raising
+    # StopIteration, whose value has no static type): __pys_coro_step(c) sends None to coroutine
+    # c, __pys_coro_throw(c, e) throws exception e into it; each gives True where c finished then,
+    # its value kept in its promise (GENRET, marked kept by GENVAL 1: the value word nothing reads
+    # once it has finished), False where it suspended, and lets what c raises go on, as send()
+    # and throw() do. __pys_coro_result(c) gives what finished c returned, once: the kept value is
+    # cleared as it is read, and a coroutine that has not finished, or whose value was read
+    # already, raises RuntimeError. The kept value lives in c's frame, which the collector scans
+    # while c is reachable
+    nargs = 2 if name == "__pys_coro_throw" else 1
+    if (name != "__pys_coro_step" and name != "__pys_coro_throw" and name != "__pys_coro_result" and name != "__pys_coro_is" and name != "__pys_coro_peek") or len(args) != nargs or self.curfn.mod != "_pystachy_coro" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_coro.py") or len([a for a in args if a.kind == "kw" or a.kind == "starred" or a.kind == "dstar"]) > 0:
+        self.err(f"name '{name}' is not defined")
+    if name == "__pys_coro_is":
+        # whether the value is a coroutine, which its static type decides (gen_static, which
+        # compiles only one branch of an if on it): asyncio's iscoroutine(), and its choice of
+        # a coroutine, which it wraps in a Task, or a future, which it takes as it is
+        r = coro_is(self.static_type(args[0], True))
+        if r < 0:
+            self.err(f"a coroutine or a future is expected, not {typestr(self.static_type(args[0], True))}: give the value a static type")
+        self.expr(args[0], "")
+        return Val("true" if r == 1 else "false", "bool")
+    c = self.expr(args[0], "")
+    if not is_coro(c.t):
+        self.err(f"a coroutine was expected, got {typestr(c.t)}")
+    p = self.gen_promise(c)
+    st = self.maddr("int", p, str(GENSTATE))
+    kept = self.maddr("int", p, str(GENVAL))
+    s0 = self.mload("int", st)
+    if name == "__pys_coro_result" or name == "__pys_coro_peek":
+        # (peek reads the kept value and keeps it, as asyncio's Task does, which holds its
+        # coroutine as CPython's holds its result)
+        done = self.num_cmp("==", Val(s0, "int"), Val(str(GENDONE), "int")).v
+        has = self.num_cmp("==", Val(self.mload("int", kept), "int"), Val("1", "int")).v
+        ok = self.scalar("and", [Val(done, "bool"), Val(has, "bool")])
+        self.guard(self.scalar("xor", [Val(ok, "bool"), Val("true", "bool")]), "RuntimeError: no result of the coroutine is kept: it has not finished, or its result was read already")
+        if name == "__pys_coro_result":
+            self.mstore("int", "0", kept)
+        r = cret(c.t)
+        if r == "None":
+            return Val("null", "None")
+        return self.coro_returned(c, r, name == "__pys_coro_peek")
+    self.guard(self.num_cmp("==", Val(s0, "int"), Val(str(GENDONE), "int")).v, "RuntimeError: " + REUSED)
+    e = self.exc_operand(args[1]) if name == "__pys_coro_throw" else Val("", "")
+    res = self.alloca("bool", "")
+    done = self.label()
+    end = self.label()
+    if name == "__pys_coro_throw":
+        self.gen_throw_into(c, e, done, True)
+    else:
+        self.gen_next(c, done, True)
+    self.mstore("bool", "false", res)
+    self.br(end)
+    self.place(done)
+    self.mstore("int", "1", kept)
+    self.mstore("bool", "true", res)
+    self.br(end)
+    self.place(end)
+    return Val(self.mload("bool", res), "bool")
