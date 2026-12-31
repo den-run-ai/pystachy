@@ -220,10 +220,10 @@ case $(cat mock-mode) in
 esac
 ''')
         suite.chmod(0o755)
-        # (a PR's opt-in row runs runtime-cache: tests/cache.sh's 125 native and 127 hosted checks)
+        # (a PR's opt-in row runs runtime-cache: tests/cache.sh's 113 native and 104 hosted checks)
         cache = self.root / "tests/cache.sh"
         cache.write_text(f"#!{sys.executable}\nimport sys\n"
-                         'print(125 if sys.argv[1].endswith("/pystachy2") else 127, "passed, 0 failed")\n')
+                         'print(113 if sys.argv[1].endswith("/pystachy2") else 104, "passed, 0 failed")\n')
         cache.chmod(0o755)
         self.env = {**os.environ, "PY": str(compiler), "LC_ALL": "C.UTF-8", "PYSTACHY_LLVM": str(self.root / "bin"),
                     "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"]}
@@ -312,12 +312,12 @@ esac
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "tests-native-aot-2"])
         self.assertEqual(report["steps"][1]["selected_cases"], shards[2])
-        # (opt-in runs runtime-cache: tests/cache.sh's 125 native and 127 hosted checks)
+        # (opt-in runs runtime-cache: tests/cache.sh's 113 native and 104 hosted checks)
         result, report, logs = self.run_group("opt-in", profile="pr")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", "runtime-cache"])
         cache_step = report["steps"][-1]
-        self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]), ("pass", 252, 252))
+        self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]), ("pass", 217, 217))
         self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
         # (the fourth's runs the back-out check and the restart oracle on the PR sample's first half)
         result, report, logs = self.run_group("native-aot-3", profile="pr")

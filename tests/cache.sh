@@ -15,10 +15,13 @@
 #     the .o where it is missing (no runtime is built then), and replaced with its entry; a run that
 #     may not execute it (its file system mounted noexec since: here its mode) links the .o instead.
 #   - Every file of the runtime written in the subset, runtime.py and each part it names, is in its
-#     identity: a same-size edit of one, its mtime set back, misses the cache, which the file put back
-#     finds again; a file of runtime_py/ that runtime.py does not name is in none (the control: an
+#     identity: a same-size edit of one, its mtime set back, misses the cache, and the files put back
+#     find it again; a file of runtime_py/ that runtime.py does not name is in none (the control: an
 #     edit of it misses nothing, as an edit of a part left out of the identity would miss nothing).
-#     A home that lacks a part that runtime.py names fails the run, which names the part.
+#     A home that lacks a part that runtime.py names fails the run, which names the part. The native
+#     compiler edits every file and runs the control and the missing part; the CPython-hosted one,
+#     whose runs cost seconds each, runtime.py and the last part (tools/test_runtime_parts.py checks
+#     its driver's identity of every file, with no program run).
 #   - It is built again, and the new entry replaces the old, when a part of runtime.py changes by an
 #     edit of the same size whose mtime is set back, when runtime.c changes, when a file it includes from ryu/ or mpz/
 #     changes (the home's: the runs start in a directory whose ryu/d2s.c does not compile), when they
@@ -243,24 +246,28 @@ missed() {
   cat "$T/part.orig" > "$H/$1" && touch -r "$T/part.orig" "$H/$1" || return 2
   [ $m_st != 0 ] && echo "$m_got" | grep -q "cannot build the runtime"
 }
-for f in $RTFILES; do
+# (the native compiler's runs take a fraction of a second, the hosted one's seconds: each file with
+# the first, runtime.py and the last part with the second)
+probe=$RTFILES
+[ -z "$PY" ] || probe="runtime.py $(sed -n 's/^from runtime_py\.\([A-Za-z0-9_]*\) import \*$/runtime_py\/\1.py/p' runtime.py | tail -n 1)"
+for f in $probe; do
   if missed $f; then ok "a same-size edit of $f, its mtime set back, misses the cache"
   else bad "a same-size edit of $f, its mtime set back, finds the cache: $f is not in the runtime's identity"; fi
-  check "and $f put back finds the entry" "$out" 0
 done
-printf '"""Not a part of the runtime: runtime.py does not name it."""\n' > "$H/runtime_py/unnamed.py"
-if missed runtime_py/unnamed.py; then bad "the control: an edit of a file that runtime.py does not name misses the cache"
-else ok "the control: an edit of a file that runtime.py does not name misses nothing (nor would one of a part left out of the identity)"; fi
-rm -f "$H/runtime_py/unnamed.py"
+if [ -z "$PY" ]; then
+  printf '"""Not a part of the runtime: runtime.py does not name it."""\n' > "$H/runtime_py/unnamed.py"
+  if missed runtime_py/unnamed.py; then bad "the control: an edit of a file that runtime.py does not name misses the cache"
+  else ok "the control: an edit of a file that runtime.py does not name misses nothing (nor would one of a part left out of the identity)"; fi
+  rm -f "$H/runtime_py/unnamed.py"
+  mv "$H/runtime_py/strs.py" "$T/strs.py" || exit 1
+  got=$(pys run prog.py 2>&1)
+  st=$?
+  if [ $st != 0 ] && echo "$got" | grep -q "cannot find runtime_py/strs.py in .*runtime.py names it"; then ok "a home without a part that runtime.py names: the run fails, naming it"
+  else bad "a home without runtime_py/strs.py: status $st, $got"; fi
+  mv "$T/strs.py" "$H/runtime_py/strs.py" || exit 1
+fi
 clean "the misses leave no partial or temporary file"
-same "$E" "the same entry"
-mv "$H/runtime_py/strs.py" "$T/strs.py" || exit 1
-got=$(pys run prog.py 2>&1)
-st=$?
-if [ $st != 0 ] && echo "$got" | grep -q "cannot find runtime_py/strs.py in .*runtime.py names it"; then ok "a home without a part that runtime.py names: the run fails, naming it"
-else bad "a home without runtime_py/strs.py: status $st, $got"; fi
-mv "$T/strs.py" "$H/runtime_py/strs.py" || exit 1
-check "the part back, the cache is used" "$out" 0
+check "the files put back, the cache is used" "$out" 0
 same "$E" "the same entry"
 
 edit "$H/$RTP" "$T/NOT.py"

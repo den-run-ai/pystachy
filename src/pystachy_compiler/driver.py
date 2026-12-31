@@ -2410,6 +2410,21 @@ def compiler_home() -> str:
     return home
 
 
+def runtime_sources(home: str, memo: dict[str, str], now: float, need: bool) -> list[tuple[str, str]]:
+    # the files that the cached runtime is built from, each as hashed() gives it (its bytes, if need
+    # is set, and its hash), whose hashes are the sources' part of its key: home's runtime.c, the
+    # files it includes (RTPARTS), runtime.py (read whole, as it names the parts) and each part that
+    # it names (runtime_parts.py), in that order. A file that cannot be read gives ("", "")
+    out = [hashed(home + "/runtime.c", memo, now, need)]
+    for p in RTPARTS:
+        out.append(hashed(home + "/" + p, memo, now, need))
+    rp = hashed(home + "/runtime.py", memo, now, True)
+    out.append(rp)
+    for p in runtime_parts(rp[0]):
+        out.append(hashed(home + "/" + p, memo, now, need))
+    return out
+
+
 def home_parts(rtpy: str) -> list[str]:
     # the parts that the runtime.py at path rtpy names (runtime_parts.py), relative to its directory
     try:
@@ -3354,10 +3369,7 @@ def main() -> None:
     except OSError:
         memo = {}
     known = "".join([f"{k} {memo[k]}\n" for k in memo])
-    rc = hashed(rtc, memo, now, False)
-    rs = [hashed(home + "/" + p, memo, now, False) for p in RTPARTS]
-    rp = hashed(rtpy, memo, now, True)  # (read: it names the parts, whose hashes follow)
-    rq = [hashed(home + "/" + p, memo, now, False) for p in runtime_parts(rp[0])]
+    srcs = runtime_sources(home, memo, now, False)
     # (the JIT runner's source, hashed here so that runtime-py.hashes keeps its hash too)
     rj = hashed(home + "/lljit.c", memo, now, False) if runner == "auto" and PLATFORM == "linux" else ("", "")
     rm = ("", "")
@@ -3373,7 +3385,7 @@ def main() -> None:
         trusted = trusted and settled(born, t0) and "" not in component_hashes
         trusted = trusted and [stat3(p) for p in sources] == sourceborn
         trusted = trusted and len([st for st in sourceborn if not settled(st, t0)]) == 0
-    key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + [x[1] for x in rq] + runtime_inputs))
+    key = fnv("\n".join(lines + times + [rm[1]] + component_hashes + [x[1] for x in srcs] + runtime_inputs))
     rtb = f"{cache}/runtime-py-{lin}-{key}.bc"
     rtir = ""
     timing_end("runtime.cache_lookup", cache_start)
@@ -3381,14 +3393,15 @@ def main() -> None:
         # the bytes of runtime.c, of the files it includes, of runtime.py and of its parts, read once:
         # the runtime is built from them, and named by their hash, so that an edit while it is built
         # names another runtime, which a later run builds
-        rc = hashed(rtc, memo, now, True)
-        rs = [hashed(home + "/" + p, memo, now, True) for p in RTPARTS]
-        rp = hashed(rtpy, memo, now, True)
+        srcs = runtime_sources(home, memo, now, True)
+        rc = srcs[0]
+        rs = srcs[1 : 1 + len(RTPARTS)]
+        rp = srcs[1 + len(RTPARTS)]
+        rq = srcs[2 + len(RTPARTS) :]
         pyparts = runtime_parts(rp[0])
-        rq = [hashed(home + "/" + p, memo, now, True) for p in pyparts]
-        key = fnv("\n".join(lines + times + [rc[1], rp[1], rm[1]] + component_hashes + [x[1] for x in rs] + [x[1] for x in rq] + runtime_inputs))
+        key = fnv("\n".join(lines + times + [rm[1]] + component_hashes + [x[1] for x in srcs] + runtime_inputs))
         rtb = f"{cache}/runtime-py-{lin}-{key}.bc"
-        if (not trusted or not os.path.exists(rtb)) and rc[1] != "" and rp[1] != "" and "" not in [x[1] for x in rs] and "" not in [x[1] for x in rq]:
+        if (not trusted or not os.path.exists(rtb)) and "" not in [x[1] for x in srcs]:
             # (an error in runtime.py exits: the private directory is made again after it)
             os.rmdir(tmp)
             src = diagnostics.SRC
