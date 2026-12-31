@@ -1,0 +1,36 @@
+True
+w+
+'written\n'
+"other's text\n"
+False True
+rb+
+b'written\n'
+"other's text\n"
+b'written\n'
+False True
+x x
+'by x\n'
+a+ a+
+'by a+\n'
+xb xb
+b'by xb\n'
+xb+ xb+
+b'by x+b\n'
+ab ab
+b'by ab\n'
+True True
+'kept\n'
+['other']
+b'no name'
+['other'] w+
+7
+True
+"other's text\n"
+ValueError can't have unbuffered text I/O
+True
+ValueError invalid mode: 'xx'
+ValueError must have exactly one of create/read/write/append mode
+ValueError can't have text and binary mode at once
+ValueError can't have unbuffered text I/O
+['other']
+[exit 0]

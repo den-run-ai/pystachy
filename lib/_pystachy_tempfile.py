@@ -4,10 +4,12 @@ CPython 3.13.16's Lib/tempfile.py makes a temporary file with _mkstemp_inner(): 
 O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW with mode 0o600, named in its directory by the prefix ("tmp"),
 8 of [a-z0-9_] and the suffix. NamedTemporaryFile() opens it with _io.open() and wraps the file in a
 _TemporaryFileWrapper, which deletes it as it is closed; TemporaryFile() returns a file without a
-name. Here runtime.c's pys_mkstemp makes the file as _mkstemp_inner() does, and this module opens
-it by its name, with open() for a text mode and _pystachy_bfile's factories for a binary one (the
-classes CPython's open() makes); TemporaryFile() deletes the name at once, as CPython does where
-the system has no O_TMPFILE, and its name is the deleted file's, where CPython's is the descriptor.
+name; _io.open() checks its mode and arguments before it calls the opener that makes the file and
+gives its descriptor. Here the module makes the same checks first, then the file as mkstemp() makes
+it (runtime.c's pys_open_excl), and the file object of that descriptor, with no second open by
+name (pys_open_fd for a text mode, pys_bopen_fd for a binary one, in the classes CPython's open()
+makes); TemporaryFile() deletes the name at once, as CPython does where the system has no
+O_TMPFILE, and its name is the deleted file's, where CPython's is the descriptor.
 The compiler makes a call of tempfile.TemporaryFile() or tempfile.NamedTemporaryFile() whose mode
 is a literal, or which gives none, a call of temporary_binary(), temporary_text(), named_binary()
 or named_text() (loader.py's tempfile_calls), a call of tempfile.gettempdir() one of
@@ -21,7 +23,7 @@ this module. The docstrings are CPython's.
 
 import os
 import tempfile as _builtin_tempfile
-from _pystachy_bfile import BinaryIO, open_random, open_raw, open_reader, open_writer
+from _pystachy_bfile import BinaryIO, BufferedRandom, BufferedReader, BufferedWriter, FileIO
 
 tempdir: str | None = None  # (tempfile.tempdir, as gettempdir() finds it)
 
@@ -41,39 +43,44 @@ def gettempdir() -> str:
     return found
 
 
-def _make(prefix: str | None, suffix: str | None, dir: str | None) -> str:
-    # (_sanitize_params() and _mkstemp_inner(): the absolute name of a new file, which exists)
-    return __pys_tempfile_mkstemp(gettempdir() if dir is None else dir, "tmp" if prefix is None else prefix,
-                                  "" if suffix is None else suffix)
+def _where(dir: str | None) -> str:
+    # (_sanitize_params(): the directory of the file)
+    return gettempdir() if dir is None else dir
 
 
-def _created(mode: str) -> str:
-    # (the file exists, and is empty: CPython opens its descriptor, which an "x" mode does not create
-    # again; here it is opened by its name as "w" opens it)
-    return mode.replace("x", "w")
+def _check_binary(where: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
+                  newline: str | None) -> None:
+    # (what _io.open(dir, mode, ..., opener=opener) of a binary mode checks before its opener makes
+    # the file, with CPython's errors)
+    __pys_tempfile_binary_check(where, mode, encoding, errors, newline, buffering)
 
 
-def _open_binary(name: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
+def _open_binary(fd: int, name: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
                  newline: str | None) -> BinaryIO:
-    # (_io.open() of a binary mode: the class it makes for the mode and buffering, which checks
-    # the mode and the arguments as CPython's does)
-    mode = _created(mode)
+    # (_io.open() of a binary mode, whose opener gives it fd: the class it makes for the mode and
+    # buffering, of that descriptor, whatever is at the name by now)
+    raw = __pys_tempfile_binary(fd, name, mode, encoding, errors, newline, buffering)
     if buffering == 0:
-        return open_raw(name, mode, buffering, encoding, errors, newline)
+        return FileIO(raw, 4)
     if "+" in mode:
-        return open_random(name, mode, buffering, encoding, errors, newline)
+        return BufferedRandom(raw, 3)
     if "r" in mode:
-        return open_reader(name, mode, buffering, encoding, errors, newline)
-    return open_writer(name, mode, buffering, encoding, errors, newline)
+        return BufferedReader(raw, 1)
+    return BufferedWriter(raw, 2)
 
 
-def _open_text(name: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
-               newline: str | None):
-    # (_io.open() of a text mode: open(), which takes no errors=, as Pystachy's text files are
-    # UTF-8 and do not check decoding errors)
+def _check_text(where: str, mode: str, buffering: int, encoding: str | None, errors: str | None,
+                newline: str | None) -> None:
+    # (as _check_binary() for a text mode: Pystachy's text files take no errors=, as they are UTF-8
+    # and do not check decoding errors)
     if errors is not None:
         raise NotImplementedError("errors= of a text file is not supported")
-    return open(name, _created(mode), buffering, encoding, newline=newline)
+    __pys_tempfile_text_check(where, mode, encoding, newline, buffering)
+
+
+def _open_text(fd: int, name: str, mode: str, buffering: int, encoding: str | None, newline: str | None):
+    # (_io.open() of a text mode, of the descriptor fd)
+    return __pys_tempfile_text(fd, name, mode, encoding, newline, buffering)
 
 
 def _remove(name: str) -> None:
@@ -211,9 +218,11 @@ def temporary_binary(mode: str = "w+b", buffering: int = -1, encoding: str | Non
     Returns an object with a file-like interface.  The file has no
     name, and will cease to exist when it is closed.
     """
-    name = _make(prefix, suffix, dir)
+    where = _where(dir)
+    _check_binary(where, mode, buffering, encoding, errors, newline)
+    fd, name = mkstemp(suffix, prefix, where)
     try:
-        return _open_binary(name, mode, buffering, encoding, errors, newline)
+        return _open_binary(fd, name, mode, buffering, encoding, errors, newline)
     finally:
         _remove(name)
 
@@ -234,9 +243,11 @@ def temporary_text(mode: str, buffering: int = -1, encoding: str | None = None,
     Returns an object with a file-like interface.  The file has no
     name, and will cease to exist when it is closed.
     """
-    name = _make(prefix, suffix, dir)
+    where = _where(dir)
+    _check_text(where, mode, buffering, encoding, errors, newline)
+    fd, name = mkstemp(suffix, prefix, where)
     try:
-        return _open_text(name, mode, buffering, encoding, errors, newline)
+        return _open_text(fd, name, mode, buffering, encoding, newline)
     finally:
         _remove(name)
 
@@ -267,9 +278,11 @@ def named_binary(mode: str = "w+b", buffering: int = -1, encoding: str | None = 
     the creating process is terminated abruptly with a SIGKILL signal.
     Windows can delete the file even in this case.
     """
-    name = _make(prefix, suffix, dir)
+    where = _where(dir)
+    _check_binary(where, mode, buffering, encoding, errors, newline)
+    fd, name = mkstemp(suffix, prefix, where)
     try:
-        file = _open_binary(name, mode, buffering, encoding, errors, newline)
+        file = _open_binary(fd, name, mode, buffering, encoding, errors, newline)
     except BaseException:
         _remove(name)
         raise
@@ -302,17 +315,19 @@ def named_text(mode: str, buffering: int = -1, encoding: str | None = None,
     the creating process is terminated abruptly with a SIGKILL signal.
     Windows can delete the file even in this case.
     """
-    name = _make(prefix, suffix, dir)
+    where = _where(dir)
+    _check_text(where, mode, buffering, encoding, errors, newline)
+    fd, name = mkstemp(suffix, prefix, where)
     try:
-        file = _open_text(name, mode, buffering, encoding, errors, newline)
+        file = _open_text(fd, name, mode, buffering, encoding, newline)
     except BaseException:
         _remove(name)
         raise
     return _TemporaryFileWrapper(file, name, delete, delete_on_close)
 
 
-# (mkstemp() and mkdtemp() and their helper keep tempfile's TMP_MAX, 20, its characters and errno in
-# their own code, so that a program that calls neither gets nothing more of this module)
+# (mkstemp(), which makes the files above too, and mkdtemp() and their helper keep tempfile's TMP_MAX,
+# 20, its characters and errno in their own code)
 
 
 def _candidate_name() -> str:
