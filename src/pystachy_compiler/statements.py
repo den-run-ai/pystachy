@@ -44,7 +44,7 @@ from src.pystachy_compiler.specs import (
 from src.pystachy_compiler.patterns import unsupported_match, unsupported_reason
 from src.pystachy_compiler.syntax import Node, has_kind, mk, names_in, starred_target
 from src.pystachy_compiler.unions import ANNTYPES, ann_returns, ann_site, ann_takes, match_subject
-from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, slice_iterator, slice_takes_iterator
+from src.pystachy_compiler.variables import inferred_builtin_alias, inferred_container_assignment, inferred_container_default_type, inferred_container_item, inferred_container_signature, items_join_extend, items_join_wanted, slice_iterator, slice_takes_iterator
 from src.pystachy_compiler.utils import (
     clsof,
     is_clsval,
@@ -850,6 +850,8 @@ def gen_stmt_main(self, n: Node) -> None:
     if k == "expr":
         if n.kids[0].kind == "yield":
             self.yield_stmt(n.kids[0])  # (a generator's yield, or yield from)
+        elif n.kids[0].kind == "call" and len(n.kids[0].kids) == 2 and n.kids[0].kids[0].kind == "attr" and n.kids[0].kids[0].s == "extend" and items_join_extend(self, n.kids[0].kids[0].kids[0], n.kids[0].kids[1]):
+            return  # (xs.extend([2.5]) of a variable's own list of ints: a join drops it, items_join_extend)
         elif n.kids[0].kind != "str" and n.kids[0].kind != "ellipsis":
             self.stmtexpr = n.kids[0]  # (whose value is dropped: g.close() as a statement)
             self.expr(n.kids[0], "")  # (a string or ... alone does nothing)
@@ -1676,6 +1678,8 @@ def gen_augassign(self, n: Node) -> None:
         self.store_name(t.s, Val(cur.v, self.qtype(t.s)))
     elif t.kind == "name" and op == "+" and self.owns(t.s):
         self.str_append(t, n.kids[1], "+=")
+    elif t.kind == "name" and op == "+" and items_join_extend(self, t, n.kids[1]):
+        return  # (xs += [2.5] of a variable's own list of ints: a join drops it, items_join_extend)
     elif t.kind == "name":
         fn = self.fn
         held = fn.build.scalar_reads
@@ -1805,7 +1809,10 @@ def gen_augassign(self, n: Node) -> None:
             i = self.coerce(self.as_int(self.big_index(got, ix)), "int")
             o = self.unwrap(o, sub)
             cur = self.list_item(o, i)
-            r = self.list_hold(self.inplace(op, cur, n.kids[1]), et)
+            nv = self.inplace(op, cur, n.kids[1])
+            if items_join_wanted(self, t.kids[0], o.t, nv.t):
+                return  # (xs[i] += 0.5 of a variable's own list of ints: a join drops the store)
+            r = self.list_hold(nv, et)
             if indexed:
                 # (an object: CPython's store asks it for its __index__() again)
                 got = self.dyn_index(ix, noindex, True) if ix.t == "dyn" else self.index_of(ix, noindex)
@@ -1851,7 +1858,10 @@ def gen_augassign(self, n: Node) -> None:
                 cur = self.big_dict_value(o, self.rt("pys_dict_entry", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])))
             else:
                 cur = self.held_value(self.from_slot(self.rt("pys_dict_getitem", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])), kv[1]))  # (a tuple of ints: bigints.held)
-            r = self.list_hold(self.inplace(op, cur, n.kids[1]), kv[1])
+            nv = self.inplace(op, cur, n.kids[1])
+            if items_join_wanted(self, t.kids[0], o.t, nv.t):
+                return  # (d[k] += 0.5 of a variable's own dict of ints: a join drops the store)
+            r = self.list_hold(nv, kv[1])
             self.dict_store(o.v, key, r, kv)
         elif o.t in self.classes:
             # o[k] op= v: o.__setitem__(k, o.__getitem__(k) op v), k evaluated once (a tuple

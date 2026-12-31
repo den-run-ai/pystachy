@@ -70,6 +70,18 @@ def counted(n):
     return float(len(vals)), max(vals), vals[0]
 
 
+def grown():
+    xs = [1]
+    xs += [2.5]
+    ys = [0.5]
+    ys.extend([2, -3])
+    d = {"a": 1}
+    d["a"] += 0.5
+    zs = [1, 2]
+    zs[0] += 0.5
+    print(xs, ys, d, zs)
+
+
 def ints_only():
     xs = [1, 2]
     xs.append(3)
@@ -85,6 +97,7 @@ branch(True)
 branch(False)
 halving(10)
 print(mean(6), counted(6))
+grown()
 ints_only()
 laps = [61, 59]
 laps.append(60.5)

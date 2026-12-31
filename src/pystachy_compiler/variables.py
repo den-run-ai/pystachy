@@ -23,6 +23,7 @@ from src.pystachy_compiler.analysis import (
     local_names,
     nested_defs,
     none_display,
+    number_kinds,
     none_sites,
     only_none,
     own_container,
@@ -2622,12 +2623,26 @@ def items_join_wanted(self, target: Node, container: str, vt: str) -> bool:
         return False
     attempt = f"items-join:{self.fnkey(self.curfn)}"
     key = attempt + ":" + target.s
-    if self.hint_has(key) or self.is_declined(attempt) or self.qtype(target.s) != container or not self.own_binding(target.s) or self.items_kept(target.s):
+    if self.hint_has(key) or self.is_declined(attempt) or self.qtype(target.s) != container or not self.own_binding(target.s, True) or self.items_kept(target.s):
         return False
     u = self.union_type(["int", "float"])
     self.newhints[key] = self.ctype("list", [u]) if is_list(container) else self.ctype("dict", [targs(container)[0], u])
     self.newhints["items-join"] = "1"  # (that some binding has one: what items_join asks first)
     return True
+
+def items_join_extend(self, target: Node, display: Node) -> bool:
+    # xs += D or xs.extend(D), D a list display of int and float literals (number_kinds), of a
+    # variable xs whose list's items are the other kind: items_join_wanted's join, which drops
+    # the statement as it drops a store; False where nothing joins (the statement as before)
+    if target.kind != "name" or display.kind != "list":
+        return False
+    kinds = number_kinds(display)
+    t = self.qtype(target.s)
+    if kinds == "-" or not is_list(t) or "?" in t:
+        return False
+    it = elem(t)
+    vt = "float" if it == "int" and "float" in kinds else "int" if it == "float" and "int" in kinds else ""
+    return vt != "" and items_join_wanted(self, target, t, vt)
 
 def gen_items_kept(self, name: str) -> bool:
     # does the function or module code compiled here annotate variable name, or return or yield
@@ -2664,13 +2679,14 @@ def join_attempt(xtry: str) -> bool:
     # that one never declines the other; not another kind, whose error must decline it alone
     return xtry == "" or xtry.startswith("items-join:") or xtry.startswith("number-rows:")
 
-def gen_own_binding(self, name: str) -> bool:
+def gen_own_binding(self, name: str, extend: bool = False) -> bool:
     # does variable name, a local of the function compiled here or a global that module code
-    # reads, hold a container of its own (own_container): what items_remedy's annotation types
+    # reads, hold a container of its own (own_container, which extend passes on): what
+    # items_remedy's annotation types
     if name in self.ltype and self.curfn.node.kind == "def":
-        return own_container(self.curfn.node.kids[2].kids, name)
+        return own_container(self.curfn.node.kids[2].kids, name, extend)
     if name not in self.ltype and self.curfn.name == "<module>" and self.curfn.node.kind == "block":
-        return own_container(self.curfn.node.kids, name)
+        return own_container(self.curfn.node.kids, name, extend)
     return False  # (a global that a function reads: its bindings are elsewhere)
 
 def gen_own_field_stores(self, field: str) -> bool:

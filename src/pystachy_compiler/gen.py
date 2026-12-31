@@ -4589,8 +4589,8 @@ class Gen:
     def items_remedy(self, target: Node, container: str, vt: str) -> bool:
         return variables_items_remedy(self, target, container, vt)
 
-    def own_binding(self, name: str) -> bool:
-        return variables_own_binding(self, name)
+    def own_binding(self, name: str, extend: bool = False) -> bool:
+        return variables_own_binding(self, name, extend)
 
     def items_kept(self, name: str) -> bool:
         return variables_items_kept(self, name)

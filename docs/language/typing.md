@@ -844,9 +844,10 @@ its display or its first fill, joins a scalar of another type given later only f
 floats, in a local or module variable that holds a container of its own: one that a display or
 comprehension of its binding made, that nothing else is given, and that no return or yield gives
 back (`return sum(xs) / len(xs)` or `return xs[0]` gives back no container; `return xs`, a
-conditional with it as an arm, a display holding it or a call given it may). Given a float where it holds ints (`xs.append(2.5)` after `xs.append(1)`,
-`d[k] = d.get(k, 0) + 1.5`), or the reverse, it holds `int | float` items, as if annotated so
-([test](../../tests/programs/containers/items_join_int_float.py)). Where the program does not
+conditional with it as an arm, a display holding it or a call given it may). Given a float where
+it holds ints (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`, `d[k] += 0.5`,
+or `xs += [2.5]` and `xs.extend([2.5])` with number literals), or the reverse, it holds
+`int | float` items, as if annotated so ([test](../../tests/programs/containers/items_join_int_float.py)). Where the program does not
 compile that way, as where a later `range(xs[0])` takes no float, for a str beside numbers or a
 field's container, and in a program where a module opts in to [promoting ints](../python-int.md)
 (whose lists of ints hold them whole), the store is an error that names the union to annotate

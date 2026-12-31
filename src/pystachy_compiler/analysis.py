@@ -2956,22 +2956,24 @@ def gives_back(n: Node, name: str) -> bool:
     return False
 
 
-def own_container(body: list[Node], name: str) -> bool:
+def own_container(body: list[Node], name: str, extend: bool = False) -> bool:
     # does each statement of body (into its blocks) that binds variable name assign it, alone, a
     # new container (fresh_container), and none give it away (aliases) or read it in a function,
     # class or lambda it defines: so that an annotation of its binding types the one container
-    # it holds, which nothing else holds
+    # it holds, which nothing else holds. With extend, name += [...] (a list display) binds it
+    # too: it extends the list in place
     for st in body:
         if def_reads(st, name) or aliases(st, name):
             return False
         if stmt_binds(st, name):
             single = (st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)
-            if not (single and st.kids[0].kind == "name" and fresh_container(st.kids[-1])):
+            grows = extend and st.kind == "augassign" and st.s == "+" and st.kids[0].kind == "name" and st.kids[1].kind == "list"
+            if not grows and not (single and st.kids[0].kind == "name" and fresh_container(st.kids[-1])):
                 return False
         for kid in st.kids:
-            if kid.kind == "block" and not own_container(kid.kids, name):
+            if kid.kind == "block" and not own_container(kid.kids, name, extend):
                 return False
-            if kid.kind == "except" and not own_container(kid.kids[1].kids, name):
+            if kid.kind == "except" and not own_container(kid.kids[1].kids, name, extend):
                 return False
     return True
 
