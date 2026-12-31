@@ -297,22 +297,15 @@ jobs:
           if-no-files-found: error
 
       # These hosted/native controls run sequentially after a short GC JIT group.
-      # PRs use the second native JIT worker below; neither placement adds a job.
+      # PRs use the second variants worker below; neither placement adds a job.
       - name: Runtime ABI and GC root checker controls
         if: matrix.group == 'gc-jit-0' && matrix.machine == 'x86_64'
         run: |
           tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
-          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 - <<'PY'
-          from pathlib import Path
-          import unittest
-          suite = unittest.TestSuite(
-              unittest.defaultTestLoader.discover("tools", pattern=path.name)
-              for path in sorted(Path("tools").glob("test_runtime_*.py"))
-              if path.name != "test_runtime_asan.py"
-          )
-          raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
-          PY
+          # (each module in a process of its own, four at once: one process took 214 s for them all)
+          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 tools/run_test_modules.py --jobs 4 \
+            --exclude test_runtime_asan.py 'test_runtime_*.py'
           PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
             tools/check_cpu_buffers.sh '-fsanitize=address,undefined'
           PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
@@ -420,7 +413,7 @@ jobs:
 
       - name: Native program cache invalidation and execution
         # Full runs keep this independent probe on both architectures' runtime-cache jobs.
-        # Pull requests run it in the first native JIT worker (pr-variants), the shortest job.
+        # Pull requests run it in the first variants worker (pr-variants), after its configurations.
         if: matrix.group == 'runtime-cache'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
@@ -538,31 +531,15 @@ jobs:
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
-      # Two JIT halves finish before the existing sparse configurations. Four separate
-      # AOT shards reduce the measured 13.5-minute compilation load per worker.
-      - name: Complete native JIT corpus half
-        env:
-          VARIANT_WORKER: ${{ matrix.worker }}
-          VERIFY_BOOTSTRAP_DIR: build/ci-bootstrap
-        run: tests/verify.sh "native-jit-$VARIANT_WORKER"
-      - name: Upload native JIT report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        if: always()
-        with:
-          name: x86_64-verification-native-jit-${{ matrix.worker }}
-          path: |
-            build/verification.json
-            build/verify/*.log
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
+      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan): the seven
+      # sampled configurations and the controls below fill these two workers.
       - name: Sampled configurations on representative and changed cases
         env:
           VARIANT_WORKER: ${{ matrix.worker }}
           VERIFY_BOOTSTRAP_DIR: build/ci-bootstrap
         run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"
-      # Keep program-cache and runtime controls in the JIT workers, after their corpus
-      # halves and variants, using the restored compiler and independent runtime caches.
+      # Keep program-cache and runtime controls in the variants workers, after their
+      # configurations, using the restored compiler and independent runtime caches.
       - name: Native program cache invalidation and execution
         if: matrix.worker == 0
         env:
@@ -573,16 +550,9 @@ jobs:
         run: |
           tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
-          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 - <<'PY'
-          from pathlib import Path
-          import unittest
-          suite = unittest.TestSuite(
-              unittest.defaultTestLoader.discover("tools", pattern=path.name)
-              for path in sorted(Path("tools").glob("test_runtime_*.py"))
-              if path.name != "test_runtime_asan.py"
-          )
-          raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
-          PY
+          # (each module in a process of its own, four at once: one process took 214 s for them all)
+          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 tools/run_test_modules.py --jobs 4 \
+            --exclude test_runtime_asan.py 'test_runtime_*.py'
           PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
             tools/check_cpu_buffers.sh '-fsanitize=address,undefined'
           PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \

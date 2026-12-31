@@ -17,7 +17,7 @@ CompressionLevel = 9
 [forge.example]
 User = hg
 
-[topsecret.server.example]
+[internal.server.example]
 Port = 50022
 ForwardX11 = no
 multi = first line
@@ -30,14 +30,14 @@ cp = configparser.ConfigParser()
 cp.read_string(SRC)
 print(cp.sections())
 print(cp.has_section('forge.example'), cp.has_section('DEFAULT'), 'forge.example' in cp, 'nope' in cp)
-print(cp.options('topsecret.server.example'))
-print(repr(cp.get('topsecret.server.example', 'multi')))
+print(cp.options('internal.server.example'))
+print(repr(cp.get('internal.server.example', 'multi')))
 print(cp['forge.example']['user'], cp['forge.example'].get('compression'), cp['forge.example'].getint('compressionlevel'))
-print(cp.getboolean('topsecret.server.example', 'forwardx11'), cp.getfloat('DEFAULT', 'serveraliveinterval'))
+print(cp.getboolean('internal.server.example', 'forwardx11'), cp.getfloat('DEFAULT', 'serveraliveinterval'))
 print(cp.get('forge.example', 'missing', fallback='fb'), cp.getint('forge.example', 'missing', fallback=7))
 print(cp['forge.example'].get('missing'), cp['forge.example'].get('missing', 'x'))
 print(cp.items('forge.example'))
-print(sorted(cp['topsecret.server.example']), len(cp['forge.example']), len(cp))
+print(sorted(cp['internal.server.example']), len(cp['forge.example']), len(cp))
 print(list(cp), list(cp.keys()), [s.name for s in cp.values()])
 print(cp['forge.example'], cp['forge.example'].name, cp['forge.example'].parser is cp)
 cp.set('forge.example', 'User', 'git')
@@ -57,11 +57,11 @@ try:
 except configparser.Error as e:
     print(type(e).__name__, e)
 try:
-    cp.get('topsecret.server.example', 'zz')
+    cp.get('internal.server.example', 'zz')
 except configparser.Error as e:
     print(type(e).__name__, e)
 try:
-    cp.add_section('topsecret.server.example')
+    cp.add_section('internal.server.example')
 except configparser.Error as e:
     print(type(e).__name__, e)
 try:
@@ -69,6 +69,6 @@ try:
 except ValueError as e:
     print(type(e).__name__, e)
 try:
-    cp.getint('topsecret.server.example', 'multi')
+    cp.getint('internal.server.example', 'multi')
 except ValueError as e:
     print(type(e).__name__, e)

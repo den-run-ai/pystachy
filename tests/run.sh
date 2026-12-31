@@ -46,19 +46,33 @@ ulimit -s 8192 2> /dev/null
 PYS=${1:-./pystachy}
 MODES=${2:-jit aot}
 if [ $# -gt 2 ]; then shift 2; else set --; fi
-nsel=$#; seen=" "
-for f; do
-  f=${f#./}
-  case $f in tests/programs/*/*.py | tests/deviations/*.py | tests/errors/*/*.py) [ -f "$f" ] ;; *) false ;; esac || {
-    echo "tests/run.sh: not a test: $f (programs are tests/programs/AREA/*.py, rejections tests/errors/AREA/*.py)" >&2; exit 2; }
-  # once each (two copies of a case would write the same files at once, from two workers)
-  case $seen in *" $f "*) continue ;; esac
-  seen="$seen$f "; set -- "$@" "$f"
-done
-shift $nsel
+nsel=$#
 T=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-tests.XXXXXX") || exit 1
 pids=
 trap 'rm -rf "$T"' EXIT
+# Each FILE is a case, run once (two copies of a case would write the same files at once, from two
+# workers). One pass checks them all, marking each case's path in $T/seen with the shell's own
+# redirection: only a list that names a case twice, or one with a leading ./, is built again, without
+# repeats, since appending the arguments one at a time takes time quadratic in their number (seconds
+# for the corpus's halves); a list of distinct cases stands as it is.
+again=
+for f; do
+  g=${f#./}; [ "$g" = "$f" ] || again=1; f=$g
+  case $f in tests/programs/*/*.py | tests/deviations/*.py | tests/errors/*/*.py) [ -f "$f" ] ;; *) false ;; esac || {
+    echo "tests/run.sh: not a test: $f (programs are tests/programs/AREA/*.py, rejections tests/errors/AREA/*.py)" >&2; exit 2; }
+  [ -z "$again" ] || continue
+  [ -d "$T/seen/${f%/*}" ] || mkdir -p "$T/seen/${f%/*}" || exit 1
+  if [ -e "$T/seen/$f" ]; then again=1; else : > "$T/seen/$f"; fi
+done
+if [ -n "$again" ]; then
+  seen=" "
+  for f; do
+    f=${f#./}
+    case $seen in *" $f "*) continue ;; esac
+    seen="$seen$f "; set -- "$@" "$f"
+  done
+  shift $nsel
+fi
 if [ $nsel = 0 ]; then
   corpus_strays > "$T/strays"
   if [ -s "$T/strays" ]; then
@@ -66,7 +80,12 @@ if [ $nsel = 0 ]; then
     cat "$T/strays" >&2; exit 2
   fi
   corpus > "$T/corpus"
-  while IFS= read -r f; do set -- "$@" "$f"; done < "$T/corpus"
+  # (split at newlines alone, with globbing off: in time linear in the corpus's size)
+  set -f; IFS='
+'
+  # shellcheck disable=SC2046 # (one case a line)
+  set -- $(cat "$T/corpus")
+  unset IFS; set +f
 fi
 [ $# != 0 ] || { echo "tests/run.sh: no test cases" >&2; exit 2; }
 export PYSTACHY_IRCHECK="${PYSTACHY_IRCHECK:-1}"
