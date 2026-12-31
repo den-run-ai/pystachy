@@ -105,7 +105,7 @@ class Fixture(unittest.TestCase):
     def test_a_name_defined_in_two_parts_fails(self):
         with open(self.path("strs"), "a", encoding="latin-1") as f:
             f.write("\n\ndef pys_m_degrees(x: float) -> float:\n    return x\n")
-        self.assertIn("pys_m_degrees is defined twice: in scalars and in strs", split.check(self.root))
+        self.assertIn("pys_m_degrees is defined twice: in nums and in strs", split.check(self.root))
 
     def test_a_part_named_as_a_standard_library_module_fails(self):
         # (numbers is one: a script run from inside runtime_py/ would import the part instead)

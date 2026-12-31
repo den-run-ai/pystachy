@@ -35,7 +35,7 @@ PARTS_DIR = "runtime_py"  # (not runtime/: an editor resolves the package runtim
 # standard-library module (numbers is one): a script run from inside runtime_py/ has it first on
 # sys.path, where such a part would hide the module.
 PARTS: list[tuple[str, str, list[str]]] = [
-    ("scalars", "Scalars and integers", [
+    ("nums", "Numbers", [
         "scalar math (native ABI, no heap allocations)",
         "checked integer arithmetic and unsigned range arithmetic",
         "the math module's integer functions",

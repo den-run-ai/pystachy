@@ -12,7 +12,7 @@ import math
 
 import _rt
 
-from runtime_py.scalars import (
+from runtime_py.nums import (
     pys_floordiv, pys_idiv, pys_int_bit_count, pys_int_bit_length, pys_mod, pys_pow, pys_powmod,
     pys_round_int, pys_shl, pys_shr,
 )

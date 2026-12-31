@@ -1,4 +1,4 @@
-"""Scalars and integers: a part of the runtime written in the subset, which runtime.py names.
+"""Numbers: a part of the runtime written in the subset, which runtime.py names.
 
 Sections:
     scalar math (native ABI, no heap allocations)

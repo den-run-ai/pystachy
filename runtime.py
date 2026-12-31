@@ -22,7 +22,7 @@ tools/split_runtime.py's whole_runtime(). That tool writes this file and each pa
 imports from its table of sections; run it with --fix after adding a section or using a name of
 another part.
 """
-from runtime_py.scalars import *
+from runtime_py.nums import *
 from runtime_py.text import *
 from runtime_py.bytes import *
 from runtime_py.lists import *

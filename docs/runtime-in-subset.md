@@ -89,7 +89,7 @@ they were split from, byte for byte. Each part is a run of the single file's sec
 
 | Part | Sections |
 |---|---|
-| `scalars.py` | Scalar `math`, checked integer arithmetic, the `math` module's integer functions, `any`, `all` and the sums, `math.fsum`, `math.prod`, `math.hypot`, `math.dist` and `math.fma` |
+| `nums.py` | Scalar `math`, checked integer arithmetic, the `math` module's integer functions, `any`, `all` and the sums, `math.fsum`, `math.prod`, `math.hypot`, `math.dist` and `math.fma` |
 | `text.py` | str methods, `os.path`'s string functions, the hashes of strs and ints, `str(i)` and `int(s, base)`, formatting |
 | `bytes.py` | bytes, and a UTF-8 file's decoding |
 | `lists.py` | Lists, counted tuples and the sort |

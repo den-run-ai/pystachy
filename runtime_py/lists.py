@@ -8,7 +8,7 @@ sections; run it with --fix after adding a section or using a name of another pa
 """
 import _rt
 
-from runtime_py.scalars import pys_range_len
+from runtime_py.nums import pys_range_len
 from runtime_py.sets import pys_mpz_cmp
 from runtime_py.descriptors import (
     big_eq, eq_resolve, eqitem, eqpair_walk, opv, pys_obj_cmp, pys_rt_list_item_eq, pys_rt_ocls,
