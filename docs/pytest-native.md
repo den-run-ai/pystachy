@@ -448,8 +448,8 @@ PYTHONPATH=ports PYSTACHY_PATH=ports python3 tools/pytest_native.py \
 
 The target checks original pytest outcomes, negative controls, fixture lifecycle,
 shared module state, native JIT/AOT, GC stress and a mixed `Any` fixture. It runs in
-existing x86-64 CI jobs: `opt-in` on code PRs, and `gc-aot-2` on main pushes and manual
-runs.
+existing x86-64 CI jobs: the `qualification` job's PR row on code PRs, and `hosted-1` on
+main pushes and manual runs.
 The examples' JIT run uses the hosted compiler; `PYTEST_NATIVE_COMPILER="$PWD/pystachy"`
 gives their AOT build and the runner's own tests and controls a bootstrapped
 compiler, as CI does.

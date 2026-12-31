@@ -139,7 +139,8 @@ proves all 18,074 obligations, 2,820 of them container decodes, in 1,664
 functions; `make check-lean-storage`, compiling the 168 selected programs
 afresh, proves all 18,123 in 1,671 functions.
 
-CI reuses the pinned Lean archive and existing verification jobs, with two
-workers and a separate `lean-storage.json` artifact: PR `opt-in` and full-run
-x86 `scaling`. This keeps the full dynamic-`Any` job within its existing time
-budget. No extra CI job is added.
+CI reuses the pinned Lean archive and existing jobs. Full runs check the
+selection in x86 `scaling`, with four workers and a separate `lean-storage.json`
+artifact; a code PR's Lean ratchet, in the `qualification` job's PR row, checks
+the storage guards of its sampled programs. This keeps the full dynamic-`Any`
+job within its existing time budget. No extra CI job is added.
