@@ -10,7 +10,7 @@ from src.pystachy_compiler.symbols import ClassInfo
 from src.pystachy_compiler.dataflow import live_values
 from src.pystachy_compiler.union_proof import UnionProof, private_optional_reads, simple_union_proof
 from src.pystachy_compiler.union_state import LiveAt
-from src.pystachy_compiler.specs import BIG, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, GENRET, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
+from src.pystachy_compiler.specs import BIG, BIGOPT, CAST_KINDS, CONTAINER_STORES, EMPTYFS, FX, FXALL, FXBIT, GENRET, ICMP, IROPS, LIST_READS, LIST_WRITES, NONEVAR, RAWR, RAWW, RTPTR, RUNTIME, TYPE_CLASSES
 from src.pystachy_compiler.specs import OPS, OP_ENTRY, OP_FIELDS, OP_INVOKE, OP_K, OP_LABELS, OP_MAX, OP_MIN, OP_OPERAND_TYPES, OP_PER_OPERAND, OP_RESULT_TYPE, OP_S, OP_T, OP_TEMPS, OP_X, RESULT_NUMBERS
 from src.pystachy_compiler.utils import RT_VARS, atomic_dict, atomic_list, container_store_error, cret, gelem, generator_identity, identity_abi, promise_identity, is_coro, is_dict, is_gen, is_handle, is_list, is_opt, is_set, is_tuple, is_union, list_read_error, list_receiver_error, list_write_error, lt, numeric_identity, packed_item, rt_generic, rt_instance_error, same_kind, targs, tslots, umembers, unopt
 
@@ -794,6 +794,42 @@ def gen_value_error(self, i: Ins, defs: dict[str, Ins]) -> str:
     return ""
 
 
+def slot_of(self, t: str) -> str:
+    # the type of the packed slot that to_slot makes of a value of type t: a promoting int's, or a
+    # tuple's promoting ints', 64-bit ints (bigints: the same slot), and of t | None t's where None
+    # is null (none_null: the same pointer)
+    if t == BIG:
+        return "int"
+    if t == BIGOPT:
+        return "opt[int]"
+    if BIG in t and is_tuple(unopt(t)):
+        t = t.replace(BIG, "int")
+    if is_opt(t) and self.none_null(unopt(t)):
+        return unopt(t)
+    return t
+
+
+def gen_ret_error(self, fn: IFn, i: Ins, defs: dict[str, Ins]) -> str:
+    # Why gen.ret i returns no value of the result type of its function fn (FnInfo.gret, the
+    # header's gret), or "": its value's slot is the int of an int result (a promoting int's low
+    # word too) or the slot.pack *R of a value of the result type R, which a gen.value of a handle
+    # that fn makes reads as R (gen_value_error), so that the promise's word holds only R. A
+    # constant (an int, null) or a phi of slots is left to the types of its own definitions
+    r = fn.f.gret
+    if r == "" or len(i.a) == 0:
+        return ""
+    d = defs[i.a[0].v] if i.a[0].v in defs else None
+    if d is None:
+        return ""
+    if d.op == "slot.pack":
+        got = d.t[1:] if d.t.startswith("*") else d.t
+        if slot_of(self, got) != slot_of(self, r):
+            return f"gen.ret returns a slot of {got}, where {fn.f.ll} returns {r}"
+    elif d.t == "int" and r != "int" and r != BIG:
+        return f"gen.ret returns an int, where {fn.f.ll} returns {r}"
+    return ""
+
+
 def yield_word_error(fn: IFn, i: Ins, defs: dict[str, Ins]) -> str:
     # Why gen.yield i, in generator fn whose element type is a union (or an optional union), yields
     # a word that is no word of that union, or "": its consumer unpacks the word that the promise
@@ -1124,7 +1160,8 @@ def gen_checked(self, fn: IFn, eh: bool, mode: int) -> None:
     # Gen.verify of fn as PYSTACHY_IRCHECK asks for it (mode: diagnostics.ircheck_mode's, which is
     # not IRCHECK_OFF). Where a finding is an error (IRCHECK_ERROR), it is verify's own report. By
     # default (IRCHECK_WARN) a finding, or an exception the verifier raises, is kept for the
-    # driver's warning (diagnostics.check_found) and the compilation goes on as it does unverified:
+    # driver's report once the compilation has its result (diagnostics.check_found, an error or,
+    # with PYSTACHY_IRCHECK=warn, a warning) and the compilation goes on as it does unverified:
     # the verifier changes nothing of fn or of the program, so stopping it where it found
     # something leaves both as they were. A function with a finding is not verified again
     if mode == IRCHECK_ERROR:
@@ -1169,8 +1206,9 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
     # yield_word_error)
     yields: dict[str, Ins] = {}
     union_gen = is_gen(fn.f.ret) and is_union(unopt(gelem(fn.f.ret)))
-    # (and of a function's values where it reads a generator's returned value: gen_value_error)
-    values = len([i for b in fn.blocks for i in b.code if i.op == "gen.value"]) > 0
+    # (and of a function's values where it reads a generator's returned value, gen_value_error,
+    # or returns one of its own, gen_ret_error)
+    values = len([i for b in fn.blocks for i in b.code if i.op == "gen.value" or (i.op == "gen.ret" and len(i.a) > 0)]) > 0
     if union_gen or values:
         for b in fn.blocks:
             for i in b.code:
@@ -1423,6 +1461,10 @@ def gen_verify(self, fn: IFn, eh: bool) -> None:
                 error = gen_value_error(self, i, yields)
                 if error != "":
                     self.bad_ir(fn, b, error)
+            if i.op == "gen.ret":
+                error = gen_ret_error(self, fn, i, yields)
+                if error != "":
+                    self.bad_ir(fn, b, error)
             if i.op != "phi" and len(i.b) > 0:
                 labels.extend(i.b)
             if i.op == "check":
@@ -1526,6 +1568,11 @@ def gen_verify_gen(self, fn: IFn, b: Blk, i: Ins, j: int) -> None:
     # async for that steps it reads the item and its companion only where GENRET says it yielded)
     if i.op == "gen.yield" and ((not pair and not (fn.f.agen and len(i.a) == 1)) if companion else len(i.a) != 1 and not hi):
         self.bad_ir(fn, b, "gen.yield needs the value's slot and the block where it resumes")
+    # (so the one-word suspension of an async generator whose items carry more words, an identity
+    # companion or a promoting int's pointer, is an await, and an await's slot is the constant 0:
+    # an item that lost those words would otherwise pass for one)
+    if i.op == "gen.yield" and fn.f.agen and len(i.a) == 1 and (companion or (int_program() and gelem(fn.f.ret) == "int")) and i.a[0].v != "0":
+        self.bad_ir(fn, b, f"an async generator's await suspends with the slot 0 alone, and an item with all its words, not slot {i.a[0].v} alone")
     if i.op == "gen.ret" and len(i.a) > 1 and not hi and not (len(i.a) == 3 and promise_identity(fn.f, self.fn_identity(fn.f))):
         self.bad_ir(fn, b, "gen.ret needs the slot of its value, if any, and a number's identity box")
     if i.op == "gen.start" and j != len(b.code) - 1:

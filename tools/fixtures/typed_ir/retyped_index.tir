@@ -1,0 +1,30 @@
+; A list's index read from a union's payload: the variable j of `for j in range(n)` then
+; `for j in names` is one union[int,str] slot, the first loop boxing its counter there and reading
+; the int payload back as kws[j]'s index. The index of list.get is an int, whatever the list holds:
+; the proof holds the payload to int, which the box's tag shows, not to the list's item type
+; (union_proof.runtime_type, the result alone). An index of a union whose tag nothing shows is
+; still refused.
+
+module version=4 unions=[int:1 str:2] {
+}
+
+function @an_index_boxed_then_read_back(kws: list[str], n: int) -> str {
+  %j.1 = slot name=j : union[int,str]
+entry:
+  %t2 = rt entry=ubox (int 1, *int %a1) : union[int,str]
+  mem.store(&union[int,str] %j.1, union[int,str] %t2)
+  %t3 = mem.load(&union[int,str] %j.1) : union[int,str]
+  ~%t4 %t5 = union.payload member=int (union[int,str] %t3) : *int
+  %t6 = rt entry=list.get (list[str] %a0, int %t5) : *str
+  %t7 = slot.unpack(*str %t6) : str
+  ret(str %t7)
+}
+
+function @an_index_of_an_untested_union(kws: list[str], u: union[int,str]) -> str {
+entry:
+  ; expected-error {{union.payload needs tag int for %a1}}
+  ~%t2 %t3 = union.payload member=int (union[int,str] %a1) : *int
+  %t4 = rt entry=list.get (list[str] %a0, int %t3) : *str
+  %t5 = slot.unpack(*str %t4) : str
+  ret(str %t5)
+}

@@ -1,0 +1,66 @@
+; gen.ret: a generator or a coroutine finishes, its returned value in the word of its promise
+; that gen.value reads (GENRET, word 1) as the function's result type, its header's gret: an
+; int where that is int, else the packed slot *R of a value of R (ircheck.gen_ret_error), so
+; that the word holds only R. Each function without an expected error verifies;
+; tools/test_typed_ir_text.py takes the rule away to see the others verify too.
+
+module version=4 unions=[int:1 str:2] {
+}
+
+function @returns_its_str(s: str) -> gen[int] coroutine gret=str {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = slot.pack(str %a0) : *str
+  ~%t3 ~%t4 = gen.ret(%slot %t2)
+}
+
+function @returns_its_int(n: int) -> gen[int] coroutine gret=int {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = scalar.bin add (int %a0, int 1) : int
+  ~%t3 ~%t4 = gen.ret(%slot %t2)
+}
+
+function @returns_its_union(u: union[int,str]) -> coro[None,None,union[int,str]] coroutine gret=union[int,str] {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = slot.pack(union[int,str] %a0) : *union[int,str]
+  ~%t3 ~%t4 = gen.ret(%slot %t2)
+}
+
+function @returns_a_constant() -> gen[int] coroutine gret=int {
+entry:
+  gen.start(str null) -> L1
+L1:
+  ~%t2 ~%t3 = gen.ret(%slot 7)
+}
+
+function @returns_a_float_for_a_str(x: float) -> gen[int] coroutine gret=str {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = slot.pack(float %a0) : *float
+  ; expected-error {{gen.ret returns a slot of float, where @returns_a_float_for_a_str returns str}}
+  ~%t3 ~%t4 = gen.ret(%slot %t2)
+}
+
+function @returns_an_int_for_a_str(n: int) -> gen[int] coroutine gret=str {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = scalar.bin add (int %a0, int 1) : int
+  ; expected-error {{gen.ret returns an int, where @returns_an_int_for_a_str returns str}}
+  ~%t3 ~%t4 = gen.ret(%slot %t2)
+}
+
+function @returns_a_member_for_its_union(s: str) -> coro[None,None,union[int,str]] coroutine gret=union[int,str] {
+entry:
+  gen.start(str null) -> L1
+L1:
+  %t2 = slot.pack(str %a0) : *str
+  ; expected-error {{gen.ret returns a slot of str, where @returns_a_member_for_its_union returns union[int,str]}}
+  ~%t3 ~%t4 = gen.ret(%slot %t2)
+}

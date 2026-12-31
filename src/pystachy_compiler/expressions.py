@@ -4,6 +4,7 @@ from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER,
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
+from src.pystachy_compiler.coroutines import suspends
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, NONEUSES, STRICT, dynamic_program, int_lists, shown, stub_key, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_holds_none, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -337,11 +338,11 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
     # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
     # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...),
-    # but for x := x, which leaves x the value it was (walrus_changes). So does a yield in it, of
-    # a closure's variable that its owner may bind again (cell_void; and path_void, of one that a
-    # call may let it bind again)
+    # but for x := x, which leaves x the value it was (walrus_changes). So does a yield in it, or
+    # an await, async for or async with (coroutines.suspends), of a closure's variable that its
+    # owner may bind again (cell_void; and path_void, of one that a call may let it bind again)
     self.path_void()
-    if len(self.fn.build.cellyield) > 0 and len([st for st in body if has_kind(st, "yield") or has_kind(st, "await")]) > 0:
+    if len(self.fn.build.cellyield) > 0 and len([st for st in body if has_kind(st, "yield") or suspends(st)]) > 0:
         self.cell_void(self.fn.build.cellyield)
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}

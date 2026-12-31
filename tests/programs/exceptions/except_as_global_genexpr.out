@@ -1,0 +1,7 @@
+start0
+caught boom
+NameError name 'e' is not defined
+KeyError0
+caught boom
+NameError name 'k' is not defined
+[exit 0]

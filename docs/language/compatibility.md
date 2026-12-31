@@ -438,6 +438,15 @@ or generator/async initializers retain eager formatting
   value. A function called while the exception hides the module can still raise
   `NameError` where CPython reads the exception. Builtin module name conflicts
   remain rejected.
+- **`except E as name` binding a module's global of another type** binds a variable of its own
+  for the handler. It is rejected where a function reads the global, or where the handler
+  calls a lambda, or iterates a generator expression, of module code that reads it: those
+  would read the global, not the exception
+  ([test](../../tests/errors/exceptions/except_as_global_genexpr.py)). A lambda or generator
+  that the handler reaches another way (through another name, a container or a function) is
+  not seen, and reads the global's value from before the clause. After the handler, a
+  lambda or a generator that reads the global raises CPython's `NameError`
+  ([test](../../tests/programs/exceptions/except_as_global_genexpr.py)).
 - **Module `__doc__`:** without a docstring, if its first mention is in a `def` or
   `class` and module code later assigns it, an earlier read raises `NameError`
   instead of returning `None`.
@@ -611,6 +620,22 @@ remain. See all [promoting-int deviations](../python-int.md#deviations).
 These constructs fail at compile time with a `file:line: error:` diagnostic, including cases
 where CPython would raise only when the code runs. The linked references describe supported
 alternatives.
+
+### The compiler's check of its own code
+
+The compiler [verifies the typed IR](../typed-ir.md#validation) that it generates for every
+program. When that check finds code it cannot prove, such as a union's payload read without a test
+of its tag, the compilation stops with an error that has no `file:line`: the fault is the
+compiler's, not the program's.
+
+```text
+pystachy: error: internal check failed in @f.main (block L4: ...). This is the compiler's own check of the code it generated, not an error in your program: please report it at https://github.com/den-run-ai/pystachy/issues. To keep working, set PYSTACHY_IRCHECK=warn, which compiles the program anyway, though the compiled program may misbehave; PYSTACHY_IRCHECK=0 turns the check off.
+```
+
+`PYSTACHY_IRCHECK=warn` prints the same finding as a warning and compiles the program as it would
+without the check, but does not [cache](../program-cache.md) it. `PYSTACHY_IRCHECK=0` turns the
+check off. Neither changes the compiled code. `PYSTACHY_IRCHECK=1` is stricter: it verifies after
+each pass, which the tests use ([settings](../internals.md#environment-variables)).
 
 ### Generators
 

@@ -1,0 +1,62 @@
+; A generator's item: word 0 of its promise holds what a suspension yields, as the generator's
+; element type, which gen.yield's own check holds it to (gen_slots). An int's word is the int, so
+; next(), send(), a for statement and a delegating generator read a gen[int]'s item with mach.load
+; (from_slot), where another type's has a slot.unpack; the union proof reads that load as an int
+; payload (UnionProof.yielded_int). Before, a union that boxed the item had no payload of its tag.
+; Each function without an expected error verifies; tools/test_typed_ir_text.py takes the rule
+; away to see the admitted ones fail too.
+
+module version=4 unions=[int:1 str:2] {
+}
+
+function @its_yielded_int_boxed_in_a_union(g: gen[int]) -> union[int,str] {
+entry:
+  %t1 = gen.promise(gen[int] %a0) : %ptr
+  gen.resume(gen[int] %a0)
+  %t2 = mach.load(%ptr %t1) : int
+  %t3 = rt entry=ubox (int 1, *int %t2) : union[int,str]
+  ret(union[int,str] %t3)
+}
+
+function @its_yielded_int_stored_then_boxed(g: gen[int]) -> union[int,str] {
+  %v.1 = slot name=v : int
+entry:
+  %t2 = gen.promise(gen[int] %a0) : %ptr
+  gen.resume(gen[int] %a0)
+  %t3 = mach.load(%ptr %t2) : int
+  mem.store(&int %v.1, int %t3)
+  %t4 = mem.load(&int %v.1) : int
+  %t5 = rt entry=ubox (int 1, *int %t4) : union[int,str]
+  ret(union[int,str] %t5)
+}
+
+function @its_yielded_int_boxed_as_a_str(g: gen[int]) -> union[int,str] {
+entry:
+  %t1 = gen.promise(gen[int] %a0) : %ptr
+  gen.resume(gen[int] %a0)
+  %t2 = mach.load(%ptr %t1) : int
+  ; expected-error {{ubox needs matching tag and payload provenance}}
+  %t3 = rt entry=ubox (int 2, *int %t2) : union[int,str]
+  ret(union[int,str] %t3)
+}
+
+function @another_promise_word_boxed_as_an_int(g: gen[int]) -> union[int,str] {
+entry:
+  %t1 = gen.promise(gen[int] %a0) : %ptr
+  gen.resume(gen[int] %a0)
+  %t2 = mach.addr element=int (%ptr %t1, int 2) : %ptr
+  %t3 = mach.load(%ptr %t2) : int
+  ; expected-error {{ubox needs matching tag and payload provenance}}
+  %t4 = rt entry=ubox (int 1, *int %t3) : union[int,str]
+  ret(union[int,str] %t4)
+}
+
+function @a_str_generators_item_word_boxed_as_an_int(g: gen[str]) -> union[int,str] {
+entry:
+  %t1 = gen.promise(gen[str] %a0) : %ptr
+  gen.resume(gen[str] %a0)
+  %t2 = mach.load(%ptr %t1) : int
+  ; expected-error {{ubox needs matching tag and payload provenance}}
+  %t3 = rt entry=ubox (int 1, *int %t2) : union[int,str]
+  ret(union[int,str] %t3)
+}

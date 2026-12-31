@@ -313,9 +313,12 @@ each loads and parses the snippet again, and only a rejected snippet pays for th
 
 Every host reports a compilation's warnings the same way. `warnings` is the compiler's
 warning lines, each with its newline and `""` when there are none: a retry's
-(`pystachy: warning: retrying with ...`), a misplaced pragma's and what the
+(`pystachy: warning: retrying with ...`), a misplaced pragma's and, with
+`PYSTACHY_IRCHECK=warn` in `compilerEnv`, what the
 [typed IR check](../docs/typed-ir.md#validation) found
-(`pystachy: warning: internal check failed in ...`); code mode keeps that check on. The
+(`pystachy: warning: internal check failed in ...`). Code mode keeps that check on, and by
+default what it finds fails the compilation, as an error that says it is the compiler's own
+(`pystachy: error: internal check failed in ...`). The
 records that `PYSTACHY_TIMING=1` asks for are not warnings: only `createWebCodeMode`'s
 `compilerStderr` receives them. `compileWithWarnings(source)` resolves to
 `{ module, warnings }`, and `execute`'s result has `warnings` when there are any. A

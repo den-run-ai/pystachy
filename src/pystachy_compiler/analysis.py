@@ -2023,6 +2023,80 @@ def none_assigns(body: list[Node], out: dict[str, list[Node]]) -> None:
                 none_assigns(kid.kids[1].kids, out)
 
 
+def runs_late(v: Node, x: str) -> bool:
+    # does lambda or generator expression v name x in the code that runs where v runs, not where
+    # it is made: a lambda's body (not its defaults), a generator expression's code but its first
+    # iterable
+    if v.kind == "lambda":
+        return names_name(v.kids[1], x)
+    if v.kind == "listcomp" and v.s == "gen":
+        return len([j for j in range(len(v.kids)) if j != 2 and names_name(v.kids[j], x)]) > 0
+    return False
+
+
+def clause_reader(top: list[Node], h: Node, x: str) -> str:
+    # what runs in the handler of except clause h (except E as x) of module code top and reads the
+    # module's global x, not the variable of its own that the clause binds where x has another
+    # type, which is a name of the module bound to a lambda or a generator expression that reads x
+    # where it runs ("f()" for f = lambda: ..., "g" for g = (... for ...)) that the handler calls
+    # or iterates (runs_name), or there a call of such a lambda, or such a generator expression
+    # iterated by next(), a for statement or a comprehension; "" if none. A lambda or generator
+    # that the handler reaches otherwise (through another name, a container or a function) is not
+    # seen, and reads the global (docs/language/compatibility.md)
+    held: dict[str, str] = {}
+    pending = list(top)
+    while len(pending) > 0:
+        n = pending.pop()
+        if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+            continue
+        if n.kind == "assign" and len(n.kids) == 2 and n.kids[0].kind == "name" and runs_late(n.kids[1], x):
+            held[n.kids[0].s] = "lambda" if n.kids[1].kind == "lambda" else "gen"
+        pending.extend(n.kids)
+    body = h.kids[1]
+    for v in sorted(held):
+        if v != x and runs_name(body, v, held[v] == "gen"):
+            return v + ("()" if held[v] == "lambda" else "")
+    return clause_runs(body, x)
+
+
+def runs_name(n: Node, v: str, gen: bool) -> bool:
+    # (clause_reader) does code n run what name v holds, outside the defs, classes and lambdas it
+    # defines: a call of v, or, for a generator (gen), v iterated by a for statement or a
+    # comprehension, or given to a call as an argument (next(v), list(v), "".join(v))
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return False
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name" and n.kids[0].s == v:
+        return True
+    if gen and k == "call" and len([a for a in n.kids[1:] if a.kind == "name" and a.s == v]) > 0:
+        return True
+    if gen and (k == "for" or k == "listcomp") and len(n.kids) > 2 and n.kids[1 if k == "for" else 2].kind == "name" and n.kids[1 if k == "for" else 2].s == v:
+        return True
+    for kid in n.kids:
+        if runs_name(kid, v, gen):
+            return True
+    return False
+
+
+def clause_runs(n: Node, x: str) -> str:
+    # (clause_reader) a call in code n of a lambda that reads x where it runs, or a generator
+    # expression that does iterated there: "the lambda" or "the generator expression", else ""
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass":
+        return ""
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "lambda" and runs_late(n.kids[0], x):
+        return "the lambda"
+    if k == "call" and len(n.kids) > 1 and n.kids[0].kind == "name" and n.kids[0].s == "next" and runs_late(n.kids[1], x):
+        return "the generator expression"
+    if (k == "for" or k == "listcomp") and len(n.kids) > 2 and runs_late(n.kids[1 if k == "for" else 2], x):
+        return "the generator expression"
+    for kid in n.kids:
+        found = clause_runs(kid, x)
+        if found != "":
+            return found
+    return ""
+
+
 def lambda_def(n: Node) -> Node:
     # lambda n as the def it is (def <lambda>(params): return body): a new node around n's own
     # parameters and body, so that what is marked on those (Node.chk) is n's

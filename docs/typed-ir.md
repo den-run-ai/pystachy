@@ -754,7 +754,15 @@ or a call of a generator function whose `gret` it knows), its type to that resul
 (`ircheck.gen_value_error`;
 [`returned_values.tir`](../tools/fixtures/typed_ir/returned_values.tir)). That the generator has
 finished, as the test of its state before the read shows, is the op's contract, which no type
-states; the frontend reads the word in one place (`gen_returned`). It lowers to the load that the
+states; the frontend reads the word in one place (`gen_returned`). Its producer, `gen.ret`, is
+held to the function's result type, its header's `gret`: the value's slot is the `int` of an
+`int` result or the `slot.pack` `*R` of a value of R, so that the word holds only R
+(`ircheck.gen_ret_error`; [`returned_slots.tir`](../tools/fixtures/typed_ir/returned_slots.tir)).
+An item it yields is read from word 0 of the promise: through a `slot.unpack`, but for an `int`,
+whose word is the int and which a `mach.load` reads; the union proof takes that load, of a
+`gen[int]`'s `gen.promise` at no offset, as an `int` payload, which `gen.yield` held the word to
+(`UnionProof.yielded_int`; [`yielded_items.tir`](../tools/fixtures/typed_ir/yielded_items.tir)).
+It lowers to the load that the
 `mach.load` it stands for printed, and the Lean checks read it as that load
 (`check_lean_boundary.as_promise_loads`). A read in an `except`
 clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs
@@ -928,7 +936,9 @@ checks their places, operands and metadata; lowering alone emits the `llvm.coro.
 In identity-tracking code, scalar and optional numeric `gen.yield` has three operands: its raw
 `%slot`, a `%ptr` high word (null unless the channel holds promoting ints), and a
 nullable `dyn` identity companion. The verifier requires that shape for those
-channels and rejects a nonnull placeholder when no high word exists. Lowering
+channels and rejects a nonnull placeholder when no high word exists. An async generator's
+`await` suspends with the constant slot 0 alone; where its items carry more words, the verifier
+takes a one-word `gen.yield` for that await and refuses any other slot. Lowering
 stores the companion immediately after the existing five/seven/nine-word promise;
 it never writes the high placeholder outside that frame. A consumer copies the
 companion into its private result slot before another resume. Isolated ordinary
@@ -1384,15 +1394,20 @@ The compiler verifies the IR of every program it compiles (`Gen.verify`, the pas
 `IRModule.verify_machine`), and `PYSTACHY_IRCHECK` says what a finding is and how often a
 function is verified.
 
-- Unset, a function is verified as analysis leaves it and, where a pass, exception lowering or
-  `keep_bindings` changed it, once more as it is lowered. A finding is a warning on stderr, one
-  line for each of the first five functions and a count of the rest, once the compilation has
-  its result: the program compiles exactly as it does without the check, and a compilation that
-  warned is not [cached](program-cache.md). A finding in an attempt that the driver discarded
-  (a [trial](internals.md#frontend-and-specialization) that failed) warns too, as one "in an
-  attempt whose result was discarded"; only a finding in the result's own IR says that the
-  compiled program may misbehave. Bad IR that one pass makes and a later stage removes again
-  is not seen.
+- Unset or empty, a function is verified as analysis leaves it and, where a pass, exception
+  lowering or `keep_bindings` changed it, once more as it is lowered. A finding ends the
+  compilation once it has its result, as an error on stderr: one line for each of the first five
+  functions, by their IR's names, and a count of the rest, the first saying that this is the
+  compiler's own check of the code it generated, not an error in the program, asking for a
+  report and naming `PYSTACHY_IRCHECK=warn`. Nothing is run, written or
+  [cached](program-cache.md). A finding in an attempt that the driver discarded (a
+  [trial](internals.md#frontend-and-specialization) that failed) is one too, as one "in an
+  attempt whose result was discarded". Bad IR that one pass makes and a later stage removes
+  again is not seen.
+- `PYSTACHY_IRCHECK=warn` verifies as the default does, and a finding is a warning on stderr
+  instead, in the same lines: the program compiles exactly as it does without the check, and a
+  compilation that warned is not cached. Only a finding in the result's own IR says that the
+  compiled program may misbehave.
 - With `PYSTACHY_IRCHECK=1` a finding is an internal error, as the rules of this page state it
   ("with `PYSTACHY_IRCHECK=1` the verifier rejects"). A function is verified again after each
   pass and stage that changed it, so the error comes where the bad IR was made, in a trial too,
@@ -1400,7 +1415,7 @@ function is verified.
 - `PYSTACHY_IRCHECK=0` verifies nothing: the check takes 1.8 times the compiler's own
   compilation, which the bootstrap therefore runs without it.
 
-`tools/test_typed_ir_check_modes.py` holds the three modes to this.
+`tools/test_typed_ir_check_modes.py` holds the four modes to this.
 
 - `make check-ir` verifies generated IR, among its checks each operand's type against its
   value's [definition](#operation-reference) and each op's [source line](#locations), and checks

@@ -1,11 +1,13 @@
-"""PYSTACHY_IRCHECK's modes: the verifier runs by default, and what it finds is then a warning.
+"""PYSTACHY_IRCHECK's modes: the verifier runs by default, and what it finds is then an error.
 
-Unset or empty, the compiler verifies the typed IR it builds and a finding changes nothing but
-stderr: the compilation succeeds with the LLVM IR it has unverified (`0`), warns once for each
-function, and counts as one that warned, which the driver does not cache. `1` makes a finding an
-internal error, as before the default. By default a function is verified after analysis and, where
-a later stage changed it, once more as that leaves it; `1` verifies after each stage that changed
-it. A finding of an attempt that the driver discards (a trial's) warns too, as one of an attempt
+Unset or empty, the compiler verifies the typed IR it builds and a finding ends the compilation
+once it has its result, as an error for each function that says the check is the compiler's own.
+`warn` verifies the same IR at the same stages, and a finding changes nothing but stderr: the
+compilation succeeds with the LLVM IR it has unverified (`0`), warns once for each function, and
+counts as one that warned, which the driver does not cache. `1` makes a finding an internal error
+where it is made. By default, and with `warn`, a function is verified after analysis and, where a
+later stage changed it, once more as that leaves it; `1` verifies after each stage that changed
+it. A finding of an attempt that the driver discards (a trial's) is one too, as one of an attempt
 whose result was discarded; with `1` it ends the compilation, where it was compiled around.
 runtime.py is verified only where the setting is `1`.
 
@@ -27,6 +29,12 @@ REPORT = (" Please report it at "
           "https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, "
           "PYSTACHY_IRCHECK=0 turns the check off.")
 ADVICE = "; the compiled program may misbehave." + REPORT
+# (the default's first line, after the finding: the result's IR, or only a discarded attempt's)
+OWN = (". This is the compiler's own check of the code it generated, not an error in your program: please "
+       "report it at https://github.com/den-run-ai/pystachy/issues. To keep working, set PYSTACHY_IRCHECK=warn, "
+       "which compiles the program anyway")
+FATAL = OWN + ", though the compiled program may misbehave; PYSTACHY_IRCHECK=0 turns the check off."
+FATAL_DISCARDED = OWN + "; PYSTACHY_IRCHECK=0 turns the check off."
 WORKER = r'''
 import hashlib
 import json
@@ -169,7 +177,7 @@ class IRCheckModes(unittest.TestCase):
                                 cwd=ROOT, env=env, text=True, capture_output=True, timeout=300)
         return Compiled(result)
 
-    def test_default_warns_and_emits_the_unchecked_ir(self):
+    def test_warn_warns_and_emits_the_unchecked_ir(self):
         path = self.source(SEVEN)
         for site, what in (("verify", "block entry: injected finding"),
                            ("pass", "charslots requires an injected contract in @f.f3"),
@@ -179,68 +187,89 @@ class IRCheckModes(unittest.TestCase):
                 self.assertEqual((off.status, off.stderr, off.record["warned"]), (0, "", False))
                 self.assertEqual(off.record["calls"], {"@f.f3": 0}, "PYSTACHY_IRCHECK=0 verified a function")
                 self.assertEqual(off.record["verified"], 0)
-                for mode in (None, ""):
-                    default = self.compile(path, mode, site=site, functions=["@f.f3"])
-                    self.assertEqual(default.status, 0, default.stderr)
-                    self.assertEqual(default.stderr, f"pystachy: warning: internal check failed in @f.f3 ({what}){ADVICE}\n")
-                    # (the same LLVM IR as unverified, and a compilation the driver does not cache)
-                    self.assertEqual(default.ir, off.ir)
-                    self.assertTrue(default.record["warned"])
-                    # (a function with a finding is not verified again, by a later stage or pass)
-                    self.assertEqual(default.record["calls"], {"@f.f3": 1})
-                    self.assertEqual((default.record["left"], default.record["checking"]), (0, False))
+                warned = self.compile(path, "warn", site=site, functions=["@f.f3"])
+                self.assertEqual(warned.status, 0, warned.stderr)
+                self.assertEqual(warned.stderr, f"pystachy: warning: internal check failed in @f.f3 ({what}){ADVICE}\n")
+                # (the same LLVM IR as unverified, and a compilation the driver does not cache)
+                self.assertEqual(warned.ir, off.ir)
+                self.assertTrue(warned.record["warned"])
+                # (a function with a finding is not verified again, by a later stage or pass)
+                self.assertEqual(warned.record["calls"], {"@f.f3": 1})
+                self.assertEqual((warned.record["left"], warned.record["checking"]), (0, False))
                 error = self.compile(path, "1", site=site, functions=["@f.f3"])
                 self.assertEqual(error.status, 1)
                 expected = (f"internal error: bad IR in @f.f3, {what}" if site != "pass" else f"internal error: {what}")
                 self.assertEqual(error.stderr, f"{path}:0: error: {expected}\n")
+
+    def test_default_ends_the_compilation_with_the_compiler_s_own_error(self):
+        # (once the compilation has its result, as warn reports it: the error names the function
+        # and says that the check is the compiler's own, asks for a report and names warn)
+        path = self.source(SEVEN)
+        for site, what in (("verify", "block entry: injected finding"),
+                           ("pass", "charslots requires an injected contract in @f.f3"),
+                           ("machine", "block entry: injected machine finding")):
+            for mode in (None, ""):
+                with self.subTest(site=site, mode=mode):
+                    default = self.compile(path, mode, site=site, functions=["@f.f3"])
+                    self.assertEqual(default.status, 1)
+                    self.assertEqual(default.stderr, f"pystachy: error: internal check failed in @f.f3 ({what}){FATAL}\n")
+                    self.assertEqual(default.record, {})
 
     def test_by_default_a_changed_function_is_verified_once_more_as_it_ends(self):
         path = self.source(STAGES)
         names = ["@f.tally", "@f.guarded", "@f.plain"]
         off = self.compile(path, "0", watch=names)
         default = self.compile(path, None, watch=names)
+        warned = self.compile(path, "warn", watch=names)
         checked = self.compile(path, "1", watch=names)
-        for compiled in (off, default, checked):
+        for compiled in (off, default, warned, checked):
             self.assertEqual((compiled.status, compiled.stderr, compiled.ir), (0, "", off.ir))
         # (after analysis, and once as finalizing leaves it where a pass or eh_ir changed it;
-        # with 1 after each pass that changed it, so that a finding names the pass)
+        # with 1 after each pass that changed it, so that a finding names the pass. warn
+        # verifies what the default does, so that neither costs more than the other)
         self.assertEqual(default.record["seen"], {"@f.tally": ["analyze", "finalize"],
                                                   "@f.guarded": ["analyze", "finalize"], "@f.plain": ["analyze"]})
+        self.assertEqual((warned.record["seen"], warned.record["verified"]), (default.record["seen"], default.record["verified"]))
         self.assertEqual(checked.record["seen"], {"@f.tally": ["analyze", "optimize", "optimize"],
                                                   "@f.guarded": ["analyze", "finalize"], "@f.plain": ["analyze"]})
         self.assertEqual(off.record["seen"], {name: [] for name in names})
-        # A fault that a stage after analysis leaves in the IR: the default's last verification
-        # finds it, in the IR that is lowered; with 1 it is an error where the stage made it.
+        # A fault that a stage after analysis leaves in the IR: the last verification finds it, in
+        # the IR that is lowered (an error by default, a warning with warn); with 1 it is an error
+        # where the stage made it.
         for name in ("@f.tally", "@f.guarded"):
             with self.subTest(left_by_a_later_stage=name):
-                default = self.compile(path, None, site="verify", at="after-analysis", functions=[name])
-                self.assertEqual(default.status, 0, default.stderr)
-                self.assertEqual(default.stderr, "pystachy: warning: internal check failed in "
+                warned = self.compile(path, "warn", site="verify", at="after-analysis", functions=[name])
+                self.assertEqual(warned.status, 0, warned.stderr)
+                self.assertEqual(warned.stderr, "pystachy: warning: internal check failed in "
                                  f"{name} (block entry: injected finding){ADVICE}\n")
-                self.assertEqual((default.ir, default.record["warned"], default.record["calls"]), (off.ir, True, {name: 1}))
+                self.assertEqual((warned.ir, warned.record["warned"], warned.record["calls"]), (off.ir, True, {name: 1}))
+                default = self.compile(path, None, site="verify", at="after-analysis", functions=[name])
+                self.assertEqual((default.status, default.stderr),
+                                 (1, f"pystachy: error: internal check failed in {name} (block entry: injected finding){FATAL}\n"))
                 error = self.compile(path, "1", site="verify", at="after-analysis", functions=[name])
                 self.assertEqual(error.status, 1)
                 self.assertEqual(error.stderr, f"{path}:0: error: internal error: bad IR in {name}, block entry: injected finding\n")
-        # What the default no longer sees: a fault that only the result of one pass shows and a
-        # later pass or stage removes again (here tally's IR between its passes). The IR that is
-        # lowered verifies, so the default says nothing; 1 reports it after the pass that made it.
-        default = self.compile(path, None, site="verify", at="optimize", functions=["@f.tally"])
-        self.assertEqual((default.status, default.stderr, default.ir), (0, "", off.ir))
-        self.assertEqual((default.record["warned"], default.record["calls"]), (False, {"@f.tally": 0}))
+        # What the default and warn do not see: a fault that only the result of one pass shows and
+        # a later pass or stage removes again (here tally's IR between its passes). The IR that is
+        # lowered verifies, so they say nothing; 1 reports it after the pass that made it.
+        for mode in (None, "warn"):
+            default = self.compile(path, mode, site="verify", at="optimize", functions=["@f.tally"])
+            self.assertEqual((default.status, default.stderr, default.ir), (0, "", off.ir))
+            self.assertEqual((default.record["warned"], default.record["calls"]), (False, {"@f.tally": 0}))
         error = self.compile(path, "1", site="verify", at="optimize", functions=["@f.tally"])
         self.assertEqual(error.status, 1)
         self.assertEqual(error.stderr, f"{path}:0: error: internal error: bad IR in @f.tally, block entry: injected finding\n")
 
     def test_no_finding_is_silent_and_cacheable_in_every_mode(self):
         path = self.source(SEVEN)
-        results = [self.compile(path, mode) for mode in ("0", None, "", "1")]
+        results = [self.compile(path, mode) for mode in ("0", None, "", "warn", "1")]
         for compiled in results:
             self.assertEqual((compiled.status, compiled.stderr, compiled.record["warned"]), (0, "", False))
             self.assertEqual(compiled.ir, results[0].ir)
         self.assertEqual(results[0].record["verified"], 0)
         for compiled in results[1:]:
             self.assertGreater(compiled.record["verified"], 7)
-        # (an explicit value that is neither 0 nor 1 turns the check off, as it always did)
+        # (an explicit value that is none of 0, 1 and warn turns the check off, as it always did)
         other = self.compile(path, "off", site="verify", functions=["@f.f3"])
         self.assertEqual((other.status, other.stderr, other.record["verified"], other.ir), (0, "", 0, results[0].ir))
 
@@ -251,49 +280,62 @@ class IRCheckModes(unittest.TestCase):
         for count, tail in ((2, []), (5, []), (6, ["pystachy: warning: internal check failed in 1 more function"]),
                             (7, ["pystachy: warning: internal check failed in 2 more functions"])):
             with self.subTest(functions=count):
-                default = self.compile(path, None, site="verify", functions=names[:count])
-                self.assertEqual(default.status, 0, default.stderr)
+                warned = self.compile(path, "warn", site="verify", functions=names[:count])
+                self.assertEqual(warned.status, 0, warned.stderr)
                 lines = [f"pystachy: warning: internal check failed in {name} (block entry: injected finding)"
                          for name in names[:min(count, 5)]]
                 lines[0] += ADVICE
-                self.assertEqual(default.stderr.splitlines(), lines + tail)
-                self.assertEqual(default.ir, off.ir)
-                self.assertEqual(default.record["calls"], {name: 1 for name in names[:count]})
+                self.assertEqual(warned.stderr.splitlines(), lines + tail)
+                self.assertEqual(warned.ir, off.ir)
+                self.assertEqual(warned.record["calls"], {name: 1 for name in names[:count]})
+                # (by default the same lines are errors, the first saying whose check it is)
+                default = self.compile(path, None, site="verify", functions=names[:count])
+                errors = [line.replace("pystachy: warning: ", "pystachy: error: ") for line in lines + tail]
+                errors[0] = errors[0][:-len(ADVICE)] + FATAL
+                self.assertEqual((default.status, default.stderr.splitlines()), (1, errors))
 
-    def test_a_verifier_exception_is_a_finding_by_default(self):
+    def test_a_verifier_exception_is_a_finding(self):
         path = self.source(SEVEN)
         off = self.compile(path, "0", site="verify", functions=["@f.f3"], how="exception")
         for site in ("verify", "machine"):
             with self.subTest(site=site):
-                default = self.compile(path, None, site=site, functions=["@f.f3"], how="exception")
-                self.assertEqual(default.status, 0, default.stderr)
-                self.assertEqual(default.stderr, "pystachy: warning: internal check failed in @f.f3 "
+                warned = self.compile(path, "warn", site=site, functions=["@f.f3"], how="exception")
+                self.assertEqual(warned.status, 0, warned.stderr)
+                self.assertEqual(warned.stderr, "pystachy: warning: internal check failed in @f.f3 "
                                  f"(the verifier raised KeyError: 'injected'){ADVICE}\n")
-                self.assertEqual((default.ir, default.record["warned"]), (off.ir, True))
+                self.assertEqual((warned.ir, warned.record["warned"]), (off.ir, True))
+                default = self.compile(path, None, site=site, functions=["@f.f3"], how="exception")
+                self.assertEqual((default.status, default.stderr), (1, "pystachy: error: internal check failed in @f.f3 "
+                                 f"(the verifier raised KeyError: 'injected'){FATAL}\n"))
                 error = self.compile(path, "1", site=site, functions=["@f.f3"], how="exception")
                 self.assertNotEqual(error.status, 0)
                 self.assertIn("KeyError: 'injected'", error.stderr)
 
-    def test_a_discarded_trial_s_finding_warns_as_one(self):
+    def test_a_discarded_trial_s_finding_is_reported_as_one(self):
         # (optional_subclass_call.py's one attempt is a trial, which keeps optional imports' except
         # clauses: driver.compile_program. Here it fails once its IR is built and verified, so the
         # driver compiles the program again without it)
         program = ROOT / "tests/programs/optional/optional_subclass_call.py"
         off = self.compile(program, "0", then="fail-trial")
         self.assertEqual((off.status, off.stderr, off.record["failed_trial"]), (0, "", True))
-        default = self.compile(program, None, site="verify", functions=["@f.need"], when="trial", then="fail-trial")
-        self.assertEqual(default.status, 0, default.stderr)
-        self.assertTrue(default.record["found_in_trial"], "the trial's verification found nothing")
-        self.assertEqual(default.record["calls"], {"@f.need": 1})
+        warned = self.compile(program, "warn", site="verify", functions=["@f.need"], when="trial", then="fail-trial")
+        self.assertEqual(warned.status, 0, warned.stderr)
+        self.assertTrue(warned.record["found_in_trial"], "the trial's verification found nothing")
+        self.assertEqual(warned.record["calls"], {"@f.need": 1})
         # (the compiler built bad IR for this program, though none of the result: the warning says
         # so, and not that the compiled program may misbehave; the program compiles as it does
         # unverified, and the driver does not cache it)
-        self.assertEqual(default.stderr, "pystachy: warning: internal check failed in @f.need (block entry: "
+        self.assertEqual(warned.stderr, "pystachy: warning: internal check failed in @f.need (block entry: "
                          f"injected finding, in an attempt whose result was discarded).{REPORT}\n")
-        self.assertEqual((default.record["warned"], default.ir, default.record["left"]), (True, off.ir, 0))
-        # (no finding in a trial that fails: nothing to warn of)
-        clean = self.compile(program, None, then="fail-trial")
-        self.assertEqual((clean.status, clean.stderr, clean.record["warned"], clean.ir), (0, "", False, off.ir))
+        self.assertEqual((warned.record["warned"], warned.ir, warned.record["left"]), (True, off.ir, 0))
+        # (by default it is an error, which says so too)
+        default = self.compile(program, None, site="verify", functions=["@f.need"], when="trial", then="fail-trial")
+        self.assertEqual((default.status, default.stderr), (1, "pystachy: error: internal check failed in @f.need (block entry: "
+                         f"injected finding, in an attempt whose result was discarded){FATAL_DISCARDED}\n"))
+        # (no finding in a trial that fails: nothing to report)
+        for mode in (None, "warn"):
+            clean = self.compile(program, mode, then="fail-trial")
+            self.assertEqual((clean.status, clean.stderr, clean.record["warned"], clean.ir), (0, "", False, off.ir))
 
     def test_an_error_setting_reports_a_trial_s_finding(self):
         # With PYSTACHY_IRCHECK=1 a finding inside a trial ends the compilation (#2107,
@@ -317,13 +359,16 @@ class IRCheckModes(unittest.TestCase):
         warning = f"pystachy: warning: internal check failed in @f.need (block entry: injected finding){ADVICE}\n"
         # (first met inside a trial that the driver keeps)
         off = self.compile(program, "0")
-        kept = self.compile(program, None, site="verify", functions=["@f.need"], when="trial")
+        kept = self.compile(program, "warn", site="verify", functions=["@f.need"], when="trial")
         self.assertEqual((kept.status, kept.stderr), (0, warning))
         self.assertEqual((kept.ir, kept.record["warned"], kept.record["calls"]), (off.ir, True, {"@f.need": 1}))
+        default = self.compile(program, None, site="verify", functions=["@f.need"], when="trial")
+        self.assertEqual((default.status, default.stderr),
+                         (1, f"pystachy: error: internal check failed in @f.need (block entry: injected finding){FATAL}\n"))
         # (met in a trial that is discarded and again in the attempt that replaces it: one warning,
         # of the attempt whose IR is the result)
         off = self.compile(program, "0", then="fail-trial")
-        again = self.compile(program, None, site="verify", functions=["@f.need"], then="fail-trial")
+        again = self.compile(program, "warn", site="verify", functions=["@f.need"], then="fail-trial")
         self.assertEqual((again.status, again.stderr), (0, warning))
         self.assertTrue(again.record["found_in_trial"])
         self.assertEqual((again.ir, again.record["warned"], again.record["calls"]), (off.ir, True, {"@f.need": 2}))
@@ -332,10 +377,11 @@ class IRCheckModes(unittest.TestCase):
         runtime = ROOT / "runtime.py"
         off = self.compile(runtime, "0", runtime=True)
         default = self.compile(runtime, None, runtime=True)
+        warned = self.compile(runtime, "warn", runtime=True)
         checked = self.compile(runtime, "1", runtime=True)
-        for compiled in (off, default, checked):
+        for compiled in (off, default, warned, checked):
             self.assertEqual((compiled.status, compiled.stderr, compiled.ir), (0, "", off.ir))
-        self.assertEqual((off.record["verified"], default.record["verified"]), (0, 0))
+        self.assertEqual((off.record["verified"], default.record["verified"], warned.record["verified"]), (0, 0, 0))
         self.assertGreater(checked.record["verified"], 100)
 
 

@@ -4,7 +4,8 @@
                                   [--jobs N] [--json OUT.json] PROGRAM.py ...
 
 Compiles each program with `ir`, from the repository root as tools/check_ir.sh does, in the IR
-check's default mode (PYSTACHY_IRCHECK unset: a proof that fails warns), once for each variant:
+check's warning mode (PYSTACHY_IRCHECK=warn, which verifies as the default does and makes a
+proof that fails a warning instead of the default's error), once for each variant:
 plain is the program as it is, and dynamic-any or python-int puts `# pystachy: <variant>` first,
 in a copy beside the program (its imports resolve as the program's do; NAME.path sets the import
 path, through tests/prepare_path.sh). Prints, for each variant, how many programs compile without a
@@ -84,6 +85,7 @@ def summary(results: list[dict]) -> dict:
 
 def compile_variant(compiler: str, program: Path, variant: str, timeout: int) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "PYSTACHY_IRCHECK"}
+    env["PYSTACHY_IRCHECK"] = "warn"  # (a finding warns, and the compilation goes on to its end)
     work = tempfile.mkdtemp(prefix="pystachy-census-")
     try:
         path_file = program.with_suffix(".path")

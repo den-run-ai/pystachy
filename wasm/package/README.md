@@ -44,9 +44,11 @@ line for each retry, with the error behind it. When no retry compiles the snippe
 (`"1"` falls back; any other value does not).
 
 `warnings` holds the compiler's warnings, one per line, and is absent when there are none. The
-compiler also checks the code it generates, and reports what that check finds there as
-`pystachy: warning: internal check failed in ...`: the program still runs, but may misbehave,
-so treat that warning as a compiler bug to report. `compileWithWarnings(source)` resolves to
+compiler also checks the code it generates, and what that check finds there fails the
+compilation with `pystachy: error: internal check failed in ...`, a compiler bug to report. With
+`compilerEnv: { PYSTACHY_IRCHECK: "warn" }` it is the warning
+`pystachy: warning: internal check failed in ...` instead: the program still runs, but may
+misbehave. `compileWithWarnings(source)` resolves to
 `{ module, warnings }`; `compile` and `codeMode` resolve to the module and the exit status
 alone. When a compilation fails they reject with an error whose `message` is the compiler's
 error, whose `code` is its exit status and whose `warnings` are the lines before the error.
