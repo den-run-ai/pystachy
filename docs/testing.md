@@ -679,8 +679,8 @@ from the budget. Each test runner uses at most four processes within its worker.
 | PR work | Jobs | Coverage |
 |---|---:|---|
 | Linux bootstrap | 1 | x86-64 compiler/runtime fixed points, one inference attempt for the compiler's source and verified compiler bundle. |
-| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter. The first safety worker compares the other half, since one job neared 15 minutes. |
-| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters; the second worker then runs the Lean ratchet on the selected cases, the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
+| Hosted | 1 | Half of the corpus (even positions): hosted/native IR, diagnostics and check parity; hosted driver end-to-end strata; then the first JIT quarter and the Lean ratchet on the second half of the selected cases. The first safety worker compares the other half, since one job neared 15 minutes. |
+| Native AOT | 4 | Disjoint quarters of the **complete** corpus in AOT, the first after the second of the **complete** corpus's JIT quarters; the second worker then runs the Lean ratchet on the first half of the selected cases, the bounded Lean null/union proofs and native thread-stack controls, the third both runtime-cache checks, side by side, and the fourth the back-out check on half of the selected cases. |
 | Native JIT and variants (variants workers) | 2 | Seven sampled configurations, three and four, each worker's runtimes built side by side first; the first then checks native program-cache invalidation and execution, the second runtime ABI, cache and GC controls. The job keeps its name. |
 | Safety | 2 | The first compares the hosted IR's other half, with the Python-free rebuild beside it, then runs the selected cases Python-free; the second runs the third JIT quarter and the selected cases with the optimizer off, the sanitized rebuild beside them, then under UBSan, then scaling's first half, unwind stress and the generated ASan controls. |
 | Opt-in compatibility | 1 | Selected programs with dynamic `Any` and promoting ints, against fresh CPython oracles; annotation widening and scaling's second half; shared pytest example APIs and native runner qualification. |
@@ -1213,8 +1213,11 @@ Full runs check the corpus in six shards (`--shard I/6`), in the `lean-ratchet-0
 rows of the full-run `qualification` job, beside its `archive` row; a PR skips that job as
 one check row. The ratchet compiles with the hosted compiler, so the rows need no bootstrap.
 Sixteen shards added 1.7 to 4.1 minutes each to verify groups (34 minutes of checks in all),
-so each row should take about six minutes. A PR's x86 `native-aot-1` checks the programs of its sample
-(`--cases build/verify/pr-cases.log`). Each uploads `lean-ratchet.json`. Arithmetic reports separately
+so each row should take about six minutes. A PR checks the programs of its sample in halves
+(`--cases build/verify/pr-cases.log --shard I/2`, the programs at positions I modulo 2 of
+those it names): x86 `native-aot-1` the first and `hosted` the second, since the whole sample
+took `native-aot-1` to its 15-minute limit on a slow runner. Each uploads `lean-ratchet.json`,
+with each program's seconds. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
 All sweeps use two local processes within existing jobs and their 15-minute limits.
 On full runs, the corpus and integer proofs start after the verify group finishes;
