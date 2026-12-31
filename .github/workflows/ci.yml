@@ -107,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' || '["x86_64","aarch64"]') }}
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7"]') }}
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7","backout-8","backout-9"]') }}
         # (the back-out checks compare the hosted frontend's IR and state, which no target changes:
         # x86-64 runs them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
         exclude:
@@ -119,6 +119,8 @@ jobs:
           - {machine: aarch64, group: backout-5}
           - {machine: aarch64, group: backout-6}
           - {machine: aarch64, group: backout-7}
+          - {machine: aarch64, group: backout-8}
+          - {machine: aarch64, group: backout-9}
     env:
       VERIFY_PROFILE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
       PYSTACHY_LLVM: /usr/lib/llvm-18/bin
@@ -143,14 +145,14 @@ jobs:
         # New groups keep the full setup until their dependencies have been checked.
         run: |
           case "$VERIFY_GROUP" in
-            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0123]|gc-self|gc-ir-[012]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-7]|safety-0|opt-in)
+            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0123]|gc-self|gc-ir-[012]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-9]|safety-0|opt-in)
               tools/setup.sh --minimal ;;
             ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;
             *) tools/setup.sh --verify ;;
           esac
 
       - name: Opt-in, widening and Lean corpus CPython dependencies
-        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1') && matrix.machine == 'x86_64')
+        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-2') || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1') && matrix.machine == 'x86_64')
         run: python3 -m pip install "$(sed -n '/^typing_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^mypy_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^librt==/p' tools/requirements-dev.txt)" "$(sed -n '/^ast-serialize==/p' tools/requirements-dev.txt)"
 
       - name: Workload pytest oracle dependency
@@ -298,10 +300,10 @@ jobs:
           path: build/wasm/package
           if-no-files-found: error
 
-      # These hosted/native controls run sequentially after a short GC JIT group (full runs) or
-      # after native-aot-0's group and Wasm calls (PRs); neither placement adds a job.
+      # These hosted/native controls run sequentially after a short GC JIT group (full runs) or in the
+      # second variants worker (PRs, below); neither placement adds a job.
       - name: Runtime ABI and GC root checker controls
-        if: matrix.machine == 'x86_64' && ((github.event_name != 'pull_request' && matrix.group == 'gc-jit-0') || (github.event_name == 'pull_request' && matrix.group == 'native-aot-0'))
+        if: matrix.machine == 'x86_64' && matrix.group == 'gc-jit-0'
         run: |
           tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
@@ -380,17 +382,18 @@ jobs:
         if: matrix.machine == 'aarch64' && matrix.group == 'opt-off-2'
         run: python3 -m unittest discover -s tools -p test_unwind_stop.py -v
 
+      # (PRs: the second variants worker, below)
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
-        if: matrix.group == 'native-aot-1' || matrix.group == 'scaling'
+        if: matrix.group == 'scaling'
         run: |
           python3 -m unittest discover -s tools -p test_runtime_thread.py
           python3 -m unittest discover -s tools -p test_stack_floor.py
           python3 -m unittest discover -s tools -p test_runtime_signatures.py
 
-      # PRs use the short safety worker; full runs use the existing x86 GC JIT worker.
+      # Full runs use the existing x86 GC JIT worker; PRs the qualification job's row (below).
       # setup.sh already validates LLVM; compiler-rt supplies the runtime and preload library.
       - name: Generated user and runtime ASan controls
-        if: matrix.machine == 'x86_64' && ((github.event_name == 'pull_request' && matrix.group == 'safety-1') || (github.event_name != 'pull_request' && matrix.group == 'gc-jit-0'))
+        if: matrix.machine == 'x86_64' && github.event_name != 'pull_request' && matrix.group == 'gc-jit-0'
         run: |
           tools/setup.sh --sanitizer
           python3 -m unittest discover -s tools -p test_runtime_asan.py -v
@@ -409,8 +412,8 @@ jobs:
 
       - name: Native program cache invalidation and execution
         # Full runs keep this independent probe on both architectures' runtime-cache jobs.
-        # Pull requests run it in native-aot-1, after its group and Lean proofs.
-        if: matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-1')
+        # Pull requests run it in the first variants worker (pr-variants), after its configurations.
+        if: matrix.group == 'runtime-cache'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-program-cache PROGRAM_CACHE_COMPILER=build/verify/pystachy2
@@ -529,19 +532,48 @@ jobs:
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
-      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan), and the
-      # program cache and runtime controls in native-aot-1 and native-aot-0: six of the seven
-      # sampled configurations fill these two workers, and native-aot-3 runs cflags-O0.
+      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan): six of the
+      # seven sampled configurations and the controls below fill these two workers, and
+      # native-aot-3 runs cflags-O0.
       - name: Sampled configurations on representative and changed cases
         env:
           VARIANT_WORKER: ${{ matrix.worker }}
           VERIFY_BOOTSTRAP_DIR: build/ci-bootstrap
         run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"
+      # Fixed-cost controls with the restored compiler and independent runtime caches, after the
+      # configurations, which alone grow with a PR's changed cases: on representatives alone each
+      # worker's took 73 s, while native-aot-1 and native-aot-0 reached 865 and 671 s with these
+      # (PR run 52887671164).
+      - name: Native program cache invalidation and execution
+        if: matrix.worker == 0
+        env:
+          PYSTACHY_HOME: ${{ github.workspace }}
+        run: make test-program-cache PROGRAM_CACHE_COMPILER=build/verify/pystachy2
+      - name: Runtime ABI and GC root checker controls
+        if: matrix.worker == 1
+        run: |
+          tools/setup.sh --sanitizer
+          # Generated-code ASan controls run in x86 gc-jit-0 (full) or the qualification row (PRs).
+          # (each module in a process of its own, four at once: one process took 214 s for them all)
+          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 tools/run_test_modules.py --jobs 4 \
+            --exclude test_runtime_asan.py 'test_runtime_*.py'
+          PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
+            tools/check_cpu_buffers.sh '-fsanitize=address,undefined'
+          PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
+            tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'
+      - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
+        if: matrix.worker == 1
+        run: |
+          python3 -m unittest discover -s tools -p test_runtime_thread.py
+          python3 -m unittest discover -s tools -p test_stack_floor.py
+          python3 -m unittest discover -s tools -p test_runtime_signatures.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: pr-variants-${{ matrix.worker }}
-          path: build/variants
+          path: |
+            build/variants
+            build/program-cache-checks.json
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -550,10 +582,11 @@ jobs:
   # archive, and the Lean ratchet over the whole corpus in six shards (about six minutes each, by
   # sixteen shards' 1.7 to 4.1 in verify groups); on a PR, the row its skipped job showed, the
   # Lean ratchet on its sample's programs (the release PR's 283 took 369 s, which brought
-  # native-aot-1 to its 15-minute limit on a slow runner), then pyperformance and the shared
-  # pytest examples with the verified compiler. The ratchet compiles with the hosted compiler.
+  # native-aot-1 to its 15-minute limit on a slow runner), then the generated ASan controls,
+  # pyperformance and the shared pytest examples with the verified compiler. The ratchet compiles
+  # with the hosted compiler.
   qualification:
-    name: ${{ github.event_name == 'pull_request' && 'PR qualification (Lean ratchet, pyperformance, pytest examples)' || format('Full-run qualification ({0})', matrix.task) }}
+    name: ${{ github.event_name == 'pull_request' && 'PR qualification (Lean ratchet, ASan, pyperformance, pytest examples)' || format('Full-run qualification ({0})', matrix.task) }}
     if: github.event_name != 'pull_request' || needs.bootstrap.outputs.plan_x86_64 == 'code'
     needs: bootstrap
     runs-on: ubuntu-24.04
@@ -633,9 +666,15 @@ jobs:
           python3 tools/release_notes.py check "docs/releases/$release_version.md"
           python3 tools/release.py --version "$release_version" --target linux-x86_64 --output-dir build/release-smoke
           python3 tools/release_smoke.py "build/release-smoke/pystachy-$release_version-linux-x86_64.tar.gz"
-      # A PR's pyperformance and shared pytest example checks, with the verified compiler, after its
-      # Lean ratchet: full runs check them in benchmarks and gc-aot-2, but a PR's opt-in and
-      # benchmarks rows reached 15 minutes with them (run 52868690662).
+      # A PR's generated ASan controls, pyperformance and shared pytest example checks, with the
+      # verified compiler, after its Lean ratchet: full runs check them in gc-jit-0, benchmarks and
+      # gc-aot-2, but a PR's safety-1, opt-in and benchmarks rows reached 15 minutes or nearly with
+      # them (runs 52868690662 and 52887671164).
+      - name: Generated user and runtime ASan controls
+        if: matrix.task == 'lean-ratchet-pr'
+        run: |
+          tools/setup.sh --sanitizer
+          python3 -m unittest discover -s tools -p test_runtime_asan.py -v
       - name: Workload pytest oracle dependency
         if: matrix.task == 'lean-ratchet-pr'
         run: python3 -m pip install "$(sed -n '/^pytest==/p' tools/requirements-dev.txt)"
