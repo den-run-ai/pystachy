@@ -2,6 +2,9 @@
 e = "start"
 g = (str(e) + str(i) for i in range(3))
 print(next(g))
+h = g
+g = (str(i) for i in range(1))
+g = h
 try:
     raise ValueError("boom")
 except ValueError as e:
