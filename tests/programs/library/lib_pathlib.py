@@ -40,6 +40,14 @@ n = (base / "src" / "main.py").write_text("print('hi')\n")
 (base / "src" / "pkg" / "data.txt").write_text("data\n")
 (base / "src" / ".hidden").write_text("")
 print(n, (base / "src" / "main.py").read_text(), (base / "src" / "main.py").is_file())
+st = (base / "src" / "main.py").stat()
+print(st.st_size, st.st_size == n, type(st).__name__, st.st_ino == os.stat(base / "src" / "main.py").st_ino,
+      st.st_mtime_ns == (base / "src" / "main.py").lstat().st_mtime_ns)
+print((base / "src").stat().st_nlink >= 2, (base / "src").stat(follow_symlinks=False).st_mode == (base / "src").lstat().st_mode)
+try:
+    (base / "nope").stat()
+except FileNotFoundError:
+    print("FileNotFoundError")
 print(sorted(x.name for x in (base / "src").iterdir()))
 print(sorted(str(x.relative_to(base)) for x in base.glob("src/*.py")))
 print(sorted(str(x.relative_to(base)) for x in base.rglob("*.py")))

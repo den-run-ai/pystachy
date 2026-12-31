@@ -154,9 +154,10 @@ TEMPCALLS: dict[str, str] = {"_pys_tempfile_temporary_binary": "temporary_binary
                              "_pys_tempfile_named_binary": "named_binary", "_pys_tempfile_named_text": "named_text",
                              "_pys_tempfile_gettempdir": "gettempdir", "_pys_tempfile_mkstemp": "mkstemp",
                              "_pys_tempfile_mkdtemp": "mkdtemp"}
-# os.stat() and os.lstat() (lib/_pystachy_osstat.py): the names the loader binds a module's calls of the
-# builtin os's stat() and lstat() to (os_stat_calls), each to its function
-OSSTATS: dict[str, str] = {"_pys_os_stat": "stat", "_pys_os_lstat": "lstat"}
+# os.stat(), os.lstat() and os.stat_result (lib/_pystachy_osstat.py): the names the loader binds a
+# module's calls of the builtin os's stat() and lstat() and its reads of stat_result as a class to
+# (os_stat_calls), each to its function or class
+OSSTATS: dict[str, str] = {"_pys_os_stat": "stat", "_pys_os_lstat": "lstat", "_pys_os_stat_result": "stat_result"}
 
 
 # the kinds of nodes whose code calls no function or method of the program (Loader.raises_in())

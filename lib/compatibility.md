@@ -2155,11 +2155,19 @@ computation, so `st_mtime` equals `os.path.getmtime()`) and nanoseconds, `st_blk
 `st_blocks` and `st_rdev`; its `repr()`, `==` and `hash()` are CPython's, and `stat.S_IS*()` take
 its `st_mode` ([test](../tests/programs/library/lib_os_stat.py),
 [symbolic links](../tests/programs/library/lib_os_lstat_link.py)). The errors are CPython's.
+`pathlib`'s `Path.stat(follow_symlinks=)` and `Path.lstat()` are `os.stat()`'s
+([test](../tests/programs/library/lib_pathlib.py)). `os.stat_result` names the class in
+annotations, of a def's parameters and result and of an annotated assignment (also in a subscript
+or a union: `dict[str, os.stat_result]`), and as the second argument of `isinstance()` and
+`issubclass()`, through `os`, another name of it or `from os import stat_result`.
 
 - A path is a `str` or an object with `__fspath__()`, such as `pathlib`'s; bytes, a descriptor and
   `dir_fd=` are compile-time errors, as are the functions as values
   ([error test](../tests/errors/library/lib_os_stat_value.py)). Slices of a `stat_result` are
   unsupported.
+- `os.stat_result` elsewhere (in a string annotation, called, subclassed, or read through, as
+  `os.stat_result.n_fields`) stays the builtin `os`'s, which the compiler rejects
+  ([error test](../tests/errors/library/lib_os_stat_result_quoted.py)).
 - A `stat_result` is no tuple: `isinstance(r, tuple)` is false
   ([deviation](../tests/deviations/lib_os_stat_tuple.py)), and its attributes can be assigned,
   where CPython's are read-only.
@@ -2176,7 +2184,8 @@ its `st_mode` ([test](../tests/programs/library/lib_os_stat.py),
   `in`, iteration), `name`, `suffix`, `suffixes`, `stem`, `with_name()`, `with_stem()`,
   `with_suffix()`, `relative_to()` (also `walk_up`), `is_relative_to()`, `is_absolute()`,
   `match()`, equality, hashing and ordering, with CPython's errors.
-- Concrete paths: `exists()`, `is_dir()`, `is_file()`, `is_symlink()` (CPython's errors for
+- Concrete paths: `stat()` and `lstat()` (`os.stat()`'s: [`os.stat()`](#osstat)), `exists()`,
+  `is_dir()`, `is_file()`, `is_symlink()` (CPython's errors for
   what they do not ignore), `open()`, `read_text()`, `write_text()`, `iterdir()`, `glob()` and
   `rglob()` (CPython 3.13's selectors and order, hidden files included; given `case_sensitive`,
   literal parts too match the directory's entries:

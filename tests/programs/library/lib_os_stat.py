@@ -1,15 +1,20 @@
 # os.stat() and os.lstat() (lib/_pystachy_osstat.py): a file's size and kind, the times as ints,
 # floats and nanoseconds agreeing with each other and with os.path.getmtime(), the ten items by
 # index and by stat.ST_*, iteration, the repr's fields, a directory, a os.PathLike path, the
-# module's other import forms, and the error of a missing path; never values that vary by run
+# module's other import forms, the error of a missing path, and os.stat_result as a class, in the
+# annotations of fields, parameters, results and variables (through os, another name of it and from
+# os import) and in isinstance() and issubclass(); never values that vary by run
 import os
+import os as o
 import os.path
 import re
 import stat
 import tempfile
 from os import lstat as lst
 from os import stat as st
+from os import stat_result
 from pathlib import Path
+from typing import Optional
 
 d = tempfile.mkdtemp()
 name = os.path.join(d, "f.txt")
@@ -42,5 +47,28 @@ try:
     os.stat("a\0b")
 except ValueError as e:
     print("ValueError:", e)
+
+
+class Seen:
+    def __init__(self) -> None:
+        self.results: dict[str, os.stat_result] = {}
+        self.last: Optional[o.stat_result] = None
+
+    def get(self, p: str) -> os.stat_result:
+        got = os.stat(p)
+        self.results[p] = got
+        self.last = got
+        return got
+
+
+def size_of(res: stat_result) -> int:
+    return res.st_size
+
+
+seen = Seen()
+got = seen.get(name)
+none: os.stat_result | None = None
+print(size_of(got), seen.last is got, len(seen.results), none is None, isinstance(got, os.stat_result),
+      isinstance(got, (int, stat_result)), issubclass(type(got), o.stat_result), isinstance(5, os.stat_result))
 os.remove(name)
 os.rmdir(d)

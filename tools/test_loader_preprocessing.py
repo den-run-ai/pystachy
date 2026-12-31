@@ -186,6 +186,42 @@ class ImportFileKindTests(unittest.TestCase):
                 self.assertNotIn("_pystachy_osstat", str(imports))
 
 
+    def test_os_stat_result_names(self):
+        # os.stat_result read as a class (in a def's or an annotated assignment's annotations, and as
+        # isinstance()'s and issubclass()'s second argument) becomes lib/_pystachy_osstat.py's
+        # class's name (loader.os_stat_calls); called, subclassed, read through, quoted or read
+        # elsewhere through a from import, it stays os's, which the compiler rejects as before
+        def names(source):
+            body = parsed(source)
+            loader.os_stat_calls(body)
+            found = []
+
+            def walk(n):
+                if n.kind == "name" and n.s.startswith("_pys_os_"):
+                    found.append(n.s)
+                for k in n.kids:
+                    walk(k)
+            walk(body)
+            imports = [(st.s, [a.s for a in st.kids]) for st in body.kids if st.kind == "import"]
+            return found, imports
+
+        for source, count in [('import os\ndef f(r: os.stat_result) -> os.stat_result:\n    return r\n', 2),
+                              ('import os as o\nx: dict[str, o.stat_result] = {}\ny: o.stat_result | None = None\n', 2),
+                              ('from os import stat_result\ndef f(r: stat_result) -> bool:\n    return isinstance(r, (int, stat_result))\n', 2),
+                              ('import os\nprint(issubclass(type(os.stat(".")), os.stat_result))\n', 1)]:
+            with self.subTest(source=source):
+                found, imports = names(source)
+                self.assertEqual(found.count("_pys_os_stat_result"), count)
+                self.assertIn("_pys_os_stat_result", str(imports))
+                self.assertNotIn("stat_result", [a for st, aliases in imports if st == "from" for a in aliases if a != "_pys_os_stat_result"])
+        for source in ['import os\nos.stat_result((1,) * 10)\n', 'import os\nclass S(os.stat_result):\n    pass\n',
+                       'import os\nprint(os.stat_result.n_fields)\n', 'from os import stat_result\ndef f(r: stat_result) -> None:\n    print(stat_result)\n',
+                       'import os\ndef f(r: "os.stat_result") -> None:\n    pass\n', 'import os\nT = os.stat_result\n']:
+            with self.subTest(source=source):
+                found, imports = names(source)
+                self.assertNotIn("_pys_os_stat_result", found)
+                self.assertNotIn("_pystachy_osstat", str(imports))
+
     def test_os_stat_calls_leave_lib_modules(self):
         # lib's CPython genericpath and posixpath call os.stat() and os.lstat() in functions that a
         # program using them does not compile: the hook leaves lib's modules alone, so such a
