@@ -1,20 +1,12 @@
 ## Native runtime coverage
 
-Commit `36e2365e6cc4b1fca96d991d0df3808b42b91185`: lines **90.7%** (5105 of 5629) and branches **76.4%** (4604 of 6024) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.3%, regions 86.4%. `pys_init` ran 9517 times: the program runs whose profiles were written.
+Commit `7b0139d8549a99c54e5cd20f753505b5de291c0d`: lines **90.7%** (5105 of 5629) and branches **76.4%** (4604 of 6024) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.3%, regions 86.4%. `pys_init` ran 9520 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 12599 passed, 0 failed | 3892 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 152 passed, 0 failed | 147 s |
-
-### Changed since cb51df54dad748de1d631d2fb880ae9123066d62 (merge base `cb51df54dad7`)
-
-Changed lines of code: 125 of 125 run (100.0%); their branches: 154 of 170 taken (90.6%).
-
-| File | Lines not run | Branches not taken |
-|---|---|---|
-| `runtime.c` | - | 1503 (1 of 2), 1538 (1 of 2), 1556 (1 of 2), 1564 (2 of 12), 1581 (2 of 8), 1582 (1 of 2), 1595 (1 of 2), 3071 (5 of 14), 4847 (1 of 4), 5362 (1 of 4) |
+| corpus | `tests/run.sh`, JIT and AOT (9 shards) | 12599 passed, 0 failed | 4300 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 152 passed, 0 failed | 132 s |
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
