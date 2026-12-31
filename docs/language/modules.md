@@ -388,7 +388,8 @@ The common `str`, `list`, `dict` and `tuple` methods are implemented, including:
 - `int.bit_length()` and `int.bit_count()`, including on a `bool`.
 - `x.to_bytes(length=1, byteorder="big", *, signed=False)` and `int.from_bytes(bytes,
   byteorder="big", *, signed=False)`, with the byte order by position or by name, of `bytes` and
-  of lists and tuples of ints, with CPython's errors
+  of lists and tuples of ints, also of a receiver narrowed from an `Optional`; every argument is
+  evaluated before any is converted, and the errors come in CPython's order
   ([test](../../tests/programs/numbers/int_bytes.py)). Without the
   [promoting-int](../python-int.md) opt-in, a `from_bytes()` value past 64 bits raises
   `OverflowError` ([deviation](../../tests/deviations/int_from_bytes_64bit.py)).

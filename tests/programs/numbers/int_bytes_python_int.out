@@ -14,4 +14,14 @@ True True
 2 OverflowError can't convert negative int to unsigned
 3 OverflowError int too big to convert
 4 ValueError byteorder must be either 'little' or 'big'
+eval len
+eval order
+OverflowError Python int too large to convert to C ssize_t
+eval order
+eval len
+OverflowError Python int too large to convert to C ssize_t
+eval len
+eval order
+ValueError byteorder must be either 'little' or 'big'
+400000000000000000 00000000000000004000
 [exit 0]

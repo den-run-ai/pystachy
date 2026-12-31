@@ -1,6 +1,7 @@
 # int.to_bytes() and int.from_bytes() of 64-bit ints: lengths 0 to 16, both byte orders by position
 # and by name, signed and unsigned, the bounds of each length, redundant sign bytes, bytes from a
-# list and a tuple, round trips, and CPython's ValueError and OverflowError, in its order
+# list and a tuple, round trips, and CPython's ValueError and OverflowError, in its order; receivers
+# narrowed from an Optional, and the order of the arguments' evaluation and of their errors
 print((1025).to_bytes(2, "big"), (1025).to_bytes(2, byteorder="little"), (5).to_bytes(), True.to_bytes())
 print((0).to_bytes(0), (-1).to_bytes(1, signed=True), (255).to_bytes(1), (-128).to_bytes(1, "big", signed=True))
 for x in [0, 1, 127, 128, 255, 256, -1, -128, -129, 65535, -32768, 2**31, -2**31, 2**62, 9223372036854775807, -9223372036854775807 - 1]:
@@ -51,3 +52,67 @@ for case in range(9):
             print((1).to_bytes(0))
     except (ValueError, OverflowError) as e:
         print(case, type(e).__name__, e)
+
+
+# (a receiver narrowed from an Optional, by "is not None", a walrus and assert, and one that is None)
+def maybe(v: int | None) -> int | None:
+    return v
+
+
+opt_x: int | None = 5
+if opt_x is not None:
+    print(opt_x.to_bytes(1), opt_x.to_bytes(2, "little"))
+if (opt_w := maybe(258)) is not None:
+    print(opt_w.to_bytes(2))
+opt_z = maybe(7)
+assert opt_z is not None
+print(opt_z.to_bytes(1, byteorder="big"))
+try:
+    print(maybe(None).to_bytes(1))
+except AttributeError as e:
+    print("AttributeError", e)
+
+
+# (every argument evaluated in the call's order before any is converted, then CPython's order: the
+# length, the byteorder's type, signed's truth, then the byteorder's value and the value's range;
+# from_bytes() checks the byteorder before it converts the bytes)
+def arg_len(tag: str, v: int | None) -> int | None:
+    print("eval", tag)
+    return v
+
+
+def arg_order(tag: str, v: str | None) -> str | None:
+    print("eval", tag)
+    return v
+
+
+def arg_items(tag: str, v: list[int]) -> list[int]:
+    print("eval", tag)
+    return v
+
+
+class Sign:
+    def __bool__(self) -> bool:
+        print("bool")
+        return True
+
+
+def attempt(f) -> None:
+    try:
+        print(f())
+    except (TypeError, ValueError, OverflowError) as e:
+        print(type(e).__name__, e)
+
+
+attempt(lambda: (1).to_bytes(arg_len("len", None), arg_order("order", "big")))
+attempt(lambda: (1).to_bytes(byteorder=arg_order("order", "big"), length=arg_len("len", None)))
+attempt(lambda: (1).to_bytes(arg_len("len", 2), arg_order("order", None)))
+attempt(lambda: (1).to_bytes(byteorder=arg_order("order", None), length=arg_len("len", -1)))
+attempt(lambda: (1).to_bytes(arg_len("len", None), "big", signed=Sign()))
+attempt(lambda: (1).to_bytes(arg_len("len", -1), arg_order("order", "middle"), signed=Sign()))
+attempt(lambda: (1).to_bytes(arg_len("len", -1), arg_order("order", "big"), signed=Sign()))
+attempt(lambda: (256).to_bytes(signed=Sign(), length=arg_len("len", 1)))
+attempt(lambda: int.from_bytes(arg_items("data", [300]), arg_order("order", "middle")))
+attempt(lambda: int.from_bytes(arg_items("data", [300]), byteorder=arg_order("order", "big")))
+attempt(lambda: int.from_bytes(b"\x01", arg_order("order", None), signed=Sign()))
+attempt(lambda: int.from_bytes(byteorder=arg_order("order", "little"), bytes=arg_items("data", [1, 2]), signed=Sign()))

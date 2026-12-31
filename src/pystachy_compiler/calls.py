@@ -2014,8 +2014,8 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         if s.t != "str":
             self.err(f"fromhex() argument must be str, not {tname(s.t)}")
         return Val(self.rt("pys_bytes_fromhex", "ptr", [f"ptr {s.v}"]), "bytes")
-    if (o.t == "fn[b:int]" and m == "from_bytes") or (m == "to_bytes" and (o.t == "int" or o.t == "bool" or o.t == BIG)):
-        return self.int_bytes(o, m, args)  # (int.from_bytes(), the class method, and x.to_bytes(): builtins.py)
+    if o.t == "fn[b:int]" and m == "from_bytes":
+        return self.int_bytes(o, m, args)  # (int.from_bytes(), the class method: builtins.py)
     if len(self.bsubn) > 0 and o.t.startswith("fn[b:") and o.t[5:-1] in CONTAINER_HEADERS and len(args) > 0 and args[0].kind in ["name", "attr"] and self.bkind(unopt(self.target_type(args[0], True))) == o.t[5:-1]:
         # list.m(o, args) of an object o of a class deriving from list, as its methods name it
         # (list.append(self, x), list.__init__(self, xs)): list's own m (builtin_bases.py)
@@ -2037,6 +2037,8 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         if sm.t != "":
             return sm
         o = self.unwrap(o, f"AttributeError: 'NoneType' object has no attribute '{m}'")
+    if m == "to_bytes" and (o.t == "int" or o.t == "bool" or o.t == BIG):
+        return self.int_bytes(o, m, args)  # (x.to_bytes(), also of an Optional narrowed or unwrapped above: builtins.py)
     if is_union(o.t):
         return self.umethod(o, m, args)
     if (o.t in ["int", "bool", BIG, COMPLEXC] or o.t in self.nts or self.literal_class(o.t)) and m == "__init__":

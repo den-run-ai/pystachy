@@ -3132,41 +3132,53 @@ def gen_int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
         given[k] = i
     if m == "from_bytes" and given[0] < 0:
         self.err("from_bytes() missing required argument 'bytes' (pos 1)")
-    first = Val("1", "int")  # (the length, or the bytes)
-    order = Val(self.sconst("big"), "str")
-    sign = "0"
+    vals = [Val("", ""), Val("", ""), Val("", "")]  # (each given argument, evaluated in the call's order)
     for i in range(len(args)):
         a = args[i]
         n = a.kids[0] if a.kind == "kw" else a
         k = given.index(i)
         if k == 0 and m == "from_bytes":
             # (CPython's PyObject_Bytes(), which, unlike bytes(n), makes nothing of an int or a str)
-            data = self.consume(n, "")
-            st = unopt(data.t) if is_opt(data.t) else data.t
+            vals[0] = self.consume(n, "")
+            st = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
             if st in ["int", "bool", BIG, "float", "str"]:
                 self.err(f"cannot convert '{tname(st)}' object to bytes")
-            first = self.bytes_([self.vnode(data)])
         elif k == 0:
-            first = self.expr(n, "int")
-            ft = unopt(first.t) if is_opt(first.t) else first.t
+            vals[0] = self.expr(n, "int")
+            ft = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
             if ft != "int" and ft != "bool" and ft != BIG:
                 self.err(f"'{tname(ft)}' object cannot be interpreted as an integer")
-            first = self.unwrap(first, "TypeError: 'NoneType' object cannot be interpreted as an integer")
-            if first.t == BIG:
-                self.guard(self.scalar("xor", [Val(self.big_fits([first]), "bool"), Val("true", "bool")]),
-                           "OverflowError: Python int too large to convert to C ssize_t")
-                first = self.big_lo(first)
-            else:
-                first = self.as_int(first)
         elif k == 1:
-            order = self.expr(n, "str")
-            ot = unopt(order.t) if is_opt(order.t) else order.t
+            vals[1] = self.expr(n, "str")
+            ot = unopt(vals[1].t) if is_opt(vals[1].t) else vals[1].t
             if ot != "str":
                 self.err(f"{fname} argument 'byteorder' must be str, not {tname(ot)}")
-            order = self.unwrap(order, f"TypeError: {fname} argument 'byteorder' must be str, not None")
         else:
-            sign = self.scalar_cast('zext', Val(self.truth(self.expr(n, "")), 'bool'), 'int')
+            vals[2] = self.expr(n, "")
+    # (once all are evaluated, CPython's Argument Clinic converts them in the parameters' order: the
+    # length to a C ssize_t, the byteorder's type, then signed's truth, which can run __bool__())
+    first = Val("1", "int")  # (the length, or the bytes)
+    if m == "to_bytes" and given[0] >= 0:
+        first = self.unwrap(vals[0], "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        if first.t == BIG:
+            self.guard(self.scalar("xor", [Val(self.big_fits([first]), "bool"), Val("true", "bool")]),
+                       "OverflowError: Python int too large to convert to C ssize_t")
+            first = self.big_lo(first)
+        else:
+            first = self.as_int(first)
+    order = Val(self.sconst("big"), "str")
+    if given[1] >= 0:
+        order = self.unwrap(vals[1], f"TypeError: {fname} argument 'byteorder' must be str, not None")
+    sign = "0"
+    if given[2] >= 0:
+        sign = self.scalar_cast('zext', Val(self.truth(vals[2]), 'bool'), 'int')
     if m == "from_bytes":
+        # (int_from_bytes_impl() checks the byteorder's value before PyObject_Bytes() of the bytes,
+        # which can raise or run the program's code where they are not bytes already: the empty
+        # bytes' result checks it)
+        if vals[0].t != "bytes" and given[1] >= 0:
+            self.rt("pys_int_from_bytes", "i64", [f"ptr {self.bytes_([]).v}", f"ptr {order.v}", f"i64 {sign}"])
+        first = self.bytes_([self.vnode(vals[0])])
         if self.int_policy(self.line):
             return Val(self.rt("pys_big_from_bytes", BIGLL, [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), BIG)
         return Val(self.rt("pys_int_from_bytes", "i64", [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "int")

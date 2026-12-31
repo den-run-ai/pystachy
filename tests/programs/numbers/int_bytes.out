@@ -81,4 +81,45 @@ round trip mismatches 0
 6 ValueError byteorder must be either 'little' or 'big'
 7 ValueError byteorder must be either 'little' or 'big'
 8 OverflowError int too big to convert
+b'\x05' b'\x05\x00'
+b'\x01\x02'
+b'\x07'
+AttributeError 'NoneType' object has no attribute 'to_bytes'
+eval len
+eval order
+TypeError 'NoneType' object cannot be interpreted as an integer
+eval order
+eval len
+TypeError 'NoneType' object cannot be interpreted as an integer
+eval len
+eval order
+TypeError to_bytes() argument 'byteorder' must be str, not None
+eval order
+eval len
+TypeError to_bytes() argument 'byteorder' must be str, not None
+eval len
+TypeError 'NoneType' object cannot be interpreted as an integer
+eval len
+eval order
+bool
+ValueError byteorder must be either 'little' or 'big'
+eval len
+eval order
+bool
+ValueError length argument must be non-negative
+eval len
+bool
+OverflowError int too big to convert
+eval data
+eval order
+ValueError byteorder must be either 'little' or 'big'
+eval data
+eval order
+ValueError bytes must be in range(0, 256)
+eval order
+TypeError from_bytes() argument 'byteorder' must be str, not None
+eval order
+eval data
+bool
+513
 [exit 0]
