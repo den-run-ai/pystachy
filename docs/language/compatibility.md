@@ -444,7 +444,8 @@ or generator/async initializers retain eager formatting
   would read the global, not the exception
   ([test](../../tests/errors/exceptions/except_as_global_genexpr.py)). A name that a statement
   before the `try`, in the same block, binds again to a value made only of builtins and
-  constants no longer holds such code there
+  constants no longer holds such code there, if every later binding of it up to the `try` is
+  such a value too
   ([test](../../tests/programs/exceptions/except_as_global_genexpr_kept.py)). A lambda or generator
   that the handler reaches another way (through another name, a container or a function) is
   not seen, and reads the global's value from before the clause. After the handler, a

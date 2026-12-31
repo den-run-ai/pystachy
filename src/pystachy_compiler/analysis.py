@@ -2063,10 +2063,10 @@ def overwritten(top: list[Node], h: Node, x: str, v: str) -> bool:
     # (clause_reader) is what name v holds where except clause h of module code top runs no
     # lambda or generator expression that reads x: a statement of the block that holds h's try
     # statement, before it, assigns v a value that cannot be such code (kills) or unbinds it
-    # (del v), and no statement after that one, up to h's try statement and in it, binds v to
-    # such code. Only those statements of the block run between the two, also where the block is
-    # a loop's; an assignment in a branch or a loop of its own is not one of the block's, and
-    # keeps v's
+    # (del v), and every binding of v after that one, up to h's try statement and in it, nested
+    # anywhere and in whatever form, gives v such a value too (binds_unkilled). Only those
+    # statements of the block run between the two, also where the block is a loop's; an
+    # assignment in a branch or a loop of its own is not one of the block's
     stmts = try_block(top, h)
     bound: dict[str, bool] = {}
     local_names(top, bound)
@@ -2081,7 +2081,7 @@ def overwritten(top: list[Node], h: Node, x: str, v: str) -> bool:
     if last < 0:
         return False
     for j in range(last + 1, k + 1):
-        if binds_reader(stmts[j], x, v):
+        if binds_unkilled(stmts[j], x, v, bound):
             return False
     return True
 
@@ -2121,9 +2121,7 @@ def kills(st: Node, x: str, v: str, bound: dict[str, bool]) -> bool:
     if (k == "assign" and len(st.kids) == 2) or (k == "annassign" and len(st.kids) == 3):
         if st.kids[0].kind == "name" or st.kids[0].kind == "tuple" or st.kids[0].kind == "list":
             names_in(st.kids[0], names)
-        reads: dict[str, bool] = {}
-        free_reads(st.kids[len(st.kids) - 1], {}, reads)
-        return v in names and x not in reads and len([r for r in reads if r in bound]) == 0
+        return v in names and kill_value(st.kids[len(st.kids) - 1], x, bound)
     if k == "del":
         for t in st.kids:
             if t.kind == "name" or t.kind == "tuple" or t.kind == "list":
@@ -2132,18 +2130,57 @@ def kills(st: Node, x: str, v: str, bound: dict[str, bool]) -> bool:
     return False
 
 
-def binds_reader(n: Node, x: str, v: str) -> bool:
-    # (overwritten) does code n, outside the defs, classes and lambdas it defines, assign name v
-    # a lambda or generator expression that reads x where it runs, as clause_reader holds them
+def kill_value(e: Node, x: str, bound: dict[str, bool]) -> bool:
+    # (kills, binds_unkilled) can the value of expression e be no lambda or generator expression
+    # that reads x: it reads neither x nor a name that module code binds (bound), which could
+    # hold one (another name for one, a function that makes one), but only builtins and its own
+    # comprehensions' names
+    reads: dict[str, bool] = {}
+    free_reads(e, {}, reads)
+    return x not in reads and len([r for r in reads if r in bound]) == 0
+
+
+def binds_unkilled(n: Node, x: str, v: str, bound: dict[str, bool]) -> bool:
+    # (overwritten) does code n bind name v to a value that kill_value does not show to be no
+    # such code: an assignment (to v or a target that holds it), an annotated assignment, a for
+    # statement or a := whose value is not, and any augmented assignment, with ... as, import,
+    # except ... as, match capture or type statement of v, or def or class named v; also a := of
+    # v anywhere in a function, class or lambda it defines (a default's binds v here). del v is
+    # no binding
     k = n.kind
     if k == "def" or k == "class" or k == "subclass" or k == "lambda":
-        return False
-    if k == "assign" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s == v and runs_late(n.kids[1], x):
-        return True
+        return n.s == v or (k == "subclass" and len(n.kids) > 0 and n.kids[0].s == v) or walrus_of(n, v)
+    one: dict[str, bool] = {}
+    if k == "assign" or (k == "annassign" and len(n.kids) == 3) or k == "for":
+        for t in n.kids[:-1] if k == "assign" else n.kids[:1]:
+            target_names(t, one)
+        if v in one and not kill_value(n.kids[1] if k == "for" else n.kids[len(n.kids) - 1], x, bound):
+            return True
+    elif k == "augassign":
+        target_names(n.kids[0], one)
+        if v in one:
+            return True
+    elif k == "with":
+        for it in n.kids[:-1]:
+            if len(it.kids) == 2:
+                item: dict[str, bool] = {}
+                target_names(it.kids[1], item)
+                if v in item and not kill_value(it.kids[0], x, bound):
+                    return True
+    elif k == "walrus":
+        if n.s == v and not kill_value(n.kids[0], x, bound):
+            return True
+    elif k == "import":
+        if len([a for a in n.kids if a.s == v]) > 0:
+            return True
+    elif k == "except" or k == "pattern" or k == "typealias":
+        if v in n.s.split():
+            return True
     for kid in n.kids:
-        if binds_reader(kid, x, v):
+        if binds_unkilled(kid, x, v, bound):
             return True
     return False
+
 
 
 def runs_name(n: Node, v: str, gen: bool) -> bool:
