@@ -351,30 +351,32 @@ class LimitTests(unittest.TestCase):
         self.assertFalse({"python-free-3", "ubsan-4"} & pr_groups)
 
     def test_wasm_tool_calls_and_their_package_run_once_on_a_short_x86_row(self):
-        # (a full run's in native-2, its shortest x86 group: opt-off-0's job reached 15 minutes with
-        # them in runs 52868684326 and 52876410872; a PR's in the second variants worker, after its
-        # configurations: native-aot-0 took 786 s with them in PR run 52899681332)
+        # (a full run's in the qualification job's archive row, after the bootstrap it restores: in x86
+        # native-2 they took the job past 15 minutes in main's run 52918030861, as in opt-off-0 and
+        # native-0 before; a PR's in the second variants worker, after its configurations:
+        # native-aot-0 took 786 s with them in PR run 52899681332)
         jobs = workflows()["ci.yml"]["jobs"]
-        job = jobs["verification"]
-        steps = {step.get("name"): step for step in job["steps"]}
-        wasm = steps["Run Python tool calls through both Wasm backends"]
-        package = steps["Upload the code mode package"]
-        for event in ("pull_request", "push", "workflow_dispatch"):
-            with self.subTest(event=event):
-                self.assertEqual(selected_rows(job, wasm["if"], event),
-                                 [] if event == "pull_request" else [{"machine": "x86_64", "group": "native-2"}])
-        workers = [step for step in jobs["pr-variants"]["steps"] if step.get("name") == wasm["name"]]
+        name = "Run Python tool calls through both Wasm backends"
+        self.assertFalse([step for step in jobs["verification"]["steps"]
+                          if step.get("name") in (name, "Upload the code mode package")])
+        workers = [step for step in jobs["pr-variants"]["steps"] if step.get("name") == name]
         self.assertEqual([step["if"] for step in workers], ["matrix.worker == 1"])
-        self.assertEqual((workers[0]["run"], workers[0]["env"]), (wasm["run"], wasm["env"]))
         names = [step.get("name") for step in jobs["pr-variants"]["steps"]]
-        self.assertLess(names.index("Sampled configurations on representative and changed cases"), names.index(wasm["name"]))
-        # (the package the full run's step builds, uploaded from that row once)
-        for event in ("push", "workflow_dispatch"):
-            self.assertEqual(selected_rows(job, package["if"], event), [{"machine": "x86_64", "group": "native-2"}])
-        self.assertEqual(selected_rows(job, package["if"], "pull_request"), [])
+        self.assertLess(names.index("Sampled configurations on representative and changed cases"), names.index(name))
+        qualification = jobs["qualification"]
+        steps = {step.get("name"): step for step in qualification["steps"]}
+        full, package = steps[name], steps["Upload the code mode package"]
+        self.assertEqual((full["if"], package["if"]), ("matrix.task == 'archive'", "matrix.task == 'archive'"))
+        self.assertEqual((full["run"], full["env"]), (workers[0]["run"], workers[0]["env"]))
+        self.assertEqual(package["with"]["name"], "pystachy-npm")
+        self.assertEqual(package["with"]["path"], "build/wasm/package")
+        # (the archive row is x86-64 and full runs' alone, and restores the bootstrap before the step)
+        self.assertEqual(qualification["runs-on"], "ubuntu-24.04")
+        self.assertEqual(matrix_rows(qualification, "pull_request"), [{"task": "lean-ratchet-pr"}])
+        self.assertIn({"task": "archive"}, matrix_rows(qualification, "push"))
         order = list(steps)
-        self.assertLess(order.index("Verify group"), order.index(wasm["name"]))
-        self.assertLess(order.index(wasm["name"]), order.index(package["name"]))
+        self.assertLess(order.index("Restore the verified producer and its report"), order.index(name))
+        self.assertLess(order.index(name), order.index("Upload the code mode package"))
 
     def test_full_qualification_does_not_block_bootstrap_consumers(self):
         jobs = workflows()["ci.yml"]["jobs"]
