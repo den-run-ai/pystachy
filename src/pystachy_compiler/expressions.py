@@ -573,6 +573,8 @@ def gen_has(self, t: str, a: str) -> int:
             return 0  # (__slots__ without them: CPython's objects have neither)
         if a in HASATTR["obj"].split():
             return -1
+        if self.enum_builtin(t) != "" and a in HASATTR[self.enum_builtin(t)].split():
+            return -1  # (an IntEnum's, IntFlag's or StrEnum's member is also an int or a str to CPython: their attributes)
         if a == "__annotations__" or (a == "__replace__" and self.is_dc(t)):
             # (a dataclass's __replace__, and the annotations of a class body, its or a base's: a
             # dataclass without fields has none)

@@ -1,7 +1,8 @@
 # A StrEnum member passed for a str parameter, of a function and of a class method, keeps str's
 # operations, as CPython's member is a str: a str on its left concatenates its text, and its
-# own methods, items, iteration and repetition give strs
-from enum import StrEnum
+# own methods, items, iteration and repetition give strs. hasattr() of a StrEnum's or an
+# IntEnum's member finds str's or int's attributes too
+from enum import Enum, IntEnum, StrEnum
 
 
 class Color(StrEnum):
@@ -46,3 +47,17 @@ def more(s: str) -> None:
 
 more(Space.A)
 more(" x b y ")
+
+
+class Pri(IntEnum):
+    LO = 1
+
+
+class Plain(Enum):
+    A = "a"
+
+
+print(hasattr(Color.RED, "partition"), hasattr(Color.RED, "format"), hasattr(Color.RED, "__radd__"), hasattr(Color.RED, "bit_length"),
+      hasattr(Pri.LO, "real"), hasattr(Pri.LO, "bit_length"), hasattr(Pri.LO, "upper"), hasattr(Color.RED, "name"))
+print(hasattr(Color.RED, "nosuch"), hasattr(Pri.LO, "nosuch"), hasattr(Plain.A, "partition"), hasattr(Plain.A, "name"),
+      hasattr(Plain.A, "nosuch"), hasattr(Plain.A, "real"))
