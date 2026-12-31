@@ -431,6 +431,9 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             v = self.unwrap(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
             if v.t == RANGEC:
                 self.notnone(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
+            if v.t == "bytes":
+                # (a bytes's ints, as a new list taken where the star stands: it runs no code)
+                v = Val(self.rt("pys_bytes_list", "ptr", [f"ptr {v.v}"]), "list[int]")
             if v.t in self.classes and v.t != RANGEC and v.t not in self.nts and "__iter__" in self.classes[v.t].methods:
                 # (an object whose class iterates, a bytearray's: its items, as a new list taken
                 # where the star stands, as CPython's call extends its arguments with them; a sole
