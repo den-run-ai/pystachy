@@ -4,13 +4,13 @@ from src.pystachy_compiler.analysis import local_names, numeric_statement
 from src.pystachy_compiler.bigints import converts, promoting_arg
 from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
-from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
+from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, int_program, shown, where
 from src.pystachy_compiler.frames import FmtArgs
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, own_name, short
+from src.pystachy_compiler.names import ENUMCLASSES, MULTIRUN, own_name, short
 from src.pystachy_compiler.reflection import VARS_USES, has_hook, hook_missing, hook_prop, hook_read, refl_attr_fields, refl_formatter
 from src.pystachy_compiler.specs import BFILE, BIG, BYTEARRAYC, BYTEARRAYS, COMPLEXC, CONTAINER_HEADERS, DISPATCH_INLINE, EXCEPTIONS, GLUE, HASATTR, HOLE_FILLS, MODATTRS, OBJECTC, PYBUILTINS, PYFUNCS, PYQUALNAMES, RANGEC, RTPTR, VTUPLE_ITEMS, ZIPS, FORMATS, STAR_LISTS, MIXED_GATHERS, MIXED_GATHER_MAX
 from src.pystachy_compiler.structs import STRUCT_FNS
@@ -166,6 +166,8 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         r = self.struct_call(f.s, args, want)
         if r is not None:
             return r
+    if f.kind == "name" and f.s == "dict" and not self.bound("dict") and len([a for a in args if a.kind == "starred"]) == 0 and dict_dstar(self, args):
+        return self.builtin("dict", args, want, resultsoft)  # (dict(d, **e) of a dict e: builtins.py's dict_keywords)
     if len([a for a in args if (a.kind == "starred" and a.s != "packed") or a.kind == "dstar"]) > 0:
         if f.kind == "attr" and f.s == "__init__" and f.kids[0].kind == "call" and f.kids[0].kids[0].kind == "name" and f.kids[0].kids[0].s == "super" and not self.bound("super"):
             return self.super_call(f.kids[0], f.s, args)
@@ -323,6 +325,20 @@ def gen_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str =
         self.not_callable(f.s, self.now_type(f.s) if is_union(unopt(self.ltype[f.s])) else self.ltype[f.s])
     return self.obj_call(self.expr(f, ""), args, want, resultsoft)
 
+def dict_dstar(self, args: list[Node]) -> bool:
+    # does a call of dict() with args have a ** of a dict (or of an optional one), whose keys only
+    # run time knows: dict_keywords merges it. A ** of a display with str keys, or of a
+    # function's **kwargs, star_call turns into keyword arguments, as for any call
+    for a in args:
+        if a.kind == "dstar" and not (a.kids[0].kind == "dict" and len([i for i in range(0, len(a.kids[0].kids), 2) if a.kids[0].kids[i].kind != "str"]) == 0):
+            # (a local's type as it is, which typing it speculatively would give too, without
+            # the temporaries dry() numbers: a function's **kwargs is one)
+            k = a.kids[0]
+            t = self.ltype[k.s] if k.kind == "name" and k.s in self.ltype else self.dry(k)
+            if is_dict(unopt(t)):
+                return True
+    return False
+
 def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: str = "") -> Val:
     # f(a, *t, k=v): the items a star unpacks are positional arguments. CPython evaluates the
     # function (o.m binds o first), then the positional arguments in order, unpacking each star,
@@ -421,11 +437,33 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
             for x in a.kids[0].kids:
                 pos.append(x if pure_arg(x) else self.vnode(self.expr(x, aw)))  # (*[a, b] of a display: its items)
         elif a.kind == "starred":
-            v = self.expr(a.kids[0], "")
+            x = a.kids[0]
+            lazy = (self.iterator_call(x) and x.kids[0].s != "range") or self.is_mapcall(x)  # (a generator expression is a generator: below)
+            if lazy and sole and len([k for k in ka if not (k.kind == "kw" and pure_arg(k.kids[0]))]) > 0:
+                # (CPython takes a sole star's items once the keywords are evaluated, which would
+                # run them before the iterator's first item)
+                self.err(f"*{x.kids[0].s}(...) as the only positional argument of {who if who != '' else 'a call'}, with keyword arguments that are not constants, is not supported (CPython takes its items after it evaluates them): pass *list(...)")
+            # (an iterator's items, as a new list taken where the star stands, as CPython's call
+            # extends its arguments with them: a list a star unpacks as below)
+            v = self.consume(x, "") if lazy else self.expr(x, "")
             self.line = a.line
             v = self.unwrap(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
             if v.t == RANGEC:
                 self.notnone(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
+            if v.t == "bytes":
+                # (a bytes's ints, as a new list taken where the star stands: it runs no code)
+                v = Val(self.rt("pys_bytes_list", "ptr", [f"ptr {v.v}"]), "list[int]")
+            if v.t in self.classes and v.t != RANGEC and v.t not in self.nts and "__iter__" in self.classes[v.t].methods:
+                # (an object whose class iterates, a bytearray's: its items, as a new list taken
+                # where the star stands, as CPython's call extends its arguments with them; a sole
+                # one's iteration, which may run code of the program's, CPython runs after the
+                # keywords are evaluated)
+                if sole and len([k for k in ka if not (k.kind == "kw" and pure_arg(k.kids[0]))]) > 0:
+                    self.err(f"* of a {typestr(v.t)} as the only positional argument of {who if who != '' else 'a call'}, with keyword arguments that are not constants, is not supported (CPython iterates it after it evaluates them): pass *list(...)")
+                self.notnone(v, f"TypeError: {who + ' argument' if who != '' else 'Value'} after * must be an iterable, not NoneType")
+                # (its items as tuple() takes them, with the length hint that CPython's call asks
+                # of a __len__ after __iter__, ignoring its TypeError: builtins.as_list)
+                v = pack_list(self, self.as_list(v, "tuple"), True)
             if is_tuple(v.t):
                 for i in range(len(targs(v.t))):
                     pos.append(self.vnode(self.tget(v, i)))
@@ -645,6 +683,14 @@ def runtime_pack(self, t: str) -> bool:
     return is_list(t) or is_vtuple(t) or t == "str" or t == RANGEC or (is_dict(t) and not is_kw(t)) or is_set(t) or is_gen(t)
 
 
+def pack_kind(t: str) -> str:
+    # item type t as packed_call's messages name it: in a program with promoting ints, a
+    # promoting int's and a 64-bit int's apart, which typestr() names alike
+    if int_program() and (unopt(t) == BIG or unopt(t) == "int"):
+        return ("promoting int" if unopt(t) == BIG else "64-bit int") + (" | None" if is_opt(t) else "")
+    return typestr(t)
+
+
 def pack_list(self, v: Val, fresh: bool) -> Val:
     # the items of pack v (runtime_pack) as a list: a list itself, or (fresh) a new list of its
     # items, as CPython takes them into a call's argument tuple; any other pack's items as a new
@@ -769,7 +815,9 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
         parts: list[Node] = []
         for x in tail:
             parts.append(mk("starred", "", line, [x.kids[0]]) if x.kind == "starred" else x)
-        seq = self.expr(mk("list", "", line, parts), "")
+        # (of Any items where *args takes them: its items as object values, whatever their types)
+        anyrest = fi.vararg >= 0 and fi.varelem == "dyn" and npre[0] + len(lead) >= last
+        seq = self.expr(mk("list", "", line, parts), "list[dyn]" if anyrest else "")
         if not is_list(seq.t):
             self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported here (a tuple's items are)")
     k0 = npre[0] + len(lead)
@@ -817,13 +865,21 @@ def packed_call(self, n: Node, f: Node, receiver: Val, pos: list[Node], kws: lis
             # *args: the items past the positional parameters, as a runtime-length tuple
             rest = self.expr(mk("slice", "", line, [self.vnode(seq), mk("int", str(m), line, []), mk("omit", "", line, [])]), "")
             et = elem(rest.t)
+            if fi.varelem == "dyn" and et != "dyn" and self.dyn_boxable(et) == "":
+                # (an *args of Any items, *args: object: the items as object values, a new list of
+                # them, as each would be one passed alone)
+                rest = self.expr(mk("list", "", line, [mk("starred", "", line, [self.vnode(rest)])]), "list[dyn]")
+                et = "dyn"
+            # (the remedy only for a function of the program's own modules, which it can change to
+            # take the list: not for one of lib's, whose parameters are CPython's)
+            remedy = "" if lib_file(fi.node.line, self.libdir) else "; pass the list itself as one argument"
             if unopt(et) == BIG or not self.vtuple_holds(et):
-                # (the remedy only for a function of the program's own modules, which it can change to
-                # take the list: not for one of lib's, whose parameters are CPython's)
-                remedy = "" if lib_file(fi.node.line, self.libdir) else "; pass the list itself as one argument"
-                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {typestr(et)} items, which a tuple of run-time length cannot hold ({VTUPLE_ITEMS}){remedy}")
+                what = "promoting ints" if unopt(et) == BIG else f"{pack_kind(et)} items"
+                held = "" if unopt(et) == BIG else f" ({VTUPLE_ITEMS})"
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} would be a tuple of {what}, which a tuple of run-time length cannot hold{held}{remedy}")
             if fi.varelem != "" and fi.varelem != et:
-                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} takes {typestr(fi.varelem)} items, not {typestr(et)}")
+                bigs = f"; a tuple of run-time length cannot hold promoting ints{remedy}" if unopt(fi.varelem) == BIG else ""
+                self.err(f"unpacking a {typestr(first.t)} into the arguments of {who if who != '' else 'a function'} is not supported: its *{fi.params[fi.vararg]} takes {pack_kind(fi.varelem)} items, not {pack_kind(et)}{bigs}")
             rest = self.list_identity(rest)
             vt = Val(self.rt("pys_vtuple_new", "ptr", [f"ptr {rest.v}"]), self.ctype("vtuple", [et]))
             items.append(mk("starred", "packed", line, [self.vnode(vt)]))
@@ -1331,6 +1387,8 @@ def gen_to_callable(self, v: Val, t: str) -> Val:
     # parameters. A function of a module or a builtin has no env: one constant object serves for
     # each Callable type
     t = bstorage_callable(self, t)
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, t)  # (a bound method of an object of such a class: Gen.multirun_of)
     code = self.adapter(v.t, t)
     if v.t.startswith("fn[f:") or v.t.startswith("fn[b:") or v.t.startswith("fn[u:"):
         g = f"@cvo.{code[4:]}"
@@ -2099,6 +2157,8 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         if s.t != "str":
             self.err(f"fromhex() argument must be str, not {tname(s.t)}")
         return Val(self.rt("pys_bytes_fromhex", "ptr", [f"ptr {s.v}"]), "bytes")
+    if o.t == "fn[b:int]" and m == "from_bytes":
+        return self.int_bytes(o, m, args)  # (int.from_bytes(), the class method: builtins.py)
     if len(self.bsubn) > 0 and o.t.startswith("fn[b:") and o.t[5:-1] in CONTAINER_HEADERS and len(args) > 0 and args[0].kind in ["name", "attr"] and self.bkind(unopt(self.target_type(args[0], True))) == o.t[5:-1]:
         # list.m(o, args) of an object o of a class deriving from list, as its methods name it
         # (list.append(self, x), list.__init__(self, xs)): list's own m (builtin_bases.py)
@@ -2120,6 +2180,8 @@ def gen_method(self, o: Val, m: str, args: list[Node], want: str = "", resultsof
         if sm.t != "":
             return sm
         o = self.unwrap(o, f"AttributeError: 'NoneType' object has no attribute '{m}'")
+    if m == "to_bytes" and (o.t == "int" or o.t == "bool" or o.t == BIG):
+        return self.int_bytes(o, m, args)  # (x.to_bytes(), also of an Optional narrowed or unwrapped above: builtins.py)
     if is_union(o.t):
         return self.umethod(o, m, args)
     if (o.t in ["int", "bool", BIG, COMPLEXC] or o.t in self.nts or self.literal_class(o.t)) and m == "__init__":
@@ -2805,18 +2867,37 @@ def ann_param(self, f: FnInfo, j: int, t: str) -> bool:
     # does an argument of type t compile f again, for a parameter j annotated float, int or str
     # that takes it as it is (ann_takes): an int (a promoting one too) or a bool for a float, the
     # member of an IntEnum, IntFlag or StrEnum class for an int or a str; a function's or an
-    # ordinary method's, whose body then reads the argument, as CPython's does. A list/dict
-    # subclass likewise retains its class for a compatible container annotation, and a tuple
-    # is the Sequence[T] it is (seq_parameter).
+    # ordinary method's, a static method's or a class method's, whose body then reads the
+    # argument, as CPython's does. A list/dict subclass likewise retains its class for a
+    # compatible container annotation, and a tuple is the Sequence[T] it is (seq_parameter).
+    if j in f.joins:
+        return False  # (a parameter that its constructions type, which takes their types: exc_join_call)
     if bparameter(self, f, j, t) or seq_parameter(self, f, j, t):
         return True
     if f.ptypes[j] not in ANNTYPES or not ann_takes(self, f.ptypes[j], t) or j == f.vararg or j == f.kwarg or len(f.node.kids) < 3:
         return False
-    if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or f.deco != "":
+    if f.gen or f.extern or f.export or f.pyexport or f.clo >= 0 or f.prop or f.acc != "" or (f.deco != "" and f.deco != "staticmethod" and f.deco != "classmethod"):
         return False
     # (a constructor too, whose fields join: join_hint; but the one @dataclass writes, whose
     # parameters are its fields: pcoerce)
     return f.cls == "" or not (f.name.startswith("__") and f.name.endswith("__")) or (f.name == "__init__" and f.node.kids[0].kind != "noann")
+
+
+def takes_late(self, f: FnInfo, j: int, t: str) -> bool:
+    # (call_fn) does a value of type t for parameter j of f, a call's argument or default value
+    # (default_late), compile f for its own type, where the call does not go through a
+    # bound method's cache: ann_param's argument, of a function or an ordinary class's method
+    # (a hierarchy's too, but for a list/dict subclass or a tuple for a container parameter
+    # there), not a specialization's, a template's or a protocol's
+    return not self.rtmode and ann_param(self, f, j, t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, t) or seq_parameter(self, f, j, t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces))
+
+
+def gen_default_late(self, f: FnInfo, j: int, t: str) -> bool:
+    # does default value type t of parameter j of f, annotated float, int or str (ANNTYPES),
+    # stay as it is, as CPython keeps it: an int or a bool literal for a float, an enum member
+    # for an int or a str (ann_takes), where a call that leaves the argument out then compiles
+    # f for that type (takes_late), as it does a given one
+    return f.ptypes[j] in ANNTYPES and t != f.ptypes[j] and t != "" and ann_takes(self, f.ptypes[j], t) and takes_late(self, f, j, t)
 
 
 def int_args_first(self, f: FnInfo, npre: int, args: list[Node]) -> list[Node]:
@@ -2879,9 +2960,11 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             self.err(f"{short(f.cls)}.{f.name}() needs an instance of {short(f.cls)}")
         if not direct:
             return self.virtual_call(f, pre, args, want, none, resultsoft, got)
-    if f.ll not in self.called and f.ll in self.lazyat:
+    pending = len(f.joins) > 0 and len([j for j in f.joins if f.ptypes[j] == ""]) > 0
+    if f.ll not in self.called and f.ll in self.lazyat and not pending:
         hpush(self.wake, self.lazyat[f.ll])
-    self.called[f.ll] = True
+    if not pending:
+        self.called[f.ll] = True  # (one whose parameter has no type yet is called once it has one: exc_join_call)
     special = False
     if f.cls in self.ifaces:
         # An operator looks up its method on the class. The same protocol may also
@@ -2926,7 +3009,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
     making = f.name == "__init__" and len(pre) > 0 and pre[0].v == "" and pre[0].t == f.cls and f.cls in self.tmpl and len(hint) == 0
     made: dict[str, str] = {}  # (the parameters given an empty display that the object's __init__ makes: fresh_param)
     for i in range(np):
-        own = i < len(pre) and not self.rtmode and bparameter(self, f, i, pre[i].t)
+        own = i < len(pre) and not self.rtmode and i not in f.joins and bparameter(self, f, i, pre[i].t)
         # (an exception class's constructor evaluates its arguments first, exc_object: an int for
         # a float parameter of its __init__, or an enum member for an int or str one, compiles
         # __init__ for it, as an argument of another class's constructor does: ann_param)
@@ -2934,7 +3017,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         v = pre[i] if i < len(pre) else Val("", "")
         if own and v.t == "None":
             v = Val(v.v, self.optional(f.ptypes[i]))  # comparison's None arm (bparameter)
-        vals.append(self.pcoerce(v, "" if own or exc_ann else f.ptypes[i], f, i) if i < len(pre) else v)
+        vals.append(self.pcoerce(v, "" if own or exc_ann or i in f.joins else f.ptypes[i], f, i) if i < len(pre) else v)
         sources.append(self.nokey)
         late = late or own or exc_ann
     pos = len(pre)
@@ -3011,10 +3094,12 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         passing = self.fn.build.idpass
         self.fn.build.idpass = self.id_move(e)
         try:
-            if pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
+            if j in f.joins:
+                vals[j] = arg  # (as it is, which its parameter's type joins: exc_join_call)
+            elif pt != "" and arg.t != pt and bstorage_join(self, arg.t, pt) == pt and inferred_container_item(self, e, arg.t, targs(pt)[0] if is_list(pt) else targs(pt)[1]):
                 vals[j] = arg
                 storage_retry = True
-            elif cache is None and not self.rtmode and ann_param(self, f, j, arg.t) and (f.cls == "" or (f.cls in self.classes and (self.classes[f.cls].tag == 0 or f.name == "__init__" or not (bparameter(self, f, j, arg.t) or seq_parameter(self, f, j, arg.t))) and self.classes[f.cls].origin == "" and f.cls not in self.tmpl and f.cls not in self.ifaces)):
+            elif cache is None and takes_late(self, f, j, arg.t):
                 # an int for a float parameter, or an enum member for an int or str one (PEP 484
                 # accepts it, and CPython passes it on as it is): the function compiles for it,
                 # as a template's does (see instance). Not a protocol's method: its table's entries
@@ -3053,6 +3138,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             pre[0] = Val(wrapped.v, "env")
     df = self.dflt_fn(f)
     facs: list[int] = []  # (the parameters whose default is a dataclass field's default_factory)
+    dflt_late: list[int] = []  # (those whose default compiles f for its own type: default_late)
     for j in range(np):
         if vals[j].t == "":
             t = f.ptypes[j]
@@ -3076,6 +3162,10 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
                     vals[j].idfrom = self.mload('dyn', ba)
             elif df.dglob[j] != "":
                 t = t if t != "" else df.dtypes[j]
+                if cache is None and j < len(df.dtypes) and df.dtypes[j] != t and self.default_late(f, j, df.dtypes[j]):
+                    t = df.dtypes[j]  # (a default kept as it is, see default_late)
+                    late = True
+                    dflt_late.append(j)
                 t = inferred_container_default_type(self, df, j, t)
                 vals[j] = Val(self.mload(t, df.dglob[j]), t)
                 if self.fn_identity(df) and numeric_identity(t):
@@ -3083,13 +3173,21 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             else:
                 if lits is not None and f.params[j] in lits:
                     t = self.selector_type(t, lits[f.params[j]])
-                vals[j] = self.pcoerce(self.expr(f.defaults[j], t), t, f, j)
+                dv = self.expr(f.defaults[j], t)
+                if j in f.joins:
+                    vals[j] = dv  # (see exc_join_call)
+                elif cache is None and t == f.ptypes[j] and dv.t != t and self.default_late(f, j, dv.t):
+                    vals[j] = dv  # (an int or a bool literal for a float, kept as it is: default_late)
+                    late = True
+                    dflt_late.append(j)
+                else:
+                    vals[j] = self.pcoerce(dv, t, f, j)
             if f.params[j] in f.sentinels and vals[j].t == "dyn" and not self.is_declined(sentinel_attempt(self, f)):
                 # (a sentinel parameter's default, of an Any annotation under dynamic Any: the
                 # sentinel itself, passed as an object as a given one is, see sent above)
                 vals[j] = self.coerce(vals[j], OBJECTC, "")
                 sentinel_try = sentinel_attempt(self, f)
-            if vals[j].t != f.ptypes[j] and bparameter(self, f, j, vals[j].t):
+            if vals[j].t != f.ptypes[j] and j not in f.joins and bparameter(self, f, j, vals[j].t):
                 late = True  # (a shared default keeps its actual tagged item layout)
     for fl in self.dc_fields(self.classes[f.cls]) if len(facs) > 0 else []:
         # a dataclass field's default_factory, called for each object (see dc_factory), after
@@ -3098,6 +3196,13 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
             if f.params[j] == fl or f.params[j] == fl + ".factory":
                 vals[j] = self.call_fn(self.classes[f.cls].methods[fl + ".factory"], [], [])
     self.line = line
+    if len(f.joins) > 0 and cache is None and self.exc_join_call(f, vals):
+        return Val("undef", "None")  # (a dry run's construction, whose types join nothing: exc_join_call)
+    if pending:
+        # (an exception class's __init__ that exc_join_call typed for the rest of this pass: called)
+        if f.ll not in self.called and f.ll in self.lazyat:
+            hpush(self.wake, self.lazyat[f.ll])
+        self.called[f.ll] = True
     if storage_retry:
         return Val("undef", f.ret if f.ret != "" else "None")
     if cache is not None:
@@ -3162,7 +3267,7 @@ def gen_call_fn(self, f: FnInfo, pre: list[Val], args: list[Node], want: str = "
         if sentinel_try != "":
             self.xtry = sentinel_try  # (an error compiling the instance declines it: sentinel_attempt)
         try:
-            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm)
+            f = self.instance(f, [v.t for v in vals], nnp, self.curfn.rctx if want == "?" else want, self.curfn.rsoft if want == "?" else resultsoft, nullable_self=nullable_self, lits=lits, fwd=fwd, frm=frm, dflt=dflt_late)
         finally:
             if sentinel_try != "":
                 self.xtry = outer

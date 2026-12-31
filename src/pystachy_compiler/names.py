@@ -20,6 +20,13 @@ NESTED: dict[int, list[str]] = {}
 # the class statements inside functions that Loader's local_classes left there, by their lines: why
 # (the error that Gen gives, as a class inside a function is not supported)
 LOCALWHY: dict[int, str] = {}
+# the class statements inside functions that may run more than once that Loader's local_classes
+# made classes of the module, by the classes' names (F._pys_locals_.C): the function (F or K.F),
+# whose run alone may hold their objects (Gen.multirun_of)
+MULTIRUN: dict[str, str] = {}
+# the lines of the raise statements of such a function that raise one of its classes, each inside
+# a try of the function that catches it (Loader's multi_raises): Gen.exc_of raises those alone
+LOCALRAISE: dict[int, bool] = {}
 # the classes decorated @total_ordering (Loader's functools_classes), by the lines of their class
 # statements: the ones of __lt__, __le__, __gt__ and __ge__ that each body defines, after "+"
 # where another decorator comes first (Gen.ordered_class)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from src.pystachy_compiler.analysis import local_names, nonlocal_decls, read_names
 from src.pystachy_compiler.builtin_bases import bparameter, seq_parameter
-from src.pystachy_compiler.diagnostics import Unmade, int_lists, shown, where
+from src.pystachy_compiler.diagnostics import Rejoin, Unmade, int_lists, shown, where
 from src.pystachy_compiler.dynamic import comparison_aliases, comparison_properties, comparison_rebinds, comparison_reserve_fields
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo, method_alias
@@ -1248,7 +1248,7 @@ def comparison_missing(n: Node, aliases: list[str], fields: dict[str, str]) -> N
         comparison_missing(kid, aliases, fields)
 
 
-def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
+def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "", dflt: list[int] | None = None) -> FnInfo:
     # the function template f compiles to for arguments of types ts, compiled when first
     # needed, in the middle of the function that calls it: its first return statement
     # decides what it returns; nnp: the parameters whose objects are known not to be None;
@@ -1348,6 +1348,19 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
                 # after the recursive one: if n > 0: return f(n - 1) + 1, then return 0. Its first
                 # return keeps to it, or the next pass compiles it with what that returns: recursed)
                 seed = self.recursion_seed(f, g)
+                guess = f"recursion-guess:{self.fnkey(g)}"
+                if seed == "" and not self.hint_has(guess) and not self.is_declined(guess) and not self.last_pass():
+                    previous = self.xtry
+                    self.xtry = guess  # (an error in the dry runs that find it declines the guess too)
+                    try:
+                        cand = self.recursion_candidate(f, g)
+                    finally:
+                        self.xtry = previous
+                    if cand != "":
+                        # (the next pass compiles g returning it from the start, and accepts it
+                        # only where each return gives it: below, where g is made)
+                        self.newhints[guess] = cand
+                        raise Rejoin()
                 if seed == "":
                     hint = self.recursion_hint(f, g)
                     self.err(f"cannot infer what {short(f.name)}() returns: it calls itself before a return statement does; annotate its return type{' (-> ' + hint + ')' if hint != '' else ''}")
@@ -1473,13 +1486,24 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     self.retainers[who] = self.retainers.get(who, 0) + size
     maybe = [f.params[j] for j in range(len(ts)) if ts[j] in self.classes and f.params[j] not in g.nnp and self.dispatches(f, f.params[j])]
     why = f", where {' and '.join(maybe)} may be None: only a new object or self is known not to be None, which decides isinstance(), hasattr() and 'is None' at compile time" if len(maybe) > 0 else ""
-    nums = [f.params[j] for j in late if f.ptypes[j] == "float"]
+    # (a default value that the call leaves to the parameter, default_late, is no argument it
+    # passes: its own words name the default)
+    left = dflt if dflt is not None else []
+    nums = [f.params[j] for j in late if f.ptypes[j] == "float" and j not in left]
     if len(nums) > 0 and cmpfields == "":
         why += f", which passes an int for the float parameter {' and '.join(nums)}: pass a float, as in 1.0 or float(x), to compile it as annotated"
+    dnums = [f.params[j] for j in late if f.ptypes[j] == "float" and j in left]
+    if len(dnums) > 0 and cmpfields == "":
+        if len(dnums) == 1:
+            why += f", which leaves out the float parameter {dnums[0]}, whose default is an int, which the function is compiled for where the argument is left out: write the default as a float, as in 0.0, to compile it as annotated"
+        else:
+            why += f", which leaves out the float parameters {' and '.join(dnums)}, whose defaults are ints, which the function is compiled for where the arguments are left out: write the defaults as floats, as in 0.0, to compile it as annotated"
     for j in late if cmpfields == "" else []:
         if seq_parameter(self, f, j, ts[j]):
             why += f", which passes a {typestr(ts[j]) if size <= 256 else 'tuple'} for the Sequence parameter {f.params[j]}: pass a {typestr(unopt(f.ptypes[j]))} to compile it as annotated"
-        if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
+        if f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float" and j in left:
+            why += f", which leaves out the {f.ptypes[j]} parameter {f.params[j]}, whose default is a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])}, which the function is compiled for where the argument is left out: write its .value as the default to compile it as annotated"
+        elif f.ptypes[j] in ANNTYPES and f.ptypes[j] != "float":
             # (an enum member for an int or str parameter: ann_param)
             why += f", which passes a member of {short(ts[j]) if ts[j] in self.classes else typestr(ts[j])} for the {f.ptypes[j]} parameter {f.params[j]}: pass its .value to compile it as annotated"
     shown_ts = list(ts)
@@ -1492,7 +1516,22 @@ def gen_instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "",
     fr = self.save()
     self.modlevel = False
     self.lenient = False
-    self.function(g, g.node.kids[2].kids)
+    guess = f"recursion-guess:{self.fnkey(g)}"
+    if g.ret == "" and not g.gen and not g.aio and self.hint_has(guess) and not self.is_declined(guess):
+        # (what an earlier pass guessed it returns, where it calls itself before any return and
+        # every return depends on that: recursion_candidate. Each return must give exactly it,
+        # statements.py's return; an error anywhere in its body declines the guess, and the next
+        # pass reports the recursion as before)
+        g.ret = self.hint(guess)
+        g.rguess = g.ret
+        previous = self.xtry
+        self.xtry = guess
+        try:
+            self.function(g, g.node.kids[2].kids)
+        finally:
+            self.xtry = previous
+    else:
+        self.function(g, g.node.kids[2].kids)
     self.restore(fr)
     # (under each name its class gives it: name = f in the class body asks of it what a def name
     # would, method_alias)
@@ -2091,6 +2130,54 @@ def gen_recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
     if len(ts) == 0:
         return ""  # (each return returns None or the call's value: recursion_seed's None, void_returns)
     return " | ".join([typestr(t) for t in ts] + (["None"] if nones else []))
+
+
+def gen_recursion_candidate(self, f: FnInfo, g: FnInfo) -> str:
+    # for instance g of function f, which calls itself before a return statement decides what it
+    # returns, where every return depends on the recursion (so recursion_seed has no value): a
+    # type to compile it returning on the next pass. Each return must be arithmetic on a call of
+    # the recursion and an operand that calls no function of it, and the candidate is what that
+    # operand gives combined with itself (1 + sum(count(k) for k in n.kids): 1 + 1, an int;
+    # [n.v] + [...]: a list of n.v's type), a number (int, float or promoting int) for any of
+    # + - * / // %, a str or a container only for +. "" where a return is otherwise, the returns
+    # disagree, the type is not one of scalars and their lists, sets and dicts, f may end without a
+    # return, or g is not the function being compiled (as through another function of its module)
+    if f.gen or f.aio or f.node.kind != "def" or g.ll != self.curfn.ll or not always_ends(f.node.kids[2].kids):
+        return ""
+    own = short(f.name)
+    own = own[own.rfind(".") + 1 :]
+    vals: list[Node] = []
+    return_arms(f.node.kids[2].kids, vals)
+    t = ""
+    for e in vals:
+        if e.kind != "binop" or e.s not in ["+", "-", "*", "/", "//", "%"]:
+            return ""
+        a = e.kids[0]
+        b = e.kids[1]
+        free_a = not names_own(a, own) and not self.calls_open(a, {})
+        free_b = not names_own(b, own) and not self.calls_open(b, {})
+        if free_a == free_b:
+            return ""  # (both free: a value recursion_seed takes; neither: no operand to take it from)
+        op = a if free_a else b
+        if not self.typed_now(op):
+            return ""
+        c = self.dry(mk("binop", e.s, e.line, [op, op]))
+        if not plain_type(c) or (t != "" and c != t) or (e.s != "+" and c != "int" and c != "float" and c != BIG):
+            return ""  # (a str's % formats, and a str's or a container's other operators repeat or fail: only + of them)
+        t = c
+    return t
+
+
+def plain_type(t: str) -> bool:
+    # is t a scalar (int, float, str, bool, or a promoting int: python-int.md), or a list, set or
+    # dict of plain types: one that names no class, the same in every pass
+    if t == "int" or t == "float" or t == "str" or t == "bool" or t == BIG:
+        return True
+    if is_list(t):
+        return plain_type(elem(t))
+    if is_set(t):
+        return plain_type(selem(t))
+    return is_dict(t) and plain_type(targs(t)[0]) and plain_type(targs(t)[1])
 
 
 def gen_recursion_seed(self, f: FnInfo, g: FnInfo) -> str:

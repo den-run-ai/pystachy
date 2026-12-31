@@ -1,0 +1,36 @@
+OK
+401 empty name empty name AppError('empty name') ('empty name',) int
+423 bad name 'x1' bad name 'x1' AppError("bad name 'x1'") ("bad name 'x1'",) int
+1.0 s (1.5, 2.5) (1.5, 2.5)
+0.0 9.75 ms (0.0, 9.75)
+small None True ('small',) Coded('small')
+big 5 False ('big',) Coded('big')
+bad None True
+bad try again False
+a bad node
+- bad node
+HttpError 500 boom ('boom',)
+NotFound 404 no /x ('no /x',)
+Teapot 418 teapot ('teapot',)
+/y 404
+3 (1, 2) (1, 2) Pair(1, 2)
+1 two (1, 'two') (1, 'two') Plain(1, 'two')
+3
+bad -2 -20
+6
+[0, 1, 2] 109 bad 101
+3
+SubKind 9 code 9
+Kind 4 code 4
+e 5 Kind
+f 5 SubKind
+Level5 6 (6,)
+3 int (3, 'm') (3, 'm') Measure(3, 'm') True True
+2.5 float (2.5, 's') (2.5, 's') Measure(2.5, 's') False False
+True bool (True, 'm') (True, 'm') Measure(True, 'm') False True
+-1.5 True (-1.5, 'm')
+1
+missing 'b' str b True
+missing -1 int -1 False
+missing None NoneType None False
+[exit 0]

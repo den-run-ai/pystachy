@@ -1,0 +1,6 @@
+bytes 0 1 256 300
+True True
+ValueError: negative argument not allowed
+True
+31
+[exit 0]

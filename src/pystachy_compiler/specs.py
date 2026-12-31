@@ -147,19 +147,24 @@ OPAQUE: dict[str, bool] = {"_weakref": True, "_pystachy_mappingproxy": True, "_p
 # io defines is the C module _io's in CPython, as are the binary files of _pystachy_bfile),
 # mappingproxy, a builtin type, and enum's FlagBoundary and EnumCheck (lib/_pystachy_enum.py)
 TYPEMODS: dict[str, str] = {"_weakref": "weakref", "io": "_io", "_pystachy_mappingproxy": "builtins", "_pystachy_bfile": "_io", "_pystachy_enum": "enum",
-                            "_pystachy_collections_abc": "collections.abc", "_pystachy_tempfile": "tempfile"}
+                            "_pystachy_collections_abc": "collections.abc", "_pystachy_tempfile": "tempfile", "_pystachy_tempdir": "tempfile", "_pystachy_osstat": "os"}
 # binary files (lib/_pystachy_bfile.py): the names the loader binds a module's open() of a literal binary
 # mode to (binary_opens), each to the factory of the class CPython's open() makes for that mode, and their type
 BOPENS: dict[str, str] = {"_pys_bfile_reader": "open_reader", "_pys_bfile_writer": "open_writer",
                           "_pys_bfile_random": "open_random", "_pys_bfile_raw": "open_raw"}
 BFILE = "_pystachy_bfile$BinaryIO"  # (the type of each: its objects are of the class open() makes, which derives from it)
-# temporary files (lib/_pystachy_tempfile.py): the names the loader binds a module's calls of the builtin
-# tempfile's TemporaryFile(), NamedTemporaryFile(), gettempdir(), mkstemp() and mkdtemp() with arguments
-# to (tempfile_calls), each to the function for the call and, for a file, whether its mode is binary or text
+# temporary files (lib/_pystachy_tempfile.py, and lib/_pystachy_tempdir.py's TemporaryDirectory): the
+# names the loader binds a module's calls of the builtin tempfile's TemporaryFile(), NamedTemporaryFile(),
+# gettempdir(), mkstemp(), mkdtemp() with arguments and TemporaryDirectory() to (tempfile_calls), each
+# to the function or class for the call and, for a file, whether its mode is binary or text
 TEMPCALLS: dict[str, str] = {"_pys_tempfile_temporary_binary": "temporary_binary", "_pys_tempfile_temporary_text": "temporary_text",
                              "_pys_tempfile_named_binary": "named_binary", "_pys_tempfile_named_text": "named_text",
                              "_pys_tempfile_gettempdir": "gettempdir", "_pys_tempfile_mkstemp": "mkstemp",
-                             "_pys_tempfile_mkdtemp": "mkdtemp"}
+                             "_pys_tempfile_mkdtemp": "mkdtemp", "_pys_tempfile_TemporaryDirectory": "TemporaryDirectory"}
+# os.stat(), os.lstat() and os.stat_result (lib/_pystachy_osstat.py): the names the loader binds a
+# module's calls of the builtin os's stat() and lstat() and its reads of stat_result as a class to
+# (os_stat_calls), each to its function or class
+OSSTATS: dict[str, str] = {"_pys_os_stat": "stat", "_pys_os_lstat": "lstat", "_pys_os_stat_result": "stat_result"}
 
 
 # the kinds of nodes whose code calls no function or method of the program (Loader.raises_in())
@@ -262,7 +267,7 @@ CALLS: dict[str, str] = {
     "os.environ.get(str,str)": "pys_getenv:str", "os.makedirs(str,int,bool)": "pys_makedirs:None",
     "ffi.bytes_at(int,int)": "pys_bytes_at:bytes", "ffi.load_library(str)": "pys_load_library:int",
     "ffi.untrack(int)": "pys_untrack:None", "ffi.collected()": "pys_collected:int",
-    "os.remove(str)": "pys_remove:None", "os.rmdir(str)": "pys_rmdir:None", "tempfile.mkdtemp()": "pys_mkdtemp:str",
+    "os.remove(str)": "pys_remove:None", "os.rmdir(str)": "pys_rmdir:None", "tempfile.mkdtemp()": "pys_mkdtemp:str", "os.urandom(int)": "pys_urandom:bytes",
     "os.unlink(str)": "pys_remove:None", "os.listdir()": "pys_listdir_cwd:list[str]", "os.listdir(str)": "pys_listdir:list[str]",
     "os.mkdir(str)": "pys_mkdir_default:None", "os.mkdir(str,int)": "pys_mkdir:None",
     "os.rename(str,str)": "pys_rename:None", "os.replace(str,str)": "pys_replace:None",
@@ -1406,6 +1411,7 @@ RUNTIME: dict[str, str] = {
     "big.bit_length": "int:int,%ptr||", "big.mod_keeps": "int:int,%ptr,int,%ptr||", "big.bit_count": "int:int,%ptr||", "big.format": "str:int,%ptr,str|R A|",
     "big.powmod": "int+:int,%ptr,int,%ptr,int,%ptr|R A|", "big.sum": "int+:list[T],int,%ptr|R A rL|",
     "big.box": "opt[int+]:int,%ptr|A|",
+    "big.to_bytes": "bytes:int,%ptr,int,str,int|R A|", "big.from_bytes": "int+:bytes,str,int|R A|",
     # a list of ints whose items may be promoting ints past 64 bits (runtime.c's BIGIDS: -2**63 in
     # the item's slot, its Mpz in the list's companion), in a program where int_lists() holds
     "list.set_big": "None:S,int,%ptr|R A rL wL|", "list.append_big": "None:S,%ptr|R A rL wL|",
@@ -1672,7 +1678,7 @@ RUNTIME: dict[str, str] = {
     "islink": "bool:str|I|", "lexists": "bool:str|I|", "samefile": "bool:str,str|R A I|", "stat_mode": "int:str,int|R A I|",
     "touch": "None:str,int,int|R A I|", "copyfile": "None:str,str|R A I|", "copymode": "None:str,str|R A I|", "rmtree": "None:str,int|R A I|",
     "getsize": "int:str|R A I|", "getmtime": "float:str|R A I|", "getctime": "float:str|R A I|",
-    "mkdtemp": "str:|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
+    "mkdtemp": "str:|R A I|", "open_excl": "int:str|R A I|", "urandom": "bytes:int|R A I|", "int_to_bytes": "bytes:int,int,str,int|R A|", "stat_fields": "list[int]:str,int|R A I|", "int_from_bytes": "int:bytes,str,int|R A|", "time": "float:|I|", "time_ns": "int:|I|", "monotonic": "float:|I|", "monotonic_ns": "int:|I|",
     "process_time": "float:|I|", "process_time_ns": "int:|I|", "sleep": "None:float|R I|", "sleep_int": "None:int|R I|",
     "select": "tuple[list[int],list[int],list[int]]:list[int],list[int],list[int],float,int|R A I rL wL|",
     "setrecursionlimit": "None:int|R I|", "getrecursionlimit": "int:|I|",

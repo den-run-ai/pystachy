@@ -146,9 +146,9 @@ class Random:
         mt[0] = 0x80000000  # MSB is 1; assuring non-zero initial array
 
     def _seed_time_pid(self) -> None:
-        # random_seed_time_pid(), C's fallback where the system's entropy cannot be read, as
-        # Pystachy's is not (it has no os.urandom()): the time, the process id and the
-        # monotonic clock, each in 32-bit words
+        # random_seed_time_pid(), C's fallback where the system's entropy cannot be read, which
+        # Pystachy's seeding does not read: the time, the process id and the monotonic clock,
+        # each in 32-bit words
         now = _time.time_ns()
         mono = _time.monotonic_ns()
         self._init_by_array([now & 0xffffffff, (now >> 32) & 0xffffffff, _os.getpid() & 0xffffffff,

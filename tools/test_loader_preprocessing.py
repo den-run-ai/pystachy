@@ -151,6 +151,130 @@ class ImportFileKindTests(unittest.TestCase):
                 self.assertNotIn(b"mine-time", result.stdout)
 
 
+    def test_os_stat_calls(self):
+        # Calls of os.stat() and os.lstat() through a name that only top-level imports bind become
+        # calls of lib/_pystachy_osstat.py's (loader.os_stat_calls); a rebound or local name, a
+        # function as a value and dir_fd= keep os's, as before
+        def callees(source):
+            body = parsed(source)
+            loader.os_stat_calls(body)
+            found = []
+
+            def walk(n):
+                if n.kind == "call" and n.kids and n.kids[0].kind == "name":
+                    found.append(n.kids[0].s)
+                for k in n.kids:
+                    walk(k)
+            walk(body)
+            imports = [(st.s, [a.s for a in st.kids]) for st in body.kids if st.kind == "import"]
+            return found, imports
+
+        for source, want in [('import os\nos.stat("a")\nos.lstat("b")\n', ["_pys_os_stat", "_pys_os_lstat"]),
+                             ('import os\nimport os.path\nprint(os.stat("a", follow_symlinks=False))\n', ["print", "_pys_os_stat"]),
+                             ('import os as o\no.stat(path="a")\n', ["_pys_os_stat"]),
+                             ('from os import stat as s\ns("a")\n', ["_pys_os_stat"])]:
+            with self.subTest(source=source):
+                found, imports = callees(source)
+                self.assertEqual([f for f in found if f != "print" or "print" in want], want)
+                self.assertIn(("from", ["_pys_os_stat", "_pys_os_lstat"] if "_pys_os_lstat" in want else ["_pys_os_stat"]), imports)
+        for source in ['import os\nos = 3\nos.stat("a")\n', 'import os\ndef f():\n    os = 1\nos.stat("a")\n',
+                       'import os\nf = os.stat\n', 'import os\nos.stat("a", dir_fd=3)\n',
+                       'from os import stat\ng = stat\nstat("a")\n', 'import os\nos.stat(*["a"])\n']:
+            with self.subTest(source=source):
+                found, imports = callees(source)
+                self.assertNotIn("_pys_os_stat", found)
+                self.assertNotIn("_pystachy_osstat", str(imports))
+
+
+    def test_os_stat_result_names(self):
+        # os.stat_result read as a class (in a def's or an annotated assignment's annotations, and as
+        # isinstance()'s and issubclass()'s second argument) becomes lib/_pystachy_osstat.py's
+        # class's name (loader.os_stat_calls); called, subclassed, read through, quoted or read
+        # elsewhere through a from import, it stays os's, which the compiler rejects as before
+        def names(source):
+            body = parsed(source)
+            loader.os_stat_calls(body)
+            found = []
+
+            def walk(n):
+                if n.kind == "name" and n.s.startswith("_pys_os_"):
+                    found.append(n.s)
+                for k in n.kids:
+                    walk(k)
+            walk(body)
+            imports = [(st.s, [a.s for a in st.kids]) for st in body.kids if st.kind == "import"]
+            return found, imports
+
+        for source, count in [('import os\ndef f(r: os.stat_result) -> os.stat_result:\n    return r\n', 2),
+                              ('import os as o\nx: dict[str, o.stat_result] = {}\ny: o.stat_result | None = None\n', 2),
+                              ('from os import stat_result\ndef f(r: stat_result) -> bool:\n    return isinstance(r, (int, stat_result))\n', 2),
+                              ('import os\nprint(issubclass(type(os.stat(".")), os.stat_result))\n', 1)]:
+            with self.subTest(source=source):
+                found, imports = names(source)
+                self.assertEqual(found.count("_pys_os_stat_result"), count)
+                self.assertIn("_pys_os_stat_result", str(imports))
+                self.assertNotIn("stat_result", [a for st, aliases in imports if st == "from" for a in aliases if a != "_pys_os_stat_result"])
+        for source in ['import os\nos.stat_result((1,) * 10)\n', 'import os\nclass S(os.stat_result):\n    pass\n',
+                       'import os\nprint(os.stat_result.n_fields)\n', 'from os import stat_result\ndef f(r: stat_result) -> None:\n    print(stat_result)\n',
+                       'import os\ndef f(r: "os.stat_result") -> None:\n    pass\n', 'import os\nT = os.stat_result\n']:
+            with self.subTest(source=source):
+                found, imports = names(source)
+                self.assertNotIn("_pys_os_stat_result", found)
+                self.assertNotIn("_pystachy_osstat", str(imports))
+
+    def test_tempdir_calls(self):
+        # Calls of tempfile.TemporaryDirectory() through a name that only top-level imports bind
+        # become calls of lib/_pystachy_tempdir.py's class, whose module only they import
+        # (loader.tempfile_calls); the class as a value, a subclass of it and a star argument stay
+        # tempfile's, which the compiler rejects as before
+        def made(source):
+            body = parsed(source)
+            loader.tempfile_calls(body)
+            found = []
+
+            def walk(n):
+                if n.kind == "call" and n.kids and n.kids[0].kind == "name":
+                    found.append(n.kids[0].s)
+                for k in n.kids:
+                    walk(k)
+            walk(body)
+            imports = [a.kids[0].s for st in body.kids if st.kind == "import" for a in st.kids if a.kind == "alias" and a.kids]
+            return found, imports
+
+        for source, both in [('import tempfile\nwith tempfile.TemporaryDirectory() as d:\n    print(d)\n', False),
+                             ('from tempfile import TemporaryDirectory as TD\nt = TD(dir="x", delete=False)\n', False),
+                             ('import tempfile as t\nt.TemporaryDirectory(suffix="s")\nt.mkdtemp("s")\n', True)]:
+            with self.subTest(source=source):
+                found, imports = made(source)
+                self.assertIn("_pys_tempfile_TemporaryDirectory", found)
+                self.assertIn("_pystachy_tempdir.TemporaryDirectory", imports)
+                self.assertEqual(any(m.startswith("_pystachy_tempfile.") for m in imports), both)
+                self.assertNotIn("tempfile.TemporaryDirectory", imports)
+        for source in ['import tempfile\nC = tempfile.TemporaryDirectory\n', 'import tempfile\ntempfile.TemporaryDirectory(*[])\n',
+                       'from tempfile import TemporaryDirectory\nclass S(TemporaryDirectory):\n    pass\nS()\n']:
+            with self.subTest(source=source):
+                found, imports = made(source)
+                self.assertNotIn("_pys_tempfile_TemporaryDirectory", found)
+                self.assertNotIn("_pystachy_tempdir.TemporaryDirectory", imports)
+
+    def test_os_stat_calls_leave_lib_modules(self):
+        # lib's CPython genericpath and posixpath call os.stat() and os.lstat() in functions that a
+        # program using them does not compile: the hook leaves lib's modules alone, so such a
+        # program loads no lib/_pystachy_osstat.py, where a call of the program's own does
+        root = Path(__file__).resolve().parent.parent
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("PYSTACHY_")}
+        environment["PYSTACHY_HOME"] = str(root)
+        for main, wanted in (('import posixpath\nprint(posixpath.join("a", "b"))\n', False),
+                             ('import os\nimport posixpath\nprint(posixpath.join("a", "b"), os.stat(".").st_size >= 0)\n', True)):
+            with self.subTest(main=main), tempfile.TemporaryDirectory() as temporary:
+                source = Path(temporary) / "main.py"
+                source.write_text(main)
+                result = subprocess.run([sys.executable, str(root / "pystachy.py"), "ir", str(source)],
+                                        env=environment, capture_output=True, timeout=300, cwd=root)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(b"_pystachy_osstat" in result.stdout, wanted)
+
+
 class BindingTargetTests(unittest.TestCase):
     @staticmethod
     def reference(st, out, walrus):

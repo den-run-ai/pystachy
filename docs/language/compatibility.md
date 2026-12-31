@@ -285,6 +285,9 @@ applies. Bytes case methods remain ASCII-only.
   `str` raises CPython's `TypeError` for an `x` that is no `str`; the message names `x`'s
   static type where only the run time knows its class, and an `x` that is itself a protocol
   value is compared with the characters.
+- **str iterators:** `iter()` of any str is a `str_ascii_iterator`, where CPython 3.13 makes a
+  non-ASCII str's iterator a `str_iterator`: `type()` of the two differs there, and its
+  `__name__` ([deviation](../../tests/deviations/str_iterator_name.py)).
 
 ### Errors and control flow
 
@@ -413,7 +416,9 @@ or generator/async initializers retain eager formatting
   import cycle raises `ImportError` for a variable that the other module binds only later, where
   CPython leaves it unbound, if the importer names a function, class or module that the other
   module also binds only later, or that module is a package or has `__all__`
-  ([test](../../tests/deviations/import_cycle_star_named_late.py)).
+  ([test](../../tests/deviations/import_cycle_star_named_late.py)); an optional import's
+  `except ImportError` around it then runs its handler on that error, which CPython does not
+  raise ([test](../../tests/deviations/import_cycle_star_handler.py)).
 - **Unbound globals that shadow builtin functions** fall back to the builtin for
   [calls](../../tests/programs/language/unbound_builtin_except.py) that compile for both
   bindings and [saved reads](../../tests/programs/language/unbound_builtin_if.py) with a
@@ -502,7 +507,8 @@ or generator/async initializers retain eager formatting
 - **Dropped suspended generators never close**, including at exit, so their
   `finally`/`with` cleanup is lost. A generator created as a `for` iterable closes
   when that loop exits, as do its `yield from` delegates when it is closed
-  ([deviation](../../tests/deviations/gen_finalization.py)).
+  ([deviation](../../tests/deviations/gen_finalization.py)); one that a class's `__iter__`
+  returns does not ([deviation](../../tests/deviations/iter_returns_generator_close.py)).
 - **Dropped coroutines are silent and never close.** A coroutine that is never awaited writes
   no `RuntimeWarning: coroutine '...' was never awaited`, and one dropped while suspended keeps
   its `finally` cleanup unrun; `close()` closes it as CPython does
@@ -656,6 +662,14 @@ See [generator semantics](semantics.md#generators).
 - **Other forms:** return annotations outside `Iterator`, `Iterable` and `Generator`; async
   generators; printing, comparing, `reversed()`, `len()` or `dict()` of a generator; passing
   one where a list is required. A dict comprehension works.
+- **A generator expression's first iterable** of a set or a dict has its size taken where the
+  expression is made, as CPython's `iter()` takes it, so a change of size before its first item
+  raises `RuntimeError` ([test](../../tests/programs/generators/genexp_first_size.py)). Over
+  `d.keys()`, `d.values()` or `d.items()`, or over `enumerate()`, `zip()` or `reversed()` of a
+  set or a dict, the size is taken when the generator first runs: a change in between raises
+  nothing. Over an `OrderedDict`, a `defaultdict` or a `Counter`, whose iteration is a snapshot,
+  the keys are those where the expression is made, and a later change raises nothing either
+  ([deviation](../../tests/deviations/genexp_first_view_size.py)).
 - **Stored generator expressions:** capturing a surrounding comprehension variable, a variable
   of an outer function, or a local that may be unbound. A variable that the function may bind
   again after the expression is [read when the generator runs](semantics.md#generators), from the
@@ -814,8 +828,11 @@ Other rejections:
   branches, loops or a `for` target. `len`, `int`, `float` and `ord` raise at runtime.
   Statically resolved branches can reinitialize the parameter; see [templates](typing.md#function-and-method-templates).
 - **Class templates:** fields specialized from `None`; unspecialized class annotations where
-  context cannot select a specialization; unannotated exception constructors; mixing two
-  specializations in one variable or container.
+  context cannot select a specialization; mixing two specializations in one variable or
+  container.
+- **Exception classes:** an unannotated `__init__` parameter given types that no one type holds
+  (two classes, or a class or a container with another type), given none by a compiled
+  construction, or in an imported module's class ([exception classes without annotations](typing.md#exception-classes-without-annotations)).
 
 ### Objects and operators
 
@@ -865,8 +882,9 @@ See [object protocols](semantics.md#object-protocols) and
   functions, including inside containers; comparing containers of functions.
 - **Closures:** capturing possibly unassigned or later-unbound enclosing variables, or
   comprehension variables; a decorated nested function capturing its own name; classes
-  defined in functions but those directly in one that runs at most once, whose methods read
-  none of its names ([classes inside functions](typing.md#classes-inside-functions)). An
+  defined in functions but those directly in one that runs at most once, or in one that may run
+  more than once whose objects stay in each run, whose methods read only names it binds once
+  before the class statement ([classes inside functions](typing.md#classes-inside-functions)). An
   undecorated nested function may reference itself.
 
 ### Classes, dataclasses and NamedTuples

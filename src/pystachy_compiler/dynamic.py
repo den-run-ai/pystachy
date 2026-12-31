@@ -25,7 +25,7 @@ from src.pystachy_compiler.frames import DMemo, Reduce, Tried
 from src.pystachy_compiler.generators import stop_kept
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
-from src.pystachy_compiler.names import ENUMCLASSES, own_name, retoken, short
+from src.pystachy_compiler.names import ENUMCLASSES, MULTIRUN, own_name, retoken, short
 from src.pystachy_compiler.patterns import nt_unpack_misfits
 from src.pystachy_compiler.reflection import RF_DATACLASS, comparison_dict_guard, enum_type_of, refl_record_key, hook_of, refl_dir_list, refl_dir_ok, refl_field_name, refl_vars_into
 from src.pystachy_compiler.specs import BIG, BIGLL, BYTEARRAYC, CABCS, COMPLEXC, EMPTYFS, FIELDVAR, FSETMETHODS, GENCLEAN, GENCLOSEC, GENCMD, GENNAME, GENNEW, GENSTATE, GLUE, HASATTR, ITERS, JSONANY, LATE, LIBS, LINKDL, METHODS, NONEVAR, PERCENT, RANGEC, RANGES, RTDATA, SETMETHODS
@@ -1780,6 +1780,8 @@ def gen_dyn_box(self, v: Val) -> Val:
 def gen_dyn_id_box(self, v: Val) -> Val:
     # Numeric identity bookkeeping needs the same object as a conversion to Any,
     # even in a static module. Its companion is invisible to the source program.
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, DYN)  # (an object of a class of a function that may run more than once, as Any: Gen.multirun_of)
     t = self.rec_type(v.t)
     if t == BIG:
         return box_big(self, v)

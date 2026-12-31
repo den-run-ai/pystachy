@@ -1,0 +1,17 @@
+iter
+len 2
+8
+iter
+len 2
+1 2
+iter
+len 2
+iter
+len 2
+[1, 2, 3] (0, 1, 2)
+p q ['p', 'q']
+eval before
+ValueError: no iteration
+eval first
+ValueError: no iteration
+[exit 0]

@@ -1,0 +1,10 @@
+set_cleared RuntimeError: Set changed size during iteration
+set_grown RuntimeError: Set changed size during iteration
+set_restored [1, 2, 3]
+set_after_first RuntimeError: Set changed size during iteration
+dict_cleared RuntimeError: dictionary changed size during iteration
+dict_grown RuntimeError: dictionary changed size during iteration
+dict_swapped [2]
+untouched 11
+module RuntimeError: Set changed size during iteration
+[exit 0]

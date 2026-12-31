@@ -458,10 +458,22 @@ def gen_star_items(self, x: Node) -> Val:
         v = self.ntup(v, True)
     if is_tuple(v.t):
         return v
+    if v.t in self.classes and "__len__" in self.classes[v.t].methods and "__iter__" in self.classes[v.t].methods:
+        # (with the length hint that CPython's LIST_EXTEND asks of its __len__ after __iter__,
+        # ignoring its TypeError, as list() takes them: builtins.as_list)
+        self.notnone(v, none)
+        r = self.as_list(v, "tuple")
+        return Val(self.rt("pys_list_copy", "ptr", [f"ptr {r.v}"], t=r.t), r.t)  # (a new list: __iter__ may return its own's iterator)
     if v.t in self.classes:
-        v = self.obj_iter(v, none, f"Value after * must be an iterable, not {tname(v.t)}")
+        o = v
+        v = self.obj_iterator(v, none, f"Value after * must be an iterable, not {tname(v.t)}")
+        # (LIST_EXTEND asks for a length hint after __iter__ and before the first item, as list()
+        # does: obj_iter's items, taken once it is asked)
+        self.obj_len_hint(o, "a display's *")
+        if not is_list(v.t) and not is_gen(v.t):
+            v = self.drain(v)
         if is_gen(v.t):
-            return self.gen_list(v, "")  # (an __iter__ that yields, as bytearray's: its items, taken here)
+            return self.gen_list(v, "")  # (an __iter__ that yields, as bytearray's, or returns a generator: its items, taken here)
     elif v.t == "str":
         return Val(self.rt("pys_str_list", "ptr", [f"ptr {v.v}"]), "list[str]")
     elif v.t == "bytes":

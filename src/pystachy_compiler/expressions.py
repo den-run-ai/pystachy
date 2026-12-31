@@ -3,11 +3,12 @@ from __future__ import annotations
 from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER, BREV, BSETARITH, BTRUTH, bborrow, bfamily, bopen, bparameter, bset
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
-from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
+from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, number_rows, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
 from src.pystachy_compiler.coroutines import suspends
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, NONEUSES, STRICT, dynamic_program, int_lists, shown, stub_key, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_holds_none, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
+from src.pystachy_compiler.variables import join_attempt
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname, one_num
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, NESTED, own_name, owner, short
@@ -574,6 +575,8 @@ def gen_has(self, t: str, a: str) -> int:
             return 0  # (__slots__ without them: CPython's objects have neither)
         if a in HASATTR["obj"].split():
             return -1
+        if self.enum_builtin(t) != "" and a in HASATTR[self.enum_builtin(t)].split():
+            return -1  # (an IntEnum's, IntFlag's or StrEnum's member is also an int or a str to CPython: their attributes)
         if a == "__annotations__" or (a == "__replace__" and self.is_dc(t)):
             # (a dataclass's __replace__, and the annotations of a class body, its or a base's: a
             # dataclass without fields has none)
@@ -1264,6 +1267,24 @@ def gen_seq_index(self, n: Node, msg: str, recv: Val | None = None, recvnone: st
         fn.build.scalar_reads = held
 
 
+def number_rows_attempt(self, items: list[Node]) -> bool:
+    # whether a display whose items are rows of numbers (number_rows) holds them as lists of
+    # int | float: in the function's attempt, which lasts to its end (gen_function restores
+    # xtry) and which any error there declines, so that the next compile of the function types
+    # the display by its first row, as before, and reports what that rejects. A function that
+    # code in such an attempt calls (and so compiles) joins its rows in that attempt, and so does
+    # code in an item join's (variables.py's join_attempt); not code in another kind of attempt,
+    # whose error must decline that one alone
+    if not number_rows(items) or self.curfn is None:
+        return False
+    attempt = f"number-rows:{self.fnkey(self.curfn)}"
+    if self.is_declined(attempt) or not join_attempt(self.xtry):
+        return False
+    if self.xtry == "":
+        self.xtry = attempt
+    return True
+
+
 def gen_expr(self, n: Node, want: str, returnctx: bool = False, resultsoft: bool = False) -> Val:
     m = dyn_memo_of(self, n) if self.drying > 0 and n.memo > 0 and want == "dyn" and not returnctx and not resultsoft else None
     if m is None or not m.dried:
@@ -1767,6 +1788,12 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         items: list[Val] = []
         kept: dict[int, Val] = {}  # (tuples of promoting ints, which the list holds as they are: held)
         given = et != ""
+        if not given and not soft and not self.dyn_policy(n.line) and not int_lists() and number_rows_attempt(self, n.kids):
+            # (rows of ints and of floats: lists of their union, as if annotated so, where the
+            # first row's type would reject a later one; not in a program whose lists of ints hold
+            # promoting ints, which the union holds in 64 bits: docs/python-int.md)
+            et = self.ctype("list", [self.union_type(["int", "float"])])
+            given = True
         jt = ""
         for e in n.kids:
             v = self.expr(e, et, returnctx, resultsoft)
@@ -1858,6 +1885,9 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         vkept: dict[int, Val] = {}
         given = kv[1] != ""
         kgiven = kv[0] != ""
+        if not given and not soft and not self.dyn_policy(n.line) and not int_lists() and number_rows_attempt(self, [n.kids[i] for i in range(1, len(n.kids), 2)]):
+            kv[1] = self.ctype("list", [self.union_type(["int", "float"])])  # (values that are rows of ints and of floats: as a list display's rows)
+            given = True
         jt = ""
         kj = ""
         for i in range(0, len(n.kids), 2):
@@ -2396,6 +2426,10 @@ def gen_percent(self, fmt: str, rhs: Node, lit: bool) -> Val:
                 items.append(self.tget(v, i))
         elif (is_dict(v.t) or (v.t in self.classes and "__getitem__" in self.classes[v.t].methods)) and ("%(" in fmt.replace("%%", "") or "%" not in fmt.replace("%%", "")):
             # (a mapping: its conversions name keys; one that none uses is no error, as in CPython)
+            return self.percent_map(fmt, v)
+        elif (is_list(v.t) or v.t == "bytes") and "%" not in fmt.replace("%%", ""):
+            # (a list's or a bytes' __getitem__ makes it a mapping to CPython, as for any argument
+            # but a tuple or a str that has one: a format without conversions uses none of it)
             return self.percent_map(fmt, v)
         elif is_dict(unopt(v.t)) and "%(" in fmt.replace("%%", ""):
             self.err("% formatting with a mapping (%(name)s) is not supported for a mapping that may be None")
@@ -4238,6 +4272,11 @@ def gen_obj_iterator(self, v: Val, none: str, missing: str, name: str = "__iter_
     it = self.protocol(v, name, [])
     if f.iters:
         return it
+    if is_gen(it.t) and name == "__iter__":
+        # (a generator that __iter__ returns, as itertools.chain(...) makes one, or one that it
+        # holds: an iterator, as CPython's generators are; a loop over it does not own it)
+        self.notnone(it, "TypeError: iter() returned non-iterator of type 'NoneType'")
+        return it
     if not self.is_iterator(it.t):
         self.err(f"iter() returned non-iterator of type '{tname(it.t)}': {short(v.t)}.__iter__ must return an iterator, an object whose class defines __next__, or iter(xs) of a list xs (-> Iterator[T])")
     self.notnone(it, "TypeError: iter() returned non-iterator of type 'NoneType'")
@@ -4295,6 +4334,14 @@ def gen_iter_ret(self, e: Node) -> Val:
         self.err(f"iter() of {typestr(v.t)} in {self.curfn.name} is not supported: return iter(xs) of a list xs of the items")
     return v
 
+def mark_free(n: Node, own: list[str]) -> None:
+    # the reads in n of names that are not a generator expression's own variables (own): Node.free
+    if n.kind == "name" and n.s not in own:
+        n.free = True
+    for k in n.kids:
+        mark_free(k, own)
+
+
 def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: IterArg | None = None, kind: str = "list", resultsoft: bool = False) -> Val:
     self.path_void()  # (a loop: no attribute's fact outlasts its start, unions.py)
     # [e for t in it if c] runs as a loop appending to a fresh list (or to list into, of type
@@ -4324,6 +4371,12 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     comp_names(n, names)
     if comp_unbound(n, names) != "":
         self.err(comp_unbound(n, names))
+    if n.s == "gen":
+        # (a generator expression's own scope, unlike a comprehension's (PEP 709): its element and
+        # later clauses read the function's variables as free variables; its first iterable is
+        # evaluated where the expression is, Node.free)
+        for k in [n.kids[0]] + n.kids[3:]:
+            mark_free(k, names)
     saved: list[str] = []
     held: list[int] = []
     boxes: list[str] = []
@@ -4885,6 +4938,13 @@ def gen_dunder(self, op: str, a: Val, b: Val, shown: str = "") -> Val:
         # sequence: the sequence repeats itself by the member's __index__() (arith), not by the
         # reflected method lib/enum.py gives the member for numbers on its left
         return Val("", "")
+    if op == "+" and a.t == "str" and b.t in self.classes and self.enum_builtin(b.t) == "str" and " enum str" in self.classes[b.t].fpos:
+        # str + a StrEnum member: CPython's str concatenates the member as the str it is, its
+        # payload (not _value_, which code may rebind), and no reflected method runs (str has
+        # none, so the member's class gives none: lib/enum.py); a None one is str's TypeError
+        self.notnone(b, 'TypeError: can only concatenate str (not "NoneType") to str')
+        held = self.mem_load(Val(self.fgep(b, self.classes[b.t].fpos[" enum str"]), "&str"))
+        return self.arith("+", a, held, shown)
     if m != "" and op != "==" and op != "!=" and b.t in self.classes and (a.t == "int" or a.t == "float" or a.t == "bool" or a.t == BIG) and rm in self.classes[b.t].methods:
         # A builtin number on the left has no method for an object: CPython calls the object's
         # reflected method, with the operands evaluated left to right as they are here. No class is

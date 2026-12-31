@@ -516,6 +516,8 @@ from src.pystachy_compiler.reflection import (
 from src.pystachy_compiler.builtins import (
     gen_anyall as builtins_anyall,
     gen_as_list as builtins_as_list,
+    gen_len_hint as builtins_len_hint,
+    gen_obj_len_hint as builtins_obj_len_hint,
     gen_obj_into as builtins_obj_into,
     gen_typed_list as builtins_typed_list,
     gen_bmethod as builtins_bmethod,
@@ -570,6 +572,7 @@ from src.pystachy_compiler.builtins import (
     gen_reverse_arg as builtins_reverse_arg,
     gen_bytes_ as builtins_bytes_,
     gen_bytes_method as builtins_bytes_method,
+    gen_int_bytes as builtins_int_bytes,
     gen_reverse_val as builtins_reverse_val,
     gen_stream_start as builtins_stream_start,
     gen_update as builtins_update,
@@ -578,6 +581,7 @@ from src.pystachy_compiler.builtins import (
 )
 from src.pystachy_compiler.calls import (
     gen_adapter as calls_adapter,
+    gen_default_late as calls_default_late,
     gen_instance_callback as calls_instance_callback,
     gen_instance_bound as calls_instance_bound,
     gen_callback_dispatch as calls_callback_dispatch,
@@ -1021,6 +1025,12 @@ from src.pystachy_compiler.exceptions import (
     gen_exc_type_of as exceptions_exc_type_of,
     gen_exc_isinst as exceptions_exc_isinst,
     gen_exc_overlap as exceptions_exc_overlap,
+    gen_exc_join_call as exceptions_exc_join_call,
+    gen_exc_join_key as exceptions_exc_join_key,
+    gen_exc_unjoined as exceptions_exc_unjoined,
+    gen_exc_pending as exceptions_exc_pending,
+    gen_exc_join_early as exceptions_exc_join_early,
+    gen_join_param as exceptions_join_param,
     gen_exc_init_keeps as exceptions_exc_init_keeps,
     gen_exc_keep as exceptions_exc_keep,
     gen_exc_argv as exceptions_exc_argv,
@@ -1427,6 +1437,10 @@ from src.pystachy_compiler.program import (
     gen_body_effect as program_body_effect,
     gen_body_names as program_body_names,
     gen_nested_class as program_nested_class,
+    gen_multirun_of as program_multirun_of,
+    gen_multirun_keep as program_multirun_keep,
+    gen_multirun_frame as program_multirun_frame,
+    gen_multirun_escapes as program_multirun_escapes,
     gen_class_effect as program_class_effect,
     gen_abc_class as program_abc_class,
     gen_abstract_defs as program_abstract_defs,
@@ -1555,6 +1569,7 @@ from src.pystachy_compiler.statements import (
     gen_suppress_item as statements_suppress_item,
     gen_loop as statements_loop,
     gen_may_change as statements_may_change,
+    gen_mixed_items as statements_mixed_items,
     gen_no_class_names as statements_no_class_names,
     gen_none_operand as statements_none_operand,
     gen_none_operands as statements_none_operands,
@@ -1623,6 +1638,7 @@ from src.pystachy_compiler.templates import (
     gen_fresh_param as templates_fresh_param,
     gen_fn_typevar as templates_fn_typevar,
     gen_instance as templates_instance,
+    gen_recursion_candidate as templates_recursion_candidate,
     gen_recursion_hint as templates_recursion_hint,
     gen_recursion_seed as templates_recursion_seed,
     gen_generic_ann as templates_generic_ann,
@@ -1704,6 +1720,8 @@ from src.pystachy_compiler.variables import (
     gen_ended_flag as variables_ended_flag,
     gen_imp_flag as variables_imp_flag,
     gen_is_global as variables_is_global,
+    gen_items_join as variables_items_join,
+    gen_items_kept as variables_items_kept,
     gen_items_remedy as variables_items_remedy,
     gen_item_fill_calls as variables_item_fill_calls,
     gen_item_fills as variables_item_fills,
@@ -4586,11 +4604,17 @@ class Gen:
     def none_field_empty(self, x: Node, kind: str) -> str:
         return variables_none_field_empty(self, x, kind)
 
-    def items_remedy(self, target: Node, container: str, vt: str) -> None:
+    def items_remedy(self, target: Node, container: str, vt: str) -> bool:
         return variables_items_remedy(self, target, container, vt)
 
-    def own_binding(self, name: str) -> bool:
-        return variables_own_binding(self, name)
+    def own_binding(self, name: str, extend: bool = False) -> bool:
+        return variables_own_binding(self, name, extend)
+
+    def items_kept(self, name: str) -> bool:
+        return variables_items_kept(self, name)
+
+    def items_join(self, n: Node) -> str:
+        return variables_items_join(self, n)
 
     def own_field_stores(self, field: str) -> bool:
         return variables_own_field_stores(self, field)
@@ -5260,6 +5284,21 @@ class Gen:
     def nested_class(self, c: str, m: str) -> str:
         return program_nested_class(self, c, m)
 
+    def multirun_of(self, t: str) -> str:
+        return program_multirun_of(self, t)
+
+    def default_late(self, f: FnInfo, j: int, t: str) -> bool:
+        return calls_default_late(self, f, j, t)
+
+    def multirun_keep(self, a: str, b: str) -> None:
+        return program_multirun_keep(self, a, b)
+
+    def multirun_frame(self, f: FnInfo) -> None:
+        return program_multirun_frame(self, f)
+
+    def multirun_escapes(self) -> None:
+        return program_multirun_escapes(self)
+
     def hook(self, st: Node) -> None:
         return program_hook(self, st)
 
@@ -5446,6 +5485,24 @@ class Gen:
     def exc_overlap(self, a: str, b: str) -> bool:
         return exceptions_exc_overlap(self, a, b)
 
+    def exc_join_key(self, cls: str, d: Node, param: str) -> str:
+        return exceptions_exc_join_key(self, cls, d, param)
+
+    def join_param(self, a: str, b: str) -> str:
+        return exceptions_join_param(self, a, b)
+
+    def exc_join_call(self, f: FnInfo, vals: list[Val]) -> bool:
+        return exceptions_exc_join_call(self, f, vals)
+
+    def exc_unjoined(self) -> None:
+        exceptions_exc_unjoined(self)
+
+    def exc_pending(self) -> str:
+        return exceptions_exc_pending(self)
+
+    def exc_join_early(self, m: FnInfo) -> None:
+        exceptions_exc_join_early(self, m)
+
     def catch_set(self, t: Node) -> str:
         return exceptions_catch_set(self, t)
 
@@ -5572,8 +5629,8 @@ class Gen:
     def exc_init_keeps(self, c: str, init: FnInfo) -> bool:
         return exceptions_exc_init_keeps(self, c, init)
 
-    def exc_of(self, v: Val) -> Val:
-        return exceptions_exc_of(self, v)
+    def exc_of(self, v: Val, caught: bool = False) -> Val:
+        return exceptions_exc_of(self, v, caught)
 
     def exc_brepr(self, o: Val) -> Val:
         return exceptions_exc_brepr(self, o)
@@ -5712,6 +5769,9 @@ class Gen:
 
     def iterable(self, v: Val, msg: str="TypeError: 'NoneType' object is not iterable") -> Val:
         return statements_iterable(self, v, msg)
+
+    def mixed_items(self, t: str) -> bool:
+        return statements_mixed_items(self, t)
 
     def ival(self, n: Node, none: str='', index: bool=True, recv: Val | None=None, recvnone: str='', sub: bool=False) -> Val:
         return statements_ival(self, n, none, index, recv, recvnone, sub)
@@ -6795,14 +6855,17 @@ class Gen:
     def fn_typevar(self, f: FnInfo, name: str) -> str:
         return templates_fn_typevar(self, f, name)
 
-    def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "") -> FnInfo:
-        return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm)
+    def instance(self, f: FnInfo, ts: list[str], nnp: list[str], want: str = "", resultsoft: bool = False, cmpfields: str = "", nullable_self: bool = False, lits: dict[str, Node] | None = None, fwd: dict[str, str] | None = None, frm: str = "", dflt: list[int] | None = None) -> FnInfo:
+        return templates_instance(self, f, ts, nnp, want, resultsoft, cmpfields, nullable_self, lits, fwd, frm, dflt)
 
     def recursion_seed(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_seed(self, f, g)
 
     def recursion_hint(self, f: FnInfo, g: FnInfo) -> str:
         return templates_recursion_hint(self, f, g)
+
+    def recursion_candidate(self, f: FnInfo, g: FnInfo) -> str:
+        return templates_recursion_candidate(self, f, g)
 
     def dotted(self, n: Node) -> str:
         return builtins_dotted(self, n)
@@ -6906,6 +6969,12 @@ class Gen:
     def as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
         return self.list_identity(builtins_as_list(self, v, name, into, kind, fill))
 
+    def len_hint(self, v: Val) -> None:
+        return builtins_len_hint(self, v)
+
+    def obj_len_hint(self, v: Val, show: str) -> None:
+        return builtins_obj_len_hint(self, v, show)
+
     def obj_into(self, items: Val, o: Val, kind: str, fill: str, node: Node | None = None) -> bool:
         return builtins_obj_into(self, items, o, kind, fill, node)
 
@@ -6917,6 +6986,9 @@ class Gen:
 
     def bytes_method(self, o: Val, m: str, args: list[Node]) -> Val:
         return builtins_bytes_method(self, o, m, args)
+
+    def int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
+        return builtins_int_bytes(self, o, m, args)
 
     def bkind(self, t: str) -> str:
         return builtin_bases_bkind(self, t)

@@ -1,0 +1,138 @@
+b'\x04\x01' b'\x01\x04' b'\x05' b'\x01'
+b'' b'\xff' b'\xff' b'\x80'
+0 8 0000000000000000 True 0000000000000000
+0 9 000000000000000000 True 000000000000000000
+0 16 00000000000000000000000000000000 True 00000000000000000000000000000000
+0000000000000000 00000000000000000000 True
+1 8 0100000000000000 True 0000000000000001
+1 9 010000000000000000 True 000000000000000001
+1 16 01000000000000000000000000000000 True 00000000000000000000000000000001
+0000000000000001 01000000000000000000 True
+127 8 7f00000000000000 True 000000000000007f
+127 9 7f0000000000000000 True 00000000000000007f
+127 16 7f000000000000000000000000000000 True 0000000000000000000000000000007f
+000000000000007f 7f000000000000000000 True
+128 8 8000000000000000 True 0000000000000080
+128 9 800000000000000000 True 000000000000000080
+128 16 80000000000000000000000000000000 True 00000000000000000000000000000080
+0000000000000080 80000000000000000000 True
+255 8 ff00000000000000 True 00000000000000ff
+255 9 ff0000000000000000 True 0000000000000000ff
+255 16 ff000000000000000000000000000000 True 000000000000000000000000000000ff
+00000000000000ff ff000000000000000000 True
+256 8 0001000000000000 True 0000000000000100
+256 9 000100000000000000 True 000000000000000100
+256 16 00010000000000000000000000000000 True 00000000000000000000000000000100
+0000000000000100 00010000000000000000 True
+-1 8 ffffffffffffffff True ffffffffffffffff
+-1 9 ffffffffffffffffff True ffffffffffffffffff
+-1 16 ffffffffffffffffffffffffffffffff True ffffffffffffffffffffffffffffffff
+-128 8 80ffffffffffffff True ffffffffffffff80
+-128 9 80ffffffffffffffff True ffffffffffffffff80
+-128 16 80ffffffffffffffffffffffffffffff True ffffffffffffffffffffffffffffff80
+-129 8 7fffffffffffffff True ffffffffffffff7f
+-129 9 7fffffffffffffffff True ffffffffffffffff7f
+-129 16 7fffffffffffffffffffffffffffffff True ffffffffffffffffffffffffffffff7f
+65535 8 ffff000000000000 True 000000000000ffff
+65535 9 ffff00000000000000 True 00000000000000ffff
+65535 16 ffff0000000000000000000000000000 True 0000000000000000000000000000ffff
+000000000000ffff ffff0000000000000000 True
+-32768 8 0080ffffffffffff True ffffffffffff8000
+-32768 9 0080ffffffffffffff True ffffffffffffff8000
+-32768 16 0080ffffffffffffffffffffffffffff True ffffffffffffffffffffffffffff8000
+2147483648 8 0000008000000000 True 0000000080000000
+2147483648 9 000000800000000000 True 000000000080000000
+2147483648 16 00000080000000000000000000000000 True 00000000000000000000000080000000
+0000000080000000 00000080000000000000 True
+-2147483648 8 00000080ffffffff True ffffffff80000000
+-2147483648 9 00000080ffffffffff True ffffffffff80000000
+-2147483648 16 00000080ffffffffffffffffffffffff True ffffffffffffffffffffffff80000000
+4611686018427387904 8 0000000000000040 True 4000000000000000
+4611686018427387904 9 000000000000004000 True 004000000000000000
+4611686018427387904 16 00000000000000400000000000000000 True 00000000000000004000000000000000
+4000000000000000 00000000000000400000 True
+9223372036854775807 8 ffffffffffffff7f True 7fffffffffffffff
+9223372036854775807 9 ffffffffffffff7f00 True 007fffffffffffffff
+9223372036854775807 16 ffffffffffffff7f0000000000000000 True 00000000000000007fffffffffffffff
+7fffffffffffffff ffffffffffffff7f0000 True
+-9223372036854775808 8 0000000000000080 True 8000000000000000
+-9223372036854775808 9 0000000000000080ff True ff8000000000000000
+-9223372036854775808 16 0000000000000080ffffffffffffffff True ffffffffffffffff8000000000000000
+1 80 7f ff
+2 8000 7fff ffff
+3 800000 7fffff ffffff
+4 80000000 7fffffff ffffffff
+5 8000000000 7fffffffff ffffffffff
+6 800000000000 7fffffffffff ffffffffffff
+7 80000000000000 7fffffffffffff ffffffffffffff
+0 0 1 1
+255 -1 -32768
+-128 9223372036854775807
+-9223372036854775808 -9223372036854775808
+255 -129
+66051 255 1029
+round trip mismatches 0
+0 OverflowError int too big to convert
+1 OverflowError can't convert negative int to unsigned
+2 OverflowError int too big to convert
+3 OverflowError int too big to convert
+4 ValueError length argument must be non-negative
+5 ValueError byteorder must be either 'little' or 'big'
+6 ValueError byteorder must be either 'little' or 'big'
+7 ValueError byteorder must be either 'little' or 'big'
+8 OverflowError int too big to convert
+b'\x05' b'\x05\x00'
+b'\x01\x02'
+b'\x07'
+AttributeError 'NoneType' object has no attribute 'to_bytes'
+eval len
+eval order
+TypeError 'NoneType' object cannot be interpreted as an integer
+eval order
+eval len
+TypeError 'NoneType' object cannot be interpreted as an integer
+eval len
+eval order
+TypeError to_bytes() argument 'byteorder' must be str, not None
+eval order
+eval len
+TypeError to_bytes() argument 'byteorder' must be str, not None
+eval len
+TypeError 'NoneType' object cannot be interpreted as an integer
+eval len
+eval order
+bool
+ValueError byteorder must be either 'little' or 'big'
+eval len
+eval order
+bool
+ValueError length argument must be non-negative
+eval len
+bool
+OverflowError int too big to convert
+eval data
+eval order
+ValueError byteorder must be either 'little' or 'big'
+eval data
+eval order
+ValueError bytes must be in range(0, 256)
+eval order
+TypeError from_bytes() argument 'byteorder' must be str, not None
+eval order
+eval data
+bool
+513
+258
+['seq', 'order', 'item1', 'item2']
+513
+['seq', 'order', 'bool', 'item1', 'item2']
+3
+['order', 'seq', 'item3']
+ValueError byteorder must be either 'little' or 'big'
+['seq', 'order', 'bool']
+ValueError bytes must be in range(0, 256)
+['seq', 'order', 'item1', 'item300']
+258
+513
+['order', 'seq', 'order']
+[exit 0]

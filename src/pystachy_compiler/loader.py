@@ -64,7 +64,7 @@ from src.pystachy_compiler.ctypes_schema import ctypes_import, lower_ctypes
 from src.pystachy_compiler.diagnostics import DYNFILES, FILES, FORCEDYN, INTFILES, ITERFIELDS, INTSPANS, LINES, MODDUNDERS, OBJSTORE, OPTIN, RAW, STATICBOTH, STATICFILES, STATICPRAGMA, NeedHandlers, dynamic_pragma, fail, int_pragma, leading_pragma, pragma_warnings
 from src.pystachy_compiler.lexer import KEYWORDS, Lexer, host_text
 from src.pystachy_compiler.module import Mod
-from src.pystachy_compiler.names import ENUMCLASSES, LOCALS, LOCALWHY, NESTED, ORDERED, owner, short
+from src.pystachy_compiler.names import ENUMCLASSES, LOCALRAISE, LOCALS, LOCALWHY, MULTIRUN, NESTED, ORDERED, owner, short
 from src.pystachy_compiler.parser import Parser
 from src.pystachy_compiler.specs import (
     ABC_BASES,
@@ -75,6 +75,7 @@ from src.pystachy_compiler.specs import (
     ANNKINDS,
     BOPENS,
     TEMPCALLS,
+    OSSTATS,
     CBUILTIN,
     CTYPES,
     GENERICS,
@@ -103,8 +104,9 @@ from src.pystachy_compiler.specs import (
     TYPING,
     VERSIONINFO,
     is_excname,
+    EXCBASES,
 )
-from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in
+from src.pystachy_compiler.syntax import NOKIDS, Node, comp_names, has_kind, mentions, mk, names_in, put_kids
 from src.pystachy_compiler.utils import clone, int_fits, is_const, safepoint
 
 
@@ -655,11 +657,12 @@ def local_rename_ann(n: Node, names: dict[str, str]) -> None:
         local_rename_ann(k, names)
 
 
-def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str, bool], hoisted: dict[str, str], early: dict[str, bool]) -> str:
+def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str, bool], hoisted: dict[str, str], early: dict[str, bool], caps: dict[str, bool]) -> str:
     # (local_classes) why class statement st, statement j of the body of function d (whose names
     # flocals are), cannot be a class of the module, or "": what it does tells nothing of when it
     # runs (inert decorators, header and class body), its methods read none of the function's
-    # names but the classes it hoists (hoisted), and the function reads its name only after it
+    # names but the classes it hoists (hoisted) and those caps takes (capture_problem decides on
+    # them), and the function reads its name only after it
     c = st.kids[0] if st.kind == "subclass" else st
     if c.s.startswith("__"):
         return "a private name"
@@ -715,7 +718,9 @@ def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str
         mr: dict[str, bool] = {}
         local_reads(x, mr)
         for nm in mr:
-            if nm not in own:
+            if nm not in own and nm in flocals and nm not in hoisted and nm != c.s:
+                caps[nm] = True
+            elif nm not in own:
                 reads[nm] = True
         if has_kind(x, "nonlocal"):
             return f"{x.s}() declares a nonlocal name"
@@ -728,6 +733,588 @@ def local_problem(st: Node, j: int, body: list[Node], d: Node, flocals: dict[str
     return ""
 
 
+def own_yield(n: Node) -> bool:
+    # (multi_problem) does code n hold a yield outside the functions, lambdas and classes it defines
+    if n.kind == "yield":
+        return True
+    if n.kind == "def" or n.kind == "lambda" or n.kind == "class" or n.kind == "subclass":
+        return False
+    for k in n.kids:
+        if own_yield(k):
+            return True
+    return False
+
+
+def mention_names(n: Node, names: dict[str, bool], attrs: dict[str, bool]) -> None:
+    # (multi_recursive) each name code n mentions, as once_walk takes them: by a name, an import
+    # alias or a decorator (names), by an attribute's name (attrs), by a string (both)
+    if n.kind == "name" or n.kind == "alias" or n.kind == "str":
+        names[n.s] = True
+    if n.kind == "attr" or n.kind == "str":
+        attrs[n.s] = True
+    if n.kind == "deco":
+        for part in n.s.split("."):
+            names[part] = True
+            attrs[part] = True
+    for k in n.kids:
+        mention_names(k, names, attrs)
+
+
+def multi_recursive(key: str, fns: dict[str, Node], n: Node) -> bool:
+    # (multi_problem) may function key call itself: is it among the main program's functions and
+    # methods (fns) that the names its code mentions reach: a name, the function of its name and,
+    # for a class's name, all of that class's methods (which its construction and operators may
+    # call); an attribute's name, the methods of its name; and those functions' own names in turn.
+    # One that the module binds more than once reaches any. A function that runs through a name no
+    # code mentions (a computed getattr) is ONCE_DYNAMIC's, which multi_problem rejects first. An
+    # operator's special method, or a callback a stored value holds, runs where no name shows it:
+    # this is no proof that the function never runs twice at once, which Gen.multirun_of's rule
+    # does not need (objects of two runs still cannot meet)
+    seen: dict[str, bool] = {}
+    todo = [key]
+    while len(todo) > 0:
+        k = todo.pop()
+        names: dict[str, bool] = {}
+        attrs: dict[str, bool] = {}
+        mention_names(fns[k], names, attrs)
+        for k2 in fns:
+            at = k2.rfind(".")
+            if k2 not in seen and ((at < 0 and k2 in names) or (at > 0 and (k2[at + 1 :] in attrs or k2[:at] in names))):
+                if fns[k2] is n:
+                    return True  # (a name bound twice: code that may be any)
+                seen[k2] = True
+                todo.append(k2)
+    return key in seen
+
+
+# the annotations whose types are the builtins' alone (no class of the program's, which a class
+# template could be, and no Any or object): a function annotated so is no template
+SAFE_ANNS = ["int", "float", "str", "bool", "bytes", "None", "list", "dict", "set", "frozenset", "tuple"]
+
+
+def safe_ann(a: Node) -> bool:
+    # (eager_def) is annotation a made of SAFE_ANNS: names, their subscripts and unions
+    if a.kind == "name" or a.kind == "None":
+        return a.kind == "None" or a.s in SAFE_ANNS
+    if a.kind == "index" or a.kind == "tuple":
+        return all(safe_ann(k) for k in a.kids)
+    return a.kind == "binop" and a.s == "|" and all(safe_ann(k) for k in a.kids)
+
+
+def value_return(n: Node) -> bool:
+    # (eager_def) does code n hold a return of a value outside the functions it defines
+    if n.kind == "return" and len(n.kids) > 0 and n.kids[0].kind != "None":
+        return True
+    if n.kind == "def" or n.kind == "lambda" or n.kind == "class" or n.kind == "subclass":
+        return False
+    for k in n.kids:
+        if value_return(k):
+            return True
+    return False
+
+
+def eager_def(d: Node, method: bool) -> bool:
+    # (surely_compiled) is def d no template, which Gen compiles whether or not anything calls it:
+    # undecorated, no generator, each parameter (but a method's first) annotated by SAFE_ANNS with
+    # no default or a literal one, and its result annotated so or never a returned value
+    ps = d.kids[0].kids
+    if len(d.kids) > 3 or own_yield(d.kids[2]):
+        return False
+    for i in range(len(ps)):
+        p = ps[i]
+        if method and i == 0:
+            continue
+        if p.kind != "param" or not safe_ann(p.kids[0]) or not all(is_const(x) for x in p.kids[1:]):
+            return False
+    return safe_ann(d.kids[1]) if d.kids[1].kind != "noann" else not value_return(d.kids[2])
+
+
+def seed_calls(n: Node, out: dict[str, bool]) -> None:
+    # (surely_compiled) the names that code n calls, in what Gen surely compiles of it: not in the
+    # functions, lambdas and classes it defines, nor in an if statement (which a constant test
+    # may leave out, but if __name__ == "__main__") nor after a return, raise or sys.exit() of its
+    # block, which may leave the rest unreachable
+    k = n.kind
+    if k == "def" or k == "lambda" or k == "class" or k == "subclass":
+        return
+    if k == "if":
+        t = n.kids[0]
+        if not (t.kind == "cmp" and t.s == "==" and t.kids[0].kind == "name" and t.kids[0].s == "__name__" and t.kids[1].kind == "str" and t.kids[1].s == "__main__"):
+            return
+        seed_calls(n.kids[1], out)
+        return
+    if k == "call" and n.kids[0].kind == "name":
+        out[n.kids[0].s] = True
+    for x in n.kids:
+        seed_calls(x, out)
+        if x.kind == "return" or x.kind == "raise" or (x.kind == "expr" and x.kids[0].kind == "call" and dotted(x.kids[0].kids[0]) in ["sys.exit", "exit", "quit"]):
+            break
+
+
+def surely_compiled(n: Node, fns: dict[str, Node]) -> dict[str, bool]:
+    # (local_classes) the main program's functions and methods (fns) that Gen surely compiles: a
+    # function that the module's code calls (seed_calls), or that such a function calls, and
+    # one that is no template (eager_def); a method that is none, of a class that takes part in
+    # no inheritance, is no template either (eager_def of its __init__) and has no decorator. A
+    # class statement directly in one of those is compiled, and was an error before Pystachy
+    # made classes of those in functions that may run more than once: making a class of one
+    # elsewhere could make code of the class's an error that nothing compiled before
+    out: dict[str, bool] = {}
+    bases: dict[str, bool] = {}
+    for st in n.kids:
+        for b in st.kids[1:] if st.kind == "subclass" else []:
+            bases[dotted(b)] = True
+    for st in n.kids:
+        if st.kind == "def" and fns.get(st.s, n) is st and eager_def(st, False):
+            out[st.s] = True
+        if st.kind == "class" and len(st.kids) == 1 and st.s not in bases:
+            ds = [d for d in st.kids[0].kids if d.kind == "def"]
+            if all(eager_def(d, True) for d in ds if d.s == "__init__"):
+                for d in ds:
+                    if fns.get(st.s + "." + d.s, n) is d and eager_def(d, True):
+                        out[st.s + "." + d.s] = True
+    calls: dict[str, bool] = {}
+    seed_calls(n, calls)
+    for key in out:
+        seed_calls(fns[key].kids[2], calls)  # (what a function compiled anyway calls is compiled)
+    grew = True
+    while grew:
+        grew = False
+        for nm in [x for x in calls]:
+            if nm in fns and fns[nm] is not n and nm not in out:
+                out[nm] = True
+                seed_calls(fns[nm].kids[2], calls)
+                grew = True
+    return out
+
+
+def multi_problem(key: str, d: Node, fns: dict[str, Node], n: Node, dyn: list[str]) -> str:
+    # (local_classes) why function key (def d), which may run more than once, cannot hold the
+    # classes its body's class statements make, each a class of the module, or "": every call's
+    # objects of them stay in that call (Gen.multirun_of), which is the only one of that function
+    # running: it is no generator and calls itself through no function or method its code names
+    # (a special method, which operators call, never: but __init__, which naming its class reaches)
+    nm = key[key.rfind(".") + 1 :]
+    if len(dyn) > 0:
+        return f"the program's {dyn[0]} may reach a function by a name it computes, as getattr(o, name) does; getattr(o, 'x') with a string literal does not"
+    if fns[key] is n:
+        return f"the module binds {key} more than once"
+    if len(d.kids) > 3:
+        return f"{key}() is decorated (or async)"
+    if nm.startswith("__") and nm.endswith("__") and nm != "__init__":
+        return f"{key}() is a special method, which Python may call where no code names it"
+    if own_yield(d.kids[2]):
+        return f"{key}() is a generator, whose calls may run at once"
+    if multi_recursive(key, fns, n):
+        return f"{key}() may call itself, through the functions and methods its code names, so that objects of two runs of its class statement could meet"
+    return ""
+
+
+# the special methods whose class statement or attribute reads would run them when it runs (once,
+# for each run of the class statement in CPython)
+MULTI_HOOKS = ["__init_subclass__", "__set_name__", "__class_getitem__", "__prepare__"]
+
+
+def class_target(t: Node, names: dict[str, str]) -> bool:
+    # (class_stores) is t, a target, an attribute of a class: of one of names (a function's
+    # classes), of cls, of type(...) or of an object's __class__; or a display of targets one is
+    if t.kind == "attr":
+        o = t.kids[0]
+        return (o.kind == "name" and (o.s in names or o.s == "cls" or o.s in names.values())) or (o.kind == "call" and o.kids[0].kind == "name" and o.kids[0].s == "type") or (o.kind == "attr" and o.s == "__class__")
+    if t.kind == "tuple" or t.kind == "list" or t.kind == "starred":
+        return any(class_target(k, names) for k in t.kids)
+    return False
+
+
+def class_stores(n: Node, names: dict[str, str]) -> int:
+    # (multi_class_problem) the line of a statement of code n that stores, deletes or sets an
+    # attribute of a class (class_target), or 0: a class inside a function that may run more than
+    # once has one class object, which a store would change for every run of its class statement
+    k = n.kind
+    targets = n.kids[:-1] if k == "assign" else n.kids[:1] if k == "augassign" or k == "annassign" or k == "for" or k == "walrus" else n.kids[1:] if k == "withitem" else n.kids if k == "del" else []
+    if any(class_target(t, names) for t in targets):
+        return n.line
+    if k == "call" and n.kids[0].kind == "name" and (n.kids[0].s == "setattr" or n.kids[0].s == "delattr") and len(n.kids) > 1 and class_target(mk("attr", "x", n.line, [n.kids[1]]), names):
+        return n.line
+    for x in n.kids:
+        line = class_stores(x, names)
+        if line != 0:
+            return line
+    return 0
+
+
+def multi_class_problem(st: Node, hoisted: dict[str, str], early: dict[str, bool]) -> str:
+    # (local_classes) why class statement st, inside a function that may run more than once, cannot
+    # be one class of the module, or "", beyond local_problem's reasons: one class object serves
+    # every run of the statement where nothing can tell them apart, so its bases are the
+    # function's other classes, object and builtin exceptions, whose methods keep no object (a
+    # class of the module's or of lib, an enum class's too, could keep one that Gen.multirun_of
+    # does not see: its methods take the object as their own class's), its class attributes and
+    # its methods' defaults are literal constants, which every run would make alike, and it
+    # defines no hook that each run of the statement would call
+    c = st.kids[0] if st.kind == "subclass" else st
+    for b in st.kids[1:] if st.kind == "subclass" else []:
+        nm = dotted(b)
+        if nm in hoisted or nm == "object" or (is_excname(nm) and "." not in nm and nm in early):
+            continue
+        return f"its base {nm if nm != '' else 'expression'}, which is not one of the function's classes, object or a builtin exception, may have methods that keep its objects"
+    for x in c.kids[0].kids:
+        if x.kind == "def" and x.s in MULTI_HOOKS:
+            return f"it defines {x.s}(), which each run of the class statement would call"
+        for p in x.kids[0].kids if x.kind == "def" else []:
+            for dv in p.kids[1:]:
+                if not is_const(dv):
+                    return f"a default of {x.s}() that is no literal constant, which each run of the class statement would evaluate again"
+        if (x.kind == "assign" or (x.kind == "annassign" and len(x.kids) == 3)) and not is_const(x.kids[-1]) and not slots_tuple(x):
+            return "a class attribute whose value is no literal constant, which each run of the class statement would evaluate again"
+    return ""
+
+
+def slots_tuple(st: Node) -> bool:
+    # (multi_class_problem) is class-body statement st __slots__ = a tuple of string literals,
+    # which every run of the class statement would make alike (a list could change)
+    v = st.kids[-1]
+    return st.kind == "assign" and st.kids[0].kind == "name" and st.kids[0].s == "__slots__" and (v.kind == "str" or (v.kind == "tuple" and all(x.kind == "str" for x in v.kids)))
+
+
+def multi_raises(n: Node, excs: dict[str, dict[str, bool]], tries: list[Node], why: list[str]) -> None:
+    # (local_classes) each raise of one of a function's classes that derive from a builtin
+    # exception (excs: each, and the names an except clause catches it by), in the function's code
+    # n inside tries (the try statements whose body holds it, innermost last; a with statement
+    # around it, whose __exit__ would take the exception, is a with node): LOCALRAISE takes its
+    # line where an except clause of one of those catches it, before any with statement, without
+    # binding a name to it by a builtin class's name (which no type would tell holds it) and
+    # without raising it again; else why takes the reason. A raise in a function or class the code holds
+    # (a method of the class, which may run where no try of the function is) is an error too, as is
+    # one of a name (raise e, which only Gen.exc_of's check sees)
+    k = n.kind
+    if k == "raise" and len(n.kids) > 0:
+        e = n.kids[0].kids[0] if n.kids[0].kind == "call" else n.kids[0]
+        if e.kind == "name" and e.s in excs:
+            reason = caught(e.s, excs, tries) if len(n.kids) == 1 else f"raise {e.s}(...) from ..., whose cause the exception would take along"
+            if reason == "":
+                LOCALRAISE[n.line] = True
+            elif len(why) == 0:
+                why.append(reason)
+        return
+    if k == "def" or k == "lambda" or k == "class" or k == "subclass":
+        for nm in excs:
+            if raises_name(n, nm) and len(why) == 0:
+                why.append(f"a function or method inside it raises {nm}, where no try of the function may catch it")
+        return
+    if k == "try":
+        multi_raises(n.kids[0], excs, tries + [n], why)
+        for x in n.kids[1:]:
+            multi_raises(x, excs, tries, why)
+        return
+    if k == "with":
+        for x in n.kids:
+            multi_raises(x, excs, tries + [mk("with", "", n.line, [])], why)
+        return
+    for x in n.kids:
+        multi_raises(x, excs, tries, why)
+
+
+def raises_name(n: Node, name: str) -> bool:
+    # (multi_raises) does code n hold a raise of name or of a call of it
+    if n.kind == "raise" and len(n.kids) > 0 and mentions(n.kids[0], [name]):
+        return True
+    for k in n.kids:
+        if raises_name(k, name):
+            return True
+    return False
+
+
+def caught(name: str, excs: dict[str, dict[str, bool]], tries: list[Node]) -> str:
+    # (multi_raises) why a raise of class name inside tries may leave the function, or ""
+    for t in reversed(tries):
+        if t.kind == "with":
+            return f"a with statement around the raise of {name} would pass it to its __exit__"
+        if t.s == "*":
+            return f"an except* clause around the raise of {name}"
+        for h in t.kids[1:]:
+            if h.kind != "except":
+                continue
+            typ = h.kids[0]
+            hit = typ.kind == "omit" or (typ.kind == "tuple" and any(dotted(x) in excs[name] for x in typ.kids)) or dotted(typ) in excs[name]
+            if not hit:
+                continue
+            if h.s != "" and not (typ.kind == "name" and typ.s in excs):
+                return f"except ... as {h.s} catches {name} by the name of a class that is not the function's, so that no type of {h.s} would tell that it holds {name}"
+            if has_bare_raise(h.kids[1]):
+                return f"the except clause that catches {name} raises it again"
+            return ""
+    return f"no try of the function catches the {name} it raises, which would leave the call that made its class"
+
+
+def has_bare_raise(n: Node) -> bool:
+    # (caught) does code n hold a bare raise outside the functions it defines
+    if n.kind == "raise" and len(n.kids) == 0:
+        return True
+    if n.kind == "def" or n.kind == "lambda" or n.kind == "class" or n.kind == "subclass":
+        return False
+    for k in n.kids:
+        if has_bare_raise(k):
+            return True
+    return False
+
+
+# the hidden field of a class inside a function that may run more than once that holds one of the
+# function's names its methods read (capture_rewrite), and its __init__'s parameter that takes it
+CAPFIELD = " cap."
+CAPARG = "_pys_cap_"
+# the decorators of such a class whose methods read the function's names: they add no __init__
+CAPTURE_DECOS = "total_ordering functools.total_ordering final typing.final".split()
+
+
+def bad_class_use(n: Node, name: str) -> bool:
+    # (capture_problem) does code n use class name otherwise than as a call's callee (name(...)),
+    # the class of isinstance() or issubclass(), an attribute's object (name.x, but __init__,
+    # __new__ and __call__), an operand of is, is not, == or !=, or in an annotation: a use that
+    # could make an object of it without the names its __init__ takes (capture_rewrite)
+    k = n.kind
+    if k == "name":
+        return n.s == name
+    if k == "call" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return any(bad_class_use(a, name) for a in n.kids[1:])
+    if k == "call" and n.kids[0].kind == "name" and (n.kids[0].s == "isinstance" or n.kids[0].s == "issubclass") and len(n.kids) == 3:
+        t = n.kids[2]
+        named = (t.kind == "name" and t.s == name) or (t.kind == "tuple" and all(x.kind == "name" or not bad_class_use(x, name) for x in t.kids))
+        return bad_class_use(n.kids[1], name) or (not named and bad_class_use(t, name))
+    if k == "attr" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return n.s == "__init__" or n.s == "__new__" or n.s == "__call__"
+    if k == "cmp" and (n.s == "is" or n.s == "is not" or n.s == "==" or n.s == "!="):
+        return any(not (x.kind == "name" and x.s == name) and bad_class_use(x, name) for x in n.kids)
+    if k == "def":
+        # (its annotations name the class: no use of it)
+        for p in n.kids[0].kids:
+            if any(bad_class_use(x, name) for x in p.kids[1:]):
+                return True
+        return bad_class_use(n.kids[2], name) or any(bad_class_use(x, name) for x in n.kids[3:])
+    if k == "annassign":
+        return bad_class_use(n.kids[0], name) or any(bad_class_use(x, name) for x in n.kids[2:])
+    return any(bad_class_use(x, name) for x in n.kids)
+
+
+def rebinds(n: Node, name: str) -> bool:
+    # (capture_problem) does code n of a function rebind its variable name: in the function's own
+    # scope, a del or a global declaration of it; anywhere but inside a function or lambda it
+    # holds, a walrus to it (which a comprehension's binds in the function); inside one, a nonlocal
+    # declaration of it. A parameter or a local of a function or lambda it holds is that one's own
+    # (bind_count counts the function's own assignments)
+    k = n.kind
+    if k == "nonlocal" and mentions(n, [name]):
+        return True
+    if k == "def" or k == "lambda" or k == "class" or k == "subclass":
+        return any(nested_nonlocal(x, name) for x in n.kids)
+    if (k == "del" or k == "global") and mentions(n, [name]):
+        return True
+    if k == "walrus" and len(n.kids) > 0 and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return True
+    return any(rebinds(x, name) for x in n.kids)
+
+
+def nested_nonlocal(n: Node, name: str) -> bool:
+    # (rebinds) does code n hold a nonlocal declaration of name
+    if n.kind == "nonlocal" and mentions(n, [name]):
+        return True
+    return any(nested_nonlocal(x, name) for x in n.kids)
+
+
+def names_bound(n: Node, name: str) -> bool:
+    # (capture_problem) does code n bind name anywhere, also in the functions, lambdas and
+    # comprehensions it holds, or declare it nonlocal or global, or delete it
+    k = n.kind
+    if (k == "nonlocal" or k == "global" or k == "del") and mentions(n, [name]):
+        return True
+    if (k == "def" or k == "class" or k == "subclass") and name in scope_names(n.kids[0] if k == "subclass" else n):
+        return True
+    if k == "lambda" and len([p for p in n.kids[0].kids if p.s == name]) > 0:
+        return True
+    if k == "listcomp" or k == "setcomp" or k == "dictcomp" or k == "asynccomp":
+        bound: list[str] = []
+        comp_names(n, bound)
+        if name in bound:
+            return True
+    return any(names_bound(x, name) for x in n.kids)
+
+
+def capture_problem(st: Node, j: int, body: list[Node], d: Node, caps: dict[str, bool]) -> str:
+    # (local_classes) why class statement st, statement j of the body of function d (that may run
+    # more than once), whose methods read d's names caps, cannot take them as hidden fields of
+    # its objects (capture_rewrite), or "". CPython's methods read each such name where they run,
+    # in the cell of the function's run that made their class: the same value as the one an
+    # object of the class took where it was made, if d binds the name once, as a parameter or by
+    # one assignment of its own before the class statement, and nothing binds it again. Only an
+    # instance method reads one (self is the object that holds it), not inside a function or
+    # lambda it holds; the class makes its objects by its name alone (C(...) in d after its
+    # statement, or in its own instance methods), has no base and no class derives from it
+    c = st.kids[0] if st.kind == "subclass" else st
+    params = [p.s for p in d.kids[0].kids]
+    for nm in sorted(caps):
+        if nm.startswith(CAPARG):
+            return f"it reads {nm}"
+        if nm in params:
+            if bind_count(body, nm) != 0 or any(rebinds(x, nm) for x in body):
+                return f"its methods read {nm}, which {d.s}() binds again"
+            continue
+        at = [i for i in range(len(body)) if ((body[i].kind == "assign" and len(body[i].kids) == 2) or (body[i].kind == "annassign" and len(body[i].kids) == 3)) and body[i].kids[0].kind == "name" and body[i].kids[0].s == nm]
+        if len(at) != 1 or at[0] > j or bind_count(body, nm) != (1 if body[at[0]].kind == "assign" else 2) or any(rebinds(x, nm) for x in body[:at[0]] + body[at[0] + 1 :]) or rebinds(body[at[0]].kids[-1], nm):
+            return f"its methods read {nm}, which {d.s}() does not bind once, unconditionally, before the class statement (they would read it where they run)"
+    for b in st.kids[1:] if st.kind == "subclass" else []:
+        if dotted(b) != "object":
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and it derives from {dotted(b)}"
+    if any(x.kind == "assign" and x.kids[0].kind == "name" and x.kids[0].s == "__slots__" for x in c.kids[0].kids):
+        return f"its methods read {', '.join(sorted(caps))}, names of the function, and its __slots__ leave no room for the fields that would hold them"
+    for x in c.kids[1:]:
+        if x.s not in CAPTURE_DECOS:
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and it has decorator @{x.s}"
+    for x in body[j + 1 :]:
+        for b in x.kids[1:] if x.kind == "subclass" else []:
+            if dotted(b) == c.s:
+                return f"its methods read {', '.join(sorted(caps))}, names of the function, and class {x.kids[0].s} derives from it"
+    for x in c.kids[0].kids:
+        if x.kind != "def":
+            continue
+        reads: dict[str, bool] = {}
+        local_reads(x, reads)
+        own = scope_names(x)
+        read = [nm for nm in caps if nm in reads and nm not in own]
+        static = any(dd.s == "staticmethod" or dd.s == "classmethod" for dd in x.kids[3:])
+        if len(read) > 0 and (static or len(x.kids[0].kids) == 0 or x.kids[0].kids[0].kind != "param"):
+            return f"{x.s}() reads {read[0]}, a name of the function, but is no instance method, whose object would hold it"
+        for nm in read:
+            if names_bound(x.kids[2], nm) or nested_fn_reads(x.kids[2], nm):
+                return f"{x.s}() reads {nm}, a name of the function, inside a function or lambda, or where a comprehension binds it"
+        if (x.s == "__new__" or (x.s == "__init__" and len(x.kids) > 3)):
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and it defines {x.s}() otherwise than an undecorated __init__, which would take them too"
+        if constructs(x.kids[2], c.s) and (static or len(x.kids[0].kids) == 0):
+            return f"{x.s}() makes an object of it, but is no instance method, whose object would give it the function's names"
+        if len(x.kids[0].kids) > 0 and self_makes(x.kids[2], x.kids[0].kids[0].s):
+            return f"{x.s}() makes an object of its class through cls, type() or __class__, which would not give it the function's names"
+    for x in body[j + 1 :]:
+        for m in [y for y in (x.kids[0].kids[0].kids if x.kind == "subclass" else x.kids[0].kids if x.kind == "class" else []) if y.kind == "def"]:
+            if constructs(m, c.s):
+                return f"a method of class {x.s} makes an object of it, which would not take the function's names"
+    for x in body[j + 1 :] + [y for y in c.kids[0].kids if y.kind == "def"]:
+        if starred_make(x, c.s):
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and a call {c.s}(*...) or {c.s}(**...) makes an object of it"
+        if bad_class_use(x, c.s):
+            return f"its methods read {', '.join(sorted(caps))}, names of the function, and its class object is used as a value, which could make an object without them"
+    return ""
+
+
+def nested_fn_reads(n: Node, name: str) -> bool:
+    # (capture_problem) does code n hold a function or lambda that reads name
+    if n.kind == "def" or n.kind == "lambda":
+        return mentions(n, [name])
+    return any(nested_fn_reads(x, name) for x in n.kids)
+
+
+def constructs(n: Node, name: str) -> bool:
+    # (capture_problem) does code n call class name, name(...)
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return True
+    return any(constructs(x, name) for x in n.kids)
+
+
+def self_makes(n: Node, me: str) -> bool:
+    # (capture_problem) does code n call me (a class method's cls), type(...) or an __class__
+    f = n.kids[0] if n.kind == "call" else None
+    if f is not None and ((f.kind == "name" and f.s == me) or (f.kind == "call" and f.kids[0].kind == "name" and f.kids[0].s == "type") or (f.kind == "attr" and f.s == "__class__")):
+        return True
+    return any(self_makes(x, me) for x in n.kids)
+
+
+def starred_make(n: Node, name: str) -> bool:
+    # (capture_problem) does code n call class name with *args or **kwargs
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == name and any(a.kind == "starred" or a.kind == "dstarred" for a in n.kids[1:]):
+        return True
+    return any(starred_make(x, name) for x in n.kids)
+
+
+def cap_reads(n: Node, caps: dict[str, bool], me: str) -> None:
+    # (capture_rewrite) each read of one of caps in method code n as me's hidden field of it
+    # (not in annotations, which are never evaluated there)
+    k = n.kind
+    if k == "name" and n.s in caps:
+        n.kind = "attr"
+        n.s = CAPFIELD + n.s
+        put_kids(n, [mk("name", me, n.line, [])])
+        return
+    if k == "def":
+        for p in n.kids[0].kids:
+            for x in p.kids[1:]:
+                cap_reads(x, caps, me)
+        for x in n.kids[2:]:
+            cap_reads(x, caps, me)
+        return
+    if k == "annassign":
+        cap_reads(n.kids[0], caps, me)
+        for x in n.kids[2:]:
+            cap_reads(x, caps, me)
+        return
+    for x in n.kids:
+        cap_reads(x, caps, me)
+
+
+def cap_calls(n: Node, name: str, args: list[Node]) -> None:
+    # (capture_rewrite) each call name(...) in code n as name(args..., ...)
+    for x in n.kids:
+        cap_calls(x, name, args)
+    if n.kind == "call" and n.kids[0].kind == "name" and n.kids[0].s == name:
+        put_kids(n, n.kids[:1] + [clone(a) for a in args] + n.kids[1:])
+
+
+def capture_rewrite(st: Node, j: int, body: list[Node], d: Node, caps: dict[str, bool]) -> None:
+    # (local_classes) class statement st, statement j of the body of function d, whose methods
+    # read d's names caps (capture_problem): each object of it takes them as hidden fields
+    # (CAPFIELD), which its __init__ stores first from parameters of its own before any other
+    # (CAPARG: an __init__ of its own where it had none), from d's names where d makes it and
+    # from its own fields where its methods do; its methods read the fields. A mutable value is
+    # the same object, as CPython's cell holds it
+    c = st.kids[0] if st.kind == "subclass" else st
+    names = sorted(caps)
+    line = st.line
+    anns: dict[str, Node] = {}
+    for p in d.kids[0].kids:
+        if p.s in caps and p.kind == "param":
+            anns[p.s] = p.kids[0]
+    for x in body[:j]:
+        if x.kind == "annassign" and x.kids[0].kind == "name" and x.kids[0].s in caps:
+            anns[x.kids[0].s] = x.kids[1]
+    init: Node | None = None
+    for x in c.kids[0].kids:
+        if x.kind != "def":
+            continue
+        if x.s == "__init__":
+            init = x
+        if any(dd.s == "staticmethod" or dd.s == "classmethod" for dd in x.kids[3:]):
+            continue
+        me = x.kids[0].kids[0].s
+        own = scope_names(x)  # (a method's own names, its parameters among them: none of the function's)
+        cap_reads(x, {nm: True for nm in caps if nm not in own}, me)
+        cap_calls(x.kids[2], c.s, [mk("attr", CAPFIELD + nm, line, [mk("name", me, line, [])]) for nm in names])
+    if init is None:
+        noann = mk("noann", "", line, [])
+        init = mk("def", "__init__", line, [mk("params", "0,-1", line, [mk("param", "self", line, [noann, clone(noann)])]), mk("None", "", line, []), mk("block", "", line, [])])
+        put_kids(c.kids[0], c.kids[0].kids + [init])
+    ps = init.kids[0]
+    me = ps.kids[0].s
+    new = [mk("param", CAPARG + nm, line, [clone(anns[nm]) if nm in anns else mk("noann", "", line, []), mk("noann", "", line, [])]) for nm in names]
+    put_kids(ps, ps.kids[:1] + new + ps.kids[1:])
+    marks = ps.s.split(",")
+    posonly = int(marks[0])
+    kwonly = int(marks[1])
+    ps.s = f"{posonly + len(names) if posonly > 0 else 0},{kwonly + len(names) if kwonly >= 0 else -1}"
+    stores = [mk("assign", "", line, [mk("attr", CAPFIELD + nm, line, [mk("name", me, line, [])]), mk("name", CAPARG + nm, line, [])]) for nm in names]
+    blk = init.kids[2]
+    doc = 1 if len(blk.kids) > 0 and blk.kids[0].kind == "expr" and blk.kids[0].kids[0].kind == "str" else 0
+    put_kids(blk, blk.kids[:doc] + stores + blk.kids[doc:])
+    for x in body[j + 1 :]:
+        cap_calls(x, c.s, [mk("name", nm, line, []) for nm in names])
+
+
 def local_classes(n: Node) -> list[str]:
     # each class statement directly in the body of a main program's function that runs at most once
     # (once_functions), whose class statement then runs at most once too: a class of the module,
@@ -735,7 +1322,12 @@ def local_classes(n: Node) -> list[str]:
     # statement comes just before the module statement during which F runs, as nothing it does (its
     # inert decorators, bases and body: local_problem) tells when it runs; the code of F that runs
     # after it reads it by that name. One class object is all CPython makes too. The methods whose
-    # running once this assumes (a module of lib calling such a name is an error: Loader.program)
+    # running once this assumes (a module of lib calling such a name is an error: Loader.program).
+    # Those of a function that may run more than once, where every run's class would be alike
+    # (multi_problem, multi_class_problem) and no object of one leaves the run that made it
+    # (multi_raises here; Gen.multirun_of, by the types that hold them): also one class of the
+    # module (MULTIRUN), whose statement comes just before the function's module statement (its
+    # bases and decorators are names bound before it: multi_class_problem)
     fns: dict[str, Node] = {}
     dyn: list[str] = []
     once = once_functions(n, fns, dyn)
@@ -744,19 +1336,38 @@ def local_classes(n: Node) -> list[str]:
     deleted(n.kids, rebound)
     before: dict[int, list[Node]] = {}
     assumed: list[str] = []
-    for key in fns:
-        for st in fns[key].kids[2].kids if key not in once and fns[key] is not n else []:
-            if st.kind == "class" or st.kind == "subclass":
-                LOCALWHY[st.line] = f"{key}() is no function that runs at most once, whose one call (outside loops, comprehensions and lambdas) the module's code or such a function makes: each run of the class statement makes a new class" + (f" (and the program's {dyn[0]} may reach a function by a name it computes, as getattr(o, name) does; getattr(o, 'x') with a string literal does not)" if len(dyn) > 0 else "")
+    at: dict[str, int] = {}  # (each function's: the module statement before which its classes come)
+    surely: dict[str, bool] = {}
+    if any(key not in once and fns[key] is not n and has_class(fns[key].kids[2]) for key in fns):
+        surely = surely_compiled(n, fns)
     for key in once:
+        at[key] = once[key]
+    for key in fns:
+        if key in once or fns[key] is n or not has_class(fns[key].kids[2]):
+            continue
+        why = multi_problem(key, fns[key], fns, n, dyn)
+        if why == "" and key not in surely:
+            why = f"Pystachy cannot tell that the program compiles {key}(): no code of the module calls it outside an if statement, and it is a template, whose parameters or result lack builtin annotations, or a method of a class that is"
+        if why == "":
+            at[key] = top_index(n, key)
+            continue
+        for st in fns[key].kids[2].kids:
+            if st.kind == "class" or st.kind == "subclass":
+                LOCALWHY[st.line] = f"{key}() is no function that runs at most once, whose one call (outside loops, comprehensions and lambdas) the module's code or such a function makes: each run of the class statement makes a new class (and {why})"
+    for key in fns:
+        if fns[key] is not n:
+            for st in fns[key].kids[2].kids:
+                nested_why(st, key, "")
+    for key in at:
         d = fns[key]
         body = d.kids[2].kids
+        multi = key not in once
         if len([x for x in body if x.kind == "class" or x.kind == "subclass"]) == 0:
             continue
         # (the module's names that the statements before the one that runs the function bind, and no
         # function rebinds: what they are when its class statements run; and builtins it never binds)
         early: dict[str, bool] = {}
-        for i in range(once[key]):
+        for i in range(at[key]):
             x = n.kids[i]
             if x.kind == "def" or x.kind == "class" or x.kind == "subclass":
                 early[x.s] = True
@@ -773,27 +1384,71 @@ def local_classes(n: Node) -> list[str]:
         flocals = scope_names(d)
         decl: dict[str, bool] = {}
         globals_in(body, decl)
+        whys: dict[int, str] = {}
+        capsof: dict[int, dict[str, bool]] = {}  # (of a function that may run more than once: capture_rewrite)
         hoisted: dict[str, str] = {}
+        excs: dict[str, dict[str, bool]] = {}  # (of a function that may run more than once: multi_raises)
+        for j in range(len(body)):
+            st = body[j]
+            if st.kind != "class" and st.kind != "subclass":
+                continue
+            c = st.kids[0] if st.kind == "subclass" else st
+            caps: dict[str, bool] = {}
+            why = local_problem(st, j, body, d, flocals, hoisted, early, caps)
+            if why == "" and len(caps) > 0:
+                why = capture_problem(st, j, body, d, caps)
+                capsof[st.line] = caps
+            if why == "" and st.s in decl:
+                why = f"{key}() declares {st.s} global"
+            if why == "" and multi:
+                why = multi_class_problem(st, hoisted, early)
+            if why == "" and multi and any(x.kind == "return" or x.kind == "raise" for x in body[:j]):
+                why = f"a return or raise of {key}() comes before it, so that nothing may compile it"
+            if why != "":
+                whys[st.line] = why
+                continue
+            hoisted[c.s] = key + LOCALS + c.s
+            catches: dict[str, bool] = {c.s: True}
+            for b in st.kids[1:] if st.kind == "subclass" else []:
+                for nm in excs.get(dotted(b), exc_names(dotted(b))):
+                    catches[nm] = True
+            if len(catches) > 1:
+                excs[c.s] = catches
+        if multi and len(hoisted) > 0:
+            # (what no class of the function may do, whose one class object every run shares: a
+            # class's attribute stored after the class statement; a raise of one that leaves the run)
+            line = class_stores(d.kids[2], hoisted)
+            reasons: list[str] = []
+            if line != 0:
+                reasons.append(f"its code stores an attribute of a class (line {line % LINES}), which would change the class of every run")
+            multi_raises(d.kids[2], excs, [], reasons)
+            if len(reasons) > 0:
+                for j in range(len(body)):
+                    if body[j].line not in whys and (body[j].kind == "class" or body[j].kind == "subclass"):
+                        whys[body[j].line] = f"{key}() may run more than once, making a new class each time, and {reasons[0]}"
+                hoisted = {}
+        hoisted2: dict[str, str] = {}
         keep: list[Node] = []
         for j in range(len(body)):
             st = body[j]
-            why = local_problem(st, j, body, d, flocals, hoisted, early) if st.kind == "class" or st.kind == "subclass" else ""
-            if why == "" and (st.kind == "class" or st.kind == "subclass") and st.s in decl:
-                why = f"{key}() declares {st.s} global"
-            if why != "":
-                LOCALWHY[st.line] = why
-            if (st.kind == "class" or st.kind == "subclass") and why == "":
+            if st.line in whys:
+                LOCALWHY[st.line] = whys[st.line]
+            if (st.kind == "class" or st.kind == "subclass") and st.line not in whys and len(hoisted) > 0:
                 c = st.kids[0] if st.kind == "subclass" else st
+                if st.line in capsof:
+                    capture_rewrite(st, j, body, d, capsof[st.line])
                 name = key + LOCALS + c.s
-                hoisted[c.s] = name
-                local_rename(st, hoisted)  # (its own name, and its siblings' before it)
+                hoisted2[c.s] = name
+                local_rename(st, hoisted2)  # (its own name, and its siblings' before it)
                 c.s = name
                 st.s = name
-                before[once[key]] = before.get(once[key], []) + [st]
-                if "." in key:
+                before[at[key]] = before.get(at[key], []) + [st]
+                if multi:
+                    MULTIRUN[name] = key
+                elif "." in key:
                     assumed.append(key[key.rfind(".") + 1 :])
                 continue
-            local_rename(st, hoisted)
+            local_rename(st, hoisted2)
             keep.append(st)
         d.kids[2].kids = keep if len(keep) > 0 else [mk("pass", "", d.line, [])]
     if len(before) > 0:
@@ -801,8 +1456,64 @@ def local_classes(n: Node) -> list[str]:
         for i in range(len(n.kids)):
             out += before.get(i, [])
             out.append(n.kids[i])
+        out += before.get(len(n.kids), [])
         n.kids = out
     return assumed
+
+
+# the statements whose blocks a class statement inside a function may be in, by kind, as
+# nested_why names them
+BLOCKS = {"for": "a for loop", "while": "a while loop", "if": "an if statement", "try": "a try statement", "with": "a with statement", "match": "a match statement", "async": "an async statement"}
+
+
+def nested_why(n: Node, key: str, where: str) -> None:
+    # (local_classes) LOCALWHY of each class statement in code n of function key that is not
+    # directly in key's body (where names what holds it: a block's statement or a function in
+    # key), where none is given: CPython runs it each time that block or function runs, or never,
+    # which no one class of the module serves
+    k = n.kind
+    if k == "class" or k == "subclass":
+        if where != "" and n.line not in LOCALWHY:
+            LOCALWHY[n.line] = f"its statement is inside {where}, which may run it more than once or not at all: Pystachy makes a class only of a class statement directly in a function's body"
+        return
+    if k == "lambda":
+        return
+    if k == "def":
+        where = f"{n.s}(), a function in {key}()"
+    elif k in BLOCKS:
+        where = f"{BLOCKS[k]} of {key}()"
+    for x in n.kids:
+        nested_why(x, key, where)
+
+
+def has_class(body: Node) -> bool:
+    # (local_classes) does block body hold a class statement among its statements
+    return any(x.kind == "class" or x.kind == "subclass" for x in body.kids)
+
+
+def top_index(n: Node, key: str) -> int:
+    # (local_classes) the module statement of n that defines function key (F, or K.F: class K's)
+    name = key[: key.find(".")] if "." in key else key
+    for i in range(len(n.kids)):
+        st = n.kids[i]
+        c = st.kids[0] if st.kind == "subclass" else st
+        if (st.kind == "def" and st.s == name) or ((st.kind == "class" or st.kind == "subclass") and c.s == name):
+            return i
+    return len(n.kids) - 1
+
+
+def exc_names(name: str) -> dict[str, bool]:
+    # (local_classes) the names an except clause catches an object of builtin exception class
+    # name by: its own and its bases', BaseException's last; none for another name
+    out: dict[str, bool] = {}
+    todo = [name] if is_excname(name) and "." not in name else []
+    while len(todo) > 0:
+        nm = todo.pop()
+        out[nm] = True
+        for b in EXCBASES.get(nm, "").split(","):
+            if b != "" and b not in out:
+                todo.append(b)
+    return out
 
 
 def enum_based(st: Node, enums: dict[str, str], kinds: dict[str, bool]) -> bool:
@@ -2602,7 +3313,7 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
     # NamedTemporaryFile() through a name of mods (tempfile.TemporaryFile(...)) or funcs (bound by
     # from tempfile import ...), whose mode is a literal or which gives none (a binary file's
     # "w+b"), of gettempdir() without arguments, of mkstemp(), or of mkdtemp() with arguments (the
-    # builtin's takes none), without a star argument; else ""
+    # builtin's takes none), or of TemporaryDirectory(), without a star argument; else ""
     if n.kind != "call" or len(n.kids) == 0:
         return ""
     f = n.kids[0]
@@ -2613,7 +3324,7 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
         what = funcs[f.s]
     if what == "gettempdir":
         return "_pys_tempfile_gettempdir" if len(n.kids) == 1 else ""
-    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1):
+    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1) or what == "TemporaryDirectory":
         return "" if any([a.kind == "starred" or a.kind == "dstar" for a in n.kids[1:]]) else "_pys_tempfile_" + what
     if what != "TemporaryFile" and what != "NamedTemporaryFile":
         return ""
@@ -2659,8 +3370,9 @@ def bare_calls(n: Node, name: str) -> int:
 
 def tempfile_calls(n: Node) -> None:
     # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
-    # mode is a literal or which give none, of gettempdir() and mkstemp(), and of mkdtemp() with
-    # arguments (without, it is the builtin's, as the compiler's own call is), through a name that a top-level
+    # mode is a literal or which give none, of gettempdir() and mkstemp(), of mkdtemp() with arguments
+    # (without, it is the builtin's, as the compiler's own call is), and of TemporaryDirectory()
+    # (lib/_pystachy_tempdir.py's class, whose module only such a call loads), through a name that a top-level
     # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
     # tempfile import NamedTemporaryFile as N), where tempfile is the builtin module (no module of
     # the program's own replaces it): each is made a call of the TEMPCALLS name for its
@@ -2677,7 +3389,7 @@ def tempfile_calls(n: Node) -> None:
             if a.kind != "alias" or len(a.kids) == 0:
                 continue
             mod = st.s == "" and a.kids[0].s == "tempfile"
-            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp"]
+            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp", "tempfile.TemporaryDirectory"]
             if (not mod and not fn) or bind_count(n.kids, a.s) != 2 or local_binds(n, a.s):
                 continue
             if mod:
@@ -2712,8 +3424,11 @@ def tempfile_calls(n: Node) -> None:
     while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
         at += 1
     first = min([used[k] for k in used])
-    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in TEMPCALLS if k in used]) + "\n"
-    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
+    files = [k for k in TEMPCALLS if k in used and k != "_pys_tempfile_TemporaryDirectory"]
+    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in files]) + "\n" if len(files) > 0 else ""
+    if "_pys_tempfile_TemporaryDirectory" in used:
+        src += "from _pystachy_tempdir import TemporaryDirectory as _pys_tempfile_TemporaryDirectory\n"
+    n.kids = n.kids[:at] + Parser(Lexer(src, first).file()).module().kids + n.kids[at:]
 
 
 def bytearray_import(n: Node) -> None:
@@ -2769,6 +3484,141 @@ def strptime_import(n: Node) -> None:
     line = n.kids[at].line if at < len(n.kids) else n.line
     src = "import _strptime as _pys_strptime\n"
     n.kids = n.kids[:at] + [Parser(Lexer(src, line).file()).module().kids[0]] + n.kids[at:]
+
+
+def os_stat_name(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
+    # (os_stat_calls) the OSSTATS name for call n of the builtin os's stat() or lstat() through a name
+    # of mods (os.stat(...)) or funcs (bound by from os import stat), without a star argument or a
+    # keyword other than path and follow_symlinks (dir_fd stays os's, which the compiler rejects); else ""
+    if n.kind != "call" or len(n.kids) == 0:
+        return ""
+    f = n.kids[0]
+    what = ""
+    if f.kind == "attr" and len(f.kids) == 1 and f.kids[0].kind == "name" and f.kids[0].s in mods:
+        what = f.s
+    elif f.kind == "name" and f.s in funcs:
+        what = funcs[f.s]
+    if what != "stat" and what != "lstat":
+        return ""
+    for a in n.kids[1:]:
+        if a.kind == "starred" or a.kind == "dstar" or (a.kind == "kw" and a.s != "path" and a.s != "follow_symlinks"):
+            return ""
+    return "_pys_os_" + what
+
+
+def os_stat_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], sites: list[Node]) -> None:
+    # (os_stat_calls) the calls in tree n that os_stat_name() names
+    for k in n.kids:
+        os_stat_sites(k, mods, funcs, sites)
+    if os_stat_name(n, mods, funcs) != "":
+        sites.append(n)
+
+
+def os_stat_result_ref(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> bool:
+    # (os_stat_calls) whether n reads the builtin os's stat_result: os.stat_result through a name of
+    # mods, or a name of funcs that from os import stat_result binds
+    if n.kind == "attr" and n.s == "stat_result" and len(n.kids) == 1 and n.kids[0].kind == "name" and n.kids[0].s in mods:
+        return True
+    return n.kind == "name" and n.s in funcs and funcs[n.s] == "stat_result"
+
+
+def os_stat_result_refs(n: Node, mods: dict[str, bool], funcs: dict[str, str], refs: list[Node]) -> None:
+    # (os_stat_result_sites) the reads of os's stat_result in annotation n
+    if os_stat_result_ref(n, mods, funcs):
+        refs.append(n)
+        return
+    for k in n.kids:
+        os_stat_result_refs(k, mods, funcs, refs)
+
+
+def os_stat_result_sites(n: Node, mods: dict[str, bool], funcs: dict[str, str], refs: list[Node]) -> None:
+    # (os_stat_calls) the reads of os's stat_result in tree n where CPython's is a class that nothing
+    # calls, subclasses or reads an attribute of: in a def's annotations and an annotated
+    # assignment's, and as the second argument of isinstance() and issubclass() (or in its tuple)
+    if n.kind == "def":
+        for prm in n.kids[0].kids:
+            os_stat_result_refs(prm.kids[0], mods, funcs, refs)
+        os_stat_result_refs(n.kids[1], mods, funcs, refs)
+    elif n.kind == "annassign" and len(n.kids) > 1:
+        os_stat_result_refs(n.kids[1], mods, funcs, refs)
+    elif (n.kind == "call" and len(n.kids) == 3 and n.kids[0].kind == "name" and (n.kids[0].s == "isinstance" or n.kids[0].s == "issubclass")
+          and n.kids[1].kind not in ["kw", "starred", "dstar"] and n.kids[2].kind not in ["kw", "starred", "dstar"]):
+        second = n.kids[2]
+        for e in second.kids if second.kind == "tuple" else [second]:
+            if os_stat_result_ref(e, mods, funcs):
+                refs.append(e)
+    for k in n.kids:
+        os_stat_result_sites(k, mods, funcs, refs)
+
+
+def os_stat_calls(n: Node) -> None:
+    # the calls of the builtin os's stat() and lstat() in module body n, a module of the program's
+    # (lib's, whose genericpath and posixpath call them in functions that programs using those
+    # modules do not compile, keep os's), through a name that only top-level imports bind (import
+    # os, import os.path, import os as o, from os import stat as s):
+    # each is made a call of the OSSTATS name for its function, lib/_pystachy_osstat.py's, and each read
+    # of os.stat_result as a class (os_stat_result_sites) that name for the class, imported
+    # after the module's docstring and __future__ imports; a from import whose name is only called so
+    # drops it. Another use stays os's, which the compiler rejects as before
+    mods: dict[str, bool] = {}
+    funcs: dict[str, str] = {}
+    imports: dict[str, int] = {}  # (how many import statements bind each name so)
+    for st in n.kids:
+        for a in st.kids if st.kind == "import" else NOKIDS:
+            if a.kind != "alias" or len(a.kids) != 2:
+                continue
+            mod = st.s == "" and (a.kids[1].s == "os" or (a.s == "os" and a.kids[1].s.startswith("os.")))
+            fn = st.s == "from" and a.kids[1].s == "os" and (a.kids[0].s == "os.stat" or a.kids[0].s == "os.lstat" or a.kids[0].s == "os.stat_result")
+            if not mod and not fn:
+                continue
+            imports[a.s] = (imports[a.s] if a.s in imports else 0) + 1
+            if mod:
+                mods[a.s] = True
+            else:
+                funcs[a.s] = a.kids[0].s[len("os."):]
+    for nm in list(imports):
+        if bind_count(n.kids, nm) != 2 * imports[nm] or local_binds(n, nm) or (nm in mods and nm in funcs):
+            if nm in mods:
+                del mods[nm]
+            if nm in funcs:
+                del funcs[nm]
+    if len(mods) == 0 and len(funcs) == 0:
+        return
+    sites: list[Node] = []
+    os_stat_sites(n, mods, funcs, sites)
+    refs: list[Node] = []
+    os_stat_result_sites(n, mods, funcs, refs)
+    for nm in list(funcs):
+        made = len([c for c in sites if c.kids[0].kind == "name" and c.kids[0].s == nm]) + len([r for r in refs if r.kind == "name" and r.s == nm])
+        if name_reads(n, nm) != made:
+            del funcs[nm]  # (named other than by a call that can be made or as a class: os's name, rejected as before)
+    sites = [c for c in sites if c.kids[0].kind == "attr" or c.kids[0].s in funcs]
+    refs = [r for r in refs if r.kind == "attr" or r.s in funcs]
+    if len(sites) == 0 and len(refs) == 0:
+        return
+    used: dict[str, int] = {}
+    for c in sites:
+        name = os_stat_name(c, mods, funcs)
+        c.kids[0] = mk("name", name, c.kids[0].line, [])
+        if name not in used or c.line < used[name]:
+            used[name] = c.line
+    for r in refs:
+        # (a class, os.stat_result: lib/_pystachy_osstat.py's, the name of r's node in place)
+        r.kind = "name"
+        r.s = "_pys_os_stat_result"
+        r.kids = []
+        if r.s not in used or r.line < used[r.s]:
+            used[r.s] = r.line
+    for st in n.kids:
+        if st.kind == "import" and st.s == "from":
+            st.kids = [a for a in st.kids if a.kind != "alias" or a.s not in funcs or len(a.kids) != 2 or a.kids[1].s != "os"]
+    n.kids = [st for st in n.kids if st.kind != "import" or st.s != "from" or len(st.kids) > 0]
+    at = 1 if len(n.kids) > 0 and n.kids[0].kind == "expr" and n.kids[0].kids[0].kind == "str" else 0
+    while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
+        at += 1
+    first = min([used[k] for k in used])
+    src = "from _pystachy_osstat import " + ", ".join([OSSTATS[k] + " as " + k for k in OSSTATS if k in used]) + "\n"
+    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
 
 
 def import_family(n: Node, fam: dict[str, bool]) -> bool:
@@ -2829,6 +3679,8 @@ class LoadedTables:
         self.enums: dict[int, str] = {}
         self.nested: dict[int, list[str]] = {}
         self.localwhy: dict[int, str] = {}
+        self.multirun: dict[str, str] = {}
+        self.localraise: dict[int, bool] = {}
         self.ordered: dict[int, str] = {}
         self.dynfiles: dict[int, bool] = {}
         self.staticfiles: dict[int, bool] = {}
@@ -2842,6 +3694,8 @@ def loaded_tables() -> LoadedTables:
     t.enums = ENUMCLASSES.copy()
     t.nested = NESTED.copy()
     t.localwhy = LOCALWHY.copy()
+    t.multirun = MULTIRUN.copy()
+    t.localraise = LOCALRAISE.copy()
     t.ordered = ORDERED.copy()
     t.dynfiles = DYNFILES.copy()
     t.staticfiles = STATICFILES.copy()
@@ -2859,6 +3713,10 @@ def restore_tables(t: LoadedTables) -> None:
     NESTED.update(t.nested)
     LOCALWHY.clear()
     LOCALWHY.update(t.localwhy)
+    MULTIRUN.clear()
+    MULTIRUN.update(t.multirun)
+    LOCALRAISE.clear()
+    LOCALRAISE.update(t.localraise)
     ORDERED.clear()
     ORDERED.update(t.ordered)
     DYNFILES.clear()
@@ -3018,6 +3876,8 @@ class Loader:
         ENUMCLASSES.clear()
         NESTED.clear()
         LOCALWHY.clear()
+        MULTIRUN.clear()
+        LOCALRAISE.clear()
         ORDERED.clear()
         DYNFILES.clear()
         OBJSTORE.clear()
@@ -3030,6 +3890,7 @@ class Loader:
         m.body = self.parse_source(src, 1)
         tb_import(m.body)
         tempfile_calls(m.body)
+        os_stat_calls(m.body)
         binary_opens(m.body)
         self.libstrptime = not self.rtmode and len(self.dirs) > 0 and self.lib_module("datetime") and self.lib_module("_strptime")
         if not self.rtmode and len(self.dirs) > 0:
@@ -3480,6 +4341,8 @@ class Loader:
         tb_import(self.parsed[key])
         safepoint()
         tempfile_calls(self.parsed[key])
+        if not self.in_lib(path):
+            os_stat_calls(self.parsed[key])  # (lib's own, CPython's genericpath and posixpath, keep os's)
         binary_opens(self.parsed[key])
         if not self.rtmode and len(self.dirs) > 0:
             bytearray_import(self.parsed[key])
@@ -5942,6 +6805,12 @@ class Loader:
                         # it has, else left as it was, unbound where nothing else bound it)
                         later = True
                         copies[-1] = mk("if", "", line, [mk("exportbound", src.q + x, line, []), mk("block", "", line, [copies[-1]]), mk("block", "", line, [])])
+                    if not later and not mine and k == "v":
+                        # (a variable copied as it is, which src's code, still running the import
+                        # that runs this one, may not have bound: the copy raises ImportError
+                        # there, which an optional import's handlers catch, as for a from-import
+                        # of a name: early_take, guarded)
+                        self.early_take(m, src, x, k, infn)
                     took.append(" " if mine else x if k != "v" else "")
                     # Aliases may acquire a flag only after late_aliases. Other imports check
                     # only existing source flags: from . import submodule must not check the

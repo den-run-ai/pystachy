@@ -1,0 +1,9 @@
+KeyError(b'z')
+pop KeyError(b'z') b'z'
+del KeyError(b'z') b'z'
+aug KeyError(b'z') b'z'
+remove KeyError(b'q')
+tuple KeyError((b'p', 2))
+1 1 0 0
+str KeyError('y')
+[exit 1]

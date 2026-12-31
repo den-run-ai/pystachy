@@ -12441,6 +12441,9 @@ def pys_mpz_bit_length(a: _rt.Ptr) -> int: ...
 def pys_mpz_from_int(value: int) -> _rt.Ptr: ...
 def pys_mpz_from_str(s: str, base: int) -> _rt.Ptr: ...
 def pys_mpz_str(a: _rt.Ptr) -> str: ...
+def pys_int_to_bytes(x: int, length: int, order: str, sign: int) -> str: ...
+def pys_mpz_to_bytes(a: _rt.Ptr, length: int, order: str, sign: int) -> str: ...
+def pys_mpz_from_bytes(b: str, order: str, sign: int) -> _rt.Ptr: ...
 
 
 @_rt.inline
@@ -12679,6 +12682,19 @@ def pys_big_cmp_float(lo: int, hi: _rt.Ptr, d: float) -> int:
 
 def pys_big_str(lo: int, hi: _rt.Ptr) -> str:
     return pys_mpz_str(hi) if not _rt.null(hi) else pys_str_int(lo)
+
+
+def pys_big_to_bytes(lo: int, hi: _rt.Ptr, length: int, order: str, sign: int) -> str:
+    # x.to_bytes(length, order, signed=sign) of a promoting int: runtime.c's, of either form
+    return pys_mpz_to_bytes(hi, length, order, sign) if not _rt.null(hi) else pys_int_to_bytes(lo, length, order, sign)
+
+
+@_rt.unchecked
+def pys_big_from_bytes(b: str, order: str, sign: int) -> tuple[int, _rt.Ptr]:
+    # int.from_bytes(b, order, signed=sign) in a module whose ints promote: its value, demoted
+    # where it fits
+    lo, hi = big_of(pys_mpz_from_bytes(b, order, sign))
+    return lo, hi
 
 
 @_rt.unchecked

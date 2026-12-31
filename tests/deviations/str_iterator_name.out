@@ -1,0 +1,3 @@
+str_ascii_iterator True
+str_ascii_iterator str_ascii_iterator ['h', 'é']
+[exit 0]

@@ -5,7 +5,7 @@
       "case": "tests/programs/classes/class_templates.py",
       "mode": "jit",
       "category": "unsupported-inference",
-      "diagnostic": "tests/programs/classes/class_templates.py:193: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:203)",
+      "diagnostic": "tests/programs/classes/class_templates.py:194: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:204)",
       "reason": "Recursive unannotated Chain construction specializes int and promoting-int arguments to different nested layouts; assigning x.next back to x is rejected.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
@@ -13,7 +13,7 @@
       "case": "tests/programs/classes/class_templates.py",
       "mode": "aot",
       "category": "unsupported-inference",
-      "diagnostic": "tests/programs/classes/class_templates.py:193: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:203)",
+      "diagnostic": "tests/programs/classes/class_templates.py:194: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:204)",
       "reason": "Recursive unannotated Chain construction specializes int and promoting-int arguments to different nested layouts; assigning x.next back to x is rejected.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
@@ -50,6 +50,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/classes/enum_int_default.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/classes/enum_int_default.py:21: error: expected int, got Pri (a member of Pri is no promoting int: use its .value)",
+      "reason": "A parameter annotated int whose default is an IntEnum member keeps the member as an explicit member argument does, but where ints promote, int locations hold promoting ints, which no union with an object holds: the member is rejected, as for an explicit member argument.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/classes/enum_int_default.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/classes/enum_int_default.py:21: error: expected int, got Pri (a member of Pri is no promoting int: use its .value)",
+      "reason": "A parameter annotated int whose default is an IntEnum member keeps the member as an explicit member argument does, but where ints promote, int locations hold promoting ints, which no union with an object holds: the member is rejected, as for an explicit member argument.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/classes/float_field_int.py",
       "mode": "jit",
       "category": "unsupported-storage",
@@ -63,6 +79,22 @@
       "category": "unsupported-storage",
       "diagnostic": "tests/programs/classes/float_field_int.py:38: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (note: what is annotated float and was given an int at tests/programs/classes/float_field_int.py:34 holds an int | float; a float there, as in 1.0 or float(x), keeps it a float)",
       "reason": "A location annotated float that is given an int holds a closed int | float union, whose int payload stays fixed-width; arithmetic on it that can yield a promoting int is rejected, as for inferred numeric unions.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/numbers/int_for_float_default.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/numbers/int_for_float_default.py:25: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling Box.area(int) for the call at tests/programs/numbers/int_for_float_default.py:32, which leaves out the float parameter h, whose default is an int, which the function is compiled for where the argument is left out: write the default as a float, as in 0.0, to compile it as annotated)",
+      "reason": "A float field that a constructor's int default gives an int holds a closed int | float union, whose int payload stays fixed-width; the method's arithmetic that can yield a promoting int is rejected, as for an explicit int argument.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/numbers/int_for_float_default.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/numbers/int_for_float_default.py:25: error: expected !int in a closed union is not supported (use scalar, list/dict or native class/file types), got float (compiling Box.area(int) for the call at tests/programs/numbers/int_for_float_default.py:32, which leaves out the float parameter h, whose default is an int, which the function is compiled for where the argument is left out: write the default as a float, as in 0.0, to compile it as annotated)",
+      "reason": "A float field that a constructor's int default gives an int holds a closed int | float union, whose int payload stays fixed-width; the method's arithmetic that can yield a promoting int is rejected, as for an explicit int argument.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
@@ -1135,6 +1167,102 @@
       "category": "unsupported-storage",
       "diagnostic": "tests/programs/exceptions/exc_init_enum_int.py:24: error: expected int, got Code (a member of Code is no promoting int: use its .value)",
       "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/items_join_int_float.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/items_join_int_float.py:41: error: expected int, got float: 'out' holds int items; annotate it with their union (out: list[int | float] = ...) (compiling halves(list[int]) for the call at tests/programs/containers/items_join_int_float.py:96)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/items_join_int_float.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/items_join_int_float.py:41: error: expected int, got float: 'out' holds int items; annotate it with their union (out: list[int | float] = ...) (compiling halves(list[int]) for the call at tests/programs/containers/items_join_int_float.py:96)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/items_union_append.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/items_union_append.py:5: error: expected int, got float: 'result' holds int items; annotate it with their union (result: list[int | float] = ...)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/items_union_append.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/items_union_append.py:5: error: expected int, got float: 'result' holds int items; annotate it with their union (result: list[int | float] = ...)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/items_union_dict_value.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/items_union_dict_value.py:5: error: expected int, got float: 'totals' holds int values; annotate it with their union (totals: dict[str, int | float] = ...)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/items_union_dict_value.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/items_union_dict_value.py:5: error: expected int, got float: 'totals' holds int values; annotate it with their union (totals: dict[str, int | float] = ...)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/numbers/numeric_compare_invariant.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/numbers/numeric_compare_invariant.py:6: error: expected int, got float: 'ints' holds int items; annotate it with their union (ints: list[int | float] = ...)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/numbers/numeric_compare_invariant.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/numbers/numeric_compare_invariant.py:6: error: expected int, got float: 'ints' holds int items; annotate it with their union (ints: list[int | float] = ...)",
+      "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/number_rows.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/number_rows.py:4: error: expected int, got float",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/number_rows.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/number_rows.py:4: error: expected int, got float",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/joins_composed.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/joins_composed.py:18: error: expected float, got int (write a float literal like 1.0, or use float())",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/containers/joins_composed.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/containers/joins_composed.py:18: error: expected float, got int (write a float literal like 1.0, or use float())",
+      "reason": "Rows of int and float literals join as lists of int | float only where no module opts in, since lists of ints hold promoting ints there and the union's int payload is fixed-width: the display is typed by its first row, as before.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     }
   ]

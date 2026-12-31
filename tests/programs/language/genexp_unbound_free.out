@@ -1,0 +1,8 @@
+element NameError cannot access free variable 'x' where it is not associated with a value in enclosing scope
+condition NameError cannot access free variable 'x' where it is not associated with a value in enclosing scope
+later_clause NameError cannot access free variable 'xs' where it is not associated with a value in enclosing scope
+nested NameError cannot access free variable 'x' where it is not associated with a value in enclosing scope
+first_iterable UnboundLocalError cannot access local variable 'xs' where it is not associated with a value
+comprehension UnboundLocalError cannot access local variable 'x' where it is not associated with a value
+bound 9
+[exit 0]

@@ -105,6 +105,7 @@ class FnInfo:
         self.uflags: dict[str, bool] = {}  # locals some read may find unassigned
         self.inert: dict[str, str] = {}  # how its code reads each variable (analysis.inert_table), for Gen.never_filled
         self.inertkey = "-"  # the builtins unbound where inert was made (never_filled's calls), "-" before then
+        self.rguess = ""  # what an earlier pass guessed this instance returns (templates.recursion_candidate): each return must give it
         self.ret = "None"  # "" while a template's function is being compiled, before its first return
         self.mod = ""  # the dotted name of its module ("" for the main program)
         self.npos = -1  # how many parameters may be passed by position (-1: all; the rest are keyword-only)
@@ -208,6 +209,8 @@ class FnInfo:
         self.pats: dict[int, Node] = {}
         self.anys: list[str] = []  # the parameters annotated typing.Any, "" its return: left unannotated (see declare_fn)
         self.clo = -1  # a closure's function (a def or lambda inside a function): its Gen.closures position
+        self.joins: dict[int, str] = {}  # an exception class's __init__: its parameters without annotations, each with the hint that its constructions' types join in (Gen.exc_join_call)
+        self.joinwhy: dict[int, str] = {}  # and of those no hint gives a type yet, the error a pass without one gives, as "line|message" (Gen.exc_unjoined)
         # a generator function (a def whose own body yields): a call makes a generator object, an
         # LLVM coroutine handle of type gen[Y] (ret; "" while a template's first yield decides Y),
         # and runs none of the body (docs/internals.md#generators)

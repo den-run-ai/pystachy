@@ -11,7 +11,7 @@ calls through the interface use (iface_finish): an implementation needs only wha
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import Unmade, where
 from src.pystachy_compiler.ir import Data, Ins, Val
-from src.pystachy_compiler.names import own_name, short
+from src.pystachy_compiler.names import MULTIRUN, own_name, short
 from src.pystachy_compiler.symbols import ClassInfo, FnInfo
 from src.pystachy_compiler.specs import BIG, EMPTYFS, HASATTR, SPECSHOW
 from src.pystachy_compiler.syntax import Node, add_kid, mk, put_kid, put_kids
@@ -629,6 +629,8 @@ def gen_to_iface(self, v: Val, t: str) -> Val:
     why = self.iface_impl(v.t)
     if why != "":
         self.err(f"expected {typestr(t)}, got {typestr(v.t)}: {why}")
+    if len(MULTIRUN) > 0:
+        self.multirun_keep(v.t, t)
     if self.is_iface(v.t):
         # (its table would call the other interface's, and its box hold the other's box, whose
         # object identity must see through: not supported yet)
@@ -813,6 +815,8 @@ def gen_iface_adapter(self, tab: ITab, k: int) -> str:
         body = [e]  # (o[a0] = a1, del o[a0]: statements, whose operation returns None)
     if e.kind == "iface_member":
         body = [e]  # (a0 in o, as the object's class answers it: iface_member_entry returns it)
+    if e.kind == "iface_lenhint":
+        body = [e]  # (list(o)'s length hint, as the object's class gives it: iface_lenhint_entry)
     if ((op in face.implicit and (op == "__repr__" or op == "__str__")) or op == "format()") and (is_gen(tab.impl) or tab.impl == "file"):
         # (Pystachy prints neither: a list of the interface's values has a repr that may never
         # print one, which CPython prints by its address, <generator object f at 0x...>; and
@@ -1355,6 +1359,21 @@ def iface_member_entry(self, n: Node) -> None:
         return
     self.stmt(mk("return", "", line, [self.vnode(Val(self.phi(ph), "int"))]))
 
+
+def iface_lenhint_entry(self, n: Node) -> None:
+    # the body of a table's entry for the length hint that list(p), tuple(p), sorted(p) and
+    # xs.extend(p) ask of an interface value p's object after its __iter__ (gen_as_list): its
+    # object _o, of the implementation's type, is asked as list(_o) asks it, where its class has
+    # __len__ (len_hint); a builtin type's object, whose len() runs no code of the program, and
+    # a class's without __len__ are not asked
+    line = n.line
+    o = self.expr(mk("name", "_o", line, []), "")
+    self.nn[o.v] = True
+    if o.t in self.classes and not self.is_iface(o.t) and "__len__" in self.classes[o.t].methods:
+        self.line = line
+        self.len_hint(o)
+    if not self.term:
+        self.stmt(mk("return", "", line, []))
 
 def member_answer(self, iface: str, o: Val, a: Val, ph: Ins, end: str) -> None:
     # x in o for object o of exact type o.t, held by a value of interface iface, and x's value a

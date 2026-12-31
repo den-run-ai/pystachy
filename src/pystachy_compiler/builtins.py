@@ -6,7 +6,7 @@ from src.pystachy_compiler.utils import clsof, is_union, umembers
 from src.pystachy_compiler.diagnostics import BAREOFF, int_lists
 from src.pystachy_compiler.dynamic import bytearray_byte, enum_class_derives
 from src.pystachy_compiler.class_values import ISSUB_ARG1, ISSUB_ARG2, class_tuple_isinst, enum_meta, enum_meta_value, issub_nonnull, issub_nullable
-from src.pystachy_compiler.frames import IterArg, Reduce
+from src.pystachy_compiler.frames import FmtArgs, IterArg, Reduce
 from src.pystachy_compiler.ir import Data, Ins, Loop, Val, tmpname
 from src.pystachy_compiler.lexer import Lexer, codepoint, utf8len
 from src.pystachy_compiler.names import ENUMCLASSES, short
@@ -198,6 +198,8 @@ def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -
     # generator expression, zip(), map(), ...), whose items this takes before the keyword values,
     # takes constant ones only
     line = self.line
+    if len([a for a in args if a.kind == "dstar"]) > 0:
+        return dict_merge(self, args, want, resultsoft)
     pos = [a for a in args if a.kind != "kw"]
     kws = [a for a in args if a.kind == "kw"]
     if len(pos) == 0:
@@ -222,6 +224,72 @@ def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -
     for i in range(len(kws)):
         kids.append(mk("str", kws[i].s, kws[i].line, []))
         kids.append(vals[i])
+    return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
+
+
+def flat_tuple(t: Node) -> list[Node]:
+    # the items of tuple display t, those of the tuple displays among them in their place
+    out: list[Node] = []
+    for x in t.kids:
+        if x.kind == "tuple":
+            out += flat_tuple(x)
+        else:
+            out.append(x)
+    return out
+
+
+def dict_merge(self, args: list[Node], want: str, resultsoft: bool) -> Val:
+    # dict(source, k=v, **d), as dict_keywords, with a ** of a dict d (of str keys, or an optional
+    # one: CPython's TypeError for None), which calls.py's dict_dstar sends here: CPython
+    # evaluates the source, then each keyword's value and d in turn, raising TypeError for a
+    # name that two of them give as it merges each (format_kw, format_merge, as str.format()'s),
+    # and then takes the source's items and the keywords' after them, in their order. One ** is
+    # merged; a lazy source takes none (its items would be taken after the keywords' values)
+    line = self.line
+    pos = [a for a in args if a.kind != "kw" and a.kind != "dstar"]
+    if len(pos) == 1 and pos[0] is not args[0]:
+        self.err("dict() with a ** is supported where its positional argument comes first")
+    if len(pos) == 1 and (self.iterator_call(pos[0]) or self.is_mapcall(pos[0]) or (pos[0].kind == "listcomp" and pos[0].s == "gen")):
+        self.err("dict() of an iterator and keyword arguments that are not constants is not supported (CPython evaluates them before it takes the items): make the dict first, d = dict(...), then d.update(k=v)")
+    src = self.vnode(self.expr(pos[0], "")) if len(pos) == 1 else None
+    fa = FmtArgs("dict()")
+    kids: list[Node] = []
+    at = len(pos)
+    while at < len(args):
+        a = args[at]
+        at += 1
+        if a.kind == "kw":
+            # (the keywords up to the next ** are evaluated, then each name checked in turn, as
+            # CPython builds a dict of them and merges it)
+            run = [a]
+            while at < len(args) and args[at].kind == "kw":
+                run.append(args[at])
+                at += 1
+            vals: list[Val] = [self.expr(k.kids[0], "") for k in run]
+            for j in range(len(run)):
+                if not self.format_kw(fa, run[j].s, vals[j]):
+                    self.err(f"keyword argument repeated: {run[j].s}")  # (the parser's SyntaxError)
+                kids.append(mk("str", run[j].s, run[j].line, []))
+                kids.append(self.vnode(vals[j]))
+            continue
+        v = self.expr(a.kids[0], "")
+        self.line = a.line
+        if is_kw(v.t):
+            v = self.kw_dict(v)  # (a function's **kwargs, as a new dict)
+        v = self.unwrap(v, "TypeError: dict() argument after ** must be a mapping, not NoneType")
+        if not is_dict(v.t) or targs(v.t)[0] != "str":
+            self.err(f"** of a {typestr(v.t)} into the arguments of dict() is not supported (of a dict[str, T] or a function's **kwargs, it is)")
+        if fa.kd.t != "":
+            self.err("** of more than one dict into the arguments of dict() is not supported")
+        fa.kd = self.bmethod(v, "copy", [])  # (its items where it is merged: a later keyword's value may change it)
+        self.format_merge(fa)
+        kids.append(mk("dstar", "", a.line, [self.vnode(fa.kd)]))
+    self.line = line
+    if src is not None:
+        made = self.builtin("dict", [src], "", resultsoft)
+        if not is_dict(made.t):
+            self.err(f"dict() of a {typestr(made.t)} with keyword arguments is not supported: of a dict or (key, value) pairs it is")
+        kids = [mk("dstar", "", line, [self.vnode(made)])] + kids
     return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
 
 
@@ -267,7 +335,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         return self.expr(mk("list", "", self.line, [mk("str", d, self.line, []) for d in self.moddirs]), "list[str]")
     if (name == "min" or name == "max") and len([a for a in args if a.kind == "kw" and a.s == "default"]) > 0:
         return self.minmax_default(name, args)
-    if name == "dict" and len([a for a in args if a.kind == "kw"]) > 0 and len([a for a in args if a.kind == "starred" or a.kind == "dstar"]) == 0 and len([a for a in args if a.kind != "kw"]) <= 1:
+    if name == "dict" and len([a for a in args if a.kind == "kw" or a.kind == "dstar"]) > 0 and len([a for a in args if a.kind == "starred"]) == 0 and len([a for a in args if a.kind != "kw" and a.kind != "dstar"]) <= 1:
         return dict_keywords(self, args, want, resultsoft)
     if name == "__pys_ctypes_value":
         # ctypes' generic conversion helpers keep concrete scalars unboxed, but
@@ -499,18 +567,18 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         if tsig[1] == "int":
             return Val(self.rt(tsig[0], "i64", tvs), "int")
         return Val(self.rt(tsig[0], rtt(tsig[1]), tvs), tsig[1])
-    if name == "__pys_urandom":
-        # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
-        # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled
-        randfiles = {"secrets": "secrets.py", "_pystachy_tempfile": "_pystachy_tempfile.py"}
-        if self.curfn.mod not in randfiles or not lib_source(self.curfn.node.line, self.libdir, randfiles[self.curfn.mod]):
+    if name == "__pys_stat_fields":
+        # os.stat()'s fields for lib/_pystachy_osstat.py alone (runtime.c's pys_stat_fields): the
+        # path's struct stat, followed through a symbolic link where follow is true
+        if self.curfn.mod != "_pystachy_osstat" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_osstat.py"):
             self.err(f"name '{name}' is not defined")
-        if len(args) != 1 or args[0].kind in ["kw", "starred", "dstar"]:
+        if len(args) != 2 or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
             self.err(f"name '{name}' is not defined")
-        v = self.expr(args[0], "int")
-        if v.t != "int":
-            self.err(f"invalid argument to private random primitive {name}: expected int, got {typestr(v.t)}")
-        return Val(self.rt("pys_urandom", rtt("bytes"), ["i64 " + v.v]), "bytes")
+        statpath = self.expr(args[0], "str")
+        statfollow = self.expr(args[1], "int")
+        if statpath.t != "str" or statfollow.t != "int":
+            self.err(f"invalid argument to private stat primitive {name}: expected str and int, got {typestr(statpath.t)} and {typestr(statfollow.t)}")
+        return Val(self.rt("pys_stat_fields", "ptr", [f"ptr {statpath.v}", f"i64 {statfollow.v}"]), "list[int]")
     if name.startswith("__pys_complex_"):
         # lib/_pystachy_complex.py's primitives, in that module only: runtime.c's division, power,
         # absolute value and hash of complex numbers, each given as its two floats
@@ -958,16 +1026,33 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.isinst_reads(args[1])
         if v.t == "dyn":
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)
-        if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(args[1]):
-            return self.exc_isinst(v, args[1])
-        if v.t == "opt[exc]" and self.exc_classes(args[1]):
+        excarg = args[1]
+        if excarg.kind == "tuple" and any(x.kind == "tuple" for x in excarg.kids) and (v.t == "exc" or v.t == "opt[exc]" or (v.t in self.classes and self.classes[v.t].exc != "")):
+            nested = mk("tuple", "", excarg.line, flat_tuple(excarg))
+            if self.exc_classes(nested):
+                excarg = nested  # (exception classes in nested tuples, (KeyError, (TypeError, ValueError)): CPython's isinstance() searches them as one tuple)
+        if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(excarg):
+            return self.exc_isinst(v, excarg)
+        if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and args[1].kind == "tuple":
+            # (a tuple of exception classes and other types, (bytes, BaseException, type): the
+            # others decide by v's type alone, as for a tuple of them only; where they decide
+            # nothing, the exception classes are tested as without them)
+            flat = flat_tuple(args[1])  # (CPython's isinstance() takes nested tuples' items too)
+            excs = [x for x in flat if self.exc_classes(x)]
+            others = [x for x in flat if not self.exc_classes(x)]
+            decided = self.isinst(v.t, mk("tuple", "", args[1].line, others)) if len(excs) > 0 and len(others) > 0 else -1
+            if decided == 1:
+                return Val("true", "bool")
+            if decided == 0:
+                return self.exc_isinst(v, excs[0] if len(excs) == 1 else mk("tuple", "", args[1].line, excs))
+        if v.t == "opt[exc]" and self.exc_classes(excarg):
             # (__exit__'s exception, which may be None: not an instance)
             e0 = self.cur
             l1 = self.label()
             l2 = self.label()
             self.cbr(self.ptr_cmp('==', v, Val('null', 'None')).v, l2, l1)
             self.place(l1)
-            xin = self.exc_isinst(Val(v.v, "exc"), args[1]).v
+            xin = self.exc_isinst(Val(v.v, "exc"), excarg).v
             e1 = self.cur
             self.br(l2)
             self.place(l2)
@@ -1234,6 +1319,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         # above (copied): CPython takes each item as it comes, so they stay unsupported here; nor a
         # bool start's, which stays unsupported below
         return self.dyn_stream(name, self.vnode(vals[0]), self.vnode(vals[1]) if len(vals) == 2 else None)
+    wide = len([v for v in vals if v.t == BIG or v.t == BIGOPT]) > 0  # (promoting ints, narrowed below)
     if len([v for v in vals if v.t == BIG]) > 0 or ((name == "int" or name == "abs" or name == "pow" or name == "sum" or name == "round") and self.int_policy(self.line)):
         if name == "sum" and len(vals) == 2 and (vals[1].t == "int" or vals[1].t == BIG) and (is_tuple(vals[0].t) or is_dict(vals[0].t) or (vals[0].t in self.classes and not self.iter_object(vals[0].t))):
             vals[0] = self.as_list(vals[0], name)  # (as below: sum(o, start) iterates o once start is evaluated)
@@ -1627,7 +1713,10 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
         self.err(f"'{tname(t)}' object is not iterable")
     elif name == "min" or name == "max":
         for b in vals[1:]:
-            t = t if self.join(t, b.t) == "" else self.join(t, b.t)  # (T and T | None: the comparison raises for None)
+            wj = self.join(t, b.t)
+            if wj == "" and not wide and t != b.t and all([m == "int" or m == "float" for m in (umembers(t) if is_union(t) else [t]) + (umembers(b.t) if is_union(b.t) else [b.t])]):
+                wj = self.union_type([t, b.t])  # (an int and a float, or an int | float: the one that wins, compared exactly, as their union)
+            t = t if wj == "" else wj  # (T and T | None: the comparison raises for None)
         v = self.coerce(v, t)
         for b in vals[1:]:
             b = self.coerce(b, t)
@@ -2827,6 +2916,55 @@ def gen_typed_list(self, v: Val, want: str) -> Val:
         return self.listcomp(mk("listcomp", "", line, [mk("tuple", "", line, [mk("name", x, line, []) for x in names]), target, self.vnode(v)]), w)
     return v
 
+def gen_len_hint(self, v: Val) -> None:
+    # the length hint that list(), tuple(), sorted() and list.extend() ask of object v after its
+    # __iter__, by its class's __len__, whose TypeError means that the size is unknown: only the
+    # hint's is caught, as an iterator's errors must still propagate
+    c = self.stop_catch()
+    outer = self.handler
+    self.handler = c.landing
+    block = self.label()
+    c.tr.body = block
+    self.place(block)
+    self.objlen(v)
+    self.handler = outer
+    done = self.label()
+    self.br(done)
+    e = self.landing(c.landing, c.slot, c.mark)
+    yes = self.label()
+    no = self.label()
+    kinds = ["TypeError"] + [k for k in self.classes if self.classes[k].exc != "" and self.derives(k, "TypeError")]
+    self.cbr(self.exc_match(e, "\x01" + "\x01".join(kinds) + "\x01"), yes, no)
+    self.place(no)
+    self.throw(e)
+    self.place(yes)
+    self.rt("pys_exc_restore", "void", [f"ptr {c.old}"])
+    self.br(done)
+    c.tr.exit = done
+    self.place(done)
+
+def gen_obj_len_hint(self, v: Val, show: str) -> None:
+    # the length hint that CPython's list(), tuple(), sorted(), list.extend() and a display's *
+    # (LIST_EXTEND) ask of v, an object of the program's classes or a stored interface's value,
+    # after its __iter__: its class's __len__ (len_hint); a stored interface's object is asked
+    # by its table's entry, where its class has __len__ (iface_lenhint_entry: a program whose
+    # classes define none keeps its tables); show names the consumer in a table's errors
+    if "__len__" in self.classes[v.t].methods:
+        self.len_hint(v)
+    elif self.is_iface(v.t) and any("__len__" in c.methods and not self.is_iface(c.name) for c in self.classes.values()):
+        self.iface_op(v, "lenhint|", [], "None", mk("iface_lenhint", "", self.line, []), show, [])
+    elif not self.is_iface(v.t) and any("__len__" in self.classes[c].methods for c in self.refl_concrete(v.t) if c in self.classes):
+        # (a class without __len__ whose subclass defines one: CPython asks the object's class,
+        # here by its exact class, which iterating has found not None; the others ask nothing)
+        end = self.label()
+        for leaf in self.refl_split_class(v):
+            self.place(leaf.label)
+            if leaf.v.t in self.classes and "__len__" in self.classes[leaf.v.t].methods:
+                self.len_hint(leaf.v)
+            if not self.term:
+                self.br(end)
+        self.place(end)
+
 def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
     # sorted(d), max(t), ...: a dict's keys, or the items of a tuple (or NamedTuple) of one item
     # type, as a list, or the list an object's __iter__ steps through (which list() copies);
@@ -2864,31 +3002,8 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
         # (the generator its __iter__ just made, which a loop over it owns, as the call that made
         # it is the last: closed where an exception leaves the loop, owned_node)
         node = self.owned_node(items) if into is not None and is_gen(items.t) else None
-        if (name == "list" or name == "sorted" or name == "extend" or name == "tuple") and "__len__" in self.classes[v.t].methods:
-            # A length hint follows __iter__, but its TypeError means that the size
-            # is unknown. Catch only the hint; iterator errors must still propagate.
-            c = self.stop_catch()
-            outer = self.handler
-            self.handler = c.landing
-            block = self.label()
-            c.tr.body = block
-            self.place(block)
-            self.objlen(v)
-            self.handler = outer
-            done = self.label()
-            self.br(done)
-            e = self.landing(c.landing, c.slot, c.mark)
-            yes = self.label()
-            no = self.label()
-            kinds = ["TypeError"] + [k for k in self.classes if self.classes[k].exc != "" and self.derives(k, "TypeError")]
-            self.cbr(self.exc_match(e, "\x01" + "\x01".join(kinds) + "\x01"), yes, no)
-            self.place(no)
-            self.throw(e)
-            self.place(yes)
-            self.rt("pys_exc_restore", "void", [f"ptr {c.old}"])
-            self.br(done)
-            c.tr.exit = done
-            self.place(done)
+        if name == "list" or name == "sorted" or name == "extend" or name == "tuple" or name == "bytes":
+            self.obj_len_hint(v, f"{name}()")
         if into is not None and self.obj_into(items, into, kind, fill, node):
             return Val("null", "None")
         if is_gen(items.t):
@@ -3104,6 +3219,107 @@ def gen_bytes_method(self, o: Val, m: str, args: list[Node]) -> Val:
             per = self.as_int(per)
     sep = self.unwrap(sep, "TypeError: object of type 'NoneType' has no len()")
     return Val(self.rt("pys_bytes_hex_sep", "ptr", [f"ptr {o.v}", f"ptr {sep.v}", f"i64 {chars}", f"i64 {per.v}"]), "str")
+
+def gen_int_bytes(self, o: Val, m: str, args: list[Node]) -> Val:
+    # o.to_bytes(length=1, byteorder="big", *, signed=False) of an int o (a bool, a promoting int),
+    # and int.from_bytes(bytes, byteorder="big", *, signed=False), where o is the class int: their
+    # arguments by position and by name as CPython takes them, evaluated in order, with its
+    # TypeErrors here and its other errors as the program runs (runtime.c's pys_int_to_bytes and
+    # pys_int_from_bytes, whose result past 64 bits raises OverflowError; in a module whose ints
+    # promote, runtime.py's pys_big_from_bytes, and pys_big_to_bytes of a promoting int)
+    fname = m + "()"
+    if any(a.kind == "starred" or a.kind == "dstar" for a in args):
+        self.err(f"int.{m}() of unpacked arguments is not supported")
+    names = ["length" if m == "to_bytes" else "bytes", "byteorder", "signed"]
+    given = [-1, -1, -1]  # (the index in args of each)
+    npos = len([a for a in args if a.kind != "kw"])
+    for i in range(len(args)):
+        a = args[i]
+        k = i
+        if a.kind == "kw":
+            if a.s not in names:
+                self.err(f"{fname} got an unexpected keyword argument '{a.s}'")
+            k = names.index(a.s)
+        elif i >= 2:
+            self.err(f"{fname} takes at most 2 positional arguments ({npos} given)")
+        if given[k] >= 0:
+            self.err(f"argument for {fname} given by name ('{names[k]}') and position ({k + 1})")
+        given[k] = i
+    if m == "from_bytes" and given[0] < 0:
+        self.err("from_bytes() missing required argument 'bytes' (pos 1)")
+    vals = [Val("", ""), Val("", ""), Val("", "")]  # (each given argument, evaluated in the call's order)
+    # (from_bytes() of an iterator, a generator expression, map() or range(), enumerate(), zip()
+    # and reversed(): CPython makes the iterator where the argument is, evaluates the later
+    # arguments and checks them all, then PyObject_Bytes() iterates it. Its items are traversed at
+    # the IterArg's trav, after the code at its split, which evaluates the arguments after it and
+    # makes every check below)
+    lazy: IterArg | None = None
+    back = ""
+    if m == "from_bytes":
+        bn = args[given[0]].kids[0] if args[given[0]].kind == "kw" else args[given[0]]
+        if self.iterator_call(bn) or self.is_mapcall(bn) or (bn.kind == "listcomp" and bn.s == "gen"):
+            lazy = IterArg(bn)
+            lazy.split = self.label()
+    for i in range(len(args)):
+        a = args[i]
+        n = a.kids[0] if a.kind == "kw" else a
+        k = given.index(i)
+        if k == 0 and m == "from_bytes":
+            # (CPython's PyObject_Bytes(), which, unlike bytes(n), makes nothing of an int or a str)
+            vals[0] = self.consume(n, "", lazy)
+            st = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
+            if st in ["int", "bool", BIG, "float", "str"]:
+                self.err(f"cannot convert '{tname(st)}' object to bytes")
+            if lazy is not None:
+                back = self.label()
+                self.br(back)
+                self.place(lazy.split)
+        elif k == 0:
+            vals[0] = self.expr(n, "int")
+            ft = unopt(vals[0].t) if is_opt(vals[0].t) else vals[0].t
+            if ft != "int" and ft != "bool" and ft != BIG:
+                self.err(f"'{tname(ft)}' object cannot be interpreted as an integer")
+        elif k == 1:
+            vals[1] = self.expr(n, "str")
+            ot = unopt(vals[1].t) if is_opt(vals[1].t) else vals[1].t
+            if ot != "str":
+                self.err(f"{fname} argument 'byteorder' must be str, not {tname(ot)}")
+        else:
+            vals[2] = self.expr(n, "")
+    # (once all are evaluated, CPython's Argument Clinic converts them in the parameters' order: the
+    # length to a C ssize_t, the byteorder's type, then signed's truth, which can run __bool__())
+    first = Val("1", "int")  # (the length, or the bytes)
+    if m == "to_bytes" and given[0] >= 0:
+        first = self.unwrap(vals[0], "TypeError: 'NoneType' object cannot be interpreted as an integer")
+        if first.t == BIG:
+            self.guard(self.scalar("xor", [Val(self.big_fits([first]), "bool"), Val("true", "bool")]),
+                       "OverflowError: Python int too large to convert to C ssize_t")
+            first = self.big_lo(first)
+        else:
+            first = self.as_int(first)
+    order = Val(self.sconst("big"), "str")
+    if given[1] >= 0:
+        order = self.unwrap(vals[1], f"TypeError: {fname} argument 'byteorder' must be str, not None")
+    sign = "0"
+    if given[2] >= 0:
+        sign = self.scalar_cast('zext', Val(self.truth(vals[2]), 'bool'), 'int')
+    if m == "from_bytes":
+        # (int_from_bytes_impl() checks the byteorder's value before PyObject_Bytes() of the bytes,
+        # which can raise or run the program's code where they are not bytes already: the empty
+        # bytes' result checks it)
+        if vals[0].t != "bytes" and given[1] >= 0:
+            self.rt("pys_int_from_bytes", "i64", [f"ptr {self.bytes_([]).v}", f"ptr {order.v}", f"i64 {sign}"])
+        if lazy is not None:
+            self.br(lazy.trav)
+            self.place(back)
+        first = self.bytes_([self.vnode(vals[0])])
+        if self.int_policy(self.line):
+            return Val(self.rt("pys_big_from_bytes", BIGLL, [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), BIG)
+        return Val(self.rt("pys_int_from_bytes", "i64", [f"ptr {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "int")
+    if o.t == BIG:
+        return Val(self.rt("pys_big_to_bytes", "ptr", [f"i64 {self.big_lo(o).v}", f"ptr {self.big_hi(o).v}", f"i64 {first.v}",
+                                                       f"ptr {order.v}", f"i64 {sign}"]), "bytes")
+    return Val(self.rt("pys_int_to_bytes", "ptr", [f"i64 {self.as_int(o).v}", f"i64 {first.v}", f"ptr {order.v}", f"i64 {sign}"]), "bytes")
 
 def gen_reverse_arg(self, n: Node, name: str) -> str:
     return self.reverse_val(self.expr(n, "bool"), name)
@@ -4180,7 +4396,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
             if key == "dict.setdefault" and i == 0 and held(K) != K:
                 v = self.list_hold(v, K)  # (the key it stores, a tuple of ints as the dict holds it: bigints.py)
             if (key == "list.append" or key == "list.insert") and p == "*T" and mc is not None and mc.kids[0].kind == "attr" and mc.kids[0].s == m:
-                self.items_remedy(mc.kids[0].kids[0], o.t, v.t)  # (xs.append(2.5) of a list of ints: the union to annotate xs with)
+                if self.items_remedy(mc.kids[0].kids[0], o.t, v.t):  # (xs.append(2.5) of a list of ints: the union to annotate xs with)
+                    v = Val("undef", pt)  # (or a store a join drops: the next pass compiles it, as coerce's join_hint)
             v = self.coerce(v, pt, f"argument {i + 1} of {tname(o.t)}.{m}()" if is_opt(v.t) else "")
             if self.list_id_kind(o.t) != 0 and p == "*T":
                 idstore = v

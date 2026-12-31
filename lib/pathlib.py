@@ -9,11 +9,13 @@ operating systems.
 # those names bind here, with the code of their methods. A path parses its parts as it is made,
 # where CPython parses them when they are first read. Path.glob() and rglob() follow CPython's
 # _StringGlobber, and the file system calls are the os module's and the compiler's primitives of
-# this module (runtime.c's pys_stat_mode and pys_touch).
+# this module (runtime.c's pys_stat_mode and pys_touch); stat() and lstat() are os.stat()'s, which
+# Pystachy's os gives programs through lib/_pystachy_osstat.py.
 import fnmatch
 import os
 import posixpath
 from typing import Any
+from _pystachy_osstat import stat as _os_stat
 
 __all__ = [
     "UnsupportedOperation",
@@ -525,6 +527,20 @@ class PosixPath(PurePosixPath):
     def parents(self) -> "_PathParents":
         """A sequence of this path's logical parents."""
         return _PathParents(self)
+
+    def stat(self, *, follow_symlinks: bool = True):
+        """
+        Return the result of the stat() system call on this path, like
+        os.stat() does.
+        """
+        return _os_stat(self, follow_symlinks=follow_symlinks)
+
+    def lstat(self):
+        """
+        Like stat(), except if the path points to a symlink, the symlink's
+        status information is returned, rather than its target's.
+        """
+        return self.stat(follow_symlinks=False)
 
     def exists(self, *, follow_symlinks: bool = True) -> bool:
         """

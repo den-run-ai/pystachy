@@ -81,6 +81,7 @@ where CPython returns a float.
 | `str()`, `repr()`, `bin()`, `hex()`, `oct()` | Format large values. Decimal conversion retains the native 4,300-digit limit. |
 | F-strings, `format()` and `%` formatting | Integer format specifications accept large values; float specifications convert to a float, as CPython does. |
 | `hash()`, `bool()`, `bit_length()`, `bit_count()` | Accept large values; integer hashing matches CPython. |
+| `to_bytes()`, `int.from_bytes()` | Convert large values both ways, signed or not, with CPython's errors ([test](../tests/programs/numbers/int_bytes_python_int.py)). |
 | `round()` | `round(x)` of a float returns its nearest int, halfway cases to even, also past 64 bits. `round(x, n)` of an int is exact for large values and results; `n` may be `None` or `int \| None`. A module without the opt-in keeps 64-bit results ([deviation](../tests/deviations/python_int_round_fixed.py)). |
 
 ### Booleans

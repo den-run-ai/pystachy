@@ -1,0 +1,7 @@
+12 None 7
+bad: empty empty BadInput ok bad: empty empty BadInput
+2 error
+ok bad zero Bad('zero') False worse negative
+1 -1 0
+af fcaught
+[exit 0]

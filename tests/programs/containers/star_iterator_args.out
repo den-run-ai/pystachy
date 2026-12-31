@@ -1,0 +1,25 @@
+a0 b1
+a1 b2
+A B
+b
+b a
+abab cc 1 2 3
+eval first
+item a
+item b
+eval last
+first A B last
+A B b a
+A+B
+(0, 'a') (1, 'b')
+('a', 1) | ('b', 2)
+item a
+item b
+A, B
+3 1
+ |
+eval +
+item a
+item b
+A+B
+[exit 0]

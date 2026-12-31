@@ -43,7 +43,7 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_dict, is_gen, is_list, is_set, lib_source, numeric_identity, typestr
 
 
 # an async generator's yields (coroutines.agen_problem tells most at its declaration)
@@ -2119,6 +2119,12 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
         if self.owned_gen(it, first) > 0:
             own = self.gencallf  # (a generator it alone holds: its loop owns it)
         firsts.append(self.vnode(it))
+        if is_set(it.t) or is_dict(it.t):
+            # (a dict's or a set's size now, which CPython's iter() of it, called here, records:
+            # the loop checks it at each item, RuntimeError where a change of size came between,
+            # also before the first, gen_for's .n)
+            d.kids[0].kids.insert(1, mk("param", ".n", line, [noann, noann]))
+            firsts.append(self.vnode(Val(self.mload("int", it.v), "int")))
     self.ngenexp += 1
     if len(nonl) > 0 or len(late) > 0:
         # a closure (Gen.closure) whose env holds the cells of those variables, and of the

@@ -66,6 +66,10 @@ class FileStateTests(unittest.TestCase):
         loader.NESTED.update({1: ["Kind"], 5: ["Mode"]})
         loader.LOCALWHY.clear()
         loader.LOCALWHY.update({1: "why", 5: "else"})
+        loader.MULTIRUN.clear()
+        loader.MULTIRUN.update({"f._pys_locals_.C": "f"})
+        loader.LOCALRAISE.clear()
+        loader.LOCALRAISE.update({1: True, 5: True})
         instance = loader.Loader([])
         program(instance, "plain.py", "print(1)\n")
         self.assertEqual(diagnostics.FILES, ["plain.py"])
@@ -78,6 +82,8 @@ class FileStateTests(unittest.TestCase):
         self.assertEqual(loader.ORDERED, {})
         self.assertEqual(loader.NESTED, {})
         self.assertEqual(loader.LOCALWHY, {})
+        self.assertEqual(loader.MULTIRUN, {})
+        self.assertEqual(loader.LOCALRAISE, {})
         instance = loader.Loader([])
         program(instance, "dynamic.py", "# pystachy: dynamic-any\nprint(1)\n")
         self.assertEqual(diagnostics.FILES, ["dynamic.py"])
@@ -102,7 +108,7 @@ class FileStateTests(unittest.TestCase):
         source = textwrap.dedent(inspect.getsource(loader.Loader.program))
         for reset in ("FILES.clear()", "DYNFILES.clear()", "OBJSTORE.clear()", "STATICFILES.clear()",
                       "INTFILES.clear()", "INTSPANS.clear()", "ENUMCLASSES.clear()", "ORDERED.clear()",
-                      "NESTED.clear()", "LOCALWHY.clear()"):
+                      "NESTED.clear()", "LOCALWHY.clear()", "MULTIRUN.clear()", "LOCALRAISE.clear()"):
             with self.subTest(reset=reset):
                 statement = "    " + reset + "\n"
                 self.assertEqual(source.count(statement), 1)

@@ -16,7 +16,7 @@ PREFIX = "src.pystachy_compiler."
 # These are initialized when modules load, then reviewed as lookup tables. Adding
 # a container or a post-import writer requires an explicit ownership decision.
 LOOKUP = set("""
-analysis.BINDERS analysis.READS_ONLY_FNS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
+analysis.BINDERS analysis.READS_ONLY_FNS analysis.FRESH_CALLS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
 builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO builtins.STORED_DICTS
 ctypes_schema.SCALARS ctypes_schema.MARKERS analysis.STALE_CALLS analysis.STALE_ARITH generators.CONSUMERS
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
@@ -37,7 +37,7 @@ dynamic_proof.NO_TYPES union_state.NO_DOMAINS union_state.NO_NAMES union_state.N
 union_state.NO_TRUTHS union_state.NO_FACTS union_state.NO_TAGS union_state.ABSENT union_state.NO_INDEX
 union_state.NO_KEYS union_state.NO_GROUPS
 lexer.KEYWORDS lexer.OPS lexer.OPS_AT lexer.NO_OPS lexer.ESCAPES lexer.PREFIXES lexer.NONPRINT lexer.NOTID
-loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LITERAL_REFLECTION loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS
+loader.ENUM_NAMES loader.ENUM_BASES loader.ENUM_HOOKS loader.FUNCTOOLS_NAMES loader.ORDERINGS loader.QUIET_CALLS loader.ONCE_DYNAMIC loader.LITERAL_REFLECTION loader.LOCAL_CLASS_DECOS loader.LOCAL_METHOD_DECOS loader.MULTI_HOOKS loader.SAFE_ANNS loader.CAPTURE_DECOS loader.BLOCKS
 loader.ENUM_BOUNDARIES loader.ENUM_CHECKS loader.ENUM_ELSEWHERE loader.ENUM_UNCALLED
 local_versions.UNVERSIONED machine_ir.WORD_READS optimizations.PASS_CONTRACTS parser.ATOMS patterns.MAP_KEYS patterns.SEQ_SCALARS program.BOUND_FORMS program.ORDER_OPS program.TV_TYPES
 pipeline.STAGE_PREDECESSORS
@@ -45,7 +45,7 @@ reflection.BUILTIN_TYPES reflection.CALLABLE_KINDS reflection.CLASS_BUILTINS ref
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
-specs.ABSTRACT_DECOS specs.STANDINS specs.NOBIND specs.STAR_LISTS specs.MIXED_GATHERS specs.PYFUNCS specs.PYQUALNAMES specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.TEMPCALLS specs.NOCALL
+specs.ABSTRACT_DECOS specs.STANDINS specs.NOBIND specs.STAR_LISTS specs.MIXED_GATHERS specs.PYFUNCS specs.PYQUALNAMES specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.TEMPCALLS specs.OSSTATS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
 specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS
@@ -86,6 +86,8 @@ RESET = {
     "names.ENUMCLASSES": "loader resets the enum classes it makes, by their statements' lines, with the file table",
     "names.NESTED": "loader resets the nested enum classes it records, by their outer statements' lines, with the file table",
     "names.LOCALWHY": "loader resets why it left class statements inside functions, by their lines, with the file table",
+    "names.MULTIRUN": "loader resets the classes it made of class statements inside functions that may run more than once, by their lines, with the file table",
+    "names.LOCALRAISE": "loader resets the raise statements of those functions that raise their classes where the function catches them, by their lines, with the file table",
     "names.ORDERED": "loader resets the @total_ordering classes it records, by their statements' lines, with the file table",
 }
 RETAINED = {
@@ -192,7 +194,9 @@ WRITERS = {
                      "driver.rewind_globals"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
     "names.NESTED": {"loader.Loader.program", "loader.hoist_nested", "loader.restore_tables"},
-    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.LOCALWHY": {"loader.Loader.program", "loader.local_classes", "loader.nested_why", "loader.restore_tables"},
+    "names.MULTIRUN": {"loader.Loader.program", "loader.local_classes", "loader.restore_tables"},
+    "names.LOCALRAISE": {"loader.Loader.program", "loader.multi_raises", "loader.restore_tables"},
     "names.ORDERED": {"loader.Loader.program", "loader.functools_classes", "loader.restore_tables"},
     "program_cache.ACTIVE": {"program_cache.start", "program_cache.stop"},
     "program_cache.VALID": {"program_cache.start", "program_cache._record", "program_cache.tracked_kind",

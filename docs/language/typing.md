@@ -272,6 +272,24 @@ binds nothing. In the same classes, `x: ClassVar[T] = value` is the class attrib
 runtime overload dispatch. Decorators accepted on unused imported definitions are not
 necessarily supported on methods the program actually uses; see [module rules](modules.md).
 
+### Where an unannotated script needs an annotation
+
+Most small scripts compile without annotations. These are the errors they meet most, each with
+the annotation that fixes it; the error itself usually names the annotation:
+
+| Error begins with | Typical cause | Annotate |
+|---|---|---|
+| `expected int, got str: 'xs' holds int items` | a list or dict given a scalar of another type after its first items (ints and floats join by themselves in a variable's own container) | the container with the union the error names: `names: list[int \| str] = []` |
+| `cannot infer the type of an empty list` | `[]` passed to a function (`total([])`), returned inside a display, or a branch's default | the parameter: `def total(xs: list[float]):` |
+| `expected int, got float`, at a display inside another | displays in one container whose lists hold different types (`{"a": [1, 2], "b": [half]}`; rows of number literals join by themselves) | the outer container: `groups: dict[str, list[int \| float]] = {...}` |
+| `cannot infer the type of field` | a field set to `None`, `[]` or `{}` in `__init__` and read before the method that fills it | the field where `__init__` sets it: `self.best: str \| None = None` |
+| `cannot infer the type of 'memo', an empty dict so far` | a container read before its first fill, or filled only by a function it is passed to | the variable: `memo: dict[int, int] = {}` |
+| `expected Circle[int, ...], got Circle[float, ...]` | objects of one class made with arguments of different types | the `__init__` parameter: `def __init__(self, radius: float):` |
+| `deque() does not bind its type variable` | `deque()`, `Counter()` or `defaultdict(list)` made empty | the variable: `tasks: deque[str] = deque()` |
+
+Data whose items really are of many types (records of mixed values, trees of lists and ints) may
+use the module's [dynamic `Any`](../dynamic-any.md) opt-in instead.
+
 ### `object` storage
 
 A variable, field, return, container item or `Callable` position annotated `object` holds a
@@ -723,6 +741,11 @@ first float, then floats with CPython's compensated sum, and later ints as float
 is an `int`, a `float`, or an `int | float` where both are possible. `math.fsum()` and
 `math.dist()` take each item's float. A union with `str` still needs narrowing for these.
 
+`min()` and `max()` of an int and a float, or of either beside an `int | float`, with no union
+declared, compare them exactly and give the argument that wins as an `int | float`: `max(1, 2.5)` prints `2.5`, `max(3, 2.5)`
+prints `3`, and of equal values the first is kept (`max(3, 3.0)` is `3`). In a module that opts
+in to [promoting ints](../python-int.md), a promoting int beside a float is still rejected.
+
 These operations select the existing native operation by the tag. A concrete value
 keeps its native representation until it enters a union; widening a union reuses
 its box. A concrete equality/search operand may allocate a temporary box. The boxes
@@ -795,24 +818,45 @@ print(mean([1.5, 2.5]), half(4), half(5))  # 2.0 2 2.5
 returns an `int | float`. So does a conditional expression whose arms are two of `int`,
 `float` and `str`, where nothing expects a type (`return 1 if n == 0 else n / 2`); where an
 annotation or a parameter expects one, each arm must have it
-([test](../../tests/programs/inference/ifexp_scalar_union.py)). The members are `int`,
+([test](../../tests/programs/inference/ifexp_scalar_union.py)). A tuple display that a `for`
+loop or a comprehension steps through where it is written, `for obj in (Base(), Leap())` or
+`for v in (1, 2.5, "x")`, is iterated as a list display of its items, whose types join as below;
+a tuple held in a variable keeps its item types, and a loop over one of several is an error
+([test](../../tests/programs/inference/tuple_display_loop.py),
+[rejection](../../tests/errors/containers/tuple_variable_loop_mixed.py)). The members are `int`,
 `float`, `bool` and `str`, with `None` ([optional values](#optional-values-and-narrowing)). Lists, and dicts of one key type, join
 their items' types, and tuples of one length join item by item: the display
 `[1, 2.5]` makes a `list[int | float]`, and `[("a", 1), ("b", 2.5)]` a
-`list[tuple[str, int | float]]`. Tuples of other lengths join into a
+`list[tuple[str, int | float]]`. Rows of number literals, `[[1, 2], [2.5]]` or
+`{"mon": [12, 15], "tue": [14, 18.5]}`, are lists of `int | float`, where the rest of the
+function compiles so ([test](../../tests/programs/containers/number_rows.py),
+[declined](../../tests/errors/containers/number_rows_declined.py)); a row that holds a variable
+keeps the first row's type, and lists in other places do not join (`list[int]` is not a
+`list[int | float]`). Tuples of other lengths join into a
 [runtime-length tuple](#supported-types) of their items' one type, where it can hold them: a
 function that returns `(n,)` or `()` returns a `tuple[int, ...]`, and `[("a", ()), ("b", (1,))]`
 makes a `list[tuple[str, tuple[int, ...]]]` (each a new tuple, as
 [conversions](compatibility.md#deviations-from-cpython) make; `(1,)` and `("a", "b")` do not join). A display whose items no inferred union holds, such as a
 list or an object among scalars, is an error that names the two remedies: an annotation with
 a [union that holds them](#mixed-scalar-and-container-unions), or the module's
-[dynamic `Any`](../dynamic-any.md) opt-in. A list's or dict's items are not joined after the
-fact: one whose items have a type already, from its display or its first fill, given a scalar of
-another type later (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`) is an error
-that names the union to annotate it with (`xs: list[int | float] = ...`;
-[rejection](../../tests/errors/containers/items_union_append.py)), where the variable or field
-holds a container of its own, one that a display or comprehension of its binding made and that
-nothing else is given ([rejection](../../tests/errors/containers/items_union_alias.py)).
+[dynamic `Any`](../dynamic-any.md) opt-in. A list or dict whose items have a type already, from
+its display or its first fill, joins a scalar of another type given later only for ints and
+floats, in a local or module variable that holds a container of its own: one that a display or
+comprehension of its binding made, that nothing else is given, and that no return or yield gives
+back (`return sum(xs) / len(xs)` or `return xs[0]` gives back no container; `return xs`, a
+conditional with it as an arm, a display holding it or a call given it may). Given a float where
+it holds ints (`xs.append(2.5)` after `xs.append(1)`, `d[k] = d.get(k, 0) + 1.5`, `d[k] += 0.5`,
+or `xs += [2.5]` and `xs.extend([2.5])` with number literals), or the reverse, it holds
+`int | float` items, as if annotated so ([test](../../tests/programs/containers/items_join_int_float.py)). Where the program does not
+compile that way, as where a later `range(xs[0])` takes no float, for a str beside numbers or a
+field's container, and in a program where a module opts in to [promoting ints](../python-int.md)
+(whose lists of ints hold them whole), the store is an error that names the union to annotate
+the container with (`names: list[int | str] = ...`;
+[rejection](../../tests/errors/containers/items_union_str.py),
+[declined](../../tests/errors/containers/items_join_declined.py)), where the variable or field
+holds a container of its own ([rejection](../../tests/errors/containers/items_union_alias.py)).
+A module variable is not one of its own where a function, class or lambda of the module names
+it, even as a local of its own.
 A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a
@@ -897,8 +941,8 @@ an item of a `list[float]` or a `Callable[..., float]`'s result; its message nam
 program first gave an `int` to a field, global or return annotated `float`. `float(x)`
 there, or at the use, keeps a float. These keep the type `float` and reject an `int`: items
 of containers and tuples (`list[float]`, `tuple[float, float]`), `float | None`, a class
-attribute that only its value types (`scale = 1.5`), a parameter's default (`k: float = 2`)
-and a store to a parameter, a property setter's argument, a generator's yields, the result
+attribute that only its value types (`scale = 1.5`), a store to a parameter, a property
+setter's argument, a generator's yields, the result
 of a special method (`__float__`) and of a function that C or CPython calls, and the
 `__init__` parameters of a class template or an exception class. An `Any` value is checked
 against the location's type where it is unboxed, as [dynamic `Any`](../dynamic-any.md)
@@ -940,18 +984,24 @@ that is given a member becomes an `int | Color` (or a `str | Shade`), as an
 and passes. This holds for the same calls as for `float`, a hierarchy's methods and an
 exception class's constructor among them
 ([methods](../../tests/programs/classes/enum_int_hierarchy.py),
-[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)). Tests:
+[exceptions](../../tests/programs/exceptions/exc_init_enum_int.py)), and for a default value
+that is a member (`pri: int = Pri.LO`), which a call that leaves the argument out passes as it
+is ([test](../../tests/programs/classes/enum_int_default.py)). Tests:
 [parameters](../../tests/programs/library/lib_enum_int_param.py),
 [stores](../../tests/programs/library/lib_enum_int_store.py),
 [records](../../tests/programs/library/lib_enum_int_records.py) and
 [`StrEnum`](../../tests/programs/library/lib_enum_str_store.py).
 
-The member then supports what its class supports here (see the [enum limits](../../lib/compatibility.md#enum)):
-a method of `int` or `str` it lacks is an error that names the call or the store, and so is a
+The member then supports what its class supports here (see the [enum limits](../../lib/compatibility.md#enum)).
+A `StrEnum` member has `str`'s operations, which give `str`s: a `str` on its left
+concatenates its text (`"c:" + s`), and its methods, items, iteration and repetition read it
+([test](../../tests/programs/classes/enum_str_member_ops.py)); slicing it and passing it where
+a `str` is expected (`"x".find(s)`, `[s, "x"]`, `s in text`) are errors that name its `.value`.
+A method of `int` or `str` it lacks is an error that names the call or the store, and so is a
 method call on the union, which needs narrowing first. Its `.value` there compiles the code as
 annotated. Items of containers (`list[int]`), a conditional expression of a member and an
-`int`, unions such as `int | None`, parameter defaults and the cases listed above for `float`
-still reject a member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
+`int`, unions such as `int | None` and the cases listed above for `float` still reject a
+member ([test](../../tests/errors/library/lib_enum_int_list.py)), as does an
 `object` or `Any` location, whose value would lose that the member is an `int`
 ([test](../../tests/errors/library/lib_enum_intenum_object_list.py)), and so does
 an `int` location in a module that opts in to
@@ -1541,7 +1591,14 @@ Those values must have one type, read only variables whose types are known at th
 call, and none may be `None`; the function must end in a return on every path. Through
 another function of its module (mutual recursion), only literal values count. A function
 whose every return returns `None`, or what its own call returns, returns `None`
-([test](../../tests/programs/inference/recursion_void_returns.py)). The first
+([test](../../tests/programs/inference/recursion_void_returns.py)). One whose every return is
+arithmetic on its own calls and an operand that calls none of them, with its base case an empty
+iteration (`return 1 + sum(count(k) for k in n.kids)`), returns what that operand combined with
+itself gives (an int here; `[n.v] + [...]` a list), a number for any arithmetic and a str or a
+container only for `+`, where compiling it so gives exactly that type at each return; otherwise,
+as through another function of its module, the error stays
+([test](../../tests/programs/inference/recursion_own_calls.py),
+[rejection](../../tests/errors/inference/recursion_own_calls_mismatch.py)). The first
 return compiled keeps to that type, as for an annotation. A generator function that
 delegates to itself before its first yield takes its items' type from its other yields the
 same way ([tests](../../tests/programs/inference/recursion_base_after.py),
@@ -1708,15 +1765,19 @@ rejected such calls at compile time
 ([deviation](../../tests/deviations/int_for_float_int_ops.py)). A `float` argument, as in
 `10.0`, computes in floats.
 
-This applies to direct calls of module-level functions, of ordinary methods and of
-hand-written constructors, an exception class's included, whose fields then hold the `int` too.
+This applies to direct calls of module-level functions, of ordinary methods, of static and
+class methods (`C.m(1)`, `obj.m(1)`, `cls.m(1)`, inherited too,
+[test](../../tests/programs/numbers/int_for_float_static_method.py)) and of hand-written
+constructors, an exception class's included, whose fields then hold the `int` too.
 A method of an inheritance hierarchy is compiled so for each override that the object's class
 selects, inherited or its own ([test](../../tests/programs/numbers/int_for_float_override.py)).
-Other special methods, properties, static and class
-methods, closures, generators, cached functions, `*args`, methods and constructors of class
-templates, values called through a `Callable` and methods called through a
-[protocol's value](#protocols-and-stored-interfaces) keep the annotated type and reject the
-`int`, as container items and parameter defaults do.
+A default value that is an `int` or a `bool` (`x: float = 1`, or a global's `int`) is kept so
+too, where a call leaves the argument out
+([test](../../tests/programs/numbers/int_for_float_default.py)).
+Other special methods, properties, closures, generators, cached functions, `*args`,
+methods and constructors of class templates, values called through a `Callable` and methods
+called through a [protocol's value](#protocols-and-stored-interfaces) keep the annotated type
+and reject the `int`, as container items do.
 
 ### Variadic arguments
 
@@ -1727,7 +1788,8 @@ In dynamic-`Any` modules, a callable held in `Any` also accepts
 [runtime argument packs](../dynamic-any.md#runtime-argument-unpacking) for fixed signatures.
 
 A pack whose length only the run time knows (a list, a `tuple[T, ...]`, a range, a str, a dict's
-keys, a set or a generator) can be unpacked into a function, lambda, closure, bound method,
+keys, a set, a generator, a `bytes` (its ints), or an object whose class defines `__iter__`, as a
+`bytearray` does) can be unpacked into a function, lambda, closure, bound method,
 an object's method or an ordinary class's constructor: `f(*xs)`, `f(0, *xs, k=v)`,
 `obj.m(*xs)`, `Point(*coords)`. The arguments are evaluated first, in order: each pack is
 taken where it stands, except a sole one, which is taken once the keyword arguments are
@@ -1735,7 +1797,8 @@ evaluated, as CPython takes it. The items then fill the positional parameters, a
 that the signature does not take raises CPython's `TypeError` at the call (a missing argument,
 too many, a keyword given twice); a callee with `*args` receives the items past its positional
 parameters as a `tuple[T, ...]`, whose item type must be one a
-[runtime-length tuple](#supported-types) holds. The calls with each count compile apart and must
+[runtime-length tuple](#supported-types) holds; an `*args: object` receives them as object
+values, of any type that can be one (a mutable item stays the same object). The calls with each count compile apart and must
 return one type. `max(*xs)` and `min(*xs)` take the items as CPython's do, for items that are
 numbers, strs or objects of classes that do not iterate.
 
@@ -1962,6 +2025,49 @@ determines the callable's result type.
 The [stored interface tutorial](../../examples/typed_iterator/README.md) compares this
 with [protocols](#protocols-and-stored-interfaces): explicit `Callable` adapters specialize
 for each source, while a typed field or list retains a shared wrapper with its own identity.
+
+### Exception classes without annotations
+
+An exception class is not a template: a handler catches one class, whatever made the object.
+An unannotated parameter of its `__init__` instead takes the type of what the program's
+constructions pass, as if annotated with it: `raise E(...)`, `E(...)`, a call of the class
+object, a subclass's `super().__init__(...)` and a default that a call leaves out. The
+parameter's field, `e.args`, `str(e)` and `repr(e)` are then CPython's:
+
+```python
+class AppError(Exception):
+    def __init__(self, code, msg, hint=None):
+        super().__init__(msg)
+        self.code = code
+        self.hint = hint
+
+
+def fail(code: int) -> None:
+    if code == 404:
+        raise AppError(code, "missing", "check the path")
+    raise AppError(code, "failed")
+
+
+for code in [404, 500]:
+    try:
+        fail(code)
+    except AppError as e:
+        print(e.code + 1, e, e.hint, e.args)
+# 405 missing check the path ('missing',)
+# 501 failed None ('failed',)
+```
+
+`None` joins a class or a `str`, `int`, `float`, `bool`, list, dict or tuple type (`hint` above
+is a `str | None`). Scalars of several types (`int`, `float`, `bool`, `str`) join into their
+union, as an [unannotated local's](#inferred-unions) do, so each value keeps its own type:
+`E(1)` and `E(2.5)` make the parameter an `int | float`. Other pairs are errors that name
+both constructions and the annotation to write: two classes (an `IntEnum` member's among
+them), and a class or a container with another type. A parameter that no compiled
+construction passes keeps its "needs a type annotation" error, as does an exception class of
+an imported module. Tests: [constructions](../../tests/programs/exceptions/exc_init_join.py),
+[handlers compiled first](../../tests/programs/exceptions/exc_init_join_handler_first.py),
+[promoting ints](../../tests/programs/exceptions/exc_init_join_bigint.py),
+[errors](../../tests/errors/exceptions/exc_init_join_classes.py).
 
 ### Subclasses of class templates
 
@@ -2684,11 +2790,62 @@ it may be a dataclass, an enum class, an exception class or a `NamedTuple`
 must not tell when it runs: its decorators are `dataclass`, `total_ordering`, `final` or
 `unique`, its bases and class-body values are names, attributes and literals (no calls but
 `dataclasses.field()`), and its methods read none of the function's own names but the classes it
-defines before. A class inside a function that may run more than once, which CPython makes anew
-each time ([test](../../tests/errors/classes/local_class_called_twice.py)), one whose methods
-read the function's variables ([test](../../tests/errors/classes/local_class_capture.py)), and
-one inside a loop, an `if` or a nested function stay errors, which name the reason. A program
-that names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
+defines before.
+
+A function that may run more than once makes a new class at each run in CPython. Pystachy makes
+one class for all runs, before the function's module statement, where no object of one run's class
+can meet one of another's, so that nothing tells the classes apart
+([test](../../tests/programs/classes/local_class_multirun.py),
+[loop](../../tests/programs/classes/local_class_called_in_loop.py)). The function is no generator,
+decorated function or special method but `__init__`, and calls itself through no function or method
+its code names ([rejection](../../tests/errors/classes/local_class_multirun_recursion.py)). It is
+one that Pystachy compiles anyway: the module's code calls it outside an `if` statement (but
+`if __name__ == "__main__"`), as does a function so compiled, or each of its parameters and its
+result are annotated with builtin types (and a method's class takes part in no inheritance). A
+template function that nothing calls is never compiled, so its classes stay unchecked, as CPython
+never runs them ([test](../../tests/programs/classes/local_class_template_uncalled.py)). Every
+run's class must be alike: its bases are the function's other classes, `object` or builtin
+exceptions (not a class of the module or of lib, enum classes included, whose methods could keep
+its objects: [rejection](../../tests/errors/classes/local_class_multirun_module_base.py)), its
+class attributes and its methods' defaults are literal constants, or a `__slots__` tuple of them
+([rejection](../../tests/errors/classes/local_class_multirun_class_global.py),
+[slots](../../tests/programs/classes/local_class_multirun_slots.py)), no code stores an
+attribute of the class ([rejection](../../tests/errors/classes/local_class_multirun_counter.py)),
+and it defines no `__init_subclass__`. The types decide where its objects may be: in the
+function's locals and in the parameters, locals, results and fields of its classes' methods
+([operations](../../tests/programs/classes/local_class_multirun_ops.py)), but in no result or
+parameter of the function ([rejection](../../tests/errors/classes/local_class_multirun_returned.py)),
+global, field of another class, other function, lambda or closure
+([rejection](../../tests/errors/classes/local_class_multirun_kept_template.py)), and as no value of
+another type that could hold them unseen (a base class, `object`, `Any`, a protocol or a
+`Callable`: [rejection](../../tests/errors/classes/local_class_multirun_object_field.py)). A local
+exception class is raised only inside a `try` of the function that catches it, by its name, a local
+base's name, or a builtin base's or bare `except` that binds no name, and does not raise it again
+([test](../../tests/programs/classes/local_class_multirun_exc.py),
+[rejection](../../tests/errors/classes/local_class_multirun_except_saved.py)); a raise inside an
+except clause that caught one is safe while `__context__` is an error
+([rejection](../../tests/errors/classes/local_class_multirun_context.py)).
+
+The methods of a class inside a function, which runs at most once or more, may read the
+function's variables that it binds once before the class statement: a parameter, or one
+assignment directly in its body, which nothing binds again (no augmented assignment, loop, `del`,
+walrus, `global` or `nonlocal`: [rejection](../../tests/errors/classes/local_class_capture_rebound.py),
+[if](../../tests/errors/classes/local_class_capture_under_if.py)). Each object of the class takes
+their values as it is made, by the function or by the class's own instance methods, and its
+methods read them there, as CPython's cell holds them; a mutable value is the same object
+([test](../../tests/programs/classes/local_class_capture.py),
+[runs](../../tests/programs/classes/local_class_multirun_capture.py),
+[collection](../../tests/programs/classes/local_class_multirun_capture_gc.py)). Only instance
+methods read them, not inside a function or lambda they hold
+([rejection](../../tests/errors/classes/local_class_capture_nested_def.py)), and a method whose own
+parameter or local has the name reads its own
+([test](../../tests/programs/classes/local_class_capture_shadow.py)); the class has no base, no
+`__slots__` and no decorator but `total_ordering` or `final`, defines no `__new__`, no class derives from it,
+and only calls of its name make its objects, without `*args` or `**kwargs`
+([rejection](../../tests/errors/classes/local_class_capture_class_value.py)). A class attribute
+that reads one stays an error ([rejection](../../tests/errors/classes/local_class_capture_class_attr.py)),
+as do a class inside a loop, an `if` or a nested function, which name the reason. A program that
+names functions or attributes by names it computes at run time (`getattr(o, name)`, `globals()`)
 keeps them all errors ([rejection](../../tests/errors/classes/local_class_computed_getattr.py));
 `getattr()`, `hasattr()`, `setattr()` and `delattr()` of a string literal do not
 ([test](../../tests/programs/classes/local_class_literal_getattr.py)).
