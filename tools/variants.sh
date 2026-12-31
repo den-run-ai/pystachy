@@ -32,7 +32,9 @@ for e in $ign; do echo "tools/variants.sh: ignoring $e=$(printenv "$e")"; unset 
 export PYSTACHY_HOME="$ROOT"
 W=$(mktemp -d "${TMPDIR:-/tmp}/pystachy-variants.XXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
-trap 'exit 130' INT TERM
+warmpids=
+# shellcheck disable=SC2086 # (a list of PIDs)
+trap 'kill $warmpids 2> /dev/null; exit 130' INT TERM
 L=$ROOT/build/variants
 # opt-N and the PYSTACHY_OPT of row N, one a line
 $PY -I - "$ROOT" > "$W/rows" <<'EOF' || { echo "tools/variants.sh: $PY cannot read OPTS (src/pystachy_compiler/specs.py)" >&2; exit 2; }
@@ -59,12 +61,39 @@ if [ -n "${VARIANTS_SHARD:-}" ]; then
   [ $# != 0 ] || { echo "tools/variants.sh: shard $VARIANTS_SHARD has no case" >&2; exit 1; }
 fi
 rm -rf "$L"; mkdir -p "$L" || exit 1
+# settings VARIANT: its settings, VAR=VALUE each
+settings() {
+  case $1 in
+    opt-*) echo "PYSTACHY_OPT=$(sed -n "s/^$1 //p" "$W/rows")" ;;
+    cflags-O0) echo "PYSTACHY_CFLAGS=-O0 PYSTACHY_JIT_LAUNCHER=lli" ;;
+  esac
+}
+# Each variant's runtimes (the JIT's and, with aot in MODES, the AOT build's), which its tests/run.sh
+# would build first, one process at a time, while its workers wait, are built here for all of them, in
+# their caches, PYSTACHY_JOBS at once; each tests/run.sh then finds its own cached. (A failure here
+# only leaves it to tests/run.sh, which builds it again and reports what fails.)
+JOBS=${PYSTACHY_JOBS:-$( (nproc || getconf _NPROCESSORS_ONLN) 2> /dev/null)}
+case $JOBS in '' | *[!0-9]* | 0) JOBS=1 ;; esac
+echo pass > "$W/warm.py" || exit 1
+n=0
+for v in ${VARIANTS:-$all}; do
+  # shellcheck disable=SC2046,SC2086 # (one or two settings, VAR=VALUE each, and the compiler's words, as
+  # tests/run.sh splits them, none holding a space)
+  (env $(settings "$v") PYSTACHY_CACHE="$W/cache-$v" PYSTACHY_IRCHECK=1 $PYS run "$W/warm.py" &&
+    case " $MODES " in
+      *" aot "*) env $(settings "$v") PYSTACHY_CACHE="$W/cache-$v" PYSTACHY_IRCHECK=1 $PYS build "$W/warm.py" -o "$W/warm-$v" ;;
+    esac) > "$W/warm-$v.log" 2>&1 &
+  warmpids="$warmpids $!"; n=$((n + 1))
+  if [ "$n" -ge "$JOBS" ]; then
+    # shellcheck disable=SC2086 # (a list of PIDs)
+    wait $warmpids; warmpids=; n=0
+  fi
+done
+# shellcheck disable=SC2086 # (a list of PIDs)
+wait $warmpids; warmpids=
 failed=
 for v in ${VARIANTS:-$all}; do
-  case $v in
-    opt-*) set=PYSTACHY_OPT=$(sed -n "s/^$v //p" "$W/rows") ;;
-    cflags-O0) set="PYSTACHY_CFLAGS=-O0 PYSTACHY_JIT_LAUNCHER=lli" ;;
-  esac
+  set=$(settings "$v")
   t0=$(date +%s)
   # shellcheck disable=SC2086 # (one or two settings, VAR=VALUE each, which hold no space)
   env $set PYSTACHY_CACHE="$W/cache-$v" tests/run.sh "$PYS" "$MODES" "$@" > "$L/$v.log" 2>&1

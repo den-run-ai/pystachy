@@ -365,7 +365,8 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                                 text=True, capture_output=True, timeout=60)
         plans = {line.split()[0]: line.split()[1:] for line in listed.stdout.splitlines()}
         self.assertEqual(plans["native-aot-2"], ["bootstrap", "tests-native-aot-2", "runtime-cache"])
-        self.assertEqual(plans["gc-self"], ["bootstrap", "gc-self"])
+        # (the GC suites run after the self-compilation, which runs alone while it does)
+        self.assertEqual(plans["gc-self"], ["bootstrap", "gc-self", "gc-jit-0", "gc-aot-0"])
         self.assertNotIn("cache-gc", plans)
         self.assertEqual([group for group, steps in plans.items()
                           if group != "all" and "runtime-cache" in steps and "gc-self" in steps], [])
@@ -385,6 +386,9 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                                  ("pass", 196, 196), logs["runtime-cache"])
                 self.assertNotIn("gc-self", result.stdout)
                 self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
+        # (the GC suites need the real suite: the fixture's plan keeps the self-compilation alone; the
+        # suites' own tests run them)
+        self.mutate_verify("gc-self) echo 'bootstrap gc-self gc-jit-0 gc-aot-0'", "gc-self) echo 'bootstrap gc-self'")
         for mode in ("pass", "mismatch", "timeout"):
             with self.subTest(mode=mode):
                 result, report, logs = self.run_group("gc-self", mode)

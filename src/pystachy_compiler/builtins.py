@@ -463,24 +463,42 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             return self.num_cmp('!=', Val(self.rt(bsig[0], "i64", bvs), "int"), Val('0', "int"))
         return Val(self.rt(bsig[0], rtt(bsig[1]), bvs), bsig[1])
     if name.startswith("__pys_tempfile_"):
-        # lib/_pystachy_tempfile.py's temporary files, in that module only: a new file made as
-        # tempfile's _mkstemp_inner() makes it (runtime.c's pys_mkstemp), named by a directory,
-        # a prefix and a suffix, whose name the module opens; and mkstemp()'s exclusive open of a
-        # name (pys_open_excl), its descriptor or -1 where the name exists
+        # lib/_pystachy_tempfile.py's temporary files, in that module only: mkstemp()'s exclusive
+        # open of a name, as tempfile's _mkstemp_inner() opens it (runtime.c's pys_open_excl), its
+        # descriptor or -1 where the name exists; and the file of that descriptor, of a text or a
+        # binary mode (pys_open_fd, pys_bopen_fd: no second open by name), after the checks that
+        # CPython's _io.open() makes before it calls tempfile's opener (pys_open_check, pys_bopen_check)
         if self.curfn.mod != "_pystachy_tempfile" or not lib_source(self.curfn.node.line, self.libdir, "_pystachy_tempfile.py"):
             self.err(f"name '{name}' is not defined")
-        count = 3 if name == "__pys_tempfile_mkstemp" else 1 if name == "__pys_tempfile_open" else -1
-        if len(args) != count or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+        tsigs: dict[str, str] = {
+            "__pys_tempfile_open": "pys_open_excl:int:str",
+            "__pys_tempfile_text_check": "pys_open_check:None:str,str,opt[str],opt[str],int",
+            "__pys_tempfile_text": "pys_open_fd:file:int,str,str,opt[str],opt[str],int",
+            "__pys_tempfile_binary_check": "pys_bopen_check:None:str,str,opt[str],opt[str],opt[str],int",
+            "__pys_tempfile_binary": "pys_bopen_fd:file:int,str,str,opt[str],opt[str],opt[str],int",
+        }
+        if name not in tsigs or any([a.kind in ["kw", "starred", "dstar"] for a in args]):
+            self.err(f"name '{name}' is not defined")
+        tsig = tsigs[name].split(":")
+        tts = tsig[2].split(",")
+        if len(args) != len(tts):
             self.err(f"name '{name}' is not defined")
         tvs: list[str] = []
-        for a in args:
-            v = self.expr(a, "str")
-            if v.t != "str":
-                self.err(f"invalid argument to private temporary file primitive {name}: expected str, got {typestr(v.t)}")
-            tvs.append("ptr " + v.v)
-        if name == "__pys_tempfile_open":
-            return Val(self.rt("pys_open_excl", "i64", tvs), "int")
-        return Val(self.rt("pys_mkstemp", rtt("str"), tvs), "str")
+        for j in range(len(args)):
+            v = self.expr(args[j], tts[j])
+            if tts[j] == "int":
+                v = self.as_int(v)
+            elif tts[j] == "opt[str]" and (v.t == "None" or v.t == "str"):
+                v = Val(v.v, "opt[str]")
+            if v.t != tts[j]:
+                self.err(f"invalid argument to private temporary file primitive {name}: expected {typestr(tts[j])}, got {typestr(v.t)}")
+            tvs.append(("i64 " if tts[j] == "int" else "ptr ") + v.v)
+        if tsig[1] == "None":
+            self.rt(tsig[0], "void", tvs)
+            return Val("null", "None")
+        if tsig[1] == "int":
+            return Val(self.rt(tsig[0], "i64", tvs), "int")
+        return Val(self.rt(tsig[0], rtt(tsig[1]), tvs), tsig[1])
     if name == "__pys_urandom":
         # os.urandom() for lib/secrets.py and lib/_pystachy_tempfile.py alone (runtime.c's
         # pys_urandom): Pystachy's os has none, so that random's SystemRandom stays uncompiled
