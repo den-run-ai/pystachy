@@ -5,6 +5,7 @@ from src.pystachy_compiler.bigints import converts, promoting_arg
 from src.pystachy_compiler.builtin_bases import bmethod, bparameter, bstorage_callable, bstorage_join, has_def, seq_mixed, seq_parameter
 from src.pystachy_compiler.class_values import template_constructor
 from src.pystachy_compiler.diagnostics import FORMATTED, NeedFormats, Rejoin, dynamic_program, shown, where
+from src.pystachy_compiler.frames import FmtArgs
 from src.pystachy_compiler.generators import fresh_yield_context
 from src.pystachy_compiler.interfaces import IFACE_CALL, iface_special
 from src.pystachy_compiler.ir import Data, Ins, Val, tmpname
@@ -446,6 +447,8 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 self.err(f"unpacking a {typestr(v.t)} into the arguments of {who if who != '' else 'a function'} is not supported (a tuple's items are)")
         else:
             pos.append(a if pure_arg(a) else self.vnode(self.expr(a, aw)))
+    fa = FmtArgs(who)  # (the names dict()'s keywords have given: format_kw)
+    merged = 0
     for ai in range(len(ka)):
         a = ka[ai]
         if a.kind == "kw":
@@ -486,16 +489,14 @@ def gen_star_call(self, n: Node, want: str, resultsoft: bool = False, typeargs: 
                 return self.call(mk("call", n.s, n.line, [f] + pos + kws), want, resultsoft, typeargs)
         if who == "dict()" and (a.kind == "dstar" or ai + 1 == len(ka) or ka[ai + 1].kind == "dstar"):
             # (the builtin dict(), whose keywords a display would let repeat: CPython's TypeError
-            # as the group that repeats a name merges, before a later group runs; what follows
-            # is unreachable)
-            names = [k.s for k in kws]
-            dup = [names[j] for j in range(len(names)) if names[j] in names[:j]]
-            if len(dup) > 0:
-                self.line = n.line
-                self.raise_("TypeError", self.sconst(f"dict() got multiple values for keyword argument '{dup[0]}'"))
-                self.place(self.label())
-                self.blk.dead = True
-                kws = [k for k in kws if k.s != dup[0]] + [k for k in kws if k.s == dup[0]][:1]
+            # as the group that repeats a name merges, before a later group runs, as str.format()'s
+            # and dict()'s other keywords check them (format_kw); what follows is unreachable)
+            self.line = n.line
+            for k in kws[merged:]:
+                if not self.format_kw(fa, k.s, Val("", "")):
+                    self.place(self.label())
+                    self.blk.dead = True
+            merged = len(kws)
     out = pos + kws
     if printing and len([a for a in out if a.kind == "starred"]) > 0:
         return self.print_star(n, out)
