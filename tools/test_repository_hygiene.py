@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from check_repository_hygiene import check
+from check_repository_hygiene import GENERATED, SOURCE_LIMIT, check
 
 
 class RepositoryHygieneTests(unittest.TestCase):
@@ -118,6 +118,40 @@ class RepositoryHygieneTests(unittest.TestCase):
         status, _, errors = self.run_check()
         self.assertEqual(status, 1)
         self.assertIn(repr("research/line\nbreak.json"), errors)
+
+    def test_source_above_the_limit_fails_until_split(self):
+        big = "x = 1\n" * (SOURCE_LIMIT // 6 + 1)
+        self.write("runtime.py", big)
+        self.git("add", "runtime.py")
+        status, _, errors = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("'runtime.py'", errors)
+        self.write("runtime.py", big[: SOURCE_LIMIT])  # (at the limit: GitHub still highlights it)
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_each_source_suffix_counts_and_data_does_not(self):
+        for path in ("a.c", "b.h", "c.md", "d/e.py"):
+            with self.subTest(path=path):
+                self.write(path, "x" * (SOURCE_LIMIT + 1))
+                self.git("add", path)
+                status, _, errors = self.run_check()
+                self.assertEqual(status, 1)
+                self.assertIn(repr(path), errors)
+                self.git("rm", "--quiet", "--cached", path)
+        self.write("tests/case.out", "x" * (SOURCE_LIMIT + 1))
+        self.git("add", "tests/case.out")
+        self.assertEqual(self.run_check()[0], 0)
+
+    def test_generated_files_are_allowed_and_must_stay_large(self):
+        path = "lib/_pystachy_unicodedata_names.py"
+        self.assertIn(path, GENERATED)
+        self.write(path, "x" * (SOURCE_LIMIT + 1))
+        self.git("add", path)
+        self.assertEqual(self.run_check()[0], 0)
+        self.write(path, "x = 1\n")  # (an entry that no longer needs to be there)
+        status, _, errors = self.run_check()
+        self.assertEqual(status, 1)
+        self.assertIn("GENERATED names", errors)
 
     def test_non_repository_fails_closed(self):
         with tempfile.TemporaryDirectory() as temporary:

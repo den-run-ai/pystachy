@@ -26,7 +26,7 @@ def digest(path):
 def source_identity(root):
     root = Path(root).resolve()
     files = set()
-    for area in ("src", "lib", "ports/json_repair", "bench/json_repair"):
+    for area in ("src", "lib", "runtime_py", "ports/json_repair", "bench/json_repair"):
         files.update(path for path in (root / area).rglob("*.py") if path.is_file())
     for name in ("runtime.c", "runtime.py", "pystachy.py", "Makefile", ".python-version"):
         path = root / name

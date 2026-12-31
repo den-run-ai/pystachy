@@ -34,7 +34,7 @@ def digest(path):
 def source_hashes():
     paths = [ROOT / name for name in ("pystachy.py", "runtime.py", "runtime.c", "VERSION",
                                       "tools/bench_extended.py")]
-    for tree in ("src", "lib", "mpz", "ryu", "examples/guarded_score", "bench/guarded_callbacks"):
+    for tree in ("src", "lib", "runtime_py", "mpz", "ryu", "examples/guarded_score", "bench/guarded_callbacks"):
         paths.extend(p for p in (ROOT / tree).rglob("*") if p.suffix in (".py", ".c", ".h"))
     return {str(p.relative_to(ROOT)): digest(p) for p in sorted(set(paths))}
 

@@ -3,11 +3,13 @@
 Pystachy's runtime has two parts: `runtime.py`, written in the same typed Python
 subset as programs, and `runtime.c`, which provides memory management and native
 services. Both JIT and AOT use them together as part of the normal build.
+`runtime.py` names the [files](#the-files-of-runtimepy) that hold its code, in
+`runtime_py/`.
 
 This guide covers the architecture, development workflow and private interface
 used by `runtime.py`. Ordinary programs cannot use that interface.
 
-- [Responsibilities](#responsibilities) and [writing runtime code](#writing-runtime-code).
+- [Responsibilities](#responsibilities), [the files of `runtime.py`](#the-files-of-runtimepy) and [writing runtime code](#writing-runtime-code).
 - [Runtime ABI](#runtime-mode-and-abi), [private primitives](#private-primitives), [machine memory](#machine-memory) and [container storage](#list-set-and-dict-storage).
 - [Build and cache](#build-and-cache), [verification](#verification) and [what remains in `runtime.c`](#what-remains-in-runtimec).
 
@@ -75,6 +77,43 @@ Larger inputs use an integer quotient with extra rounding bits. A nonzero
 remainder sets its low bit before conversion, preserving a single rounding to
 binary64. A zero dividend retains the sign of the quotient.
 
+## The files of `runtime.py`
+
+`runtime.py` holds the rules of the runtime written in the subset, in its docstring, and names the
+files that hold its code, its parts, one line `from runtime_py.NAME import *` each. The compiler
+reads the parts in that order as one module: each is parsed as a file of its own, so a
+diagnostic, a `PYSTACHY_DEBUG_LINES` line table and a CPython traceback name the part and its
+line, and their statements are joined in order, so the runtime's IR is that of the single file
+they were split from, byte for byte. Each part is a run of the single file's sections (a
+`# ---------- title ----------` line and the code under it), in their order:
+
+| Part | Sections |
+|---|---|
+| `nums.py` | Scalar `math`, checked integer arithmetic, the `math` module's integer functions, `any`, `all` and the sums, `math.fsum`, `math.prod`, `math.hypot`, `math.dist` and `math.fma` |
+| `text.py` | str methods, `os.path`'s string functions, the hashes of strs and ints, `str(i)` and `int(s, base)`, formatting |
+| `bytes.py` | bytes, and a UTF-8 file's decoding |
+| `lists.py` | Lists, counted tuples and the sort |
+| `sets.py`, `dicts.py` | CPython's set table and compact dict |
+| `descriptors.py` | `repr`, `==` and ordering by a type descriptor, and keys by descriptor |
+| `dynamic.py` | `Any` values: comparison, hashes, truth, `len()`, items, iteration and conversions |
+| `arithmetic.py` | Promoting ints, `Any` arithmetic, and floats and ints: division, conversion, rounding, comparison |
+| `strs.py` | strs: concatenation, repetition, `chr()`, `ord()`, items, slices and code points |
+
+The parts share one namespace. A part imports each name it uses from another part
+(`from runtime_py.NAME import f, g`), for ruff and for readers; the compiler and CPython skip
+those imports, which form cycles, so no part can be imported by itself: tools load the runtime
+through `load()` of `tools/rt_cpython/rt_heap.py`, or read it as one text through
+`whole_runtime()` of `tools/split_runtime.py`. The compiler reads a part beside `runtime.py`
+only, never through `PYSTACHY_PATH`, and no part is named as a standard-library module, which it
+would hide where `runtime_py/` is on `sys.path`. [`tools/split_runtime.py`](../tools/split_runtime.py) holds the table of parts and
+their sections, writes `runtime.py` and each part's header (its docstring and imports) from it,
+and joins the parts back into one file (`--join`). Put a new function in the section of its
+subject; after adding a section to the table or using a name of another part, run
+`python3 tools/split_runtime.py --fix`, and `make check-repository` runs its `--check`. Each part
+stays well below the 512,000 bytes past which GitHub shows a file without highlighting (the
+single file passed it at v0.11.0); `tools/check_repository_hygiene.py` fails on any hand-written
+source above that size.
+
 ## Writing runtime code
 
 Runtime mode exposes exported `pys_*` functions, declarations for C runtime
@@ -85,8 +124,10 @@ and explicit wrapping arithmetic. Ordinary programs cannot import `_rt`.
 ./pystachy rt runtime.py -o build/runtime.ll
 ```
 
-The file remains valid Python. CPython substitutes test implementations of `_rt`,
-so its algorithms can be tested independently of the compiler.
+The files remain valid Python. CPython substitutes test implementations of `_rt`,
+so its algorithms can be tested independently of the compiler; `load()` of
+[`tools/rt_cpython/rt_heap.py`](../tools/rt_cpython/rt_heap.py) reads `runtime.py`'s parts
+into one module.
 
 ## Runtime mode and ABI
 
@@ -440,8 +481,8 @@ walks, the hashes of keys, dynamic values and the sort, step through a descripto
 <a id="building-and-caching"></a>
 ## Build and cache
 
-The driver reads and compiles a source snapshot of `runtime.c`, its `ryu/` and `mpz/` includes
-and `runtime.py`, links the bitcode with `llvm-link`, then runs `opt -O2`. The C
+The driver reads and compiles a source snapshot of `runtime.c`, its `ryu/` and `mpz/` includes,
+`runtime.py` and the parts it names, links the bitcode with `llvm-link`, then runs `opt -O2`. The C
 part is built with `-fexceptions` so exceptions can unwind through runtime frames.
 When `PYSTACHY_CFLAGS` enables AddressSanitizer, generated subset definitions
 are marked `sanitize_address` and compiled to bitcode through Clang's ASan
@@ -463,7 +504,7 @@ the shared library is used on Linux. The AOT tier's precompiled runtime for `pys
 The small `.target` file preserves the runtime's target triple and data layout;
 JIT optimization applies them before folding object sizes and field offsets.
 The content key
-includes runtime and compiler bytes, C flags, disabled `PYSTACHY_OPT` passes and
+includes runtime and compiler bytes (every part of `runtime.py`'s too), C flags, disabled `PYSTACHY_OPT` passes and
 LLVM tool identities. Host CPU information is included for flags such as
 `-march=native`. The path/flag group `L` separates compiler and tool configurations.
 When a new runtime is published, old entries in its group are removed, with their

@@ -16,10 +16,13 @@ import sys
 import tempfile
 import unittest
 
+from split_runtime import whole_runtime
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUNDS = "600"
 
-# (what the fault is, the text of runtime.py that it replaces, the replacement)
+# (what the fault is, the text of runtime.py, with its parts as one file, that it replaces, the
+# replacement)
 SET_MUTANTS = [
     ("an element's comparison misses the table an __eq__ replaced",
      '    if (_rt.addr(_rt.getp(s, "Set.keys")) != _rt.addr(keys) and (m != 7 or _rt.get(s, "Set.mask") != 7)) or _rt.word(_rt.getp(s, "Set.keys"), j) != x:',
@@ -387,8 +390,8 @@ class Memory(unittest.TestCase):
         self.assertRegex(r.stdout, r"\d+ cases, 0 failed")
 
     def test_each_seeded_bug_is_found(self):
-        with open(os.path.join(ROOT, "runtime.py"), encoding="utf-8") as f:
-            source = f.read()
+        # (each mutant is a runtime of one file: the parts that runtime.py names, joined)
+        source = whole_runtime(os.path.join(ROOT, "runtime.py"))
         with tempfile.TemporaryDirectory() as tmp:
             def run(j):
                 # (each against the part of the fuzz that is about its code)

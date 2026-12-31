@@ -123,7 +123,7 @@ def copy_resources(source, destination):
                 raise ValueError(f"symlink in release resources: {entry}")
             if entry.is_dir():
                 continue
-            allowed = entry.suffix == ".py" if name == "lib" else entry.suffix in (".c", ".h")
+            allowed = entry.suffix == ".py" if name in ("lib", "runtime_py") else entry.suffix in (".c", ".h")
             allowed = allowed or entry.suffix == ".md" or entry.name.startswith("LICENSE")
             if not allowed:
                 continue

@@ -82,7 +82,7 @@ class GCVerificationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for name in ("tests", "tests/programs", "tests/programs/x", "tests/deviations", "tests/errors",
-                     "tests/errors/x", "src", "lib", "ryu", "mpz", "bin", "tools"):
+                     "tests/errors/x", "src", "lib", "ryu", "mpz", "runtime_py", "bin", "tools"):
             (self.root / name).mkdir()
         copy_scripts(self.root)
         for name in ("pystachy.py", "runtime.py", "runtime.c", "tests/programs/x/example.py",

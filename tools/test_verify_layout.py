@@ -253,7 +253,7 @@ else:
         self.assertNotIn("FAIL one:", result.stdout)  # (each program's recording is CPython's)
 
     def test_runtime_abi_uses_bracket_path_and_fails_when_preparation_fails(self):
-        for name in ("tools/rtabi.py", "tools/strabi.py", "src/__init__.py",
+        for name in ("tools/rtabi.py", "tools/strabi.py", "tools/split_runtime.py", "src/__init__.py",
                      "src/pystachy_compiler/__init__.py", "src/pystachy_compiler/specs.py",
                      "src/pystachy_compiler/diagnostics.py", "src/pystachy_compiler/names.py",
                      "tests/programs/language/closure_paths.py",

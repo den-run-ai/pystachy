@@ -36,7 +36,7 @@ def source_hashes():
 
 def compiler_hashes():
     paths = [check.ROOT / name for name in ("pystachy.py", "runtime.c", "runtime.py", "pystachy_toolchain.py")]
-    paths += [path for name in ("src", "lib", "ryu", "mpz") for path in (check.ROOT / name).rglob("*")
+    paths += [path for name in ("src", "lib", "runtime_py", "ryu", "mpz") for path in (check.ROOT / name).rglob("*")
               if path.suffix in {".py", ".c", ".h"}]
     return {str(path.relative_to(check.ROOT)): common.digest(path) for path in sorted(paths)}
 

@@ -261,6 +261,7 @@ def main(argv=None):
                      "git_status": execute(["git", "status", "--porcelain"], env, args.timeout)["stdout"],
                      "source_sha256": {str(path.relative_to(ROOT)): digest(path) for path in
                                        [SOURCE, ROOT / "tools/bench_json.py", ROOT / "runtime.c", ROOT / "runtime.py"] +
+                                       sorted((ROOT / "runtime_py").glob("*.py")) +
                                        sorted((ROOT / "src").rglob("*.py")) + list((ROOT / "lib").glob("json.py"))},
                      "environment": {key: value for key, value in env.items() if key.startswith("PYSTACHY_")}},
     }

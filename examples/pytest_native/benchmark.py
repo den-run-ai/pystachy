@@ -62,7 +62,7 @@ def source_hashes(source: Path, suite: Path) -> dict[str, str]:
     for name in ("pytest_native.py", "pytest_native_codegen.py", "pytest_native_support.py",
                  "pytest_native_fixtures.py", "pytest_native_logging.py", "pytest_native_capture.py"):
         files.add(ROOT / "tools" / name)
-    for directory, suffixes in (("src", {".py"}), ("lib", {".py"}),
+    for directory, suffixes in (("src", {".py"}), ("lib", {".py"}), ("runtime_py", {".py"}),
                                 ("ryu", {".c", ".h"}), ("mpz", {".c", ".h"})):
         files.update(path for path in (ROOT / directory).rglob("*")
                      if path.is_file() and path.suffix in suffixes)

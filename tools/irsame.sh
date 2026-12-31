@@ -15,7 +15,10 @@
 # (`pystachy rt`), runtime.py and
 # tests/errors/runtime/rtmode_*.py are compiled with `rt`, as the driver and tests/run.sh compile them
 # (every program's executable holds runtime.py's code); otherwise with `ir`, as programs, which
-# runtime.py is not, so it then fails alike with both. tests/ir/*.py probe code-generation paths the others never
+# runtime.py is not, so it then fails alike with both. runtime.py names its parts (runtime_py/); an
+# OLD compiler that predates them compiles IRSAME_OLD_RUNTIME in its place where that is set: the
+# parts as one file, which make irsame writes (tools/split_runtime.py --join), whose IR is the
+# parts'. tests/ir/*.py probe code-generation paths the others never
 # take: they are only compiled (here and by tools/check_ir.sh), never run. tests/ir/pending/ holds
 # the probes of open compiler bugs, which are not part of the corpus until the fix moves them up.
 # The programs run in PYSTACHY_JOBS workers (default: one per CPU), each taking the next program
@@ -207,7 +210,9 @@ same() {
     fi
     how=ir
     case $RT:$1 in 1:runtime.py | 1:*/runtime.py | 1:*/rtmode_*.py) how=rt ;; esac
-    PYSTACHY_PATH=$mp $OLD $how "$1" -o "$2/old.ll" > "$2/old.msg" 2>&1; a=$?
+    old=$1
+    [ "$1" != runtime.py ] || old=${IRSAME_OLD_RUNTIME:-$1}
+    PYSTACHY_PATH=$mp $OLD $how "$old" -o "$2/old.ll" > "$2/old.msg" 2>&1; a=$?
     PYSTACHY_PATH=$mp $NEW $how "$1" -o "$2/new.ll" > "$2/new.msg" 2>&1; b=$?
   fi
   messages=0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import os
 from src.pystachy_compiler import program_cache
+from src.pystachy_compiler.runtime_parts import PARTS_DIR, part_module, runtime_parts
 from src.pystachy_compiler.analysis import (
     accel_try,
     bind_count,
@@ -3737,6 +3738,7 @@ class Loader:
         self.platform: str = PLATFORM  # the program's target; a Wasm frontend sets wasi before loading
         self.ext = ""  # pystachy ext: the main program is the extension module of this name (its __name__)
         self.rtmode = False  # runtime.py's module imports are declarations; no module code runs
+        self.rtparts: dict[str, str] = {}  # (runtime.py's parts as the driver read them: include_parts)
         self.libstrptime = False  # do datetime and _strptime name lib/'s modules (strptime_import)?
         self.mods: dict[str, Mod] = {}
         self.order: list[Mod] = []  # every module after those its top-level code imports
@@ -3888,6 +3890,8 @@ class Loader:
         self.pragmas(src, len(FILES), 1, path)
         FILES.append(path)
         m.body = self.parse_source(src, 1)
+        if self.rtmode:
+            self.include_parts(m.body, path, src)
         tb_import(m.body)
         tempfile_calls(m.body)
         os_stat_calls(m.body)
@@ -4316,6 +4320,55 @@ class Loader:
         lib = lib[2:] if lib.startswith("./") else lib
         path = path[2:] if path.startswith("./") else path
         return lib != "" and path.startswith(lib + "/")
+
+    def include_parts(self, body: Node, path: str, src: str) -> None:
+        # runtime.py's parts (runtime_parts.py): its line `from runtime_py.NAME import *` gives
+        # way to the statements of runtime_py/NAME.py, a file of its own in FILES (so that a
+        # diagnostic, a traceback or a line table names it and its line), but for its docstring and
+        # its imports of other parts' names, which name what the parts' one module holds anyway.
+        # The text of a part is rtparts' (the driver's, as it hashed it), or its file's
+        names = runtime_parts(src)
+        d = path[: path.rfind("/") + 1] if "/" in path else ""
+        kids: list[Node] = []
+        k = 0
+        for st in body.kids:
+            if st.kind != "import" or st.s != "from" or len(st.kids) == 0 or not part_module(st.kids[0].kids[1].s):
+                kids.append(st)
+                continue
+            mod = st.kids[0].kids[1].s
+            if len(st.kids) != 1 or st.kids[0].s != "*" or k >= len(names) or names[k] != mod.replace(".", "/") + ".py":
+                fail(f"runtime.py names each part in a line of its own, from {PARTS_DIR}.NAME import *", st.line)
+            full = d + names[k]
+            p = full[2:] if full.startswith("./") else full
+            k += 1
+            text = ""
+            if full in self.rtparts:
+                text = self.rtparts[full]
+            else:
+                try:
+                    f = open(p, "r", encoding=RAW)
+                    text = f.read()
+                    f.close()
+                except OSError:
+                    fail(f"cannot read {p}, a part of the runtime that runtime.py names", st.line)
+            program_cache.track_source(p, text)
+            j = len(FILES)
+            FILES.append(p)
+            part = self.parse_source(text, j * LINES + 1)
+            for i in range(len(part.kids)):
+                x = part.kids[i]
+                if i == 0 and part.s == "doc":
+                    continue
+                if x.kind == "import" and x.s == "from" and len(x.kids) > 0 and part_module(x.kids[0].kids[1].s):
+                    if x.kids[0].s == "*":
+                        fail("only runtime.py names the parts of the runtime", x.line)
+                    if x.kids[0].kids[1].s.replace(".", "/") + ".py" not in names:
+                        fail(f"{x.kids[0].kids[1].s} is no part that runtime.py names", x.line)
+                    continue
+                kids.append(x)
+        if k != len(names):
+            fail(f"runtime.py names {len(names)} parts in lines from {PARTS_DIR}.NAME import *, but {k} in its statements", 1)
+        body.kids = kids
 
     def parse(self, path: str, name: str) -> Node:
         # module name's file, parsed once for the looks before it is loaded (optional()) and the

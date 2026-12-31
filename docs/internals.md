@@ -15,7 +15,7 @@ explains differential checks and bootstrap validation.
 | `pystachy.py` | Compatibility entry point for the hosted and self-hosted compiler |
 | [`src/pystachy_compiler/`](../src/README.md) | Lexer, parser, scope checks, module loader, type checker, typed IR, LLVM lowering and driver |
 | `runtime.c` | Allocation and collection, container storage, files, numeric support and exception unwinding |
-| `runtime.py` | Runtime functions written in the subset; see [runtime in the subset](runtime-in-subset.md) |
+| `runtime.py`, `runtime_py/` | Runtime functions written in the subset: `runtime.py` names its parts, the files of `runtime_py/`; see [runtime in the subset](runtime-in-subset.md#the-files-of-runtimepy) |
 | `lib/`, `ports/` | Standard-library modules and adapted third-party packages; see [library support](stdlib.md) |
 | `mpz/` | Compact arbitrary-precision arithmetic, adapted from MicroPython; see [representation and provenance](../mpz/README.md) |
 | `ryu/` | Ryu's float-to-string conversion, with its upstream license; see [Ryu's README](../ryu/README.md) |
@@ -1137,7 +1137,7 @@ On Linux, `PYSTACHY_RUNTIME_C_CACHE=1` additionally caches default-flag C runtim
 bitcode across compiler producers (for example, bootstrap stages). On a combined
 runtime miss, clang preprocesses the captured runtime sources and headers; those
 exact bytes, resolved clang/assembler identities and recipe determine the C entry.
-Changes in `runtime.py` or compiler identity still rebuild the combined runtime.
+Changes in `runtime.py`, a part it names or compiler identity still rebuild the combined runtime.
 Custom C flags, preprocessing warnings and temporary paths in expanded C strings
 use the ordinary build. Readers validate private copies; incomplete or malformed
 entries rebuild. Publication is atomic and best effort, retaining one C entry per
