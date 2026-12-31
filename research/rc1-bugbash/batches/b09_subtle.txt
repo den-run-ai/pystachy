@@ -1,0 +1,380 @@
+#### s001_exc_no_super_init_args
+class E(Exception):
+    def __init__(self, x):
+        self.x = x
+
+e = E(5)
+print(e.args, str(e), e.x)
+
+#### s002_exc_super_init_empty
+class E(Exception):
+    def __init__(self, a: int) -> None:
+        super().__init__()
+        self.a = a
+
+try:
+    raise E(3)
+except E as e:
+    print(repr(e.args), repr(str(e)), e.a)
+
+#### s003_exc_super_init_different
+class E(ValueError):
+    def __init__(self, a: int, b: str) -> None:
+        super().__init__(f"{b}={a}")
+
+try:
+    raise E(1, "k")
+except ValueError as e:
+    print(e.args, e)
+
+#### s004_exc_kwargs_ctor
+class E(Exception):
+    def __init__(self, msg: str, *, code: int = 0) -> None:
+        super().__init__(msg)
+        self.code = code
+
+try:
+    raise E("bad", code=5)
+except E as e:
+    print(e.args, e.code, str(e))
+
+#### s005_exc_args_multiple_str
+for e in [Exception(), Exception("a"), Exception("a", "b"), Exception(1, 2.5)]:
+    print(repr(str(e)), len(e.args))
+
+#### s006_classattr_fallback_after_class_write
+class Job:
+    owner = None
+    def claim(self, who: str) -> None:
+        self.owner = who
+
+a = Job()
+b = Job()
+a.claim("ann")
+Job.owner = "boss"
+print(a.owner, b.owner, Job.owner, Job().owner)
+
+#### s007_classattr_aug_class_after_instances
+class C:
+    n = 1
+    label = "x"
+
+objs = [C(), C()]
+objs[0].n = 100
+C.n += 1
+C.label += "y"
+print([o.n for o in objs], [o.label for o in objs], C().n)
+
+#### s008_classattr_chain_independent
+class C:
+    a = b = 0
+
+C.a = 5
+print(C.a, C.b, C().a, C().b)
+c = C()
+c.b = 7
+print(c.a, c.b, C.b)
+
+#### s009_classattr_subclass_sees_base_update
+class Base:
+    val = 1
+
+class Sub(Base):
+    pass
+
+s = Sub()
+Base.val = 2
+print(s.val, Sub.val)
+s.val = 3
+Base.val = 4
+print(s.val, Sub.val, Sub().val)
+
+#### s010_runtime_format_auto_nested
+for t in ["{:{}}|", "{:>{}}|", "{:{}.{}f}|"]:
+    try:
+        print(t.format("ab", 5, 2) if t.count("{") == 2 else t.format(3.14159, 8, 2))
+    except (ValueError, IndexError) as e:
+        print(type(e).__name__, e)
+
+#### s011_runtime_format_escapes
+for t in ["{{}}", "{{{}}}", "a{{b}}c{}", "{}}}"]:
+    print(t.format(1))
+
+#### s012_runtime_format_conversions
+for t in ["{!r}", "{!s}", "{!a}", "{0!r:>8}"]:
+    print(t.format("héllo"))
+
+#### s013_runtime_format_int_specs
+specs = ["{:,}", "{:_}", "{:+d}", "{: d}", "{:x}", "{:#b}", "{:c}", "{:%}", "{:e}", "{:=+8d}", "{:08.2f}"]
+for t in specs:
+    try:
+        print(t, t.format(1234))
+    except ValueError as e:
+        print(t, "ValueError", e)
+
+#### s014_runtime_format_bool_none
+for t in ["{}", "{:d}", "{:>6}", "{!r}"]:
+    print(t.format(True), t.format(False) if "d" not in t else "-")
+print("{}|{!r}|{:>5}".format(None, None, "n"))
+
+#### s015_runtime_format_mixed_numbering_error
+for t in ["{0}{}", "{}{0}", "{1}{0}", "{0}{0}"]:
+    try:
+        print(t.format("a", "b"))
+    except ValueError as e:
+        print("ValueError", e)
+
+#### s016_runtime_format_str_specs
+for t in ["{:<6}|", "{:^6}|", "{:*>6}|", "{:.2}|", "{:6.2}|", "{:s}"]:
+    print(t.format("hello"))
+
+#### s017_runtime_format_float_specs
+vals = [0.0, -0.0, 1.5, 2.5, 1e-7, 123456789.0, float("inf"), float("nan")]
+for t in ["{:.0f}", "{:g}", "{:.3}", "{:+.1e}", "{:>8.2%}"]:
+    print(t, [t.format(v) for v in vals])
+
+#### s018_runtime_format_kw_and_pos
+t = "{name} is {0} and {age:>3}"
+print(t.format("tall", name="ann", age=7))
+try:
+    print(t.format(name="x", age=1))
+except IndexError as e:
+    print("IndexError", e)
+
+#### s019_runtime_format_bad_spec
+for t in ["{:q}", "{:d}", "{:,s}", "{:==}"]:
+    try:
+        print(t.format("s"))
+    except ValueError as e:
+        print("ValueError", e)
+
+#### s020_runtime_format_int_with_str_spec
+for t in ["{:s}", "{:.2f}", "{:5}", "{:05}"]:
+    try:
+        print(repr(t.format(42)))
+    except ValueError as e:
+        print("ValueError", e)
+
+#### s021_closure_rebind_generator_ok
+def outer():
+    x = 5
+    def gen():
+        if x > 0:
+            yield x
+            yield x * 10
+    g = gen()
+    first = next(g)
+    x = 7
+    second = next(g)
+    return first, second
+
+print(outer())
+
+#### s022_closure_optional_rebind_none
+def outer():
+    x: int | None = 5
+    def gen():
+        if x is not None:
+            yield 1
+            yield x + 1
+    g = gen()
+    next(g)
+    x = None
+    try:
+        print(next(g))
+    except TypeError as e:
+        print("TypeError")
+
+outer()
+
+#### s023_genexpr_rebind_narrowed
+def f():
+    y: int | None = 3
+    if y is not None:
+        g = (y * i for i in range(3))
+        y = 10
+        print(list(g))
+
+f()
+
+#### s024_genexpr_walrus_rebind
+def f():
+    vals = [1, 2, 3]
+    k = 2
+    g = (v * k for v in vals)
+    k = 5
+    print(list(g))
+    if (m := 3) > 2:
+        h = (v + m for v in vals)
+        m = 100
+        print(list(h))
+
+f()
+
+#### s025_unannotated_last_none_loop
+def diffs(xs):
+    last = None
+    out = []
+    for x in xs:
+        if last is not None:
+            out.append(x - last)
+        last = x
+    return out
+
+print(diffs([1, 4, 9, 16]))
+
+#### s026_unannotated_optional_dict_get
+def lookup(d, k):
+    v = d.get(k)
+    if v is None:
+        return "missing"
+    return f"found {v + 1}"
+
+print(lookup({"a": 1}, "a"), lookup({"a": 1}, "b"))
+
+#### s027_closure_narrow_loop_var
+def make():
+    fs = []
+    for i in range(3):
+        def f(i=i):
+            return i * i
+        fs.append(f)
+    return [f() for f in fs]
+
+print(make())
+
+#### s028_closure_reads_after_reassign
+def outer():
+    msg = "first"
+    def show():
+        return msg
+    a = show()
+    msg = "second"
+    b = show()
+    return a, b
+
+print(outer())
+
+#### s029_dict_kwargs_overlap_mapping
+d = dict({"a": 1, "b": 2}, b=3, c=4)
+print(d)
+d2 = dict([("a", 1), ("a", 2)], a=3)
+print(d2)
+d3 = dict(zip("xy", [1, 2]), z=0)
+print(d3)
+
+#### s030_dict_kwargs_and_star_star
+base = {"a": 1}
+extra = {"b": 2}
+print(dict(**base, **extra), dict(base, **extra), dict(**base, c=3))
+try:
+    dict(**base, **{"a": 9})
+except TypeError as e:
+    print("TypeError", e)
+
+#### s031_to_bytes_defaults
+print((5).to_bytes(), (255).to_bytes(1), (0).to_bytes(0), int.from_bytes(b"\x01\x02", byteorder="little"))
+try:
+    (256).to_bytes()
+except OverflowError as e:
+    print("OverflowError", e)
+
+#### s032_from_bytes_signed_edges
+for b in [b"\x80", b"\x7f", b"\xff\xff", b"\x00\x80", b"\x80\x00\x00\x00\x00\x00\x00\x00"]:
+    print(int.from_bytes(b, "big", signed=True), int.from_bytes(b, "little", signed=True))
+
+#### s033_star_unpack_too_many_to_defaults
+def f(a, b=2, c=3):
+    return (a, b, c)
+
+for xs in ([1], [1, 9], [1, 9, 8]):
+    print(f(*xs))
+try:
+    f(*[1, 2, 3, 4])
+except TypeError as e:
+    print("TypeError", e)
+
+#### s034_star_unpack_with_kwarg_conflict
+def f(a, b):
+    return a - b
+
+try:
+    print(f(*[1], b=5))
+    print(f(*[1, 2], b=5))
+except TypeError as e:
+    print("TypeError", e)
+
+#### s035_stopiteration_send_value
+def g():
+    total = 0
+    while True:
+        x = yield
+        if x is None:
+            return total
+        total += x
+
+it = g()
+next(it)
+it.send(3)
+it.send(4)
+try:
+    it.send(None)
+except StopIteration as e:
+    print(e.value, e.args)
+
+#### s036_stopiteration_throw_value
+def g():
+    try:
+        yield 1
+    except ValueError:
+        return "handled"
+    return "normal"
+
+it = g()
+next(it)
+try:
+    it.throw(ValueError("x"))
+except StopIteration as e:
+    print(e.value, e.args)
+
+#### s037_exception_args_tuple_index
+try:
+    raise ValueError("a", "b")
+except ValueError as e:
+    print(e.args[1], e.args[-1], e.args[:1], len(e.args))
+
+#### s038_class_counter_class_and_instance
+class C:
+    count = 0
+    def __init__(self) -> None:
+        C.count += 1
+        self.count = C.count * 10
+
+a = C()
+b = C()
+print(a.count, b.count, C.count)
+
+#### s039_exc_init_union_args
+class Err(Exception):
+    def __init__(self, what):
+        super().__init__(what)
+        self.what = what
+
+for w in [1, "s", 2.5]:
+    try:
+        raise Err(w)
+    except Err as e:
+        print(e.what, e.args, type(e.what).__name__)
+
+#### s040_exc_init_two_params_joined
+class Err(Exception):
+    def __init__(self, a, b=None):
+        super().__init__(a)
+        self.a = a
+        self.b = b
+
+for args in [(1,), ("x", 2)]:
+    try:
+        raise Err(*args)
+    except Err as e:
+        print(e.a, e.b, e.args)

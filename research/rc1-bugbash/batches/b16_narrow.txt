@@ -1,0 +1,328 @@
+#### w001_await_into_union
+import asyncio
+
+async def num() -> int:
+    await asyncio.sleep(0)
+    return 3
+
+async def text() -> str:
+    return "t"
+
+async def main() -> None:
+    x: int | str = await num()
+    print(x)
+    x = await text()
+    print(x)
+    y: int | None = None
+    y = await num()
+    print(y + 1)
+
+asyncio.run(main())
+
+#### w002_yield_from_into_union
+def inner():
+    yield 1
+    return "done"
+
+def outer():
+    r: int | str = 0
+    r = yield from inner()
+    yield 2
+    print("r =", r)
+
+print(list(outer()))
+
+#### w003_optional_field_across_await
+import asyncio
+
+class Conn:
+    def __init__(self) -> None:
+        self.sock: str | None = None
+    async def use(self) -> str:
+        if self.sock is not None:
+            await asyncio.sleep(0)
+            return self.sock.upper()
+        return "none"
+
+async def closer(c: Conn) -> None:
+    await asyncio.sleep(0)
+    c.sock = "reset"
+
+async def main() -> None:
+    c = Conn()
+    c.sock = "open"
+    r = await asyncio.gather(c.use(), closer(c))
+    print(r[0])
+
+asyncio.run(main())
+
+#### w004_optional_field_set_none_across_await
+import asyncio
+
+class Conn:
+    def __init__(self) -> None:
+        self.sock: str | None = "open"
+    async def use(self) -> str:
+        if self.sock is not None:
+            await asyncio.sleep(0)
+            try:
+                return self.sock.upper()
+            except AttributeError:
+                return "AttributeError"
+        return "none"
+
+async def closer(c: Conn) -> None:
+    c.sock = None
+
+async def main() -> None:
+    c = Conn()
+    t = asyncio.create_task(c.use())
+    await asyncio.sleep(0)
+    await closer(c)
+    print(await t)
+
+asyncio.run(main())
+
+#### w005_global_narrow_across_await
+import asyncio
+
+current: str | None = "a"
+
+async def reader() -> str:
+    if current is not None:
+        await asyncio.sleep(0)
+        if current is not None:
+            return current * 2
+    return "none"
+
+async def writer() -> None:
+    global current
+    current = "zz"
+
+async def main() -> None:
+    print(await asyncio.gather(reader(), writer()))
+
+asyncio.run(main())
+
+#### w006_swap_in_loop_optional
+def f(n: int) -> list[str]:
+    a: int | None = 1
+    b: int | None = None
+    out = []
+    for _ in range(n):
+        a, b = b, a
+        out.append(f"{a}/{b}")
+    return out
+
+print(f(4))
+
+#### w007_closure_tested_after_unknown_call
+def run(cb) -> None:
+    cb()
+
+def f(v: int | None) -> int:
+    def inner() -> int:
+        if v is not None:
+            run(lambda: None)
+            return v + 1
+        return 0
+    return inner()
+
+print(f(4), f(None))
+
+#### w008_closure_tested_in_except
+def f(v: str | None) -> str:
+    def inner() -> str:
+        if v is not None:
+            try:
+                return str(int(v))
+            except ValueError:
+                return "bad " + v
+        return "none"
+    return inner()
+
+print(f("12"), f("x"), f(None))
+
+#### w009_generator_item_loop_union
+def items():
+    yield 1
+    yield "two"
+    yield 3.0
+
+def main() -> None:
+    last: int | str | float = 0
+    for it in items():
+        last = it
+        print(type(last).__name__, last)
+
+main()
+
+#### w010_isinstance_narrow_across_await
+import asyncio
+
+class A:
+    def __init__(self) -> None:
+        self.v = 1
+class B:
+    def __init__(self) -> None:
+        self.w = "b"
+
+async def show(x: A | B) -> str:
+    if isinstance(x, A):
+        await asyncio.sleep(0)
+        return f"A{x.v}"
+    await asyncio.sleep(0)
+    return "B" + x.w
+
+async def main() -> None:
+    print(await show(A()), await show(B()))
+
+asyncio.run(main())
+
+#### w011_narrow_local_across_yield
+def gen(x: int | None):
+    if x is not None:
+        yield x
+        yield x + 1
+    else:
+        yield -1
+
+print(list(gen(5)), list(gen(None)))
+
+#### w012_optional_loop_reassign_while
+def f(xs: list[int]) -> list[int]:
+    cur: int | None = None
+    out = []
+    i = 0
+    while i < len(xs):
+        if cur is None or xs[i] > cur:
+            cur = xs[i]
+        out.append(cur)
+        i += 1
+    return out
+
+print(f([3, 1, 4, 1, 5]))
+
+#### w013_union_dict_values_narrow
+def f(d: dict[str, int | str]) -> list[str]:
+    out = []
+    for k, v in d.items():
+        if isinstance(v, int):
+            out.append(f"{k}={v * 2}")
+        else:
+            out.append(f"{k}={v.upper()}")
+    return out
+
+print(f({"a": 1, "b": "x"}))
+
+#### w014_narrow_attr_chain
+class Node:
+    def __init__(self, v: int, nxt: "Node | None" = None) -> None:
+        self.v = v
+        self.nxt = nxt
+
+def second(n: Node) -> int:
+    if n.nxt is not None and n.nxt.nxt is not None:
+        return n.nxt.nxt.v
+    if n.nxt:
+        return n.nxt.v
+    return -1
+
+print(second(Node(1, Node(2, Node(3)))), second(Node(1, Node(2))), second(Node(1)))
+
+#### w015_await_in_narrowed_branch_reassign
+import asyncio
+
+async def get(n: int) -> int | None:
+    await asyncio.sleep(0)
+    return n if n > 0 else None
+
+async def main() -> None:
+    total = 0
+    for n in [1, 0, 2]:
+        v = await get(n)
+        if v is None:
+            continue
+        v = v * 10
+        total += v
+    print(total)
+
+asyncio.run(main())
+
+#### w016_coroutine_closure_narrow
+import asyncio
+
+def make(v: int | None):
+    async def run() -> int:
+        if v is None:
+            return -1
+        await asyncio.sleep(0)
+        return v * 3
+    return run
+
+async def main() -> None:
+    print(await make(2)(), await make(None)())
+
+asyncio.run(main())
+
+#### w017_async_gen_union_items
+import asyncio
+
+async def mixed():
+    yield 1
+    await asyncio.sleep(0)
+    yield "s"
+
+async def main() -> None:
+    out: list[int | str] = []
+    async for v in mixed():
+        out.append(v)
+    print(out)
+
+asyncio.run(main())
+
+#### w018_gather_optional_results
+import asyncio
+
+async def maybe(n: int) -> int | None:
+    await asyncio.sleep(0)
+    return n if n % 2 else None
+
+async def main() -> None:
+    rs = await asyncio.gather(maybe(1), maybe(2), maybe(3))
+    print(rs, sum(r for r in rs if r is not None))
+
+asyncio.run(main())
+
+#### w019_generator_closure_rebound_int
+def outer() -> list[int]:
+    limit = 2
+    def gen():
+        if limit > 0:
+            for i in range(3):
+                yield i * limit
+    g = gen()
+    out = [next(g)]
+    limit = 10
+    out.extend(g)
+    return out
+
+print(outer())
+
+#### w020_generator_closure_rebound_type_test_fails
+def outer() -> list[str]:
+    x: int | str = 1
+    def gen():
+        if isinstance(x, int):
+            yield "int"
+            yield str(x + 1)
+    g = gen()
+    out = [next(g)]
+    x = "now str"
+    try:
+        out.append(next(g))
+    except TypeError:
+        out.append("TypeError")
+    return out
+
+print(outer())

@@ -1,0 +1,1010 @@
+#### a001_coro_send_loop
+async def add(a: int, b: int) -> int:
+    return a + b
+
+async def outer() -> int:
+    x = await add(1, 2)
+    y = await add(x, 10)
+    return x * y
+
+c = outer()
+try:
+    c.send(None)
+except StopIteration as e:
+    print("result", e.value)
+
+#### a002_await_custom_awaitable
+class Tick:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def __await__(self):
+        for i in range(self.n):
+            yield i
+        return self.n * 10
+
+async def run() -> int:
+    a = await Tick(2)
+    b = await Tick(3)
+    return a + b
+
+c = run()
+vals = []
+try:
+    while True:
+        vals.append(c.send(None))
+except StopIteration as e:
+    print(vals, e.value)
+
+#### a003_coro_throw
+class Tick:
+    def __await__(self):
+        yield 1
+
+async def guarded() -> str:
+    try:
+        await Tick()
+    except ValueError as e:
+        return "caught " + str(e)
+    return "none"
+
+c = guarded()
+print(c.send(None))
+try:
+    c.throw(ValueError("bad"))
+except StopIteration as e:
+    print(e.value)
+
+#### a004_coro_close
+class Tick:
+    def __await__(self):
+        yield 1
+
+log = []
+async def work() -> int:
+    try:
+        await Tick()
+        await Tick()
+    finally:
+        log.append("cleanup")
+    return 1
+
+c = work()
+c.send(None)
+c.close()
+print(log)
+
+#### a005_asyncio_run_basic
+import asyncio
+
+async def main() -> int:
+    await asyncio.sleep(0)
+    return 42
+
+print(asyncio.run(main()))
+
+#### a006_gather_order
+import asyncio
+
+async def job(name: str, delay: int, out: list[str]) -> str:
+    for _ in range(delay):
+        await asyncio.sleep(0)
+    out.append(name)
+    return name.upper()
+
+async def main() -> None:
+    out: list[str] = []
+    res = await asyncio.gather(job("a", 3, out), job("b", 1, out), job("c", 2, out))
+    print(res, out)
+
+asyncio.run(main())
+
+#### a007_create_task_await
+import asyncio
+
+async def square(x: int) -> int:
+    await asyncio.sleep(0)
+    return x * x
+
+async def main() -> None:
+    tasks = [asyncio.create_task(square(i)) for i in range(5)]
+    total = 0
+    for t in tasks:
+        total += await t
+    print(total, all(t.done() for t in tasks))
+
+asyncio.run(main())
+
+#### a008_task_cancel
+import asyncio
+
+async def forever(log: list[str]) -> None:
+    try:
+        while True:
+            await asyncio.sleep(0)
+    except asyncio.CancelledError:
+        log.append("cancelled")
+        raise
+
+async def main() -> None:
+    log: list[str] = []
+    t = asyncio.create_task(forever(log))
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        log.append("main saw")
+    print(log, t.cancelled())
+
+asyncio.run(main())
+
+#### a009_wait_for_timeout
+import asyncio
+
+async def slow() -> int:
+    await asyncio.sleep(10)
+    return 1
+
+async def main() -> None:
+    try:
+        await asyncio.wait_for(slow(), timeout=0.01)
+    except TimeoutError:
+        print("timeout")
+    r = await asyncio.wait_for(asyncio.sleep(0, result=5), timeout=1)
+    print(r)
+
+asyncio.run(main())
+
+#### a010_timeout_cm
+import asyncio
+
+async def main() -> None:
+    try:
+        async with asyncio.timeout(0.01):
+            await asyncio.sleep(5)
+        print("no")
+    except TimeoutError:
+        print("timed out")
+    async with asyncio.timeout(None):
+        await asyncio.sleep(0)
+    print("done")
+
+asyncio.run(main())
+
+#### a011_queue_producer_consumer
+import asyncio
+
+async def producer(q: asyncio.Queue[int], n: int) -> None:
+    for i in range(n):
+        await q.put(i)
+    await q.put(-1)
+
+async def consumer(q: asyncio.Queue[int], out: list[int]) -> None:
+    while True:
+        v = await q.get()
+        if v < 0:
+            break
+        out.append(v * 2)
+
+async def main() -> None:
+    q: asyncio.Queue[int] = asyncio.Queue(maxsize=2)
+    out: list[int] = []
+    await asyncio.gather(producer(q, 5), consumer(q, out))
+    print(out)
+
+asyncio.run(main())
+
+#### a012_event_wait
+import asyncio
+
+async def waiter(ev: asyncio.Event, name: str, log: list[str]) -> None:
+    await ev.wait()
+    log.append(name)
+
+async def main() -> None:
+    ev = asyncio.Event()
+    log: list[str] = []
+    ts = [asyncio.create_task(waiter(ev, n, log)) for n in "xyz"]
+    await asyncio.sleep(0)
+    print(ev.is_set(), log)
+    ev.set()
+    await asyncio.gather(*ts)
+    print(ev.is_set(), log)
+
+asyncio.run(main())
+
+#### a013_lock_mutual
+import asyncio
+
+async def worker(lock: asyncio.Lock, name: str, log: list[str]) -> None:
+    async with lock:
+        log.append(name + "+")
+        await asyncio.sleep(0)
+        log.append(name + "-")
+
+async def main() -> None:
+    lock = asyncio.Lock()
+    log: list[str] = []
+    await asyncio.gather(worker(lock, "a", log), worker(lock, "b", log))
+    print(log, lock.locked())
+
+asyncio.run(main())
+
+#### a014_semaphore
+import asyncio
+
+async def worker(sem: asyncio.Semaphore, i: int, active: list[int], peak: list[int]) -> None:
+    async with sem:
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        await asyncio.sleep(0)
+        active[0] -= 1
+
+async def main() -> None:
+    sem = asyncio.Semaphore(2)
+    active = [0]
+    peak = [0]
+    await asyncio.gather(*[worker(sem, i, active, peak) for i in range(6)])
+    print(peak[0], active[0])
+
+asyncio.run(main())
+
+#### a015_exception_through_await
+import asyncio
+
+async def inner(x: int) -> int:
+    await asyncio.sleep(0)
+    if x > 2:
+        raise ValueError(f"too big: {x}")
+    return x
+
+async def main() -> None:
+    for x in range(5):
+        try:
+            print(await inner(x))
+        except ValueError as e:
+            print("err", e, e.args)
+
+asyncio.run(main())
+
+#### a016_gather_exception
+import asyncio
+
+async def ok(x: int) -> int:
+    await asyncio.sleep(0)
+    return x
+
+async def bad(x: int) -> int:
+    await asyncio.sleep(0)
+    raise KeyError(x)
+
+async def main() -> None:
+    try:
+        await asyncio.gather(ok(1), bad(2), ok(3))
+    except KeyError as e:
+        print("keyerror", e.args)
+
+asyncio.run(main())
+
+#### a017_async_for_custom
+class Countdown:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def __aiter__(self):
+        return self
+    async def __anext__(self) -> int:
+        if self.n <= 0:
+            raise StopAsyncIteration
+        self.n -= 1
+        return self.n
+
+async def main() -> list[int]:
+    out = []
+    async for v in Countdown(4):
+        out.append(v)
+    return out
+
+import asyncio
+print(asyncio.run(main()))
+
+#### a018_async_with_custom
+import asyncio
+
+class Res:
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
+    async def __aenter__(self):
+        self.log.append("enter")
+        return self
+    async def __aexit__(self, et, ev, tb) -> bool:
+        self.log.append("exit " + (et.__name__ if et is not None else "None"))
+        return True
+
+async def main() -> None:
+    log: list[str] = []
+    async with Res(log) as r:
+        log.append("body")
+    async with Res(log):
+        raise ValueError("x")
+    print(log)
+
+asyncio.run(main())
+
+#### a019_async_gen_basic
+import asyncio
+
+async def evens(n: int):
+    for i in range(n):
+        if i % 2 == 0:
+            await asyncio.sleep(0)
+            yield i
+
+async def main() -> None:
+    total = 0
+    async for v in evens(10):
+        total += v
+    print(total)
+    print([v async for v in evens(7)])
+
+asyncio.run(main())
+
+#### a020_async_comprehension_filter
+import asyncio
+
+async def nums(n: int):
+    for i in range(n):
+        yield i
+
+async def main() -> None:
+    sq = [i * i async for i in nums(6) if i % 2]
+    d = {i: str(i) async for i in nums(3)}
+    s = {i % 3 async for i in nums(9)}
+    print(sq, d, sorted(s))
+
+asyncio.run(main())
+
+#### a021_shield_basic
+import asyncio
+
+async def work(log: list[str]) -> int:
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    log.append("work done")
+    return 7
+
+async def main() -> None:
+    log: list[str] = []
+    r = await asyncio.shield(work(log))
+    print(r, log)
+
+asyncio.run(main())
+
+#### a022_as_completed
+import asyncio
+
+async def job(n: int) -> int:
+    for _ in range(n):
+        await asyncio.sleep(0)
+    return n
+
+async def main() -> None:
+    order = []
+    for fut in asyncio.as_completed([job(3), job(1), job(2)]):
+        order.append(await fut)
+    print(order)
+
+asyncio.run(main())
+
+#### a023_wait_first_completed
+import asyncio
+
+async def job(n: int) -> int:
+    for _ in range(n):
+        await asyncio.sleep(0)
+    return n
+
+async def main() -> None:
+    tasks = [asyncio.create_task(job(n)) for n in (3, 1, 5)]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    print(sorted(t.result() for t in done), len(pending))
+    for t in pending:
+        t.cancel()
+
+asyncio.run(main())
+
+#### a024_condition
+import asyncio
+
+async def consumer(cond: asyncio.Condition, items: list[int], out: list[int]) -> None:
+    async with cond:
+        await cond.wait_for(lambda: len(items) > 0)
+        out.append(items.pop())
+
+async def main() -> None:
+    cond = asyncio.Condition()
+    items: list[int] = []
+    out: list[int] = []
+    t = asyncio.create_task(consumer(cond, items, out))
+    await asyncio.sleep(0)
+    async with cond:
+        items.append(99)
+        cond.notify_all()
+    await t
+    print(out)
+
+asyncio.run(main())
+
+#### a025_cancel_in_finally_order
+import asyncio
+
+async def child(log: list[str]) -> None:
+    try:
+        await asyncio.sleep(1)
+    finally:
+        log.append("child finally")
+
+async def main() -> None:
+    log: list[str] = []
+    t = asyncio.create_task(child(log))
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        log.append("caught")
+    print(log)
+
+asyncio.run(main())
+
+#### a026_task_result_exception
+import asyncio
+
+async def boom() -> int:
+    await asyncio.sleep(0)
+    raise RuntimeError("bang")
+
+async def main() -> None:
+    t = asyncio.create_task(boom())
+    try:
+        await t
+    except RuntimeError as e:
+        print("got", e)
+    print(t.done(), type(t.exception()).__name__)
+
+asyncio.run(main())
+
+#### a027_nested_coroutines_closure
+import asyncio
+
+def make(k: int):
+    async def mul(x: int) -> int:
+        await asyncio.sleep(0)
+        return x * k
+    return mul
+
+async def main() -> None:
+    m3 = make(3)
+    m5 = make(5)
+    print(await m3(2), await m5(2), await asyncio.gather(m3(1), m5(1)))
+
+asyncio.run(main())
+
+#### a028_async_method
+import asyncio
+
+class Account:
+    def __init__(self) -> None:
+        self.balance = 0
+    async def deposit(self, n: int) -> int:
+        await asyncio.sleep(0)
+        self.balance += n
+        return self.balance
+
+async def main() -> None:
+    a = Account()
+    rs = await asyncio.gather(a.deposit(5), a.deposit(7), a.deposit(1))
+    print(rs, a.balance)
+
+asyncio.run(main())
+
+#### a029_unannotated_async
+import asyncio
+
+async def add(a, b):
+    await asyncio.sleep(0)
+    return a + b
+
+async def main():
+    x = await add(1, 2)
+    s = await add("a", "b")
+    f = await add(1.5, 2)
+    print(x, s, f)
+
+asyncio.run(main())
+
+#### a030_queue_task_done_join
+import asyncio
+
+async def worker(q: asyncio.Queue[str], out: list[str]) -> None:
+    while True:
+        item = await q.get()
+        out.append(item.upper())
+        q.task_done()
+
+async def main() -> None:
+    q: asyncio.Queue[str] = asyncio.Queue()
+    out: list[str] = []
+    w = asyncio.create_task(worker(q, out))
+    for s in ["a", "b", "c"]:
+        q.put_nowait(s)
+    await q.join()
+    w.cancel()
+    print(out, q.qsize(), q.empty())
+
+asyncio.run(main())
+
+#### a031_queue_nowait_errors
+import asyncio
+
+async def main() -> None:
+    q: asyncio.Queue[int] = asyncio.Queue(maxsize=1)
+    q.put_nowait(1)
+    try:
+        q.put_nowait(2)
+    except asyncio.QueueFull:
+        print("full")
+    print(q.get_nowait())
+    try:
+        q.get_nowait()
+    except asyncio.QueueEmpty:
+        print("empty")
+
+asyncio.run(main())
+
+#### a032_priority_queue
+import asyncio
+
+async def main() -> None:
+    q: asyncio.PriorityQueue[tuple[int, str]] = asyncio.PriorityQueue()
+    for item in [(3, "c"), (1, "a"), (2, "b")]:
+        await q.put(item)
+    out = []
+    while not q.empty():
+        out.append(await q.get())
+    print(out)
+
+asyncio.run(main())
+
+#### a033_lifo_queue
+import asyncio
+
+async def main() -> None:
+    q: asyncio.LifoQueue[int] = asyncio.LifoQueue()
+    for i in range(4):
+        q.put_nowait(i)
+    print([q.get_nowait() for _ in range(4)])
+
+asyncio.run(main())
+
+#### a034_sleep_result
+import asyncio
+
+async def main() -> None:
+    a = await asyncio.sleep(0, "x")
+    b = await asyncio.sleep(0.001, result=3)
+    print(a, b)
+
+asyncio.run(main())
+
+#### a035_wait_for_cancel_inner
+import asyncio
+
+async def slow(log: list[str]) -> int:
+    try:
+        await asyncio.sleep(10)
+    except asyncio.CancelledError:
+        log.append("inner cancelled")
+        raise
+    return 1
+
+async def main() -> None:
+    log: list[str] = []
+    try:
+        await asyncio.wait_for(slow(log), 0.001)
+    except TimeoutError:
+        log.append("timeout")
+    print(log)
+
+asyncio.run(main())
+
+#### a036_await_in_comprehension_list
+import asyncio
+
+async def double(x: int) -> int:
+    await asyncio.sleep(0)
+    return x * 2
+
+async def main() -> None:
+    print([await double(i) for i in range(4)])
+    print({i: await double(i) for i in range(3)})
+
+asyncio.run(main())
+
+#### a037_async_gen_with_break
+import asyncio
+
+log = []
+
+async def gen(n: int):
+    for i in range(n):
+        log.append(f"y{i}")
+        yield i
+
+async def main() -> None:
+    async for v in gen(10):
+        if v == 2:
+            break
+    print(log)
+
+asyncio.run(main())
+
+#### a038_gather_nested
+import asyncio
+
+async def v(x: int) -> int:
+    await asyncio.sleep(0)
+    return x
+
+async def main() -> None:
+    a = await asyncio.gather(v(1), v(2))
+    b = await asyncio.gather(asyncio.gather(v(3), v(4)), asyncio.gather(v(5), v(6)))
+    print(a, b)
+
+asyncio.run(main())
+
+#### a039_task_name_and_done
+import asyncio
+
+async def nop() -> None:
+    await asyncio.sleep(0)
+
+async def main() -> None:
+    t = asyncio.create_task(nop(), name="worker-1")
+    print(t.get_name(), t.done())
+    await t
+    print(t.done(), t.result())
+
+asyncio.run(main())
+
+#### a040_current_task
+import asyncio
+
+async def main() -> None:
+    t = asyncio.current_task()
+    print(t is not None)
+    print(len(asyncio.all_tasks()))
+
+asyncio.run(main())
+
+#### a041_exception_group_like_chain
+import asyncio
+
+async def stage(n: int) -> int:
+    await asyncio.sleep(0)
+    if n == 2:
+        raise ValueError("stage2")
+    return n
+
+async def pipeline() -> list[int]:
+    out = []
+    for i in range(4):
+        try:
+            out.append(await stage(i))
+        except ValueError as e:
+            out.append(-1)
+            print("handled", e)
+        finally:
+            print("after", i)
+    return out
+
+print(asyncio.run(pipeline()))
+
+#### a042_async_with_exception_propagates
+import asyncio
+
+class CM:
+    async def __aenter__(self) -> "CM":
+        print("enter")
+        return self
+    async def __aexit__(self, et, ev, tb) -> bool:
+        print("exit", et is not None)
+        return False
+
+async def main() -> None:
+    try:
+        async with CM():
+            raise KeyError("k")
+    except KeyError as e:
+        print("outer", e)
+
+asyncio.run(main())
+
+#### a043_coroutine_return_none
+import asyncio
+
+async def side(log: list[int]) -> None:
+    await asyncio.sleep(0)
+    log.append(1)
+
+async def main() -> None:
+    log: list[int] = []
+    r = await side(log)
+    print(r, log)
+
+asyncio.run(main())
+
+#### a044_async_gen_nested
+import asyncio
+
+async def inner(n: int):
+    for i in range(n):
+        yield i
+
+async def outer(n: int):
+    async for i in inner(n):
+        async for j in inner(i):
+            yield (i, j)
+
+async def main() -> None:
+    print([p async for p in outer(4)])
+
+asyncio.run(main())
+
+#### a045_gather_list_unpack
+import asyncio
+
+async def f(x: int) -> int:
+    await asyncio.sleep(0)
+    return x + 100
+
+async def main() -> None:
+    coros = [f(i) for i in range(3)]
+    print(await asyncio.gather(*coros))
+
+asyncio.run(main())
+
+#### a046_semaphore_value
+import asyncio
+
+async def main() -> None:
+    s = asyncio.Semaphore(3)
+    await s.acquire()
+    await s.acquire()
+    print(s.locked())
+    s.release()
+    print(s.locked())
+    b = asyncio.BoundedSemaphore(1)
+    await b.acquire()
+    b.release()
+    try:
+        b.release()
+    except ValueError as e:
+        print("ValueError", e)
+
+asyncio.run(main())
+
+#### a047_event_clear
+import asyncio
+
+async def main() -> None:
+    e = asyncio.Event()
+    e.set()
+    await e.wait()
+    e.clear()
+    print(e.is_set())
+    try:
+        await asyncio.wait_for(e.wait(), 0.001)
+    except TimeoutError:
+        print("not set")
+
+asyncio.run(main())
+
+#### a048_cancel_before_start
+import asyncio
+
+started = []
+
+async def job() -> int:
+    started.append(1)
+    await asyncio.sleep(0)
+    return 1
+
+async def main() -> None:
+    t = asyncio.create_task(job())
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        print("cancelled", started)
+
+asyncio.run(main())
+
+#### a049_shield_outer_cancel
+import asyncio
+
+async def inner(log: list[str]) -> int:
+    await asyncio.sleep(0.01)
+    log.append("inner finished")
+    return 5
+
+async def main() -> None:
+    log: list[str] = []
+    t = asyncio.create_task(inner(log))
+    try:
+        await asyncio.wait_for(asyncio.shield(t), 0.001)
+    except TimeoutError:
+        log.append("timeout")
+    r = await t
+    print(r, log)
+
+asyncio.run(main())
+
+#### a050_return_from_try_finally_await
+import asyncio
+
+async def f(log: list[str]) -> str:
+    try:
+        await asyncio.sleep(0)
+        return "body"
+    finally:
+        await asyncio.sleep(0)
+        log.append("finally")
+
+async def main() -> None:
+    log: list[str] = []
+    print(await f(log), log)
+
+asyncio.run(main())
+
+#### a051_async_kwonly_defaults
+import asyncio
+
+async def fmt(x: int, *, width: int = 4, fill: str = "0") -> str:
+    await asyncio.sleep(0)
+    return str(x).rjust(width, fill)
+
+async def main() -> None:
+    print(await fmt(7), await fmt(7, width=2), await fmt(7, fill="*"))
+
+asyncio.run(main())
+
+#### a052_coro_star_args
+import asyncio
+
+async def total(*xs: int) -> int:
+    await asyncio.sleep(0)
+    return sum(xs)
+
+async def main() -> None:
+    nums = [1, 2, 3]
+    print(await total(*nums), await total(), await total(*range(5)))
+
+asyncio.run(main())
+
+#### a053_async_gen_unannotated_params
+import asyncio
+
+async def chunks(xs, n):
+    for i in range(0, len(xs), n):
+        await asyncio.sleep(0)
+        yield xs[i:i + n]
+
+async def main():
+    async for c in chunks([1, 2, 3, 4, 5], 2):
+        print(c)
+
+asyncio.run(main())
+
+#### a054_gather_results_floats
+import asyncio
+
+async def half(x: int) -> float:
+    await asyncio.sleep(0)
+    return x / 2
+
+async def main() -> None:
+    print(await asyncio.gather(half(1), half(2), half(3)))
+
+asyncio.run(main())
+
+#### a055_await_while_loop_state
+import asyncio
+
+async def countdown(n: int, log: list[int]) -> int:
+    steps = 0
+    while n > 0:
+        await asyncio.sleep(0)
+        log.append(n)
+        n -= 1
+        steps += 1
+    return steps
+
+async def main() -> None:
+    a: list[int] = []
+    b: list[int] = []
+    r = await asyncio.gather(countdown(3, a), countdown(2, b))
+    print(r, a, b)
+
+asyncio.run(main())
+
+#### a056_task_add_done_callback
+import asyncio
+
+async def job() -> int:
+    await asyncio.sleep(0)
+    return 3
+
+async def main() -> None:
+    seen: list[int] = []
+    t = asyncio.create_task(job())
+    t.add_done_callback(lambda fut: seen.append(fut.result()))
+    await t
+    await asyncio.sleep(0)
+    print(seen)
+
+asyncio.run(main())
+
+#### a057_coroutine_recursion
+import asyncio
+
+async def fact(n: int) -> int:
+    if n <= 1:
+        return 1
+    await asyncio.sleep(0)
+    return n * await fact(n - 1)
+
+print(asyncio.run(fact(10)))
+
+#### a058_async_dict_accumulate
+import asyncio
+
+async def fetch(k: str) -> int:
+    await asyncio.sleep(0)
+    return len(k)
+
+async def main() -> None:
+    result = {}
+    for k in ["a", "bb", "ccc"]:
+        result[k] = await fetch(k)
+    print(result)
+
+asyncio.run(main())
+
+#### a059_timeout_reschedule
+import asyncio
+
+async def main() -> None:
+    loop = asyncio.get_running_loop()
+    async with asyncio.timeout(10) as cm:
+        cm.reschedule(None)
+        await asyncio.sleep(0)
+    print(cm.expired())
+
+asyncio.run(main())
+
+#### a060_exception_in_async_for_body
+import asyncio
+
+async def gen():
+    for i in range(5):
+        yield i
+
+async def main() -> None:
+    try:
+        async for i in gen():
+            if i == 3:
+                raise ValueError(i)
+    except ValueError as e:
+        print("raised at", e.args[0])
+
+asyncio.run(main())

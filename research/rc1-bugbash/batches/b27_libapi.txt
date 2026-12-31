@@ -1,0 +1,187 @@
+#### la01_configparser_booleans
+import configparser
+cp = configparser.ConfigParser()
+cp.read_string("[f]\na = on\nb = off\nc = 1\nd = 0\ne = TRUE\nf = No\n")
+print([cp.getboolean("f", k) for k in "abcdef"])
+cp.read_string("[g]\nbad = maybe\n")
+try:
+    cp.getboolean("g", "bad")
+except ValueError as e:
+    print("ValueError", e)
+
+#### la02_configparser_read_dict_remove
+import configparser
+cp = configparser.ConfigParser()
+cp.read_dict({"a": {"x": "1", "y": "2"}, "b": {"z": "3"}})
+print(cp.sections(), len(cp), "a" in cp, list(cp))
+cp.remove_option("a", "x")
+cp.remove_section("b")
+print(cp.sections(), cp.options("a"), cp.has_section("b"))
+
+#### la03_configparser_optionxform_inline
+import configparser
+cp = configparser.ConfigParser(inline_comment_prefixes=(";",))
+cp.optionxform = str
+cp.read_string("[S]\nCamelKey = value ; trailing comment\nlower = x\n")
+print(cp.options("S"), repr(cp["S"]["CamelKey"]))
+
+#### la04_configparser_write_no_spaces
+import configparser, io
+cp = configparser.ConfigParser()
+cp["main"] = {"k": "v", "n": "2"}
+buf = io.StringIO()
+cp.write(buf, space_around_delimiters=False)
+print(repr(buf.getvalue()))
+
+#### la05_configparser_sectionproxy
+import configparser
+cp = configparser.ConfigParser()
+cp.read_string("[db]\nport = 5432\nhost = h\n")
+sec = cp["db"]
+print(sec.get("host"), sec.getint("port"), sec.get("missing", "dflt"), sec.name, sorted(sec.keys()))
+sec["user"] = "admin"
+print(cp.get("db", "user"), "user" in sec, len(sec))
+
+#### la06_configparser_strict_false
+import configparser
+cp = configparser.ConfigParser(strict=False)
+cp.read_string("[a]\nx = 1\nx = 2\n[a]\ny = 3\n")
+print(cp.items("a"))
+
+#### la07_queue_attributes
+import queue
+q: queue.Queue[int] = queue.Queue(maxsize=5)
+q.put(1)
+q.put(2)
+print(q.maxsize, q.qsize(), list(q.queue), q.unfinished_tasks)
+q.get()
+q.task_done()
+print(q.unfinished_tasks)
+
+#### la08_simplequeue
+import queue
+sq: queue.SimpleQueue[str] = queue.SimpleQueue()
+sq.put("a")
+sq.put_nowait("b")
+print(sq.qsize(), sq.get(), sq.get_nowait(), sq.empty())
+
+#### la09_calendar_enums
+import calendar
+print(calendar.MONDAY, calendar.Month.MARCH, int(calendar.Day.FRIDAY), calendar.Month(12).name)
+print(calendar.weekday(2026, 12, 31), calendar.day_name[calendar.weekday(2026, 12, 31)])
+
+#### la10_calendar_html
+import calendar
+html = calendar.HTMLCalendar(firstweekday=0).formatmonth(2025, 2)
+print(html.count("<tr>"), html.count('class="mon"'), len(html.splitlines()))
+
+#### la11_graphlib_tuple_nodes
+from graphlib import TopologicalSorter
+g = {(1, "b"): {(0, "a")}, (2, "c"): {(1, "b"), (0, "a")}}
+print(list(TopologicalSorter(g).static_order()))
+print(list(TopologicalSorter({}).static_order()))
+
+#### la12_graphlib_get_ready_tuple_type
+from graphlib import TopologicalSorter
+ts = TopologicalSorter({"b": ["a"]})
+ts.prepare()
+r = ts.get_ready()
+print(type(r).__name__, r, ts.get_ready())
+ts.done("a")
+print(ts.get_ready())
+
+#### la13_tempfile_prefix_delete_false
+import tempfile, os
+print(tempfile.gettempprefix())
+f = tempfile.NamedTemporaryFile(mode="w", prefix="zz_", delete=False)
+f.write("keep")
+name = f.name
+f.close()
+with open(name) as fh:
+    print(fh.read(), os.path.basename(name).startswith("zz_"))
+os.remove(name)
+
+#### la14_tempdir_prefix_cleanup
+import tempfile, os
+td = tempfile.TemporaryDirectory(prefix="pp_", suffix="_ss")
+base = os.path.basename(td.name)
+print(base.startswith("pp_"), base.endswith("_ss"), os.path.isdir(td.name))
+td.cleanup()
+print(os.path.exists(td.name))
+
+#### la15_secrets_defaults
+import secrets
+print(len(secrets.token_hex()), len(secrets.token_bytes()), secrets.randbelow(1))
+
+#### la16_strptime_more
+from datetime import datetime
+for s, f in [("Mon, 05 Feb 2024", "%a, %d %b %Y"), ("2024 07 1", "%Y %W %w"), ("24/02/29", "%y/%m/%d"), ("2024-02-29T23:59:59", "%Y-%m-%dT%H:%M:%S")]:
+    d = datetime.strptime(s, f)
+    print(d, d.strftime("%j %A"))
+
+#### la17_bool_from_bytes
+print(bool.from_bytes(b"\x01", "big"), bool.from_bytes(b"\x00", "big"), True.to_bytes(1, "big"), (False).to_bytes(2, "little"))
+
+#### la18_intenum_to_bytes
+from enum import IntEnum
+
+class Op(IntEnum):
+    ADD = 1
+    SUB = 258
+
+print(Op.SUB.to_bytes(2, "big"), Op.ADD.to_bytes(), int.from_bytes(Op.SUB.to_bytes(2, "big"), "big") == Op.SUB)
+
+#### la19_os_stat_mode
+import os, stat, tempfile
+fd, p = tempfile.mkstemp()
+os.close(fd)
+st = os.stat(p)
+print(stat.S_ISREG(st.st_mode), stat.S_ISDIR(st.st_mode), st.st_size)
+d = tempfile.mkdtemp()
+print(stat.S_ISDIR(os.stat(d).st_mode))
+os.remove(p)
+os.rmdir(d)
+
+#### la20_path_stat
+from pathlib import Path
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d) / "f.bin"
+    p.write_bytes(b"12345678")
+    print(p.stat().st_size, p.lstat().st_size, p.exists(), p.suffix)
+
+#### la21_array_typecodes_tofile
+import array, tempfile, os
+print(array.typecodes)
+a = array.array("h", [1, -2, 3])
+fd, p = tempfile.mkstemp()
+os.close(fd)
+with open(p, "wb") as f:
+    a.tofile(f)
+b = array.array("h")
+with open(p, "rb") as f:
+    b.fromfile(f, 3)
+print(b.tolist())
+os.remove(p)
+
+#### la22_statistics_quantiles_floats
+import statistics
+print(statistics.quantiles([1.5, 2.5, 3.5, 4.5], n=4))
+print(statistics.quantiles([0.1, 0.2, 0.3, 0.4, 0.5], n=5, method="inclusive"))
+
+#### la23_reprlib_fillvalue_indent
+import reprlib
+r = reprlib.Repr(maxlist=2, fillvalue="~")
+print(r.repr([1, 2, 3, 4]))
+r2 = reprlib.Repr(indent=2)
+print(r2.repr([1, [2, 3]]))
+
+#### la24_heapq_merge_strings_key
+import heapq
+a = sorted(["Banana", "apple", "Cherry"], key=str.lower)
+b = sorted(["date", "Elder"], key=str.lower)
+print(list(heapq.merge(a, b, key=str.lower)))
+
+#### la25_difflib_ndiff_charjunk
+import difflib
+print("".join(difflib.ndiff(["a b c\n"], ["a  b c\n"], charjunk=difflib.IS_CHARACTER_JUNK)), end="")

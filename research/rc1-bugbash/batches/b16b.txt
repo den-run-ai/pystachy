@@ -1,0 +1,109 @@
+#### w021_optional_field_across_await_tasks
+import asyncio
+
+class Conn:
+    def __init__(self) -> None:
+        self.sock: str | None = None
+    async def use(self) -> str:
+        if self.sock is not None:
+            await asyncio.sleep(0)
+            return self.sock.upper()
+        return "none"
+
+async def closer(c: Conn) -> None:
+    await asyncio.sleep(0)
+    c.sock = "reset"
+
+async def main() -> None:
+    c = Conn()
+    c.sock = "open"
+    t1 = asyncio.create_task(c.use())
+    t2 = asyncio.create_task(closer(c))
+    print(await t1)
+    await t2
+
+asyncio.run(main())
+
+#### w022_global_narrow_across_await_tasks
+import asyncio
+
+current: str | None = "a"
+
+async def reader() -> str:
+    if current is not None:
+        await asyncio.sleep(0)
+        return current * 2
+    return "none"
+
+async def writer() -> None:
+    global current
+    current = "zz"
+
+async def main() -> None:
+    t = asyncio.create_task(reader())
+    await asyncio.sleep(0)
+    await writer()
+    print(await t)
+
+asyncio.run(main())
+
+#### w023_global_set_none_across_await
+import asyncio
+
+current: str | None = "a"
+
+async def reader() -> str:
+    if current is not None:
+        await asyncio.sleep(0)
+        try:
+            return current * 2
+        except TypeError:
+            return "TypeError"
+    return "none"
+
+async def main() -> None:
+    global current
+    t = asyncio.create_task(reader())
+    await asyncio.sleep(0)
+    current = None
+    print(await t)
+
+asyncio.run(main())
+
+#### w024_field_narrow_across_yield
+class Box:
+    def __init__(self) -> None:
+        self.v: int | None = 1
+
+def gen(b: Box):
+    if b.v is not None:
+        yield b.v
+        yield b.v + 1
+
+b = Box()
+g = gen(b)
+print(next(g))
+b.v = 41
+print(next(g))
+b2 = Box()
+g2 = gen(b2)
+next(g2)
+b2.v = None
+try:
+    print(next(g2))
+except TypeError:
+    print("TypeError")
+
+#### w025_local_narrow_across_await_then_reassign_in_other_task
+import asyncio
+
+async def main() -> None:
+    state: dict[str, int | None] = {"v": 1}
+    async def reset() -> None:
+        state["v"] = None
+    v = state["v"]
+    if v is not None:
+        await reset()
+        print(v + 1, state["v"])
+
+asyncio.run(main())

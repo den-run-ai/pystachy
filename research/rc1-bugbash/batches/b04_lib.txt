@@ -1,0 +1,315 @@
+#### l001_calendar_month
+import calendar
+print(calendar.month(2024, 2))
+print(calendar.isleap(2000), calendar.isleap(1900), calendar.leapdays(2000, 2025))
+
+#### l002_calendar_monthrange
+import calendar
+for y, m in [(2024, 2), (2023, 2), (2025, 12)]:
+    print(calendar.monthrange(y, m), calendar.weekday(y, m, 1))
+print(calendar.monthcalendar(2025, 1)[0])
+
+#### l003_calendar_textcalendar
+import calendar
+c = calendar.TextCalendar(calendar.SUNDAY)
+print(c.formatmonth(2026, 1))
+print(list(calendar.day_abbr)[:3], calendar.month_name[3])
+
+#### l004_graphlib_basic
+from graphlib import TopologicalSorter
+ts = TopologicalSorter({"d": {"b", "c"}, "c": {"a"}, "b": {"a"}})
+order = list(ts.static_order())
+print(order[0], order[-1], len(order))
+
+#### l005_graphlib_cycle
+from graphlib import TopologicalSorter, CycleError
+ts = TopologicalSorter({"a": {"b"}, "b": {"a"}})
+try:
+    list(ts.static_order())
+except CycleError as e:
+    print("cycle", sorted(e.args[1]))
+
+#### l006_graphlib_ready_done
+from graphlib import TopologicalSorter
+ts: TopologicalSorter[int] = TopologicalSorter()
+ts.add(3, 1, 2)
+ts.add(2, 1)
+ts.prepare()
+rounds = []
+while ts.is_active():
+    ready = sorted(ts.get_ready())
+    rounds.append(ready)
+    ts.done(*ready)
+print(rounds)
+
+#### l007_reprlib
+import reprlib
+print(reprlib.repr(list(range(100))))
+print(reprlib.repr("x" * 100))
+r = reprlib.Repr()
+r.maxlist = 3
+print(r.repr([1, 2, 3, 4, 5]))
+
+#### l008_queue_fifo
+import queue
+q: queue.Queue[int] = queue.Queue()
+for i in range(3):
+    q.put(i)
+print(q.qsize(), q.get(), q.get_nowait(), q.empty())
+try:
+    q.get(timeout=0.01)
+    q.get(timeout=0.01)
+except queue.Empty:
+    print("empty")
+
+#### l009_queue_priority_lifo
+import queue
+pq: queue.PriorityQueue[int] = queue.PriorityQueue()
+for x in [5, 1, 3]:
+    pq.put(x)
+print([pq.get() for _ in range(3)])
+lq: queue.LifoQueue[str] = queue.LifoQueue()
+for s in "abc":
+    lq.put(s)
+print([lq.get() for _ in range(3)])
+
+#### l010_queue_empty_blocking
+import queue
+q: queue.Queue[int] = queue.Queue()
+try:
+    q.get()
+except RuntimeError as e:
+    print("RuntimeError")
+except queue.Empty:
+    print("Empty")
+
+#### l011_tempfile_named
+import tempfile, os
+with tempfile.NamedTemporaryFile("w+", suffix=".txt", delete=True) as f:
+    f.write("hello")
+    f.seek(0)
+    print(f.read(), f.name.endswith(".txt"))
+print(os.path.isdir(tempfile.gettempdir()))
+
+#### l012_tempfile_dir
+import tempfile, os
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "x.txt")
+    with open(p, "w") as f:
+        f.write("data")
+    print(os.listdir(d))
+print(os.path.exists(d))
+
+#### l013_tempfile_mkstemp
+import tempfile, os
+fd, path = tempfile.mkstemp(prefix="pys", suffix=".dat")
+os.write(fd, b"abc")
+os.close(fd)
+with open(path, "rb") as f:
+    print(f.read())
+os.remove(path)
+print(os.path.exists(path), os.path.basename(path).startswith("pys"))
+
+#### l014_array_basic
+import array
+a = array.array("i", [1, 2, 3])
+a.append(4)
+a.extend([5, 6])
+print(a, a[2], len(a), sum(a), a.tolist())
+b = array.array("d", [1.5, 2.5])
+print(b, b.typecode, b.itemsize)
+
+#### l015_array_ops
+import array
+a = array.array("h", [3, 1, 2])
+a.reverse()
+print(a.tolist(), a.index(1), a.count(3))
+a.insert(0, 9)
+a.remove(1)
+print(a.pop(), a.tolist(), a[::-1].tolist())
+
+#### l016_array_overflow
+import array
+a = array.array("b")
+try:
+    a.append(200)
+except OverflowError as e:
+    print("OverflowError", e)
+print(array.array("B", [255]).tolist())
+
+#### l017_configparser
+import configparser
+cp = configparser.ConfigParser()
+cp.read_string("""
+[server]
+host = example.org
+port = 8080
+debug = yes
+
+[client]
+retries = 3
+""")
+print(cp.sections(), cp["server"]["host"], cp.getint("server", "port"), cp.getboolean("server", "debug"))
+print(cp.get("client", "retries"), cp.has_option("client", "x"), cp.get("client", "x", fallback="none"))
+
+#### l018_configparser_defaults_interp
+import configparser
+cp = configparser.ConfigParser()
+cp.read_string("""
+[DEFAULT]
+root = /srv
+[app]
+path = %(root)s/app
+""")
+print(cp["app"]["path"], list(cp["app"].keys()))
+
+#### l019_secrets
+import secrets
+t = secrets.token_hex(8)
+print(len(t), all(c in "0123456789abcdef" for c in t))
+print(0 <= secrets.randbelow(10) < 10, secrets.choice([7]))
+print(len(secrets.token_bytes(5)), secrets.randbits(8) < 256)
+
+#### l020_strptime
+from datetime import datetime
+d = datetime.strptime("2024-03-15 13:45:10", "%Y-%m-%d %H:%M:%S")
+print(d, d.year, d.weekday(), d.strftime("%d/%m/%y"))
+try:
+    datetime.strptime("2024-13-01", "%Y-%m-%d")
+except ValueError as e:
+    print("ValueError")
+
+#### l021_difflib_ndiff
+import difflib
+a = ["one\n", "two\n", "three\n"]
+b = ["one\n", "too\n", "three\n", "four\n"]
+print("".join(difflib.ndiff(a, b)), end="")
+
+#### l022_statistics_quantiles
+import statistics
+print(statistics.quantiles([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], n=4))
+print(statistics.quantiles([10, 20, 30], n=2, method="inclusive"))
+print(statistics.median([3, 1, 2]), statistics.mean([1, 2, 3, 4]))
+
+#### l023_heapq_merge_key
+import heapq
+a = ["apple", "kiwi"]
+b = ["fig", "banana"]
+print(list(heapq.merge(sorted(a, key=len), sorted(b, key=len), key=len)))
+print(list(heapq.merge([5, 3, 1], [4, 2], reverse=True)))
+
+#### l024_os_stat
+import os, tempfile
+fd, p = tempfile.mkstemp()
+os.write(fd, b"12345")
+os.close(fd)
+st = os.stat(p)
+print(st.st_size, isinstance(st, os.stat_result), st.st_mtime > 0)
+os.remove(p)
+
+#### l025_urandom
+import os
+b = os.urandom(16)
+print(len(b), type(b).__name__)
+
+#### l026_tempfile_temporaryfile
+import tempfile
+with tempfile.TemporaryFile() as f:
+    f.write(b"xyz")
+    f.seek(0)
+    print(f.read())
+
+#### l027_calendar_weekheader
+import calendar
+print(calendar.weekheader(3))
+print(calendar.firstweekday())
+print(calendar.month_abbr[12], calendar.day_name[0])
+
+#### l028_configparser_write
+import configparser, io
+cp = configparser.ConfigParser()
+cp["s"] = {"a": "1", "b": "two"}
+cp.add_section("t")
+cp.set("t", "k", "v")
+buf = io.StringIO()
+cp.write(buf)
+print(buf.getvalue(), end="")
+
+#### l029_array_frombytes
+import array
+a = array.array("I", [1, 256])
+b = a.tobytes()
+c = array.array("I")
+c.frombytes(b)
+print(len(b), c.tolist(), c == a)
+
+#### l030_difflib_differ
+import difflib
+d = difflib.Differ()
+print(list(d.compare(["a", "b"], ["a", "c"])))
+
+#### l031_reprlib_recursive
+import reprlib
+
+class Tree:
+    def __init__(self) -> None:
+        self.kids: list[Tree] = []
+    @reprlib.recursive_repr()
+    def __repr__(self) -> str:
+        return f"Tree({self.kids})"
+
+t = Tree()
+t.kids.append(t)
+print(repr(t))
+
+#### l032_calendar_iter
+import calendar
+c = calendar.Calendar()
+days = [d for d in c.itermonthdays(2024, 2) if d]
+print(len(days), days[-1])
+print(list(c.iterweekdays()))
+
+#### l033_graphlib_add_then_static
+from graphlib import TopologicalSorter
+g: TopologicalSorter[str] = TopologicalSorter()
+g.add("build", "fetch")
+g.add("test", "build")
+g.add("deploy", "test", "build")
+print(list(g.static_order()))
+
+#### l034_queue_full
+import queue
+q: queue.Queue[int] = queue.Queue(maxsize=1)
+q.put(1)
+try:
+    q.put_nowait(2)
+except queue.Full:
+    print("full", q.full())
+q.task_done() if False else None
+print(q.get(), q.full())
+
+#### l035_secrets_compare
+import secrets
+print(secrets.compare_digest("abc", "abc"), secrets.compare_digest(b"a", b"b"))
+print(len(secrets.token_urlsafe(16)) > 0)
+
+#### l036_int_to_bytes_lib_struct
+import struct
+n = 0x01020304
+print(n.to_bytes(4, "big") == struct.pack(">I", n), n.to_bytes(4, "little") == struct.pack("<I", n))
+
+#### l037_tempfile_mkdtemp_args
+import tempfile, os
+d = tempfile.mkdtemp(prefix="pre_", suffix="_suf")
+b = os.path.basename(d)
+print(b.startswith("pre_"), b.endswith("_suf"), os.path.isdir(d))
+os.rmdir(d)
+
+#### l038_array_slice_assign
+import array
+a = array.array("l", range(6))
+a[1:3] = array.array("l", [10, 20, 30])
+print(a.tolist())
+del a[::2]
+print(a.tolist())
+print(a * 2, a + a)

@@ -1,0 +1,196 @@
+#### d001_queue_mixed_items
+import queue
+q = queue.Queue()
+for v in [1, 2.5, "s", None, True]:
+    q.put(v)
+while not q.empty():
+    x = q.get()
+    print(repr(x), type(x).__name__)
+
+#### d002_queue_dyn_arith
+import queue
+q = queue.Queue()
+q.put(7)
+q.put(2.5)
+a = q.get()
+b = q.get()
+print(a + b, a * 2, b * 2, a // 2, b // 2, a / 2, -a, abs(-b))
+
+#### d003_queue_dyn_compare_sort
+import queue
+q = queue.Queue()
+for v in [3, 1.5, 2]:
+    q.put(v)
+items = []
+while not q.empty():
+    items.append(q.get())
+print(sorted(items), max(items), min(items), items[0] > items[1])
+
+#### d004_queue_dyn_dict_keys
+import queue
+q = queue.Queue()
+for v in [1, 1.0, 2, "2"]:
+    q.put(v)
+d = {}
+while not q.empty():
+    k = q.get()
+    d[k] = d.get(k, 0) + 1
+print(d)
+
+#### d005_queue_dyn_str_ops
+import queue
+q = queue.Queue()
+q.put("abc")
+s = q.get()
+print(s.upper(), len(s), s[1], s * 2, s + "!", "b" in s, f"{s:>5}")
+
+#### d006_queue_dyn_typeerror
+import queue
+q = queue.Queue()
+q.put("a")
+q.put(1)
+a = q.get()
+b = q.get()
+try:
+    print(a + b)
+except TypeError as e:
+    print("TypeError", e)
+
+#### d007_queue_dyn_list_items
+import queue
+q = queue.Queue()
+q.put([1, 2])
+q.put((3, 4))
+x = q.get()
+y = q.get()
+x.append(5)
+print(x, y, x + list(y), len(y), y[0])
+
+#### d008_queue_dyn_objects
+import queue
+
+class P:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def double(self) -> int:
+        return self.n * 2
+
+q = queue.Queue()
+q.put(P(4))
+p = q.get()
+print(p.double(), p.n, isinstance(p, P))
+
+#### d009_queue_dyn_bool_none
+import queue
+q = queue.Queue()
+for v in [0, "", None, [], 3]:
+    q.put(v)
+print([bool(q.get()) for _ in range(5)])
+
+#### d010_queue_dyn_is_identity
+import queue
+q = queue.Queue()
+lst = [1]
+q.put(lst)
+q.put(None)
+a = q.get()
+b = q.get()
+print(a is lst, b is None, a == [1])
+
+#### d011_queue_dyn_format
+import queue
+q = queue.Queue()
+for v in [3.14159, 42, "x"]:
+    q.put(v)
+a, b, c = q.get(), q.get(), q.get()
+print(f"{a:.2f} {b:05d} {c!r} {b:x}", "{} {} {}".format(a, b, c))
+
+#### d012_queue_dyn_hash_set
+import queue
+q = queue.Queue()
+for v in [1, 2, 1, 3.0, 3]:
+    q.put(v)
+s = set()
+while not q.empty():
+    s.add(q.get())
+print(sorted(s), len(s))
+
+#### d013_priority_queue_tuples
+import queue
+q = queue.PriorityQueue()
+q.put((2, "b"))
+q.put((1, "a"))
+q.put((2, "a"))
+print([q.get() for _ in range(3)])
+
+#### d014_queue_dyn_int_overflow
+import queue
+q = queue.Queue()
+q.put(2**62)
+x = q.get()
+try:
+    print(x * 4)
+except OverflowError:
+    print("OverflowError")
+print(x + 1)
+
+#### d015_queue_dyn_pass_to_typed
+import queue
+
+def double(n: int) -> int:
+    return n * 2
+
+def shout(s: str) -> str:
+    return s.upper()
+
+q = queue.Queue()
+q.put(5)
+q.put("hi")
+print(double(q.get()), shout(q.get()))
+
+#### d016_queue_dyn_pass_wrong_type
+import queue
+
+def double(n: int) -> int:
+    return n * 2
+
+q = queue.Queue()
+q.put("oops")
+try:
+    print(double(q.get()))
+except TypeError as e:
+    print("TypeError")
+
+#### d017_queue_dyn_unpack
+import queue
+q = queue.Queue()
+q.put((1, "a"))
+n, s = q.get()
+print(n + 1, s + "b")
+
+#### d018_queue_dyn_eq_various
+import queue
+q = queue.Queue()
+for v in [1, 1.0, True, "1"]:
+    q.put(v)
+vals = [q.get() for _ in range(4)]
+print([v == 1 for v in vals], [v == "1" for v in vals], vals.count(1))
+
+#### d019_queue_dyn_iterate
+import queue
+q = queue.Queue()
+q.put([3, 1, 2])
+q.put("xyz")
+q.put({"k": 1})
+for _ in range(3):
+    it = q.get()
+    print(sorted(it), len(it))
+
+#### d020_queue_dyn_in_fstring_math
+import queue
+q = queue.Queue()
+q.put(10)
+q.put(3)
+a = q.get()
+b = q.get()
+print(f"{a / b:.3f} {a % b} {a ** b} {divmod(a, b)} {round(a / b, 1)}")

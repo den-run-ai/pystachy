@@ -1,0 +1,169 @@
+#### mo01_aexit_replaces_body_exception
+import asyncio
+
+class CM:
+    async def __aenter__(self) -> "CM":
+        return self
+    async def __aexit__(self, et, ev, tb) -> bool:
+        await asyncio.sleep(0)
+        raise RuntimeError("from exit")
+
+async def main() -> None:
+    try:
+        async with CM():
+            raise ValueError("body")
+    except RuntimeError as e:
+        print("got", e)
+    except ValueError as e:
+        print("wrong one", e)
+
+asyncio.run(main())
+
+#### mo02_anext_raises_stopiteration_class
+import asyncio
+
+class It:
+    def __aiter__(self) -> "It":
+        return self
+    async def __anext__(self) -> int:
+        raise StopIteration
+
+async def main() -> None:
+    try:
+        async for v in It():
+            print(v)
+    except StopIteration:
+        print("StopIteration escaped")
+    except RuntimeError as e:
+        print("RuntimeError", e)
+
+asyncio.run(main())
+
+#### mo03_async_gen_raises_stopiteration
+import asyncio
+
+async def g():
+    yield 1
+    raise StopIteration
+
+async def main() -> None:
+    try:
+        async for v in g():
+            print(v)
+    except RuntimeError as e:
+        print("RuntimeError", e)
+
+asyncio.run(main())
+
+#### mo04_format_dunder_raises_runtime_template
+class Bad:
+    def __format__(self, spec: str) -> str:
+        if spec == "x":
+            raise ValueError("bad spec " + spec)
+        return "ok:" + spec
+
+for t in ["{:y}", "{:x}"]:
+    try:
+        print(t.format(Bad()))
+    except ValueError as e:
+        print("ValueError", e)
+
+#### mo05_eq_raises_in_membership_in_coroutine
+import asyncio
+
+class K:
+    def __init__(self, v: int) -> None:
+        self.v = v
+    def __eq__(self, o: object) -> bool:
+        if isinstance(o, K) and o.v == 2:
+            raise KeyError("eq on 2")
+        return isinstance(o, K) and o.v == self.v
+
+async def main() -> None:
+    items = [K(1), K(2), K(3)]
+    await asyncio.sleep(0)
+    for probe in [K(1), K(3)]:
+        try:
+            print(probe in items)
+        except KeyError as e:
+            print("KeyError", e)
+
+asyncio.run(main())
+
+#### mo06_negative_len_hint
+class Neg:
+    def __len__(self) -> int:
+        return -1
+    def __iter__(self):
+        yield 1
+
+try:
+    print(list(Neg()))
+except ValueError as e:
+    print("ValueError", e)
+
+#### mo07_iter_raises_during_star_call
+class Boom:
+    def __iter__(self):
+        yield 1
+        raise KeyError("mid-iteration")
+
+def f(a: int, b: int) -> int:
+    return a + b
+
+try:
+    print(f(*Boom()))
+except KeyError as e:
+    print("KeyError", e)
+
+#### mo08_exit_raises_in_coroutine_with
+import asyncio
+
+class CM:
+    def __enter__(self) -> "CM":
+        return self
+    def __exit__(self, et, ev, tb) -> bool:
+        raise OSError("exit failed")
+
+async def main() -> None:
+    try:
+        with CM():
+            await asyncio.sleep(0)
+    except OSError as e:
+        print("OSError", e)
+
+asyncio.run(main())
+
+#### mo09_hash_raises_in_set_subclass_add
+class H:
+    def __hash__(self) -> int:
+        raise TypeError("unhashable H")
+
+class S(set):
+    pass
+
+s = S()
+try:
+    s.add(H())
+except TypeError as e:
+    print("TypeError", e, len(s))
+
+#### mo10_aenter_returns_other_object
+import asyncio
+
+class Inner:
+    def __init__(self) -> None:
+        self.name = "inner"
+
+class CM:
+    async def __aenter__(self) -> Inner:
+        await asyncio.sleep(0)
+        return Inner()
+    async def __aexit__(self, et, ev, tb) -> None:
+        print("exit")
+
+async def main() -> None:
+    async with CM() as x:
+        print(x.name)
+
+asyncio.run(main())

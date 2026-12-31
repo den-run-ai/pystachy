@@ -1,0 +1,341 @@
+#### sn01_top_k_words
+from collections import Counter
+
+text = "the quick brown fox jumps over the lazy dog the fox"
+counts = Counter(text.split())
+for word, n in counts.most_common(3):
+    print(f"{word:>6}: {'#' * n}")
+
+#### sn02_students_grades
+students = [
+    {"name": "Ann", "score": 91},
+    {"name": "Bob", "score": 78},
+    {"name": "Cid", "score": 85},
+]
+
+def grade(score):
+    if score >= 90:
+        return "A"
+    elif score >= 80:
+        return "B"
+    return "C"
+
+for s in sorted(students, key=lambda s: s["score"], reverse=True):
+    print(f"{s['name']}: {s['score']} ({grade(s['score'])})")
+avg = sum(s["score"] for s in students) / len(students)
+print(f"Average: {avg:.2f}")
+
+#### sn03_fizzbuzz_variants
+def fizzbuzz(n):
+    out = []
+    for i in range(1, n + 1):
+        s = ""
+        if i % 3 == 0:
+            s += "Fizz"
+        if i % 5 == 0:
+            s += "Buzz"
+        out.append(s or str(i))
+    return out
+
+print(", ".join(fizzbuzz(15)))
+
+#### sn04_primes_sieve
+def sieve(n):
+    is_p = [True] * (n + 1)
+    is_p[0] = is_p[1] = False
+    for i in range(2, int(n ** 0.5) + 1):
+        if is_p[i]:
+            for j in range(i * i, n + 1, i):
+                is_p[j] = False
+    return [i for i, p in enumerate(is_p) if p]
+
+print(sieve(50))
+
+#### sn05_bank_dataclass
+from dataclasses import dataclass, field
+
+@dataclass
+class Account:
+    owner: str
+    balance: float = 0.0
+    history: list = field(default_factory=list)
+
+    def deposit(self, amount):
+        if amount <= 0:
+            raise ValueError("amount must be positive")
+        self.balance += amount
+        self.history.append(("deposit", amount))
+
+acct = Account("ann")
+acct.deposit(50)
+acct.deposit(25.5)
+try:
+    acct.deposit(-1)
+except ValueError as e:
+    print("Error:", e)
+print(acct.balance, acct.history)
+
+#### sn06_matrix_transpose_print
+matrix = [[1, 2, 3], [4, 5, 6]]
+transposed = [list(row) for row in zip(*matrix)]
+for row in transposed:
+    print(" ".join(f"{x:3d}" for x in row))
+
+#### sn07_palindromes
+def is_pal(s):
+    cleaned = "".join(c.lower() for c in s if c.isalnum())
+    return cleaned == cleaned[::-1]
+
+for s in ["A man, a plan, a canal: Panama", "hello", "Was it a car or a cat I saw?"]:
+    print(f"{s!r} -> {is_pal(s)}")
+
+#### sn08_binary_search
+def bsearch(xs, target):
+    lo, hi = 0, len(xs) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if xs[mid] == target:
+            return mid
+        if xs[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+data = [1, 3, 5, 7, 9, 11]
+print([bsearch(data, t) for t in (1, 7, 11, 4)])
+
+#### sn09_flatten_nested
+def flatten(xs):
+    out = []
+    for x in xs:
+        if isinstance(x, list):
+            out.extend(flatten(x))
+        else:
+            out.append(x)
+    return out
+
+print(flatten([1, [2, [3, 4]], 5]))
+
+#### sn10_running_stats_class
+class RunningStats:
+    def __init__(self):
+        self.n = 0
+        self.total = 0.0
+        self.min = None
+        self.max = None
+
+    def add(self, x):
+        self.n += 1
+        self.total += x
+        self.min = x if self.min is None else min(self.min, x)
+        self.max = x if self.max is None else max(self.max, x)
+
+    def mean(self):
+        return self.total / self.n if self.n else 0.0
+
+rs = RunningStats()
+for v in [4, 8, 15, 16, 23, 42]:
+    rs.add(v)
+print(rs.n, rs.mean(), rs.min, rs.max)
+
+#### sn11_group_anagrams
+def group_anagrams(words):
+    groups = {}
+    for w in words:
+        key = "".join(sorted(w))
+        groups.setdefault(key, []).append(w)
+    return list(groups.values())
+
+print(group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"]))
+
+#### sn12_temperature_table
+def c_to_f(c):
+    return c * 9 / 5 + 32
+
+print(f"{'C':>5} {'F':>7}")
+for c in range(-10, 41, 10):
+    print(f"{c:>5} {c_to_f(c):>7.1f}")
+
+#### sn13_inventory_enum
+from enum import Enum
+
+class Category(Enum):
+    FRUIT = "fruit"
+    TOOL = "tool"
+
+inventory = [("apple", Category.FRUIT, 3), ("hammer", Category.TOOL, 1), ("pear", Category.FRUIT, 5)]
+totals = {}
+for name, cat, qty in inventory:
+    totals[cat.value] = totals.get(cat.value, 0) + qty
+print(totals)
+
+#### sn14_string_compress
+def compress(s):
+    if not s:
+        return ""
+    out = []
+    prev = s[0]
+    count = 1
+    for ch in s[1:]:
+        if ch == prev:
+            count += 1
+        else:
+            out.append(f"{prev}{count}")
+            prev, count = ch, 1
+    out.append(f"{prev}{count}")
+    return "".join(out)
+
+print(compress("aaabccdddd"), compress(""), compress("x"))
+
+#### sn15_async_fetch_sim
+import asyncio
+
+async def fetch(url, delay):
+    await asyncio.sleep(delay)
+    return f"<html>{url}</html>"
+
+async def main():
+    urls = {"a.com": 0.02, "b.com": 0.01, "c.com": 0.0}
+    results = await asyncio.gather(*(fetch(u, d) for u, d in urls.items()))
+    for url, body in zip(urls, results):
+        print(url, len(body))
+
+asyncio.run(main())
+
+#### sn16_merge_intervals
+def merge(intervals):
+    intervals.sort(key=lambda iv: iv[0])
+    merged = []
+    for start, end in intervals:
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
+
+print(merge([[1, 3], [8, 10], [2, 6], [15, 18]]))
+
+#### sn17_roman_numerals
+def to_roman(n):
+    vals = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+            (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+    out = ""
+    for v, s in vals:
+        while n >= v:
+            out += s
+            n -= v
+    return out
+
+print([to_roman(n) for n in (1, 4, 9, 14, 40, 90, 400, 1994, 2024)])
+
+#### sn18_fibonacci_generator
+def fib():
+    a, b = 0, 1
+    while True:
+        yield a
+        a, b = b, a + b
+
+from itertools import islice
+print(list(islice(fib(), 15)))
+
+#### sn19_parse_csv_lines
+lines = ["name,age,city", "ann,30,Paris", "bob,25,Rome"]
+header = lines[0].split(",")
+rows = [dict(zip(header, line.split(","))) for line in lines[1:]]
+for r in rows:
+    print(f"{r['name'].title()} is {int(r['age']) + 1} next year, lives in {r['city']}")
+
+#### sn20_shopping_cart
+class Cart:
+    def __init__(self):
+        self.items = {}
+
+    def add(self, name, price, qty=1):
+        if name in self.items:
+            self.items[name][1] += qty
+        else:
+            self.items[name] = [price, qty]
+
+    def total(self):
+        return sum(p * q for p, q in self.items.values())
+
+c = Cart()
+c.add("pen", 1.5, 2)
+c.add("book", 12.0)
+c.add("pen", 1.5)
+print(c.items, round(c.total(), 2))
+
+#### sn21_word_lengths_dict_comp
+words = "Python makes simple things simple".split()
+lengths = {w.lower(): len(w) for w in words}
+print(lengths)
+print(max(lengths, key=lengths.get), sorted(lengths.items(), key=lambda kv: kv[1])[:2])
+
+#### sn22_retry_decorator
+import functools
+
+def retry(times):
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, times + 1):
+                try:
+                    return fn(*args, **kwargs)
+                except ValueError as e:
+                    print(f"attempt {attempt} failed: {e}")
+            return None
+        return wrapper
+    return deco
+
+calls = [0]
+
+@retry(3)
+def flaky(x):
+    calls[0] += 1
+    if calls[0] < 3:
+        raise ValueError("not yet")
+    return x * 2
+
+print(flaky(21))
+
+#### sn23_queue_bfs
+from collections import deque
+
+graph = {"A": ["B", "C"], "B": ["D"], "C": ["D", "E"], "D": ["F"], "E": ["F"], "F": []}
+
+def bfs(start, goal):
+    q = deque([[start]])
+    seen = {start}
+    while q:
+        path = q.popleft()
+        if path[-1] == goal:
+            return path
+        for nxt in graph[path[-1]]:
+            if nxt not in seen:
+                seen.add(nxt)
+                q.append(path + [nxt])
+    return None
+
+print(bfs("A", "F"), bfs("F", "A"))
+
+#### sn24_json_like_pretty
+import json
+
+config = {"name": "app", "version": 3, "features": ["a", "b"], "debug": False}
+print(json.dumps(config, indent=2, sort_keys=True))
+
+#### sn25_timer_context
+import time
+
+class Timer:
+    def __enter__(self):
+        self.start = time.perf_counter()
+        return self
+    def __exit__(self, *exc):
+        self.elapsed = time.perf_counter() - self.start
+        return False
+
+with Timer() as t:
+    total = sum(i * i for i in range(10000))
+print(total, t.elapsed >= 0)

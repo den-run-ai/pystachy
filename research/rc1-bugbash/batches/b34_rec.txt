@@ -1,0 +1,92 @@
+#### rc01_recursion_int_base_float_step
+def h(n):
+    if n > 0:
+        return h(n - 1) / 2
+    return 1
+
+print(h(0), h(1), h(3))
+
+#### rc02_recursion_float_base_int_ops
+def f(n):
+    if n > 0:
+        return f(n - 1) * 2
+    return 1.5
+
+print(f(0), f(3))
+
+#### rc03_recursion_str_of_int
+def k(n):
+    if n > 0:
+        return str(k(n - 1)) + "!"
+    return 0
+
+print(k(0), k(2))
+
+#### rc04_recursion_list_vs_none
+def path(n):
+    if n > 0:
+        rest = path(n - 1)
+        return [n] + rest
+    return []
+
+print(path(3), path(0))
+
+#### rc05_recursion_optional_return
+def find(xs, t, i=0):
+    if i < len(xs):
+        if xs[i] == t:
+            return i
+        return find(xs, t, i + 1)
+    return None
+
+print(find([5, 6, 7], 7), find([5], 9))
+
+#### rc06_recursion_tuple_accum
+def split(n):
+    if n >= 10:
+        q, r = split(n // 10)
+        return q + 1, r + n % 10
+    return 1, n
+
+print(split(9), split(12345))
+
+#### rc07_recursion_bool_base
+def all_pos(xs):
+    if xs:
+        return xs[0] > 0 and all_pos(xs[1:])
+    return True
+
+print(all_pos([1, 2, 3]), all_pos([1, -2]), all_pos([]))
+
+#### rc08_recursion_int_float_mixed_returns
+def g(n):
+    if n == 0:
+        return 0
+    if n == 1:
+        return 0.5
+    return g(n - 1) + g(n - 2)
+
+print(g(0), g(1), g(5))
+
+#### rc09_mutual_recursion_return_types
+def a(n):
+    if n <= 0:
+        return 1
+    return b(n - 1) * 3
+
+def b(n):
+    if n <= 0:
+        return 2
+    return a(n - 1) + 1
+
+print(a(0), a(3), b(4))
+
+#### rc10_recursion_dict_merge
+def depth_map(tree, d=0):
+    out = {tree[0]: d}
+    for child in tree[1]:
+        out.update(depth_map(child, d + 1))
+    return out
+
+t = ("root", [("a", [("c", [])]), ("b", [])])
+print(depth_map(t))

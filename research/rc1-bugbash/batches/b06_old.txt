@@ -1,0 +1,378 @@
+#### o001_optional_closure_narrow
+def make(x: int | None):
+    def get() -> int:
+        if x is None:
+            return -1
+        return x * 2
+    return get
+
+print(make(4)(), make(None)())
+
+#### o002_optional_loop_narrow
+def first_even(xs: list[int]) -> int | None:
+    found = None
+    for x in xs:
+        if found is None and x % 2 == 0:
+            found = x
+    return found
+
+r = first_even([1, 3, 4, 6])
+print(r, first_even([1]))
+if r is not None:
+    print(r + 1)
+
+#### o003_optional_reassign_in_loop
+def f(xs: list[str]) -> str:
+    best: str | None = None
+    for s in xs:
+        if best is None or len(s) > len(best):
+            best = s
+    return best if best is not None else ""
+
+print(f(["a", "ccc", "bb"]), repr(f([])))
+
+#### o004_generator_send_protocol
+def acc():
+    total = 0
+    while True:
+        x = yield total
+        if x is None:
+            break
+        total += x
+
+g = acc()
+print(next(g), g.send(5), g.send(10))
+try:
+    g.send(None)
+except StopIteration:
+    print("stopped")
+
+#### o005_generator_close_finally
+log = []
+def gen():
+    try:
+        yield 1
+        yield 2
+    finally:
+        log.append("fin")
+
+g = gen()
+print(next(g))
+g.close()
+print(log)
+
+#### o006_yield_from_return
+def inner():
+    yield 1
+    yield 2
+    return "r"
+
+def outer():
+    v = yield from inner()
+    yield v
+
+print(list(outer()))
+
+#### o007_comprehension_scope
+x = "outer"
+ys = [x for x in range(3)]
+print(x, ys)
+z = [[i * j for j in range(3)] for i in range(2)]
+print(z)
+print({k: v for k, v in zip("ab", range(2))})
+
+#### o008_genexpr_late_binding
+n = 1
+g = (i * n for i in range(3))
+n = 10
+print(list(g))
+
+#### o009_mro_multiple_bases
+class Loud:
+    def speak(self) -> str:
+        return "LOUD"
+class Quiet:
+    def speak(self) -> str:
+        return "quiet"
+    def whisper(self) -> str:
+        return "..."
+class Mixed(Quiet, Loud):
+    pass
+
+m = Mixed()
+print(m.speak(), m.whisper(), isinstance(m, Loud))
+
+#### o010_string_format_variety
+name = "Ann"
+n = 3
+print("%s has %d items (%.1f%%)" % (name, n, 37.5))
+print("{0:>6}|{1:^7}|{0:<6}".format(name, n))
+print(f"{name!r:>8} {n:04d} {n/7:.3%}")
+
+#### o011_exception_chain_context
+def f():
+    try:
+        raise KeyError("a")
+    except KeyError as e:
+        raise ValueError("b") from e
+
+try:
+    f()
+except ValueError as e:
+    print(e, type(e.__cause__).__name__, e.__cause__)
+
+#### o012_finally_return_override
+def f() -> str:
+    try:
+        return "try"
+    finally:
+        print("finally runs")
+
+def g() -> int:
+    for i in range(3):
+        try:
+            if i == 1:
+                continue
+            print("body", i)
+        finally:
+            print("fin", i)
+    return 0
+
+print(f(), g())
+
+#### o013_while_else_break
+def search(xs: list[int], t: int) -> str:
+    i = 0
+    while i < len(xs):
+        if xs[i] == t:
+            break
+        i += 1
+    else:
+        return "not found"
+    return f"at {i}"
+
+print(search([1, 2, 3], 2), search([1], 5))
+
+#### o014_nested_functions_nonlocal
+def outer():
+    x = 0
+    def a():
+        nonlocal x
+        x += 1
+        def b():
+            nonlocal x
+            x *= 10
+        b()
+    a(); a()
+    return x
+
+print(outer())
+
+#### o015_global_mutation
+counter = 0
+def bump(k: int) -> None:
+    global counter
+    counter += k
+
+for i in range(4):
+    bump(i)
+print(counter)
+
+#### o016_sort_stability_key
+data = [("b", 2), ("a", 2), ("c", 1), ("d", 3)]
+print(sorted(data, key=lambda t: t[1]))
+print(sorted(data, key=lambda t: (-t[1], t[0])))
+
+#### o017_slice_assignments
+xs = list(range(10))
+xs[2:5] = [0]
+xs[::3] = [9] * len(xs[::3])
+del xs[-1:]
+print(xs)
+
+#### o018_dict_ordering_ops
+d = {"b": 1, "a": 2}
+d["c"] = 3
+del d["b"]
+d["b"] = 4
+print(list(d), d.pop("a"), d.popitem(), d)
+print({**d, "z": 0} | {"c": 9})
+
+#### o019_str_methods
+s = "  Hello, World  "
+print(s.strip().lower().split(", "), s.count("l"), s.find("W"), s.rfind("o"))
+print("-".join(reversed(s.split())), s.title(), "abc".center(9, "*"), "x".zfill(4))
+print("a,b,,c".split(","), "a b  c".split(), "line1\nline2".splitlines())
+
+#### o020_bytes_ops
+b = b"hello world"
+print(b.upper(), b.split(), b[1:4], b.find(b"o"), b.replace(b"l", b"L"))
+print(bytes([65, 66]), list(b"ab"), b"x" * 3, b.hex()[:6])
+
+#### o021_lambda_sort_closure
+def by(field: int):
+    return lambda row: row[field]
+
+rows = [(3, "c"), (1, "z"), (2, "a")]
+print(sorted(rows, key=by(0)), sorted(rows, key=by(1)))
+
+#### o022_iter_protocol_class
+class Range2:
+    def __init__(self, n: int) -> None:
+        self.i = 0
+        self.n = n
+    def __iter__(self) -> "Range2":
+        return self
+    def __next__(self) -> int:
+        if self.i >= self.n:
+            raise StopIteration
+        self.i += 1
+        return self.i * 2
+
+print(list(Range2(3)), sum(Range2(4)), [x for x in Range2(2)])
+
+#### o023_operator_overloading
+class V:
+    def __init__(self, x: int, y: int) -> None:
+        self.x, self.y = x, y
+    def __add__(self, o: "V") -> "V":
+        return V(self.x + o.x, self.y + o.y)
+    def __mul__(self, k: int) -> "V":
+        return V(self.x * k, self.y * k)
+    def __rmul__(self, k: int) -> "V":
+        return self * k
+    def __eq__(self, o: object) -> bool:
+        return isinstance(o, V) and (self.x, self.y) == (o.x, o.y)
+    def __repr__(self) -> str:
+        return f"V({self.x}, {self.y})"
+
+print(V(1, 2) + V(3, 4), V(1, 2) * 3, 2 * V(1, 1), V(1, 1) == V(1, 1), V(1, 1) != V(1, 2))
+
+#### o024_context_manager_suppress
+class Suppress:
+    def __enter__(self) -> "Suppress":
+        return self
+    def __exit__(self, et, ev, tb) -> bool:
+        print("exit with", et.__name__ if et else None)
+        return et is ValueError
+
+with Suppress():
+    raise ValueError("x")
+try:
+    with Suppress():
+        raise KeyError("y")
+except KeyError:
+    print("KeyError escaped")
+
+#### o025_walrus
+data = [1, 5, 3, 8, 2]
+if (n := len(data)) > 3:
+    print("long", n)
+print([y for x in data if (y := x * 2) > 5])
+while (item := data.pop()) != 3:
+    print("pop", item)
+
+#### o026_match_statement
+def classify(v: object) -> str:
+    match v:
+        case 0:
+            return "zero"
+        case int(n) if n < 0:
+            return "neg"
+        case [a, b]:
+            return f"pair {a} {b}"
+        case {"k": x}:
+            return f"dict {x}"
+        case str() as s:
+            return "str " + s
+        case _:
+            return "other"
+
+print([classify(x) for x in [0, -2, [1, 2], {"k": 9}, "hi", 3.5]])
+
+#### o027_enumerate_zip_strict
+a = [1, 2, 3]
+b = "xyz"
+print(list(enumerate(b, 1)), dict(zip(b, a)))
+try:
+    list(zip(a, [1], strict=True))
+except ValueError as e:
+    print("ValueError")
+
+#### o028_any_all_short_circuit
+calls = []
+def chk(x: int) -> bool:
+    calls.append(x)
+    return x > 2
+
+print(any(chk(x) for x in [1, 3, 5]), calls)
+calls.clear()
+print(all(chk(x) for x in [3, 1, 5]), calls)
+
+#### o029_recursion_memo
+from functools import lru_cache
+
+@lru_cache(maxsize=None)
+def fib(n: int) -> int:
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+
+print(fib(80), fib.cache_info().hits > 0)
+
+#### o030_itertools_mix
+import itertools
+print(list(itertools.accumulate([1, 2, 3, 4])))
+print(list(itertools.combinations("abc", 2)))
+print([list(g) for k, g in itertools.groupby("aabbbc")])
+print(list(itertools.islice(itertools.count(5, 3), 4)))
+print(list(itertools.chain.from_iterable([[1], [2, 3]])))
+
+#### o031_default_arg_references_earlier
+def f(a, b=None):
+    if b is None:
+        b = a * 2
+    return a + b
+
+print(f(1), f(1, 1), f("x"), f("x", "y"))
+
+#### o032_nested_comprehension_closure_capture
+def outer(k: int) -> list[list[int]]:
+    return [[i * k + j for j in range(i)] for i in range(4)]
+
+print(outer(10))
+
+#### o033_generator_in_class
+class Tree:
+    def __init__(self, v: int, kids: "list[Tree]") -> None:
+        self.v = v
+        self.kids = kids
+    def walk(self):
+        yield self.v
+        for k in self.kids:
+            yield from k.walk()
+
+t = Tree(1, [Tree(2, [Tree(4, [])]), Tree(3, [])])
+print(list(t.walk()))
+
+#### o034_exception_in_generator_propagates
+def gen():
+    yield 1
+    raise ValueError("inside")
+
+try:
+    for x in gen():
+        print("got", x)
+except ValueError as e:
+    print("caught", e)
+
+#### o035_class_eq_hash_in_dict
+class K:
+    def __init__(self, a: int) -> None:
+        self.a = a
+    def __eq__(self, o: object) -> bool:
+        return isinstance(o, K) and o.a % 10 == self.a % 10
+    def __hash__(self) -> int:
+        return self.a % 10
+
+d = {K(1): "one"}
+d[K(11)] = "eleven"
+print(len(d), d[K(21)], K(3) in d)

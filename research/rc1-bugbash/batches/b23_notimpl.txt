@@ -1,0 +1,84 @@
+#### h001_format_attr_field
+t = "{0.real}|{0.imag}"
+try:
+    print(t.format(5))
+except NotImplementedError:
+    print("NotImplementedError")
+
+#### h002_format_item_field
+t = "{0[1]}-{1[k]}"
+try:
+    print(t.format([1, 2], {"k": "v"}))
+except NotImplementedError:
+    print("NotImplementedError")
+
+#### h003_keyerror_bytes_key_args
+d = {b"a": 1}
+try:
+    d[b"zz"]
+except KeyError as e:
+    print(repr(e))
+    try:
+        print(e.args)
+    except NotImplementedError:
+        print("NotImplementedError")
+
+#### h004_star_iter_with_nonconst_kw
+def f(a: int, b: int, k: int = 0) -> int:
+    return a + b + k
+
+kv = 5
+print(f(*map(int, "12"), k=3))
+print(f(*list(map(int, "12")), k=kv))
+
+#### h005_format_literal_vs_runtime_same
+vals = (3.14159, 42, "s")
+lit = "{:.2f} {:>4d} {!r}".format(*vals)
+fmt = "{:.2f} {:>4d} {!r}"
+run = fmt.format(*vals)
+print(lit == run, run)
+
+#### h006_e_args_after_reraise_modify
+class E(Exception):
+    pass
+
+try:
+    try:
+        raise E("a", 1)
+    except E as e:
+        e.args = ("changed",)
+        raise
+except E as e2:
+    print(e2.args, str(e2))
+
+#### h007_format_index_auto_positional_big
+t = "{} " * 12
+print(t.format(*range(12)).strip())
+
+#### h008_stopiteration_value_from_send_generator_object
+def g():
+    received = []
+    while len(received) < 2:
+        received.append((yield len(received)))
+    return received
+
+it = g()
+print(next(it), it.send("a"))
+try:
+    it.send("b")
+except StopIteration as e:
+    print(e.value, e.args)
+
+#### h009_e_args_oserror
+import os
+try:
+    os.remove("/nonexistent_dir_xyz/file")
+except OSError as e:
+    print(e.args, type(e).__name__)
+
+#### h010_e_args_zero_division_and_index
+for f in (lambda: 1 // 0, lambda: [1][5], lambda: int("x")):
+    try:
+        f()
+    except Exception as e:
+        print(type(e).__name__, e.args)

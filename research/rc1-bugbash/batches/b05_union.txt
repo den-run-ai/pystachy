@@ -1,0 +1,251 @@
+#### u001_join_print_items
+def f():
+    xs = [1, 2]
+    xs.append(2.5)
+    print(xs, [type(x).__name__ for x in xs])
+    xs[0] += 0.5
+    print(xs, xs[1] // 2, xs[0] // 2)
+
+f()
+
+#### u002_join_sum_after_remove
+def f():
+    xs = [1, 2]
+    xs.append(0.5)
+    print(sum(xs))
+    xs.pop()
+    s = sum(xs)
+    print(s, type(s).__name__)
+
+f()
+
+#### u003_join_membership
+def f():
+    xs = [1, 2]
+    xs.append(3.0)
+    print(1 in xs, 1.0 in xs, 3 in xs, 3.5 in xs, xs.index(3), xs.count(2.0))
+
+f()
+
+#### u004_join_sorted
+def f():
+    xs = [3, 1]
+    xs.append(2.5)
+    xs.append(1.0)
+    print(sorted(xs), sorted(xs, reverse=True), min(xs), max(xs))
+
+f()
+
+#### u005_join_dict_values
+def f():
+    d = {"a": 1, "b": 2}
+    d["c"] = 0.5
+    d["a"] += 1
+    print(d, sum(d.values()), [type(v).__name__ for v in d.values()])
+
+f()
+
+#### u006_rows_types
+week = {"mon": [12, 15], "tue": [14, 18.5]}
+print(week, [type(x).__name__ for x in week["mon"]], [type(x).__name__ for x in week["tue"]])
+print(week["mon"][0] / 4, week["mon"][0] // 4, week["tue"][1] // 4)
+
+#### u007_rows_nested_list
+grid = [[1, 2], [3.5, 4]]
+print(grid, sum(sum(r) for r in grid), [max(r) for r in grid])
+
+#### u008_join_set_dedup
+def f():
+    xs = [1, 2]
+    xs.append(1.0)
+    xs.append(2.5)
+    print(len(set(xs)), sorted(set(xs)))
+
+f()
+
+#### u009_join_dict_key_by_value
+def f():
+    xs = [1, 2]
+    xs.append(1.5)
+    counts = {}
+    for x in xs:
+        counts[x] = counts.get(x, 0) + 1
+    print(counts)
+
+f()
+
+#### u010_join_floor_mod
+def f():
+    xs = [7, -7]
+    xs.append(7.5)
+    for x in xs:
+        print(x // 2, x % 2, -x // 2, divmod(x, 3))
+
+f()
+
+#### u011_join_zero_division
+def f():
+    xs = [1, 2]
+    xs.append(1.5)
+    for x in xs:
+        try:
+            print(x // 0)
+        except ZeroDivisionError as e:
+            print("ZDE", e)
+
+f()
+
+#### u012_join_str_repr_format
+def f():
+    xs = [1, 2]
+    xs.append(2.0)
+    print([str(x) for x in xs], [repr(x) for x in xs], [f"{x}" for x in xs], [f"{x:>5}" for x in xs])
+    print(" ".join(map(str, xs)))
+
+f()
+
+#### u013_join_hash_eq
+def f():
+    xs = [1, 2]
+    xs.append(1.0)
+    print(xs[0] == xs[2], hash(xs[0]) == hash(xs[2]), xs[0] is xs[2])
+
+f()
+
+#### u014_join_bool_item
+def f():
+    xs = [1, 2]
+    xs.append(True)
+    xs.append(0.5)
+    print(xs, sum(xs))
+
+f()
+
+#### u015_join_comparisons_chain
+def f():
+    xs = [1, 5]
+    xs.append(2.5)
+    print([1 < x < 3 for x in xs], [x == 2.5 for x in xs], xs > [1, 5])
+
+f()
+
+#### u016_join_negative_and_abs
+def f():
+    xs = [-3, 4]
+    xs.append(-0.5)
+    print([abs(x) for x in xs], [-x for x in xs], [round(x) for x in xs], [int(x) for x in xs])
+
+f()
+
+#### u017_join_pow
+def f():
+    xs = [2, 3]
+    xs.append(0.5)
+    print([x ** 2 for x in xs], [2 ** x for x in xs])
+
+f()
+
+#### u018_join_large_int
+def f():
+    xs = [2**53 + 1, 1]
+    xs.append(0.5)
+    print(xs[0], xs[0] + 1, xs[0] == 2**53 + 1, float(xs[0]))
+
+f()
+
+#### u019_join_true_division
+def f():
+    xs = [10, 4]
+    xs.append(2.5)
+    print([x / 4 for x in xs], [100 / x for x in xs])
+
+f()
+
+#### u020_join_dict_iadd_loop
+def f():
+    totals = {"x": 0, "y": 0}
+    for k, v in [("x", 1), ("y", 2.5), ("x", 3)]:
+        totals[k] += v
+    print(totals)
+
+f()
+
+#### u021_cond_union_ops
+def pick(flag):
+    return 2 if flag else "ab"
+
+for f in (True, False):
+    v = pick(f)
+    print(v * 2, v + v, repr(v), isinstance(v, int))
+
+#### u022_cond_union_float_int
+def g(flag):
+    return 3 if flag else 1.5
+
+for f in (True, False):
+    v = g(f)
+    print(v, v * 2, v // 1, type(v).__name__, f"{v:.1f}")
+
+#### u023_cond_union_in_list
+def g(i):
+    return i if i % 2 else str(i)
+
+vals = [g(i) for i in range(4)]
+print(vals, [type(v).__name__ for v in vals])
+
+#### u024_cond_union_eq
+def g(flag):
+    return 1 if flag else "1"
+
+a = g(True)
+b = g(False)
+print(a == 1, b == "1", a == b, str(a) == b)
+
+#### u025_minmax_key
+print(max([1, 2.5, 2], key=lambda x: -x), min(3, 2.0, 2), max(2.0, 2), max(2, 2.0))
+
+#### u026_join_int_float_avg_func
+def mean():
+    xs = [1, 2]
+    xs.append(2.5)
+    return sum(xs) / len(xs)
+
+def spread():
+    xs = [5, 1]
+    xs.append(3.5)
+    return max(xs) - min(xs)
+
+print(mean(), spread())
+
+#### u027_join_extend
+def f():
+    xs = [1]
+    xs.extend([2.5, 3])
+    print(xs)
+
+f()
+
+#### u028_join_insert_slice
+def f():
+    xs = [1, 2, 3]
+    xs.insert(0, 0.5)
+    print(xs, xs[1:], xs[::-1])
+
+f()
+
+#### u029_join_loop_rebind_number
+def f():
+    total = 0
+    for x in [1, 2.5, 3]:
+        total += x
+    print(total, type(total).__name__)
+    n = 1
+    n = n / 2
+    print(n)
+
+f()
+
+#### u030_join_tuple_rows
+pts = [(1, 2), (3.5, 4)]
+for x, y in pts:
+    print(x + y, type(x).__name__)

@@ -1,0 +1,151 @@
+#### fx01_genexpr_match_capture_rebind
+def f(v):
+    match v:
+        case [n, *_]:
+            g = (n * i for i in range(3))
+            n = 10
+            return list(g)
+    return []
+
+print(f([2, 9]), f([]))
+
+#### fx02_genexpr_unbound_enclosing_nameerror
+def f():
+    g = (x + i for i in range(2))
+    try:
+        print(list(g))
+    except NameError as e:
+        print("NameError", e)
+    x = 5
+
+f()
+
+#### fx03_except_as_global_other_type_plain_read
+x = 1
+
+def h():
+    try:
+        raise ValueError("v")
+    except ValueError as e:
+        return str(e)
+
+print(h(), x)
+
+#### fx04_except_as_shadows_global_lambda
+x = 10
+try:
+    raise KeyError("k")
+except KeyError as x:
+    f = lambda: repr(x)
+    print(f())
+try:
+    print(x)
+except NameError:
+    print("NameError")
+
+#### fx05_iter_returns_chain
+import itertools
+
+class Two:
+    def __init__(self, a: list[int], b: list[int]) -> None:
+        self.a = a
+        self.b = b
+    def __iter__(self):
+        return itertools.chain(self.a, self.b)
+
+t = Two([1, 2], [3])
+print(list(t), sum(t), [x * 2 for x in t], sorted(t, reverse=True))
+
+#### fx06_iter_returns_genexpr
+class Sq:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def __iter__(self):
+        return (i * i for i in range(self.n))
+
+print(list(Sq(4)), max(Sq(3)), tuple(Sq(2)))
+
+#### fx07_isinstance_nested_exc_tuples
+groups = (ValueError, (KeyError, (IndexError,)))
+for e in [ValueError(), KeyError(), IndexError(), TypeError()]:
+    print(type(e).__name__, isinstance(e, groups))
+
+#### fx08_unicode_digit_width
+w = "\u0663"
+print(f"[{5:\u0663}]", "[{:\u0664}]".format("ab"), f"[{7:\u0660\u0663}]")
+
+#### fx09_starred_bytearray_in_display
+ba = bytearray(b"hi")
+print([*ba], (*ba, 0), [*b"ok", *ba])
+
+#### fx10_starred_iter_object_in_display
+class Y:
+    def __iter__(self):
+        yield "a"
+        yield "b"
+
+print([*Y()], (*Y(), "c"), [0, *Y(), *Y()])
+
+#### fx11_optional_import_handler_after_defs
+def a() -> int:
+    return 1
+
+class B:
+    pass
+
+try:
+    import nonexistent_mod_xyz
+    have = True
+except ImportError:
+    have = False
+
+print(a(), have)
+
+#### fx12_genexpr_narrowed_test_fails_typeerror
+def f():
+    y: int | None = 3
+    if y is not None:
+        g = (y + i for i in range(2))
+        y = None
+        try:
+            return list(g)
+        except TypeError:
+            return "TypeError"
+    return "none"
+
+print(f())
+
+#### fx13_genexpr_walrus_rebound
+def f():
+    if (k := 2) > 1:
+        g = [k * i for i in range(3)]
+        h = (k * i for i in range(3))
+        k = 7
+        return g, list(h)
+    return [], []
+
+print(f())
+
+#### fx14_closure_except_handler_reads_narrowed
+def outer(v: str | None) -> str:
+    def inner() -> str:
+        if v is not None:
+            try:
+                return v[10]
+            except IndexError:
+                return "short:" + v
+        return "none"
+    return inner()
+
+print(outer("abc"), outer(None), outer("0123456789x"))
+
+#### fx15_loop_reads_generator_yield_swap
+def gen():
+    yield 1
+    yield 2
+    yield 3
+
+a, b = 0, 0
+for v in gen():
+    a, b = b, a + v
+print(a, b)

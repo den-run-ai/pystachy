@@ -1,0 +1,351 @@
+#### y001_async_decorator
+import asyncio
+import functools
+
+def logged(fn):
+    @functools.wraps(fn)
+    async def wrapper(*args):
+        print("call", fn.__name__, args)
+        r = await fn(*args)
+        print("ret", r)
+        return r
+    return wrapper
+
+@logged
+async def add(a: int, b: int) -> int:
+    await asyncio.sleep(0)
+    return a + b
+
+print(asyncio.run(add(2, 3)))
+
+#### y002_partial_coroutine
+import asyncio
+from functools import partial
+
+async def scale(x: int, k: int) -> int:
+    await asyncio.sleep(0)
+    return x * k
+
+async def main() -> None:
+    triple = partial(scale, k=3)
+    print(await triple(4), await asyncio.gather(*[triple(i) for i in range(3)]))
+
+asyncio.run(main())
+
+#### y003_barrier
+import asyncio
+
+async def w(b: asyncio.Barrier, i: int, log: list[str]) -> None:
+    log.append(f"arrive{i}")
+    await b.wait()
+    log.append(f"pass{i}")
+
+async def main() -> None:
+    b = asyncio.Barrier(3)
+    log: list[str] = []
+    await asyncio.gather(*[w(b, i, log) for i in range(3)])
+    print(log)
+
+asyncio.run(main())
+
+#### y004_queue_shutdown
+import asyncio
+
+async def main() -> None:
+    q: asyncio.Queue[int] = asyncio.Queue()
+    q.put_nowait(1)
+    q.shutdown()
+    print(await q.get())
+    try:
+        await q.get()
+    except asyncio.QueueShutDown:
+        print("shut down")
+    try:
+        q.put_nowait(2)
+    except asyncio.QueueShutDown:
+        print("put refused")
+
+asyncio.run(main())
+
+#### y005_wait_first_exception
+import asyncio
+
+async def ok(n: int) -> int:
+    for _ in range(n):
+        await asyncio.sleep(0)
+    return n
+
+async def bad() -> int:
+    await asyncio.sleep(0)
+    raise ValueError("bad")
+
+async def main() -> None:
+    ts = [asyncio.create_task(ok(5)), asyncio.create_task(bad()), asyncio.create_task(ok(1))]
+    done, pending = await asyncio.wait(ts, return_when=asyncio.FIRST_EXCEPTION)
+    print(len(done), len(pending), [t.exception() is not None for t in ts if t in done])
+    for t in pending:
+        t.cancel()
+
+asyncio.run(main())
+
+#### y006_timeout_at
+import asyncio
+
+async def main() -> None:
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout_at(loop.time() + 0.01):
+            await asyncio.sleep(1)
+    except TimeoutError:
+        print("timeout_at fired")
+
+asyncio.run(main())
+
+#### y007_task_cancelling_uncancel
+import asyncio
+
+async def sleeper() -> str:
+    try:
+        await asyncio.sleep(1)
+    except asyncio.CancelledError:
+        t = asyncio.current_task()
+        assert t is not None
+        print("cancelling", t.cancelling())
+        t.uncancel()
+        return "recovered"
+    return "slept"
+
+async def main() -> None:
+    t = asyncio.create_task(sleeper())
+    await asyncio.sleep(0)
+    t.cancel()
+    print(await t)
+
+asyncio.run(main())
+
+#### y008_async_gen_method_main_module
+import asyncio
+
+class Feed:
+    def __init__(self, items: list[str]) -> None:
+        self.items = items
+    async def stream(self):
+        for it in self.items:
+            await asyncio.sleep(0)
+            yield it.upper()
+
+async def main() -> None:
+    f = Feed(["a", "b"])
+    print([x async for x in f.stream()])
+
+asyncio.run(main())
+
+#### y009_async_kwargs_star
+import asyncio
+
+async def build(prefix: str, *parts: str, sep: str = "-") -> str:
+    await asyncio.sleep(0)
+    return prefix + sep.join(parts)
+
+async def main() -> None:
+    print(await build(">", "a", "b"), await build("#", sep="+"), await build("", "x", "y", "z", sep=""))
+
+asyncio.run(main())
+
+#### y010_raise_from_none
+def f() -> None:
+    try:
+        {}["x"]
+    except KeyError:
+        raise ValueError("clean") from None
+
+try:
+    f()
+except ValueError as e:
+    print(e, e.__cause__, e.__suppress_context__)
+
+#### y011_exception_notes
+try:
+    try:
+        raise ValueError("v")
+    except ValueError as e:
+        e.add_note("context A")
+        raise
+except ValueError as e:
+    print(e, e.__notes__)
+
+#### y012_exception_str_override
+class E(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+    def __str__(self) -> str:
+        return f"E[{self.code}]"
+
+try:
+    raise E(7)
+except E as e:
+    print(e, repr(e), e.args, f"{e}")
+
+#### y013_cond_union_format_errors
+def pick(i):
+    return "abc" if i else 1.5
+
+for i in (0, 1):
+    v = pick(i)
+    try:
+        print(f"{v:.2f}")
+    except ValueError as e:
+        print("ValueError", e)
+
+#### y014_cond_union_typeerror_message
+def pick(i):
+    return "s" if i else 2
+
+for i in (0, 1):
+    v = pick(i)
+    try:
+        print(v + 1)
+    except TypeError as e:
+        print("TypeError", e)
+
+#### y015_cond_union_compare_mixed
+def pick(i):
+    return i if i % 2 else str(i)
+
+a = pick(1)
+b = pick(2)
+print(a == b, a != b)
+try:
+    print(a < b)
+except TypeError as e:
+    print("TypeError", e)
+
+#### y016_cond_union_dict_key
+def pick(i):
+    return i if i % 2 else float(i)
+
+d = {}
+for i in range(4):
+    d[pick(i)] = i
+print(d, d.get(2), d.get(2.0))
+
+#### y017_recursion_tuple_return
+def minmax(xs):
+    if len(xs) == 1:
+        return xs[0], xs[0]
+    lo, hi = minmax(xs[1:])
+    return min(lo, xs[0]), max(hi, xs[0])
+
+print(minmax([3, 9, 1, 7]))
+
+#### y018_mutual_recursion_unannotated
+def is_even(n):
+    if n == 0:
+        return True
+    return is_odd(n - 1)
+
+def is_odd(n):
+    if n == 0:
+        return False
+    return is_even(n - 1)
+
+print(is_even(10), is_odd(7), is_even(3))
+
+#### y019_recursion_string_build
+def binary(n):
+    if n > 1:
+        return binary(n // 2) + str(n % 2)
+    return str(n)
+
+print(binary(10), binary(1), binary(255))
+
+#### y020_recursion_dict_result
+def count_tree(t):
+    if isinstance(t, list):
+        out = {}
+        for c in t:
+            for k, v in count_tree(c).items():
+                out[k] = out.get(k, 0) + v
+        return out
+    return {t: 1}
+
+print(count_tree(["a", ["b", "a"], [["c"]]]))
+
+#### y021_async_gen_return_early
+import asyncio
+
+async def upto(n: int, stop: int):
+    for i in range(n):
+        if i == stop:
+            return
+        yield i
+
+async def main() -> None:
+    print([x async for x in upto(10, 3)], [x async for x in upto(2, 5)])
+
+asyncio.run(main())
+
+#### y022_async_comprehension_nested_if
+import asyncio
+
+async def gen(n: int):
+    for i in range(n):
+        await asyncio.sleep(0)
+        yield i
+
+async def main() -> None:
+    print([(i, j) async for i in gen(3) for j in range(i) if (i + j) % 2])
+    print({i: [j async for j in gen(i)] async for i in gen(3)})
+
+asyncio.run(main())
+
+#### y023_lambda_returning_coroutine
+import asyncio
+
+async def sq(x: int) -> int:
+    await asyncio.sleep(0)
+    return x * x
+
+async def main() -> None:
+    mk = lambda v: sq(v + 1)
+    print(await mk(2), await asyncio.gather(*map(mk, [0, 1])))
+
+asyncio.run(main())
+
+#### y024_as_completed_timeout
+import asyncio
+
+async def job(d: float) -> float:
+    await asyncio.sleep(d)
+    return d
+
+async def main() -> None:
+    got = []
+    try:
+        for f in asyncio.as_completed([job(0.0), job(1.0)], timeout=0.05):
+            got.append(await f)
+    except TimeoutError:
+        got.append(-1.0)
+    print(got)
+
+asyncio.run(main())
+
+#### y025_coroutine_send_values_through_awaitable
+class Recv:
+    def __await__(self):
+        v = yield
+        return v
+
+async def f() -> int:
+    a = await Recv()
+    b = await Recv()
+    return a + b
+
+c = f()
+c.send(None)
+c.send(3)
+try:
+    c.send(4)
+except StopIteration as e:
+    print(e.value)

@@ -1,0 +1,248 @@
+### m10_exc_args_assign_diag.py
+--- CPython 3.13.18
+('changed',)
+[exit 0]
+--- v0.14.0 run
+m10_exc_args_assign_diag.py:8: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+--- rc.1 run (1)
+m10_exc_args_assign_diag.py:8: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+--- rc.1 run (2)
+m10_exc_args_assign_diag.py:8: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+--- rc.1 build
+m10_exc_args_assign_diag.py:8: error: 'E' object has no attribute 'args': BaseException's attribute args is not supported (str(e) and repr(e) are)
+[exit 1]
+
+### m11_protocol_async_method_diag.py
+--- CPython 3.13.18
+a
+[exit 0]
+--- v0.14.0 run
+m11_protocol_async_method_diag.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+m11_protocol_async_method_diag.py:4: error: Protocol Source: unsupported decorator @async on read
+[exit 1]
+--- rc.1 run (2)
+m11_protocol_async_method_diag.py:4: error: Protocol Source: unsupported decorator @async on read
+[exit 1]
+--- rc.1 build
+m11_protocol_async_method_diag.py:4: error: Protocol Source: unsupported decorator @async on read
+[exit 1]
+
+### m12_star_list_into_async_def.py
+--- CPython 3.13.18
+3 7
+3
+[exit 0]
+--- v0.14.0 run
+m12_star_list_into_async_def.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+m12_star_list_into_async_def.py:11: error: unpacking a list[int] into the arguments of __main__.add() is not supported (a tuple's items are)
+[exit 1]
+--- rc.1 run (2)
+m12_star_list_into_async_def.py:11: error: unpacking a list[int] into the arguments of __main__.add() is not supported (a tuple's items are)
+[exit 1]
+--- rc.1 build
+m12_star_list_into_async_def.py:11: error: unpacking a list[int] into the arguments of __main__.add() is not supported (a tuple's items are)
+[exit 1]
+
+### m13_bool_from_bytes_diag.py
+--- CPython 3.13.18
+True b'\x01'
+[exit 0]
+--- v0.14.0 run
+m13_bool_from_bytes_diag.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+--- rc.1 run (1)
+m13_bool_from_bytes_diag.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+--- rc.1 run (2)
+m13_bool_from_bytes_diag.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+--- rc.1 build
+m13_bool_from_bytes_diag.py:1: error: 'fn[b:bool]' has no method 'from_bytes'
+[exit 1]
+
+### m14_intenum_to_bytes.py
+--- CPython 3.13.18
+b'\x01\x02'
+[exit 0]
+--- v0.14.0 run
+m14_intenum_to_bytes.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+--- rc.1 run (1)
+m14_intenum_to_bytes.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+--- rc.1 run (2)
+m14_intenum_to_bytes.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+--- rc.1 build
+m14_intenum_to_bytes.py:6: error: 'Op' object has no method 'to_bytes'
+[exit 1]
+
+### m1_exc_init_star_tuple_compiler_indexerror.py
+--- CPython 3.13.18
+(1,)
+('x',)
+[exit 0]
+--- v0.14.0 run
+m1_exc_init_star_tuple_compiler_indexerror.py:2: error: parameter 'a' of '__init__' needs a type annotation
+[exit 1]
+--- rc.1 run (1)
+m1_exc_init_star_tuple_compiler_indexerror.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+IndexError: pop from empty list
+[exit 1]
+--- rc.1 run (2)
+m1_exc_init_star_tuple_compiler_indexerror.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+IndexError: pop from empty list
+[exit 1]
+--- rc.1 build
+m1_exc_init_star_tuple_compiler_indexerror.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+IndexError: pop from empty list
+[exit 1]
+
+### m2_print_star_genexpr_misleading_diag.py
+--- CPython 3.13.18
+0 1 4 9
+[exit 0]
+--- v0.14.0 run
+m2_print_star_genexpr_misleading_diag.py:1: error: unpacking a Generator[int] into the arguments of print() is not supported (a tuple's items are)
+[exit 1]
+--- rc.1 run (1)
+m2_print_star_genexpr_misleading_diag.py:1: error: sequence item 0: expected str instance, int found
+[exit 1]
+--- rc.1 run (2)
+m2_print_star_genexpr_misleading_diag.py:1: error: sequence item 0: expected str instance, int found
+[exit 1]
+--- rc.1 build
+m2_print_star_genexpr_misleading_diag.py:1: error: sequence item 0: expected str instance, int found
+[exit 1]
+
+### m3_async_optional_return_diag.py
+--- CPython 3.13.18
+2
+[exit 0]
+--- v0.14.0 run
+m3_async_optional_return_diag.py:6: error: async functions are not supported
+[exit 1]
+--- rc.1 run (1)
+m3_async_optional_return_diag.py:4: error: maybe() returns int and ends without a value elsewhere: annotate it async def maybe(...) -> int | None (compiling maybe(int) for the call at m3_async_optional_return_diag.py:6)
+[exit 1]
+--- rc.1 run (2)
+m3_async_optional_return_diag.py:4: error: maybe() returns int and ends without a value elsewhere: annotate it async def maybe(...) -> int | None (compiling maybe(int) for the call at m3_async_optional_return_diag.py:6)
+[exit 1]
+--- rc.1 build
+m3_async_optional_return_diag.py:4: error: maybe() returns int and ends without a value elsewhere: annotate it async def maybe(...) -> int | None (compiling maybe(int) for the call at m3_async_optional_return_diag.py:6)
+[exit 1]
+
+### m4_queue_reprlib_dyn.py
+--- CPython 3.13.18
+[3]
+[exit 0]
+--- v0.14.0 run
+m4_queue_reprlib_dyn.py:1: error: module 'queue' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no queue.py on the module path
+[exit 1]
+--- rc.1 run (1)
+<rc1>/libexec/pystachy/lib/reprlib.py:196: error: cannot infer what _repr_iterable() returns: it calls itself before a return statement does; annotate its return type (compiling reprlib.Repr.repr_set(set[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:94; compiling reprlib.Repr.repr1(dyn, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:172; compiling reprlib.Repr._pieces(list[dyn], int, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:146; compiling reprlib.Repr._repr_iterable(list[dyn], int, str, str, int, str) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:184; compiling reprlib.Repr.repr_list(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:92; compiling reprlib.Repr.repr1(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:78; compiling reprlib.Repr.repr(list[dyn]) for the call at m4_queue_reprlib_dyn.py:4)
+[exit 1]
+--- rc.1 run (2)
+<rc1>/libexec/pystachy/lib/reprlib.py:196: error: cannot infer what _repr_iterable() returns: it calls itself before a return statement does; annotate its return type (compiling reprlib.Repr.repr_set(set[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:94; compiling reprlib.Repr.repr1(dyn, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:172; compiling reprlib.Repr._pieces(list[dyn], int, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:146; compiling reprlib.Repr._repr_iterable(list[dyn], int, str, str, int, str) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:184; compiling reprlib.Repr.repr_list(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:92; compiling reprlib.Repr.repr1(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:78; compiling reprlib.Repr.repr(list[dyn]) for the call at m4_queue_reprlib_dyn.py:4)
+[exit 1]
+--- rc.1 build
+<rc1>/libexec/pystachy/lib/reprlib.py:196: error: cannot infer what _repr_iterable() returns: it calls itself before a return statement does; annotate its return type (compiling reprlib.Repr.repr_set(set[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:94; compiling reprlib.Repr.repr1(dyn, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:172; compiling reprlib.Repr._pieces(list[dyn], int, int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:146; compiling reprlib.Repr._repr_iterable(list[dyn], int, str, str, int, str) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:184; compiling reprlib.Repr.repr_list(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:92; compiling reprlib.Repr.repr1(list[dyn], int) for the call at <rc1>/libexec/pystachy/lib/reprlib.py:78; compiling reprlib.Repr.repr(list[dyn]) for the call at m4_queue_reprlib_dyn.py:4)
+[exit 1]
+
+### m5_classbody_augassign_diag.py
+--- CPython 3.13.18
+3 aa
+[exit 0]
+--- v0.14.0 run
+m5_classbody_augassign_diag.py:3: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+--- rc.1 run (1)
+m5_classbody_augassign_diag.py:5: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+--- rc.1 run (2)
+m5_classbody_augassign_diag.py:5: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+--- rc.1 build
+m5_classbody_augassign_diag.py:5: error: a class body may only contain fields, methods, a docstring, pass and ..., not an augassign statement
+[exit 1]
+
+### m6_namedtemporaryfile_seek.py
+--- CPython 3.13.18
+hello
+[exit 0]
+--- v0.14.0 run
+m6_namedtemporaryfile_seek.py:2: error: unsupported call tempfile.NamedTemporaryFile(str)
+[exit 1]
+--- rc.1 run (1)
+<rc1>/libexec/pystachy/lib/_pystachy_tempfile.py:187: error: 'file' has no method 'seek' (compiling _pystachy_tempfile._TemporaryFileWrapper.seek(tuple[int]) for the call at m6_namedtemporaryfile_seek.py:4)
+[exit 1]
+--- rc.1 run (2)
+<rc1>/libexec/pystachy/lib/_pystachy_tempfile.py:187: error: 'file' has no method 'seek' (compiling _pystachy_tempfile._TemporaryFileWrapper.seek(tuple[int]) for the call at m6_namedtemporaryfile_seek.py:4)
+[exit 1]
+--- rc.1 build
+<rc1>/libexec/pystachy/lib/_pystachy_tempfile.py:187: error: 'file' has no method 'seek' (compiling _pystachy_tempfile._TemporaryFileWrapper.seek(tuple[int]) for the call at m6_namedtemporaryfile_seek.py:4)
+[exit 1]
+
+### m7_heapq_merge_noargs.py
+--- CPython 3.13.18
+[]
+[exit 0]
+--- v0.14.0 run
+<v14>/libexec/pystachy/lib/heapq.py:414: error: cannot infer the type of 'h', an empty list so far: annotate it (h: list[T] = []) (compiling heapq.merge(tuple[], None, bool) for the call at m7_heapq_merge_noargs.py:2)
+[exit 1]
+--- rc.1 run (1)
+<rc1>/libexec/pystachy/lib/heapq.py:450: error: cannot iterate over tuple[] (compiling heapq.merge(tuple[], None, bool) for the call at m7_heapq_merge_noargs.py:2)
+[exit 1]
+--- rc.1 run (2)
+<rc1>/libexec/pystachy/lib/heapq.py:450: error: cannot iterate over tuple[] (compiling heapq.merge(tuple[], None, bool) for the call at m7_heapq_merge_noargs.py:2)
+[exit 1]
+--- rc.1 build
+<rc1>/libexec/pystachy/lib/heapq.py:450: error: cannot iterate over tuple[] (compiling heapq.merge(tuple[], None, bool) for the call at m7_heapq_merge_noargs.py:2)
+[exit 1]
+
+### m8_async_for_aiter_unannotated.py
+--- CPython 3.13.18
+2
+1
+0
+[exit 0]
+--- v0.14.0 run
+m8_async_for_aiter_unannotated.py:1: error: module 'asyncio' is not supported: it is not a builtin module (sys, os, os.path, math, tempfile, typing, dataclasses, __future__, builtins, time, errno, select) and there is no asyncio.py on the module path
+[exit 1]
+--- rc.1 run (1)
+m8_async_for_aiter_unannotated.py:15: error: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType
+[exit 1]
+--- rc.1 run (2)
+m8_async_for_aiter_unannotated.py:15: error: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType
+[exit 1]
+--- rc.1 build
+m8_async_for_aiter_unannotated.py:15: error: 'async for' received an object from __aiter__ that does not implement __anext__: NoneType
+[exit 1]
+
+### main.py
+--- CPython 3.13.18
+['EARLY']
+[exit 0]
+--- v0.14.0 run
+m9_star_import_cycle_diag/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+--- rc.1 run (1)
+m9_star_import_cycle_diag/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+--- rc.1 run (2)
+m9_star_import_cycle_diag/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+--- rc.1 build
+m9_star_import_cycle_diag/sb.py:1: error: 'RESULT' of module sa is read here while that module is still being imported (a circular import), when only its constants (NAME = literal) can be read: read it in a function that runs after the import
+[exit 1]
+

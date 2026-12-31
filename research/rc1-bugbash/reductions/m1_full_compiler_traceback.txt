@@ -1,0 +1,29 @@
+probes/s040_exc_init_two_params_joined.py:2: error: parameter 'a' of '__init__' needs a type annotation
+Traceback (most recent call last):
+  File "/home/runner/work/pystachy/pystachy/pystachy.py", line 34, in <module>
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/driver.py", line 3146, in main
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/driver.py", line 2022, in compile_program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5348, in program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/pipeline.py", line 146, in gen_program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5339, in typed_program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/pipeline.py", line 139, in gen_typed_program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5324, in discover_program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/program.py", line 3604, in gen_discover_program
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5327, in discover_code
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/program.py", line 3631, in gen_discover_code
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 4699, in function
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/functions.py", line 172, in gen_function
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 4705, in function_body
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/functions.py", line 575, in gen_function_body
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5396, in stmts
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/statements.py", line 140, in gen_stmts
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5717, in stmt
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/statements.py", line 835, in gen_stmt
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5720, in stmt_main
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/statements.py", line 1141, in gen_stmt_main
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5768, in for_
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/statements.py", line 2433, in gen_for_
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/gen.py", line 5905, in expr
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/expressions.py", line 1291, in gen_expr
+  File "/home/runner/work/pystachy/pystachy/src/pystachy_compiler/expressions.py", line 1866, in gen_expr_now
+IndexError: pop from empty list

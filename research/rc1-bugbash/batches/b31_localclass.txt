@@ -1,0 +1,110 @@
+#### lc01_local_class_identity_per_call
+def make():
+    class P:
+        pass
+    return P()
+
+a = make()
+b = make()
+print(type(a) is type(b), isinstance(a, type(b)), type(a).__name__)
+
+#### lc02_local_class_attr_resets_per_call
+def counter():
+    class C:
+        n = 0
+    C.n += 1
+    return C.n
+
+print(counter(), counter(), counter())
+
+#### lc03_local_class_attr_mutated_via_instance_method
+def run(k: int) -> list[int]:
+    class Acc:
+        items = []
+        def add(self, x: int) -> None:
+            self.items.append(x)
+    a = Acc()
+    for i in range(k):
+        a.add(i)
+    return Acc.items
+
+print(run(2), run(3))
+
+#### lc04_local_class_eq_across_calls
+def make(v: int):
+    class Box:
+        def __init__(self, v: int) -> None:
+            self.v = v
+        def __eq__(self, o: object) -> bool:
+            return type(o) is type(self) and o.v == self.v
+    return Box(v)
+
+print(make(1) == make(1), make(1) == make(2))
+
+#### lc05_local_class_closure_value_per_call
+def make(prefix: str):
+    class Greeter:
+        def greet(self, name: str) -> str:
+            return prefix + name
+    return Greeter()
+
+g1 = make("Hi ")
+g2 = make("Yo ")
+print(g1.greet("a"), g2.greet("b"), g1.greet("c"))
+
+#### lc06_local_class_in_loop
+classes = []
+for i in range(3):
+    class K:
+        tag = i
+    classes.append(K)
+print([c.tag for c in classes], classes[0] is classes[1])
+
+#### lc07_local_class_counter_shared_within_call
+def build(n: int) -> int:
+    class Node:
+        count = 0
+        def __init__(self) -> None:
+            Node.count += 1
+    for _ in range(n):
+        Node()
+    return Node.count
+
+print(build(2), build(5), build(0))
+
+#### lc08_local_dataclass_per_call
+from dataclasses import dataclass
+
+def mk(x: int):
+    @dataclass
+    class P:
+        x: int
+    return P(x)
+
+a = mk(1)
+b = mk(1)
+print(a, a == b, type(a) is type(b))
+
+#### lc09_local_exception_class_per_call
+def attempt(fail: bool) -> str:
+    class Oops(Exception):
+        pass
+    try:
+        if fail:
+            raise Oops("x")
+        return "ok"
+    except Oops as e:
+        return "caught " + str(e)
+
+print(attempt(True), attempt(False), attempt(True))
+
+#### lc10_local_class_isinstance_cross_call
+def make():
+    class T:
+        pass
+    return T
+
+A = make()
+B = make()
+a = A()
+print(isinstance(a, A), isinstance(a, B), A is B)

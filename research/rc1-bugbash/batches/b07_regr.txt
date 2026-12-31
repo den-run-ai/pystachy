@@ -1,0 +1,469 @@
+#### r001_namedtuple
+from typing import NamedTuple
+
+class Pt(NamedTuple):
+    x: int
+    y: int = 0
+
+p = Pt(3)
+q = p._replace(y=5)
+print(p, q, q.x + q.y, p == (3, 0), tuple(q), Pt._fields)
+
+#### r002_defaultdict_deque
+from collections import defaultdict, deque
+
+d: defaultdict[str, list[int]] = defaultdict(list)
+for i, w in enumerate("abcab"):
+    d[w].append(i)
+print(dict(d))
+q: deque[int] = deque(maxlen=3)
+for i in range(5):
+    q.append(i)
+q.appendleft(-1)
+print(list(q), q.pop(), q.popleft())
+
+#### r003_heapq_bisect
+import heapq, bisect
+
+h: list[int] = []
+for x in [5, 1, 8, 3, 2]:
+    heapq.heappush(h, x)
+print([heapq.heappop(h) for _ in range(3)], heapq.nsmallest(2, [9, 4, 7]), heapq.nlargest(2, [9, 4, 7]))
+a = [1, 3, 5, 7]
+bisect.insort(a, 4)
+print(a, bisect.bisect_left(a, 5), bisect.bisect_right(a, 5))
+
+#### r004_re_module
+import re
+
+s = "a1b22c333"
+print(re.findall(r"\d+", s), re.sub(r"\d", "#", s), re.split(r"[a-c]", s))
+m = re.match(r"([a-z])(\d+)", s)
+if m:
+    print(m.group(0), m.group(1), m.groups(), m.span())
+print(bool(re.fullmatch(r"\w+", s)), re.search(r"c(\d)", s).group(1) if re.search(r"c(\d)", s) else None)
+
+#### r005_json_roundtrip
+import json
+
+data = {"a": [1, 2, {"b": None}], "c": "x", "d": 1.5, "e": True}
+s = json.dumps(data, sort_keys=True)
+print(s)
+print(json.loads(s) == data, json.dumps([1, "two"], indent=1))
+
+#### r006_math_funcs
+import math
+print(math.gcd(12, 18), math.lcm(4, 6), math.isqrt(99), math.factorial(10), math.comb(5, 2), math.perm(5, 2))
+print(round(math.sqrt(2), 6), math.floor(-2.5), math.ceil(-2.5), math.trunc(-2.7), math.copysign(1, -0.0))
+print(math.inf > 1e308, math.isnan(math.nan), math.isclose(0.1 + 0.2, 0.3), math.hypot(3, 4))
+
+#### r007_protocol
+from typing import Protocol
+
+class Shape(Protocol):
+    def area(self) -> float: ...
+
+class Sq:
+    def __init__(self, s: float) -> None:
+        self.s = s
+    def area(self) -> float:
+        return self.s * self.s
+
+class Circ:
+    def area(self) -> float:
+        return 3.0
+
+def total(xs: list[Shape]) -> float:
+    return sum(x.area() for x in xs)
+
+print(total([Sq(2.0), Circ(), Sq(1.5)]))
+
+#### r008_generic_class
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    def __init__(self, v: T) -> None:
+        self.v = v
+    def get(self) -> T:
+        return self.v
+    def map_len(self) -> int:
+        return len(str(self.v))
+
+print(Box(5).get() + 1, Box("ab").get().upper(), Box([1, 2]).map_len())
+
+#### r009_abc_inheritance
+from abc import ABC, abstractmethod
+
+class Animal(ABC):
+    @abstractmethod
+    def sound(self) -> str: ...
+    def speak(self) -> str:
+        return self.sound() * 2
+
+class Dog(Animal):
+    def sound(self) -> str:
+        return "woof"
+
+print(Dog().speak())
+try:
+    Animal()
+except TypeError:
+    print("abstract")
+
+#### r010_functools
+from functools import reduce, partial
+
+def power(base: int, exp: int) -> int:
+    return base ** exp
+
+sq = partial(power, exp=2)
+print(reduce(lambda a, b: a * b, [1, 2, 3, 4]), sq(7), list(map(sq, range(4))))
+
+#### r011_ordered_counter
+from collections import Counter, OrderedDict
+
+c = Counter("mississippi")
+print(c.most_common(2), c["s"], c["z"])
+od: OrderedDict[str, int] = OrderedDict()
+od["x"] = 1
+od["y"] = 2
+od.move_to_end("x")
+print(list(od.items()))
+
+#### r012_try_except_else_finally
+def f(x: int) -> str:
+    out = []
+    try:
+        if x == 0:
+            raise ZeroDivisionError("z")
+        out.append("try")
+    except ZeroDivisionError:
+        out.append("except")
+    else:
+        out.append("else")
+    finally:
+        out.append("finally")
+    return ",".join(out)
+
+print(f(0), f(1))
+
+#### r013_custom_exception_hierarchy
+class AppError(Exception):
+    pass
+class NotFound(AppError):
+    def __init__(self, key: str) -> None:
+        super().__init__(f"missing {key}")
+        self.key = key
+
+def look(k: str) -> int:
+    raise NotFound(k)
+
+try:
+    look("q")
+except AppError as e:
+    print(type(e).__name__, e, isinstance(e, NotFound))
+
+#### r014_string_building
+parts: list[str] = []
+for i in range(5):
+    parts.append(f"{i:02d}")
+s = "".join(parts)
+print(s, s[::2], s[-3:], len(s), s.isdigit(), s.startswith("00"))
+
+#### r015_sorted_dict_items
+scores = {"ann": 90, "bob": 75, "cy": 90, "di": 60}
+ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+print(ranked)
+print({k: v for k, v in ranked if v >= 75})
+
+#### r016_set_operations
+a = {1, 2, 3, 4}
+b = {3, 4, 5}
+print(sorted(a & b), sorted(a | b), sorted(a - b), sorted(a ^ b), a.isdisjoint({9}))
+a -= {1}
+a.update([10])
+print(sorted(a))
+
+#### r017_tuple_unpack_star
+first, *mid, last = [1, 2, 3, 4, 5]
+print(first, mid, last)
+(a, b), c = (1, 2), 3
+print(a, b, c)
+x, y = y_, x_ = 1, 2
+print(x, y, x_, y_)
+
+#### r018_int_ops
+print(7 // 2, -7 // 2, 7 % -3, divmod(-7, 2), pow(3, 4, 5), abs(-9), int("ff", 16), int("-12"))
+print(bin(10), oct(8), hex(255), (255).bit_length(), 1 << 10, -1 >> 3, ~5)
+
+#### r019_float_ops
+print(0.1 + 0.2, 1 / 3, 2.5 // 1, -2.5 % 1, round(2.675, 2), round(0.5), round(1.5), float("1e-3"))
+print(f"{1/3:.4f}", repr(1e16), str(1e-5), 3.0 == 3, int(3.99), float("inf") > 1e300)
+
+#### r020_dataclass_methods
+from dataclasses import dataclass, asdict, replace
+
+@dataclass
+class Emp:
+    name: str
+    salary: int
+    def raise_(self, pct: int) -> "Emp":
+        return replace(self, salary=self.salary * (100 + pct) // 100)
+
+e = Emp("a", 1000)
+print(e.raise_(10), asdict(e), e == Emp("a", 1000))
+
+#### r021_class_inheritance_super_init
+class Base:
+    def __init__(self, name: str) -> None:
+        self.name = name
+    def hello(self) -> str:
+        return "hi " + self.name
+
+class Child(Base):
+    def __init__(self, name: str, age: int) -> None:
+        super().__init__(name)
+        self.age = age
+    def hello(self) -> str:
+        return super().hello() + f" ({self.age})"
+
+print(Child("z", 3).hello(), isinstance(Child("a", 1), Base))
+
+#### r022_dunder_container
+class Bag:
+    def __init__(self) -> None:
+        self.items: list[int] = []
+    def __len__(self) -> int:
+        return len(self.items)
+    def __getitem__(self, i: int) -> int:
+        return self.items[i]
+    def __contains__(self, x: int) -> bool:
+        return x in self.items
+    def add(self, x: int) -> "Bag":
+        self.items.append(x)
+        return self
+
+b = Bag().add(3).add(5)
+print(len(b), b[1], 3 in b, 4 in b, bool(b))
+
+#### r023_iterators_builtin
+it = iter([1, 2, 3])
+print(next(it), list(it), next(it, "end"))
+print(list(reversed(range(4))), list(filter(None, [0, 1, "", "a"])), list(map(lambda x, y: x + y, [1, 2], [3, 4])))
+
+#### r024_string_escapes_unicode
+s = "caf\u00e9 \t\"q\""
+print(s, len(s), s.encode("utf-8"), repr(s))
+print("ß".upper(), "İ".lower() == "i̇", ord("€"), chr(9731))
+
+#### r025_nested_data
+users = [{"name": "a", "tags": ["x", "y"]}, {"name": "b", "tags": []}]
+print([u["name"] for u in users if u["tags"]])
+print(sum(len(u["tags"]) for u in users))
+
+#### r026_global_constants_and_functions
+LIMIT = 3
+def clamp(x: int) -> int:
+    return max(-LIMIT, min(LIMIT, x))
+
+print([clamp(x) for x in range(-5, 6, 2)])
+
+#### r027_optional_param_default_none
+def greet(name: str | None = None, punct: str = "!") -> str:
+    return f"Hello, {name or 'world'}{punct}"
+
+print(greet(), greet("ann"), greet(punct="?"))
+
+#### r028_inheritance_classattr_override
+class Base:
+    kind = "base"
+    def describe(self) -> str:
+        return self.kind.upper()
+
+class A(Base):
+    kind = "a"
+
+print(Base().describe(), A().describe())
+
+#### r029_staticmethod_usage
+class MathU:
+    @staticmethod
+    def clamp(x: int, lo: int, hi: int) -> int:
+        return lo if x < lo else hi if x > hi else x
+
+print(MathU.clamp(5, 0, 3), MathU().clamp(-1, 0, 3))
+
+#### r030_closures_list_of_functions
+def make_ops():
+    ops = {}
+    ops["add"] = lambda a, b: a + b
+    ops["mul"] = lambda a, b: a * b
+    return ops
+
+ops = make_ops()
+print(ops["add"](2, 3), ops["mul"](2, 3), sorted(ops))
+
+#### r031_textwrap_string_module
+import textwrap, string
+print(textwrap.wrap("the quick brown fox jumps over", 10))
+print(textwrap.dedent("   a\n   b"), string.ascii_lowercase[:5], string.digits)
+
+#### r032_datetime_arith
+from datetime import date, timedelta
+d = date(2024, 2, 28)
+print(d + timedelta(days=2), (date(2025, 1, 1) - d).days, d.isoformat(), d.weekday())
+
+#### r033_enumerate_dict_build
+words = ["alpha", "beta", "gamma"]
+idx = {w: i for i, w in enumerate(words)}
+inv = {i: w for w, i in idx.items()}
+print(idx, inv[2])
+
+#### r034_bytes_struct
+import struct
+b = struct.pack("<HiQ", 1, -2, 3)
+print(len(b), struct.unpack("<HiQ", b), struct.calcsize("<HiQ"))
+
+#### r035_list_methods
+xs = [3, 1, 4, 1, 5, 9, 2, 6]
+xs.sort()
+xs.reverse()
+print(xs, xs.index(4), xs.count(1))
+xs.remove(1)
+print(xs.pop(0), xs, xs.copy() == xs, xs * 0)
+
+#### r036_property_cached
+from functools import cached_property
+
+class Data:
+    def __init__(self, n: int) -> None:
+        self.n = n
+        self.calls = 0
+    @cached_property
+    def total(self) -> int:
+        self.calls += 1
+        return sum(range(self.n))
+
+d = Data(5)
+print(d.total, d.total, d.calls)
+
+#### r037_exception_reraise
+def f() -> None:
+    try:
+        raise ValueError("inner")
+    except ValueError:
+        print("logging")
+        raise
+
+try:
+    f()
+except ValueError as e:
+    print("outer", e)
+
+#### r038_generator_pipeline
+def nums(n: int):
+    for i in range(n):
+        yield i
+
+def evens(xs):
+    for x in xs:
+        if x % 2 == 0:
+            yield x
+
+def squares(xs):
+    for x in xs:
+        yield x * x
+
+print(list(squares(evens(nums(10)))))
+
+#### r039_class_with_classvar_annot
+from typing import ClassVar
+
+class Conf:
+    defaults: ClassVar[dict[str, int]] = {"a": 1}
+    def __init__(self) -> None:
+        self.vals = dict(Conf.defaults)
+
+c = Conf()
+c.vals["b"] = 2
+print(c.vals, Conf.defaults)
+
+#### r040_isinstance_union
+def describe(x: int | str | list[int]) -> str:
+    if isinstance(x, int):
+        return "int"
+    elif isinstance(x, str):
+        return "str:" + x
+    return f"list of {len(x)}"
+
+print(describe(1), describe("a"), describe([1, 2]))
+
+#### r041_chained_comparison
+x = 5
+print(1 < x < 10, 1 < x > 10, x == 5 == 5.0, 3 <= x <= 5 < 6)
+
+#### r042_bool_ops_short_circuit
+def t(v: int) -> int:
+    print("t", v)
+    return v
+
+print(t(0) or t(2), t(1) and t(0), not t(3))
+
+#### r043_print_kwargs
+print("a", "b", sep="-", end="|\n")
+print(*[1, 2, 3], sep=", ")
+print()
+
+#### r044_str_join_types
+nums = [1, 2, 3]
+print(", ".join(str(n) for n in nums), "".join(reversed("abc")), "|".join(["x"] * 3))
+
+#### r045_lru_cache_class_method
+from functools import lru_cache
+
+class P:
+    @staticmethod
+    @lru_cache(maxsize=4)
+    def slow(n: int) -> int:
+        return n * n
+
+print(P.slow(3), P.slow(3), P.slow(4))
+
+#### r046_dict_get_setdefault
+d: dict[str, list[int]] = {}
+d.setdefault("a", []).append(1)
+d.setdefault("a", []).append(2)
+print(d, d.get("b"), d.get("b", [0]))
+
+#### r047_matrix_ops
+A = [[1, 2], [3, 4]]
+B = [[5, 6], [7, 8]]
+C = [[sum(A[i][k] * B[k][j] for k in range(2)) for j in range(2)] for i in range(2)]
+print(C, [list(r) for r in zip(*A)])
+
+#### r048_string_compare_sort
+words = ["banana", "Apple", "cherry", "apple"]
+print(sorted(words), sorted(words, key=str.lower), max(words), min(words, key=len))
+
+#### r049_complex_numbers
+z = complex(3, 4)
+print(abs(z), z.conjugate(), z * 1j, z.real, z.imag)
+
+#### r050_typing_optional_field
+from dataclasses import dataclass
+
+@dataclass
+class Node:
+    val: int
+    next: "Node | None" = None
+
+def length(n: Node | None) -> int:
+    c = 0
+    while n is not None:
+        c += 1
+        n = n.next
+    return c
+
+print(length(Node(1, Node(2, Node(3)))), length(None))

@@ -1,0 +1,251 @@
+#### x001_array_float32
+import array
+a = array.array("f", [0.1, 1.5, 1e-3])
+print(a[0], a.tolist(), a.itemsize)
+a[1] = 3.3
+print(a[1], sum(a))
+
+#### x002_array_q_and_byteswap
+import array
+a = array.array("H", [1, 256, 4660])
+b = array.array("H", a)
+b.byteswap()
+print(b.tolist(), a.tobytes(), a.buffer_info()[1])
+q = array.array("q", [-2**63, 2**63 - 1])
+print(q.tolist())
+
+#### x003_array_signed_wrap
+import array
+for code, vals in [("b", [127, -128]), ("B", [0, 255]), ("h", [-32768]), ("i", [2**31 - 1])]:
+    print(code, array.array(code, vals).tolist())
+for code, v in [("b", 128), ("B", -1), ("h", 40000), ("I", -1)]:
+    try:
+        array.array(code, [v])
+    except OverflowError as e:
+        print(code, "OverflowError", e)
+
+#### x004_array_repr_compare
+import array
+a = array.array("i", [1, 2])
+b = array.array("i", [1, 3])
+print(repr(a), repr(array.array("d")), a < b, a == array.array("i", [1, 2]), a != b)
+print(str(array.array("f", [0.5])))
+
+#### x005_array_iter_in_count
+import array
+a = array.array("l", [5, 3, 5, 1])
+print(5 in a, 7 in a, a.count(5), [x * 2 for x in a], list(reversed(a)))
+try:
+    a.index(9)
+except ValueError as e:
+    print("ValueError", e)
+
+#### x006_array_fromlist_extend
+import array
+a = array.array("d")
+a.fromlist([1.0, 2.0])
+a.extend(array.array("d", [3.0]))
+a.extend((4.0, 5.0))
+print(a.tolist(), len(a))
+try:
+    a.extend(array.array("i", [1]))
+except TypeError as e:
+    print("TypeError", e)
+
+#### x007_calendar_year_text
+import calendar
+print(calendar.calendar(2027, w=2, l=1, c=6, m=3))
+
+#### x008_calendar_firstweekday_and_month2
+import calendar
+c = calendar.TextCalendar(firstweekday=6)
+print(c.formatmonth(2025, 2, w=3))
+print(c.formatweekheader(2))
+print(calendar.monthdays2calendar(2025, 2)[0])
+
+#### x009_calendar_timegm
+import calendar
+print(calendar.timegm((2000, 1, 1, 0, 0, 0)), calendar.timegm((1970, 1, 2, 3, 4, 5, 0, 0, 0)))
+print(calendar.leapdays(1900, 2100), calendar.isleap(2100))
+try:
+    calendar.monthrange(2024, 13)
+except calendar.IllegalMonthError as e:
+    print("IllegalMonthError", e)
+
+#### x010_calendar_yeardays
+import calendar
+c = calendar.Calendar(firstweekday=0)
+y = c.yeardatescalendar(2024, width=4)
+print(len(y), len(y[0]), y[0][0][0][0], y[-1][-1][-1][-1])
+print(list(c.itermonthdays3(2024, 12))[-3:])
+
+#### x011_graphlib_exact_order
+from graphlib import TopologicalSorter
+for g in [{"b": ["a"], "c": ["a"], "d": ["b", "c"]}, {1: [2, 3], 2: [3], 3: []}, {"x": [], "y": [], "z": ["x"]}]:
+    print(list(TopologicalSorter(g).static_order()))
+
+#### x012_graphlib_errors
+from graphlib import TopologicalSorter, CycleError
+ts = TopologicalSorter()
+ts.add("a", "b")
+try:
+    ts.get_ready()
+except ValueError as e:
+    print("ValueError", e)
+ts.prepare()
+try:
+    ts.add("c")
+except ValueError as e:
+    print("ValueError", e)
+try:
+    ts.done("zzz")
+except ValueError as e:
+    print("ValueError", e)
+print(ts.get_ready(), ts.is_active())
+
+#### x013_graphlib_cycle_message
+from graphlib import TopologicalSorter, CycleError
+try:
+    TopologicalSorter({"a": ["b"], "b": ["c"], "c": ["a"]}).prepare()
+except CycleError as e:
+    print(e.args[0], e.args[1])
+
+#### x014_configparser_case_comments
+import configparser
+cp = configparser.ConfigParser()
+cp.read_string("""
+# comment
+[Main]
+Name = Value
+; another
+Multi = line one
+  line two
+empty =
+""")
+print(cp.sections(), cp["Main"]["name"], repr(cp["Main"]["multi"]), repr(cp["Main"]["empty"]), "NAME" in cp["Main"])
+
+#### x015_configparser_errors
+import configparser
+cp = configparser.ConfigParser()
+try:
+    cp.read_string("[a]\nx=1\n[a]\ny=2\n")
+except configparser.DuplicateSectionError as e:
+    print("DuplicateSectionError", e)
+cp2 = configparser.ConfigParser()
+cp2.read_string("[s]\nk = %(missing)s\n")
+try:
+    cp2.get("s", "k")
+except configparser.InterpolationMissingOptionError as e:
+    print("InterpolationMissingOptionError")
+try:
+    cp2.get("nosec", "k")
+except configparser.NoSectionError as e:
+    print("NoSectionError", e)
+
+#### x016_configparser_raw_and_percent
+import configparser
+cp = configparser.ConfigParser()
+cp.read_string("[s]\npct = 50%%\nraw = %(x)s\nx = 1\n")
+print(cp.get("s", "pct"), cp.get("s", "raw"), cp.get("s", "raw", raw=True))
+rp = configparser.RawConfigParser()
+rp.read_string("[s]\npct = 50%\n")
+print(rp.get("s", "pct"))
+
+#### x017_configparser_extended_interp
+import configparser
+cp = configparser.ConfigParser(interpolation=configparser.ExtendedInterpolation())
+cp.read_string("[paths]\nroot = /srv\n[app]\nhome = ${paths:root}/app\nlogs = ${home}/logs\n")
+print(cp["app"]["logs"])
+
+#### x018_configparser_items_default
+import configparser
+cp = configparser.ConfigParser(defaults={"color": "blue"})
+cp.read_string("[a]\nsize = 3\n[b]\ncolor = red\n")
+print(cp.items("a"), cp.items("b"), cp.defaults())
+print(cp.getint("a", "size", fallback=0), cp.getint("b", "size", fallback=-1))
+
+#### x019_configparser_no_value
+import configparser
+cp = configparser.ConfigParser(allow_no_value=True)
+cp.read_string("[flags]\nverbose\nlevel = 2\n")
+print(cp.get("flags", "verbose"), cp.get("flags", "level"), cp.options("flags"))
+
+#### x020_reprlib_limits
+import reprlib
+r = reprlib.Repr()
+r.maxstring = 10
+r.maxdict = 2
+r.maxlevel = 2
+print(r.repr("abcdefghijklmnop"), r.repr({"a": 1, "b": 2, "c": 3}), r.repr([[[[1]]]]))
+print(reprlib.repr(tuple(range(10))), reprlib.repr(set(range(3))), reprlib.repr(12345678901234567890 % 10**18))
+
+#### x021_reprlib_maxother
+import reprlib
+r = reprlib.Repr(maxother=8)
+
+class Long:
+    def __repr__(self) -> str:
+        return "Long" + "x" * 20
+
+print(r.repr(Long()), reprlib.repr(frozenset([1])), reprlib.repr(b"x" * 50))
+
+#### x022_difflib_unified
+import difflib
+a = "one two three four".split()
+b = "one too three five four".split()
+print("\n".join(difflib.unified_diff(a, b, "a", "b", lineterm="")))
+
+#### x023_difflib_seqmatcher
+import difflib
+sm = difflib.SequenceMatcher(None, "abcdefg", "abxdefz")
+print(round(sm.ratio(), 4), sm.get_matching_blocks()[:2], sm.get_opcodes())
+print(difflib.get_close_matches("appel", ["ape", "apple", "peach", "puppy"]))
+
+#### x024_statistics_quantiles_methods
+import statistics
+data = [1, 3, 5, 7, 9, 11]
+for n in (2, 3, 4, 10):
+    print(n, statistics.quantiles(data, n=n), statistics.quantiles(data, n=n, method="inclusive"))
+
+#### x025_statistics_quantiles_errors
+import statistics
+try:
+    statistics.quantiles([1, 2], n=0)
+except statistics.StatisticsError as e:
+    print("StatisticsError", e)
+try:
+    statistics.quantiles([1], n=4)
+except statistics.StatisticsError as e:
+    print("StatisticsError", e)
+
+#### x026_heapq_merge_variants
+import heapq
+print(list(heapq.merge([1, 4, 7], [2, 5], [3, 6, 9])))
+print(list(heapq.merge(["z", "yy"], ["xxx"], key=lambda s: -len(s))))
+print(list(heapq.merge([9, 5], [8, 1], key=lambda x: x, reverse=True)))
+print(list(heapq.merge()))
+
+#### x027_strptime_directives
+from datetime import datetime
+cases = [("15/Mar/2024 01:05PM", "%d/%b/%Y %I:%M%p"), ("2024-075", "%Y-%j"), ("12:30:45.123", "%H:%M:%S.%f"), ("Friday 1 March 2024", "%A %d %B %Y")]
+for s, f in cases:
+    d = datetime.strptime(s, f)
+    print(d.isoformat())
+
+#### x028_strptime_errors
+from datetime import datetime
+for s, f in [("2024-02-30", "%Y-%m-%d"), ("abc", "%Y"), ("2024-01-01 extra", "%Y-%m-%d")]:
+    try:
+        print(datetime.strptime(s, f))
+    except ValueError as e:
+        print("ValueError", e)
+
+#### x029_ndiff_chars
+import difflib
+print(list(difflib.ndiff(["abcde"], ["abXde"])))
+
+#### x030_int_from_bytes_bytes_subclass_iter
+data = bytes(range(1, 9))
+for order in ("big", "little"):
+    print(int.from_bytes(data[:4], order), int.from_bytes(data[4:], order, signed=True))
+print([int.from_bytes(data[i:i + 2], "big") for i in range(0, 8, 2)])

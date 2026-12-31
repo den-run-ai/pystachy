@@ -1,0 +1,445 @@
+#### p001_async_crawler_sim
+import asyncio
+
+LINKS = {"/": ["/a", "/b"], "/a": ["/c", "/"], "/b": ["/c", "/d"], "/c": [], "/d": ["/a"]}
+
+async def fetch(path):
+    await asyncio.sleep(0)
+    return LINKS.get(path, [])
+
+async def crawl(start, workers=2):
+    seen = {start}
+    q = asyncio.Queue()
+    q.put_nowait(start)
+    order = []
+
+    async def worker(name):
+        while True:
+            p = await q.get()
+            order.append(p)
+            for link in await fetch(p):
+                if link not in seen:
+                    seen.add(link)
+                    q.put_nowait(link)
+            q.task_done()
+
+    tasks = [asyncio.create_task(worker(i)) for i in range(workers)]
+    await q.join()
+    for t in tasks:
+        t.cancel()
+    return order
+
+print(asyncio.run(crawl("/")))
+
+#### p002_scheduler_dataclass_enum
+from dataclasses import dataclass, field
+from enum import Enum
+import heapq
+
+class Prio(Enum):
+    HIGH = 0
+    MID = 1
+    LOW = 2
+
+@dataclass(order=True)
+class Task:
+    sort_key: tuple[int, int] = field(init=False, repr=False)
+    prio: Prio = field(compare=False)
+    seq: int = field(compare=False)
+    name: str = field(compare=False)
+    def __post_init__(self) -> None:
+        self.sort_key = (self.prio.value, self.seq)
+
+heap: list[Task] = []
+for i, (p, n) in enumerate([(Prio.LOW, "sweep"), (Prio.HIGH, "fire"), (Prio.MID, "mail"), (Prio.HIGH, "flood")]):
+    heapq.heappush(heap, Task(p, i, n))
+while heap:
+    t = heapq.heappop(heap)
+    print(t.prio.name, t.name)
+
+#### p003_inventory_classattrs
+class Item:
+    tax = 0.2
+    count = 0
+    def __init__(self, name, price):
+        self.name = name
+        self.price = price
+        Item.count += 1
+    def total(self):
+        return round(self.price * (1 + self.tax), 2)
+
+class Food(Item):
+    tax = 0.05
+
+items = [Item("pen", 2.5), Food("bread", 3), Item("lamp", 20)]
+print([i.total() for i in items], Item.count)
+Item.tax = 0.25
+print([i.total() for i in items])
+
+#### p004_report_runtime_templates
+rows = [("apples", 3, 0.5), ("pears", 10, 0.25), ("figs", 1, 2.0)]
+header = "{:<8}|{:>5}|{:>7}"
+line = "{:<8}|{:>5d}|{:>7.2f}"
+print(header.format("item", "qty", "cost"))
+total = 0
+for name, qty, price in rows:
+    cost = qty * price
+    total += cost
+    print(line.format(name, qty, cost))
+print(("{:-^" + str(22) + "}").format(" total "))
+print("{:>22.2f}".format(total))
+
+#### p005_calendar_report
+import calendar
+
+def busy_days(year, month, every):
+    days = []
+    for week in calendar.monthcalendar(year, month):
+        for i, d in enumerate(week):
+            if d and i == every:
+                days.append(d)
+    return days
+
+print(busy_days(2026, 3, calendar.MONDAY))
+print(calendar.month_name[3], len(busy_days(2026, 3, calendar.FRIDAY)))
+
+#### p006_build_system_graphlib
+from graphlib import TopologicalSorter
+
+deps = {"app": ["lib", "utils"], "lib": ["utils", "core"], "utils": ["core"], "core": [], "tests": ["app"]}
+ts = TopologicalSorter()
+for node, ds in deps.items():
+    ts.add(node, *ds)
+ts.prepare()
+step = 0
+while ts.is_active():
+    ready = sorted(ts.get_ready())
+    print(step, ready)
+    for r in ready:
+        ts.done(r)
+    step += 1
+
+#### p007_config_app
+import configparser
+
+TEXT = """
+[db]
+host = localhost
+port = 5432
+[cache]
+ttl = 30
+enabled = false
+"""
+
+cp = configparser.ConfigParser()
+cp.read_string(TEXT)
+settings = {}
+for sec in cp.sections():
+    for key, val in cp.items(sec):
+        settings[f"{sec}.{key}"] = val
+print(settings)
+print(cp.getint("db", "port") + 1, cp.getboolean("cache", "enabled"), cp.getfloat("cache", "ttl") / 4)
+
+#### p008_word_freq_unannotated
+def freq(text):
+    counts = {}
+    for w in text.lower().split():
+        w = w.strip(".,!?")
+        if not w:
+            continue
+        counts[w] = counts.get(w, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+print(freq("The cat and the hat. The END, and fin!")[:4])
+
+#### p009_matrix_class_ops
+class Matrix:
+    def __init__(self, rows):
+        self.rows = rows
+    def __mul__(self, other):
+        cols = list(zip(*other.rows))
+        return Matrix([[sum(a * b for a, b in zip(r, c)) for c in cols] for r in self.rows])
+    def __repr__(self):
+        return f"Matrix({self.rows})"
+
+a = Matrix([[1, 2], [3, 4]])
+b = Matrix([[0, 1], [1, 0]])
+print(a * b, b * a)
+
+#### p010_bank_exceptions
+class InsufficientFunds(Exception):
+    def __init__(self, need, have):
+        super().__init__(f"need {need}, have {have}")
+        self.need = need
+        self.have = have
+
+class Account:
+    def __init__(self, bal):
+        self.bal = bal
+    def withdraw(self, amt):
+        if amt > self.bal:
+            raise InsufficientFunds(amt, self.bal)
+        self.bal -= amt
+        return self.bal
+
+acct = Account(100)
+for amt in [30, 50, 40]:
+    try:
+        print("left", acct.withdraw(amt))
+    except InsufficientFunds as e:
+        print("error:", e, e.need - e.have, e.args)
+
+#### p011_async_rate_limiter
+import asyncio
+
+async def limited(sem, i, log):
+    async with sem:
+        log.append(f"start{i}")
+        await asyncio.sleep(0)
+        log.append(f"end{i}")
+        return i * i
+
+async def main():
+    sem = asyncio.Semaphore(2)
+    log = []
+    res = await asyncio.gather(*(limited(sem, i, log) for i in range(4)))
+    print(res)
+    print(log)
+
+asyncio.run(main())
+
+#### p012_async_pipeline_stages
+import asyncio
+
+async def stage(inq, outq, f):
+    while True:
+        x = await inq.get()
+        if x is None:
+            await outq.put(None)
+            return
+        await outq.put(f(x))
+
+async def main():
+    q1, q2, q3 = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
+    t1 = asyncio.create_task(stage(q1, q2, lambda x: x + 1))
+    t2 = asyncio.create_task(stage(q2, q3, lambda x: x * 10))
+    for i in range(4):
+        await q1.put(i)
+    await q1.put(None)
+    out = []
+    while (v := await q3.get()) is not None:
+        out.append(v)
+    await asyncio.gather(t1, t2)
+    print(out)
+
+asyncio.run(main())
+
+#### p013_stack_machine
+def run(prog):
+    stack = []
+    for tok in prog.split():
+        if tok.lstrip("-").isdigit():
+            stack.append(int(tok))
+        elif tok == "+":
+            b, a = stack.pop(), stack.pop()
+            stack.append(a + b)
+        elif tok == "*":
+            b, a = stack.pop(), stack.pop()
+            stack.append(a * b)
+        elif tok == "-":
+            b, a = stack.pop(), stack.pop()
+            stack.append(a - b)
+        elif tok == "dup":
+            stack.append(stack[-1])
+    return stack
+
+print(run("2 3 + 4 * dup -1 *"), run("5 -2 -"))
+
+#### p014_set_subclass_tags_registry
+class TagSet(set):
+    def matches(self, *wanted):
+        return all(w in self for w in wanted)
+
+class Doc:
+    def __init__(self, title, tags):
+        self.title = title
+        self.tags = TagSet(tags)
+
+docs = [Doc("a", ["py", "web"]), Doc("b", ["py"]), Doc("c", ["web", "js"])]
+print([d.title for d in docs if d.tags.matches("py")])
+print([d.title for d in docs if d.tags.matches("web", "js")])
+print(sorted(set().union(*[d.tags for d in docs])))
+
+#### p015_sliding_window_stats
+def windows(xs, k):
+    out = []
+    total = sum(xs[:k])
+    out.append(total / k)
+    for i in range(k, len(xs)):
+        total += xs[i] - xs[i - k]
+        out.append(total / k)
+    return out
+
+print(windows([1, 2, 3, 4, 5, 6], 3))
+print(windows([10, 0, 10, 0], 2))
+
+#### p016_temperature_join
+def summary():
+    readings = {"mon": [12, 15], "tue": [14, 18.5], "wed": [9, 11]}
+    for day in readings:
+        r = readings[day]
+        print(day, min(r), max(r), round(sum(r) / len(r), 2))
+
+summary()
+
+#### p017_lru_manual_ordered
+from collections import OrderedDict
+
+class LRU:
+    def __init__(self, cap):
+        self.cap = cap
+        self.d = OrderedDict()
+    def get(self, k):
+        if k not in self.d:
+            return -1
+        self.d.move_to_end(k)
+        return self.d[k]
+    def put(self, k, v):
+        self.d[k] = v
+        self.d.move_to_end(k)
+        if len(self.d) > self.cap:
+            self.d.popitem(last=False)
+
+c = LRU(2)
+c.put(1, 1); c.put(2, 2); c.get(1); c.put(3, 3)
+print(c.get(2), c.get(1), c.get(3), list(c.d))
+
+#### p018_async_retry
+import asyncio
+
+class Flaky:
+    def __init__(self, fails):
+        self.fails = fails
+        self.calls = 0
+    async def call(self):
+        self.calls += 1
+        await asyncio.sleep(0)
+        if self.calls <= self.fails:
+            raise ConnectionError(f"fail {self.calls}")
+        return "ok"
+
+async def retry(f, attempts):
+    for i in range(attempts):
+        try:
+            return await f.call()
+        except ConnectionError as e:
+            print("retry after", e)
+    return "gave up"
+
+print(asyncio.run(retry(Flaky(2), 5)), asyncio.run(retry(Flaky(9), 2)))
+
+#### p019_reprlib_queue_combo
+import reprlib, queue
+
+q = queue.Queue()
+for i in range(20):
+    q.put(i * i)
+items = []
+while not q.empty():
+    items.append(q.get())
+print(reprlib.repr(items), len(items))
+
+#### p020_tokenizer_generator
+def tokens(s):
+    i = 0
+    while i < len(s):
+        c = s[i]
+        if c.isspace():
+            i += 1
+        elif c.isdigit():
+            j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            yield ("NUM", s[i:j])
+            i = j
+        else:
+            yield ("OP", c)
+            i += 1
+
+print(list(tokens("12 + 345*(6-7)")))
+
+#### p021_classmethod_registry
+class Plugin:
+    registry = {}
+    name = "base"
+    @classmethod
+    def register(cls, sub):
+        Plugin.registry[sub.name] = sub
+        return sub
+
+@Plugin.register
+class Foo(Plugin):
+    name = "foo"
+
+@Plugin.register
+class Bar(Plugin):
+    name = "bar"
+
+print(sorted(Plugin.registry), Plugin.registry["foo"].name)
+
+#### p022_temp_workflow
+import tempfile, os
+
+with tempfile.TemporaryDirectory() as d:
+    for i, text in enumerate(["alpha", "beta", "gamma"]):
+        with open(os.path.join(d, f"f{i}.txt"), "w") as fh:
+            fh.write(text * (i + 1))
+    sizes = {}
+    for name in sorted(os.listdir(d)):
+        sizes[name] = os.stat(os.path.join(d, name)).st_size
+    print(sizes)
+
+#### p023_array_stats
+import array
+
+def stats(a):
+    n = len(a)
+    mean = sum(a) / n
+    var = sum((x - mean) ** 2 for x in a) / n
+    return mean, var
+
+a = array.array("i", [2, 4, 4, 4, 5, 5, 7, 9])
+print(stats(a), max(a), min(a), sorted(a, reverse=True)[:3])
+
+#### p024_bytes_codec
+def encode(nums):
+    out = b""
+    for n in nums:
+        out += n.to_bytes(2, "big", signed=True)
+    return out
+
+def decode(b):
+    return [int.from_bytes(b[i:i + 2], "big", signed=True) for i in range(0, len(b), 2)]
+
+data = encode([1, -1, 300, -32768, 32767])
+print(data.hex(), decode(data))
+
+#### p025_state_machine_enum
+from enum import Enum
+
+class S(Enum):
+    IDLE = "idle"
+    RUN = "run"
+    DONE = "done"
+
+TRANS = {(S.IDLE, "start"): S.RUN, (S.RUN, "finish"): S.DONE, (S.RUN, "abort"): S.IDLE}
+
+def drive(events):
+    s = S.IDLE
+    hist = [s.value]
+    for e in events:
+        s = TRANS.get((s, e), s)
+        hist.append(s.value)
+    return hist
+
+print(drive(["start", "abort", "start", "finish", "start"]))

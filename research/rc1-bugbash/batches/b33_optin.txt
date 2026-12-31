@@ -1,0 +1,175 @@
+#### pi01_python_int_to_bytes_big
+# pystachy: python-int
+n = 2**100 + 12345
+b = n.to_bytes(16, "big")
+print(b.hex(), int.from_bytes(b, "big") == n, int.from_bytes(b, "little"))
+
+#### pi02_python_int_from_bytes_unsigned_64
+# pystachy: python-int
+b = b"\xff" * 8
+print(int.from_bytes(b, "big"), int.from_bytes(b, "big", signed=True), int.from_bytes(b"\x80" + bytes(7), "big"))
+
+#### pi03_python_int_to_bytes_overflow_msg
+# pystachy: python-int
+for n, length in [(2**64, 8), (-(2**63) - 1, 8), (2**63, 8)]:
+    try:
+        print(n.to_bytes(length, "big", signed=True).hex())
+    except OverflowError as e:
+        print("OverflowError", e)
+
+#### pi04_python_int_task_result
+# pystachy: python-int
+import asyncio
+
+async def big() -> int:
+    await asyncio.sleep(0)
+    return 2**70
+
+async def main() -> None:
+    try:
+        print(await big())
+    except OverflowError as e:
+        print("OverflowError", e)
+
+asyncio.run(main())
+
+#### pi05_python_int_coroutine_send
+# pystachy: python-int
+async def f(n: int) -> int:
+    return n * n
+
+c = f(2**40)
+try:
+    c.send(None)
+except StopIteration as e:
+    print(e.value)
+
+#### pi06_python_int_join_list
+# pystachy: python-int
+def f():
+    xs = [2**70, 1]
+    xs.append(0.5)
+    return xs
+
+try:
+    print(f())
+except Exception as e:
+    print(type(e).__name__)
+
+#### pi07_python_int_e_args
+# pystachy: python-int
+try:
+    raise ValueError(2**80, "big")
+except ValueError as e:
+    print(e.args, str(e))
+
+#### pi08_python_int_str_format_runtime
+# pystachy: python-int
+t = "{:,} {:x} {:>30}"
+n = 3**50
+print(t.format(n, n, n))
+
+#### da01_dynany_gather_mixed_types
+# pystachy: dynamic-any
+import asyncio
+
+async def a():
+    await asyncio.sleep(0)
+    return 1
+
+async def b():
+    await asyncio.sleep(0)
+    return "two"
+
+async def main():
+    try:
+        print(await asyncio.gather(a(), b()))
+    except Exception as e:
+        print(type(e).__name__)
+
+asyncio.run(main())
+
+#### da02_dynany_async_gen_mixed
+# pystachy: dynamic-any
+import asyncio
+
+async def gen():
+    yield 1
+    yield "s"
+    yield [3]
+
+async def main():
+    print([x async for x in gen()])
+
+asyncio.run(main())
+
+#### da03_dynany_exception_args_mixed
+# pystachy: dynamic-any
+class E(Exception):
+    def __init__(self, payload):
+        super().__init__(payload)
+        self.payload = payload
+
+for p in [1, "s", [1, 2], None]:
+    try:
+        raise E(p)
+    except E as e:
+        print(e.payload, e.args)
+
+#### da04_dynany_star_runtime_list
+# pystachy: dynamic-any
+def f(a, b, c):
+    return (a, b, c)
+
+rows = [[1, "x", 2.5], ["y", None, 3]]
+for r in rows:
+    print(f(*r))
+
+#### da05_dynany_class_attr_mixed
+# pystachy: dynamic-any
+class C:
+    v = None
+
+C.v = 3
+print(C.v + 1)
+C.v = "s"
+print(C.v * 2)
+
+#### da06_dynany_queue_mixed
+# pystachy: dynamic-any
+import asyncio
+
+async def main():
+    q = asyncio.Queue()
+    for v in [1, "a", None]:
+        await q.put(v)
+    out = []
+    while not q.empty():
+        out.append(await q.get())
+    print(out)
+
+asyncio.run(main())
+
+#### da07_dynany_coroutine_identity
+# pystachy: dynamic-any
+import asyncio
+
+obj = object()
+
+async def ident(v):
+    await asyncio.sleep(0)
+    return v
+
+async def main():
+    r = await ident(obj)
+    print(r is obj)
+    n = 10**12
+    print((await ident(n)) == n)
+
+asyncio.run(main())
+
+#### da08_dynany_runtime_format
+# pystachy: dynamic-any
+vals = [1, "a", 2.5]
+for t in ["{}", "{!r}", "{:>5}"]:
+    print([t.format(v) for v in vals])

@@ -1,0 +1,151 @@
+#### ii01_dict_of_lists_mixed_numbers
+def f():
+    d = {}
+    d["a"] = []
+    d["a"].append(1)
+    d["b"] = []
+    d["b"].append(2.5)
+    print(d)
+
+f()
+
+#### ii02_field_int_then_float
+class Acc:
+    def __init__(self):
+        self.total = 0
+    def add(self, x):
+        self.total += x
+        return self.total
+
+a = Acc()
+print(a.add(1), a.add(0.5), a.total)
+
+#### ii03_setdefault_mixed
+def f():
+    d = {}
+    d.setdefault("x", []).append(1)
+    d.setdefault("x", []).append(2)
+    d.setdefault("y", []).append(3)
+    print(d)
+
+f()
+
+#### ii04_list_extend_bool_into_int
+def f():
+    xs = []
+    xs.append(1)
+    xs.extend([True, False])
+    print(xs, sum(xs))
+
+f()
+
+#### ii05_none_then_container_fill_later_branch
+def f(flag):
+    acc = None
+    if flag:
+        acc = []
+        acc.append("x")
+    return acc
+
+print(f(True), f(False))
+
+#### ii06_dict_counts_int_then_float_values
+def f(pairs):
+    counts = {}
+    for k, v in pairs:
+        counts[k] = counts.get(k, 0) + v
+    return counts
+
+print(f([("a", 1), ("b", 2), ("a", 3)]))
+print(f([("a", 1.5), ("a", 1)]))
+
+#### ii07_recursive_accumulate_list
+def collect(n, acc=None):
+    if acc is None:
+        acc = []
+    if n == 0:
+        return acc
+    acc.append(n)
+    return collect(n - 1, acc)
+
+print(collect(4), collect(0))
+
+#### ii08_tuple_return_mixed
+def stats(xs):
+    if not xs:
+        return 0, 0.0
+    return len(xs), sum(xs) / len(xs)
+
+print(stats([1, 2, 3]), stats([]))
+
+#### ii09_list_of_dicts_inferred
+def make():
+    rows = []
+    for i in range(3):
+        rows.append({"id": i, "sq": i * i})
+    return rows
+
+r = make()
+print(r, [x["sq"] for x in r])
+
+#### ii10_empty_list_then_assign_slice
+def f():
+    xs = []
+    xs[:] = [3, 1, 2]
+    xs.sort()
+    return xs
+
+print(f())
+
+#### ii11_float_accumulator_starts_int
+def mean(xs):
+    s = 0
+    for x in xs:
+        s += x
+    return s / len(xs) if xs else 0
+
+print(mean([1.5, 2.5]), mean([1, 2]), mean([]))
+
+#### ii12_optional_int_join_default
+def parse(s):
+    try:
+        return int(s)
+    except ValueError:
+        return None
+
+vals = [parse(s) for s in ["1", "x", "3"]]
+print(vals, sum(v for v in vals if v is not None))
+
+#### ii13_string_or_none_accumulate
+def first_word(lines):
+    for line in lines:
+        parts = line.split()
+        if parts:
+            return parts[0]
+    return None
+
+print(first_word(["", "  ", "hello world"]), first_word([]))
+
+#### ii14_dict_list_append_then_sum_float
+def f():
+    groups = {}
+    for k, v in [("a", 1), ("b", 2.5), ("a", 0.5)]:
+        if k not in groups:
+            groups[k] = []
+        groups[k].append(v)
+    print({k: sum(v) for k, v in groups.items()})
+
+f()
+
+#### ii15_field_none_then_list
+class Holder:
+    def __init__(self):
+        self.items = None
+    def add(self, x):
+        if self.items is None:
+            self.items = []
+        self.items.append(x)
+        return len(self.items)
+
+h = Holder()
+print(h.add("a"), h.add("b"), h.items)

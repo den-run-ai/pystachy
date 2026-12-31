@@ -1,0 +1,80 @@
+#### se01_await_in_sync_def
+import asyncio
+
+def f():
+    print("x")
+    return await asyncio.sleep(0)
+
+print("start")
+
+#### se02_return_value_in_async_gen
+async def g():
+    yield 1
+    return 5
+
+print("start")
+
+#### se03_yield_from_in_async_def
+async def f():
+    yield from [1, 2]
+
+print("start")
+
+#### se04_async_comprehension_in_sync
+async def agen():
+    yield 1
+
+def f():
+    return [x async for x in agen()]
+
+print("start")
+
+#### se05_async_with_outside_async
+class CM:
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *a):
+        return False
+
+def f():
+    async with CM():
+        pass
+
+print("start")
+
+#### se06_await_in_lambda
+import asyncio
+
+async def main():
+    f = lambda: await asyncio.sleep(0)
+    return f
+
+print("start")
+
+#### se07_async_for_outside
+async def agen():
+    yield 1
+
+def f():
+    async for x in agen():
+        print(x)
+
+print("start")
+
+#### se08_await_module_level
+import asyncio
+print("start")
+await asyncio.sleep(0)
+
+#### se09_await_in_genexp_sync
+import asyncio
+
+def f():
+    return list(await asyncio.sleep(0, x) for x in range(2))
+
+print("start")
+
+#### se10_nonlocal_module
+x = 1
+nonlocal x
+print(x)

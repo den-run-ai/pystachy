@@ -1,0 +1,178 @@
+#### st01_coro_closure_rebind_none
+import asyncio
+
+async def main() -> None:
+    x: int | None = 5
+    async def reader() -> int:
+        if x is not None:
+            await asyncio.sleep(0)
+            return x + 1
+        return 0
+    t = asyncio.create_task(reader())
+    await asyncio.sleep(0)
+    x = None
+    try:
+        print(await t)
+    except TypeError:
+        print("TypeError")
+
+asyncio.run(main())
+
+#### st02_coro_closure_rebind_other_int
+import asyncio
+
+async def main() -> None:
+    x: int | None = 5
+    async def reader() -> int:
+        if x is not None:
+            await asyncio.sleep(0)
+            return x + 1
+        return 0
+    t = asyncio.create_task(reader())
+    await asyncio.sleep(0)
+    x = 41
+    print(await t)
+
+asyncio.run(main())
+
+#### st03_coro_closure_truthiness_rebind_zero
+import asyncio
+
+async def main() -> None:
+    x: int | None = 5
+    async def reader() -> int:
+        if x:
+            await asyncio.sleep(0)
+            return x + 1
+        return -1
+    t = asyncio.create_task(reader())
+    await asyncio.sleep(0)
+    x = 0
+    try:
+        print(await t)
+    except TypeError:
+        print("TypeError")
+
+asyncio.run(main())
+
+#### st04_gen_closure_truthiness_rebind_zero
+def outer() -> list[int]:
+    x: int | None = 5
+    def gen():
+        if x:
+            yield 1
+            yield x + 1
+    g = gen()
+    out = [next(g)]
+    x = 0
+    try:
+        out.append(next(g))
+    except TypeError:
+        out.append(-99)
+    return out
+
+print(outer())
+
+#### st05_gen_closure_str_read_after_rebind_none
+def outer() -> list[str]:
+    x: int | None = 5
+    def gen():
+        if x is not None:
+            yield "a"
+            yield str(x)
+    g = gen()
+    out = [next(g)]
+    x = None
+    out.append(next(g))
+    return out
+
+print(outer())
+
+#### st06_gen_closure_isinstance_rebind_same_type
+def outer() -> list[str]:
+    x: int | str = "s"
+    def gen():
+        if isinstance(x, str):
+            yield x.upper()
+            yield x.lower()
+    g = gen()
+    out = [next(g)]
+    x = "NEW"
+    out.append(next(g))
+    return out
+
+print(outer())
+
+#### st07_gen_closure_isinstance_class_attr_read
+class A:
+    def __init__(self) -> None:
+        self.v = 1
+class B:
+    def __init__(self) -> None:
+        self.w = 2
+
+def outer() -> list[int]:
+    x: A | B = A()
+    def gen():
+        if isinstance(x, A):
+            yield x.v
+            yield x.v * 10
+    g = gen()
+    out = [next(g)]
+    x = B()
+    try:
+        out.append(next(g))
+    except AttributeError:
+        out.append(-1)
+    return out
+
+print(outer())
+
+#### st08_coro_closure_len_narrow
+import asyncio
+
+async def main() -> None:
+    items: list[int] | None = [1, 2]
+    async def count() -> int:
+        if items is not None:
+            await asyncio.sleep(0)
+            return len(items)
+        return -1
+    t = asyncio.create_task(count())
+    await asyncio.sleep(0)
+    items = [9, 9, 9]
+    print(await t)
+
+asyncio.run(main())
+
+#### st09_genexpr_narrow_truthy_rebind_zero
+def f() -> list[int]:
+    k: int | None = 2
+    if k:
+        g = (i * k for i in range(3))
+        k = 0
+        try:
+            return list(g)
+        except TypeError:
+            return [-1]
+    return []
+
+print(f())
+
+#### st10_closure_narrow_optional_str_rebind_empty
+def outer() -> list[str]:
+    s: str | None = "abc"
+    def gen():
+        if s:
+            yield "first"
+            yield s + "!"
+    g = gen()
+    out = [next(g)]
+    s = ""
+    try:
+        out.append(next(g))
+    except TypeError:
+        out.append("TypeError")
+    return out
+
+print(outer())

@@ -1,0 +1,35 @@
+#### fx16_genexpr_match_capture_rebind_fixed
+def f(v: list[int]) -> list[int]:
+    match v:
+        case [n, *_]:
+            g = (n * i for i in range(3))
+            n = 10
+            return list(g)
+    return [-1]
+
+print(f([2, 9]), f([]))
+
+#### fx17_genexpr_narrowed_test_fails_fixed
+def f() -> list[int]:
+    y: int | None = 3
+    if y is not None:
+        g = (y + i for i in range(2))
+        y = None
+        try:
+            return list(g)
+        except TypeError:
+            return [-99]
+    return [-1]
+
+print(f())
+
+#### fx18_genexpr_narrowed_rebound_other_int
+def f() -> list[int]:
+    y: int | None = 3
+    if y is not None:
+        g = (y + i for i in range(2))
+        y = 100
+        return list(g)
+    return [-1]
+
+print(f())

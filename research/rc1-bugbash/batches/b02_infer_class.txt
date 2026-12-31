@@ -1,0 +1,704 @@
+#### i001_group_by_len
+def group(words):
+    by_len = {}
+    for w in words:
+        if len(w) not in by_len:
+            by_len[len(w)] = []
+        by_len[len(w)].append(w)
+    return by_len
+
+print(group(["x", "yy", "zz", "www", "a"]))
+
+#### i002_setdefault_like
+def index(pairs):
+    d = {}
+    for k, v in pairs:
+        if k not in d:
+            d[k] = set()
+        d[k].add(v)
+    return {k: sorted(v) for k, v in d.items()}
+
+print(index([("a", 1), ("b", 2), ("a", 3), ("a", 1)]))
+
+#### i003_recursive_list
+def flatten(xs):
+    if not xs:
+        return []
+    return [xs[0] * 2] + flatten(xs[1:])
+
+print(flatten([1, 2, 3]))
+
+#### i004_recursive_return_before
+def depth(n):
+    if n > 0:
+        return depth(n - 1) + 1
+    return 0
+
+def collatz(n):
+    if n != 1:
+        return 1 + collatz(n // 2 if n % 2 == 0 else 3 * n + 1)
+    return 0
+
+print(depth(5), collatz(27))
+
+#### i005_none_then_list
+def build(n):
+    acc = None
+    acc = []
+    for i in range(n):
+        acc.append(i * i)
+    return acc
+
+print(build(4))
+
+#### i006_join_int_float_append
+def stats():
+    xs = [1, 2, 3]
+    xs.append(4.5)
+    xs[0] += 0.25
+    return xs, sum(xs), min(xs), max(xs)
+
+print(stats())
+
+#### i007_join_int_float_dict
+def prices():
+    d = {"a": 1, "b": 2}
+    d["c"] = 2.5
+    d["a"] += 0.5
+    return d
+
+print(prices())
+
+#### i008_rows_of_literals
+week = {"mon": [12, 15], "tue": [14, 18.5], "wed": [10, 11]}
+for day, temps in week.items():
+    print(day, sum(temps) / len(temps), max(temps))
+
+#### i009_min_max_mixed
+print(min(1, 2.5), max(1, 2.5), max(3, 2.5), min(2.0, 2), max(2, 2.0))
+print(type(max(2, 2.0)).__name__, type(min(2.0, 2)).__name__)
+
+#### i010_conditional_union
+def pick(flag):
+    return 1 if flag else "one"
+
+for f in (True, False):
+    v = pick(f)
+    print(v, type(v).__name__)
+
+#### i011_cond_int_float
+def scale(x, big):
+    return x * 2 if big else x / 2
+
+print(scale(3, True), scale(3, False))
+
+#### i012_empty_list_printed
+def report():
+    errors = []
+    print(errors, len(errors), bool(errors))
+    seen = set()
+    print(len(seen), 3 in seen)
+    cfg = {}
+    print(cfg, "x" in cfg)
+
+report()
+
+#### i013_closure_counter
+def counter():
+    count = 0
+    def inc():
+        nonlocal count
+        count += 1
+        return count
+    return inc
+
+c = counter()
+c(); c()
+print(c())
+
+#### i014_optional_result
+def find(xs, target):
+    for i, x in enumerate(xs):
+        if x == target:
+            return i
+    return None
+
+r = find([5, 6, 7], 6)
+if r is not None:
+    print("found", r + 1)
+print(find([1], 9))
+
+#### i015_infer_dict_of_lists_append_float
+def bucket(vals):
+    out = {}
+    for v in vals:
+        key = "neg" if v < 0 else "pos"
+        if key not in out:
+            out[key] = []
+        out[key].append(v)
+    return out
+
+print(bucket([1, -2, 3, -4]))
+
+#### i016_xs_plus_eq_float
+def f():
+    xs = [1, 2]
+    xs += [2.5]
+    return [x * 2 for x in xs]
+
+print(f())
+
+#### i017_recursive_none
+def walk(n, out):
+    if n == 0:
+        return None
+    out.append(n)
+    return walk(n - 1, out)
+
+o = []
+print(walk(3, o), o)
+
+#### i018_template_two_types
+def first(xs):
+    return xs[0]
+
+print(first([1, 2]), first("ab"), first([1.5]), first(("t", 1)))
+
+#### i019_accumulate_str_or_int
+def describe(n):
+    parts = []
+    for i in range(n):
+        parts.append(str(i) if i % 2 else "e")
+    return "-".join(parts)
+
+print(describe(5))
+
+#### i020_nested_empty_dict
+def matrix(n):
+    m = {}
+    for i in range(n):
+        m[i] = {}
+        for j in range(n):
+            m[i][j] = i * j
+    return m
+
+print(matrix(3))
+
+#### c001_class_attr_chain
+class Job:
+    retries = backoff = 0
+    owner = None
+    label = "job"
+    label += "-v2"
+    def claim(self, who: str) -> None:
+        self.owner = who
+
+j = Job()
+print(j.owner, Job.label, j.retries, Job.backoff)
+j.claim("ann")
+print(j.owner)
+Job.retries = 3
+print(j.retries, Job().retries)
+
+#### c002_class_attr_shadow_instance
+class C:
+    n = 1
+
+a = C()
+b = C()
+a.n = 5
+print(a.n, b.n, C.n)
+C.n = 10
+print(a.n, b.n, C.n)
+
+#### c003_class_attr_subclass
+class Base:
+    tag = "base"
+    count = 0
+
+class Sub(Base):
+    pass
+
+class Sub2(Base):
+    tag = "sub2"
+
+print(Sub.tag, Sub2.tag)
+Base.tag = "changed"
+print(Sub.tag, Sub2.tag, Sub().tag)
+Sub.count += 1
+print(Base.count, Sub.count)
+
+#### c004_class_counter_via_class
+class Widget:
+    made = 0
+    def __init__(self) -> None:
+        Widget.made += 1
+        self.id = Widget.made
+
+ws = [Widget() for _ in range(3)]
+print([w.id for w in ws], Widget.made)
+
+#### c005_type_self_class_attr
+class Widget:
+    made = 0
+    def __init__(self) -> None:
+        type(self).made += 1
+
+class Gadget(Widget):
+    pass
+
+Widget(); Gadget(); Gadget()
+print(Widget.made, Gadget.made)
+
+#### c006_class_in_function
+def make():
+    class Point:
+        def __init__(self, x: int, y: int) -> None:
+            self.x = x
+            self.y = y
+        def norm1(self) -> int:
+            return abs(self.x) + abs(self.y)
+    return Point(3, -4)
+
+p = make()
+print(p.norm1(), p.x)
+
+#### c007_class_in_function_getattr
+def run():
+    class Cfg:
+        debug = False
+    c = Cfg()
+    setattr(c, "debug", True)
+    print(getattr(c, "debug"), hasattr(c, "debug"), hasattr(c, "nope"))
+    delattr(c, "debug")
+    print(c.debug)
+
+run()
+
+#### c008_set_subclass
+class Tags(set):
+    def label(self):
+        return ",".join(sorted(self))
+
+t = Tags(["b", "a"])
+t.add("c")
+t |= {"d"}
+print(t.label(), len(t), "a" in t, isinstance(t, set))
+t.discard("a")
+print(t.label(), sorted(t - {"b"}))
+
+#### c009_frozenset_subclass
+class Key(frozenset):
+    def show(self):
+        return "|".join(sorted(self))
+
+k = Key({"x", "y"})
+print(k.show(), len(k), "x" in k, isinstance(k, frozenset))
+d = {k: 1}
+print(d[Key({"y", "x"})])
+
+#### c010_set_subclass_init_field
+class Bag(set):
+    def __init__(self, items, name):
+        super().__init__(items)
+        self.name = name
+    def info(self):
+        return f"{self.name}:{len(self)}"
+
+b = Bag([1, 2, 2, 3], "nums")
+b.add(4)
+print(b.info(), sorted(b))
+
+#### c011_property
+class Temp:
+    def __init__(self, c: float) -> None:
+        self._c = c
+    @property
+    def f(self) -> float:
+        return self._c * 9 / 5 + 32
+    @f.setter
+    def f(self, v: float) -> None:
+        self._c = (v - 32) * 5 / 9
+
+t = Temp(100)
+print(t.f)
+t.f = 32
+print(t._c)
+
+#### c012_classmethod_factory
+class Vec:
+    def __init__(self, x: int, y: int) -> None:
+        self.x, self.y = x, y
+    @classmethod
+    def zero(cls):
+        return cls(0, 0)
+    @staticmethod
+    def dot(a: "Vec", b: "Vec") -> int:
+        return a.x * b.x + a.y * b.y
+
+class Vec3(Vec):
+    pass
+
+v = Vec3.zero()
+print(type(v).__name__, Vec.dot(Vec(1, 2), Vec(3, 4)))
+
+#### c013_slots
+class P:
+    __slots__ = ("x", "y")
+    def __init__(self, x: int, y: int) -> None:
+        self.x = x
+        self.y = y
+
+p = P(1, 2)
+p.x = 9
+print(p.x, p.y)
+try:
+    p.z = 3
+except AttributeError as e:
+    print("AttributeError")
+
+#### c014_dataclass_order
+from dataclasses import dataclass, field
+
+@dataclass(order=True)
+class Item:
+    priority: int
+    name: str = field(compare=False)
+
+items = [Item(3, "c"), Item(1, "a"), Item(2, "b")]
+print([i.name for i in sorted(items)])
+print(Item(1, "x") == Item(1, "y"), Item(1, "x") < Item(2, "a"))
+
+#### c015_dataclass_default_factory
+from dataclasses import dataclass, field
+
+@dataclass
+class Cart:
+    owner: str
+    items: list[str] = field(default_factory=list)
+    def add(self, s: str) -> None:
+        self.items.append(s)
+
+a = Cart("a"); b = Cart("b")
+a.add("x")
+print(a, b)
+
+#### c016_enum_with_class
+from enum import Enum, IntEnum
+
+class Color(Enum):
+    RED = 1
+    GREEN = 2
+
+class Level(IntEnum):
+    LOW = 1
+    HIGH = 5
+
+class Light:
+    def __init__(self, c: Color, lv: int) -> None:
+        self.c = c
+        self.lv = lv
+
+l = Light(Color.GREEN, Level.HIGH)
+print(l.c.name, l.lv, l.lv + 1, Level.HIGH > Level.LOW, list(Color))
+
+#### c017_mro_diamond
+class A:
+    def who(self) -> str:
+        return "A"
+class B(A):
+    def who(self) -> str:
+        return "B" + super().who()
+class C(A):
+    def who(self) -> str:
+        return "C" + super().who()
+class D(B, C):
+    def who(self) -> str:
+        return "D" + super().who()
+
+print(D().who(), [k.__name__ for k in D.__mro__])
+
+#### c018_class_attr_list_shared
+class Registry:
+    items = []
+    def register(self, x: int) -> None:
+        self.items.append(x)
+
+a = Registry(); b = Registry()
+a.register(1); b.register(2)
+print(Registry.items, a.items is b.items)
+
+#### c019_class_attr_none_then_method
+class Conn:
+    host = None
+    port = 80
+    def open(self, h: str) -> str:
+        self.host = h
+        return f"{self.host}:{self.port}"
+
+c = Conn()
+print(c.host)
+print(c.open("db"))
+print(c.host, Conn.host)
+
+#### c020_class_attr_aug_through_instance
+class Counter:
+    total = 0
+
+c = Counter()
+c.total += 5
+print(c.total, Counter.total)
+
+#### c021_subclass_override_classattr_method
+class Shape:
+    sides = 0
+    def describe(self) -> str:
+        return f"{type(self).__name__} with {self.sides} sides"
+
+class Tri(Shape):
+    sides = 3
+
+class Sq(Shape):
+    sides = 4
+
+print([s.describe() for s in [Shape(), Tri(), Sq()]])
+
+#### c022_exception_unannotated_init
+class AppError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+try:
+    raise AppError(404, "missing")
+except AppError as e:
+    print(e.code, e, e.args)
+try:
+    raise AppError("E1", "other")
+except AppError as e:
+    print(e.code, e)
+
+#### c023_staticmethod_int_for_float
+class M:
+    @staticmethod
+    def half(x: float) -> float:
+        return x / 2
+    @classmethod
+    def twice(cls, x: float) -> float:
+        return x * 2
+
+print(M.half(3), M.twice(3), M.half(2.5))
+
+#### c024_strenum
+from enum import StrEnum
+
+class Mode(StrEnum):
+    READ = "r"
+    WRITE = "w"
+
+def opener(m: str) -> str:
+    return m + "b" + m.upper() + m[0]
+
+print(opener(Mode.READ), Mode.WRITE.upper(), list(Mode.READ), "r" == Mode.READ)
+
+#### c025_intenum_to_exception
+from enum import IntEnum
+
+class Code(IntEnum):
+    NOT_FOUND = 404
+
+class HttpError(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+try:
+    raise HttpError(Code.NOT_FOUND)
+except HttpError as e:
+    print(e.code, e.code == 404)
+
+#### c026_nested_class_unannotated_init
+class Outer:
+    class Inner:
+        def __init__(self, a, b):
+            self.a = a
+            self.b = b
+        def total(self):
+            return self.a + self.b
+    def make(self):
+        return Outer.Inner(1, 2)
+
+print(Outer().make().total(), Outer.Inner("x", "y").total())
+
+#### c027_list_subclass_issubclass
+class Stack(list):
+    def peek(self):
+        return self[-1]
+
+class Table(dict):
+    pass
+
+s = Stack([1, 2, 3])
+print(s.peek(), issubclass(Stack, list), issubclass(Table, dict), issubclass(Stack, dict))
+
+#### c028_dataclass_frozen_hash
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Pt:
+    x: int
+    y: int
+
+s = {Pt(1, 2), Pt(1, 2), Pt(2, 1)}
+print(len(s), Pt(1, 2) in s)
+try:
+    Pt(1, 2).x = 3
+except Exception as e:
+    print(type(e).__name__)
+
+#### c029_class_attr_through_subclass_write
+class Base:
+    level = 1
+
+class Child(Base):
+    pass
+
+Child.level = 2
+print(Base.level, Child.level)
+del Child.level
+print(Child.level)
+
+#### c030_property_inherited
+class Base:
+    def __init__(self) -> None:
+        self._v = 1
+    @property
+    def v(self) -> int:
+        return self._v * 10
+
+class Sub(Base):
+    @property
+    def v(self) -> int:
+        return super().v + 1
+
+print(Base().v, Sub().v)
+
+#### c031_class_in_function_closure
+def factory(prefix: str):
+    class Named:
+        def __init__(self, n: str) -> None:
+            self.n = n
+        def full(self) -> str:
+            return prefix + self.n
+    return Named
+
+N = factory("Dr. ")
+print(N("Who").full())
+
+#### c032_set_subclass_ops
+class S(set):
+    pass
+
+a = S([1, 2, 3])
+b = S([2, 3, 4])
+u = a | b
+i = a & b
+print(sorted(u), sorted(i), type(u).__name__, a <= u, a.issubset(u))
+
+#### c033_classvar_counter_inheritance_separate
+class A:
+    n = 0
+    @classmethod
+    def bump(cls) -> int:
+        cls.n += 1
+        return cls.n
+
+class B(A):
+    pass
+
+print(A.bump(), B.bump(), B.bump(), A.n, B.n)
+
+#### c034_enum_members_iteration
+from enum import Enum, auto
+
+class Dir(Enum):
+    N = auto()
+    E = auto()
+    S = auto()
+    W = auto()
+    def turn(self) -> "Dir":
+        ms = list(Dir)
+        return ms[(ms.index(self) + 1) % 4]
+
+print(Dir.N.turn(), Dir.W.turn().name, Dir["S"].value, Dir(2))
+
+#### c035_slots_with_default_classattr
+class Node:
+    __slots__ = ("val", "nxt")
+    def __init__(self, val: int, nxt: "Node | None" = None) -> None:
+        self.val = val
+        self.nxt = nxt
+
+n = Node(1, Node(2, Node(3)))
+out = []
+cur = n
+while cur is not None:
+    out.append(cur.val)
+    cur = cur.nxt
+print(out)
+
+#### c036_dataclass_post_init
+from dataclasses import dataclass, field
+
+@dataclass
+class Rect:
+    w: int
+    h: int
+    area: int = field(init=False)
+    def __post_init__(self) -> None:
+        self.area = self.w * self.h
+
+print(Rect(3, 4), Rect(3, 4).area)
+
+#### c037_class_attr_dict
+class Cache:
+    store = {}
+    @classmethod
+    def put(cls, k: str, v: int) -> None:
+        cls.store[k] = v
+
+Cache.put("a", 1)
+Cache().put("b", 2)
+print(Cache.store)
+
+#### c038_property_no_setter_error
+class R:
+    @property
+    def x(self) -> int:
+        return 1
+
+r = R()
+try:
+    r.x = 5
+except AttributeError:
+    print("readonly")
+print(r.x)
+
+#### c039_class_attr_tuple_unpack
+class Cfg:
+    w, h = 640, 480
+    size = w * h
+
+print(Cfg.w, Cfg.h, Cfg.size)
+
+#### c040_str_repr_dunder
+class Money:
+    def __init__(self, cents: int) -> None:
+        self.cents = cents
+    def __str__(self) -> str:
+        return f"${self.cents // 100}.{self.cents % 100:02d}"
+    def __repr__(self) -> str:
+        return f"Money({self.cents})"
+
+m = Money(1234)
+print(m, repr(m), [m], f"{m!r} {m}")

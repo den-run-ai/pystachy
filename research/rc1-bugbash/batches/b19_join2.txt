@@ -1,0 +1,370 @@
+#### j001_join_json
+import json
+
+def f():
+    xs = [1, 2]
+    xs.append(2.5)
+    print(json.dumps(xs))
+    d = {"a": 1}
+    d["b"] = 0.5
+    print(json.dumps(d))
+
+f()
+
+#### j002_join_percent_format
+def f():
+    xs = [3, 4]
+    xs.append(2.75)
+    for x in xs:
+        print("%s %r %d %.1f %5.2f" % (x, x, x, x, x))
+
+f()
+
+#### j003_join_sort_inplace_index_remove
+def f():
+    xs = [5, 3]
+    xs.append(4.5)
+    xs.sort()
+    print(xs, xs.index(4.5), xs.index(5))
+    xs.remove(3)
+    print(xs, xs * 2, xs + [1], list(reversed(xs)), xs[1:])
+
+f()
+
+#### j004_join_statistics_fsum
+import math, statistics
+
+def f():
+    xs = [1, 2]
+    xs.append(0.5)
+    print(math.fsum(xs), statistics.mean(xs), statistics.median(xs), sum(xs, 0.0), sum(xs, 10))
+
+f()
+
+#### j005_literal_rows_list_of_lists
+grid = [[1, 2.5], [3, 4]]
+print(grid, [type(v).__name__ for row in grid for v in row])
+print(sorted(v for row in grid for v in row), max(max(r) for r in grid))
+
+#### j006_literal_rows_dict_values
+prices = {"a": [1, 2], "b": [0.5]}
+for k in sorted(prices):
+    print(k, prices[k], sum(prices[k]))
+
+#### j007_join_enumerate_zip
+def f():
+    xs = [1, 2]
+    xs.append(3.5)
+    for i, x in enumerate(xs):
+        print(i, x, i * x)
+    print(list(zip(xs, "abc")))
+
+f()
+
+#### j008_join_negative_zero
+def f():
+    xs = [0, 1]
+    xs.append(-0.0)
+    print(xs, [str(x) for x in xs], xs.count(0), -0.0 in xs, sorted(xs))
+
+f()
+
+#### j009_join_nan_inf
+def f():
+    xs = [1, 2]
+    xs.append(float("inf"))
+    xs.append(float("nan"))
+    print(xs, max(xs[:3]), [x > 1 for x in xs])
+
+f()
+
+#### j010_join_dict_update_aug
+def f():
+    acc = {"n": 0, "total": 0}
+    for v in [1, 2.5, 4]:
+        acc["n"] += 1
+        acc["total"] += v
+    print(acc, acc["total"] / acc["n"])
+
+f()
+
+#### j011_join_int_result_after_float_seen
+def f():
+    xs = [10, 20]
+    xs.append(0.5)
+    a = xs[0] + xs[1]
+    b = xs[0] * xs[2]
+    print(a, type(a).__name__, b, type(b).__name__, xs[0] // xs[1], xs[1] % 7)
+
+f()
+
+#### j012_join_list_compare_eq
+def f():
+    xs = [1, 2]
+    xs.append(3.0)
+    print(xs == [1, 2, 3], xs == [1.0, 2.0, 3.0], xs < [1, 2, 4], [1, 2.0] == [1.0, 2])
+
+f()
+
+#### j013_join_bisect_heapq
+import bisect, heapq
+
+def f():
+    xs = [1, 3]
+    xs.append(2.5)
+    xs.sort()
+    bisect.insort(xs, 2)
+    print(xs, bisect.bisect(xs, 2.5))
+    heapq.heapify(xs)
+    print(heapq.heappop(xs), heapq.heappop(xs))
+
+f()
+
+#### j014_join_round_int_float
+def f():
+    xs = [7, 8]
+    xs.append(7.456)
+    print([round(x, 1) for x in xs], [round(x) for x in xs], [int(x) for x in xs], [float(x) for x in xs])
+
+f()
+
+#### j015_join_hash_dict_lookup
+def f():
+    xs = [1, 2]
+    xs.append(2.0)
+    d = {1: "one", 2: "two"}
+    print([d[x] for x in xs], [d.get(x, "?") for x in xs])
+
+f()
+
+#### g001_sync_generator_across_await
+import asyncio
+
+def counter(n: int):
+    for i in range(n):
+        yield i * 10
+
+async def main() -> None:
+    g = counter(4)
+    out = []
+    for v in g:
+        await asyncio.sleep(0)
+        out.append(v)
+    print(out)
+
+asyncio.run(main())
+
+#### g002_with_across_await_cancel
+import asyncio
+
+class CM:
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
+    def __enter__(self) -> "CM":
+        self.log.append("enter")
+        return self
+    def __exit__(self, et, ev, tb) -> bool:
+        self.log.append("exit " + (et.__name__ if et else "None"))
+        return False
+
+async def work(log: list[str]) -> None:
+    with CM(log):
+        await asyncio.sleep(1)
+
+async def main() -> None:
+    log: list[str] = []
+    t = asyncio.create_task(work(log))
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        log.append("cancelled")
+    print(log)
+
+asyncio.run(main())
+
+#### g003_async_gen_recursive
+import asyncio
+
+async def walk(n: int):
+    if n <= 0:
+        return
+    yield n
+    async for v in walk(n - 1):
+        yield v * 10
+
+async def main() -> None:
+    print([v async for v in walk(3)])
+
+asyncio.run(main())
+
+#### g004_async_gen_awaits_failing_task
+import asyncio
+
+async def fail() -> int:
+    await asyncio.sleep(0)
+    raise ValueError("task failed")
+
+async def gen():
+    yield 1
+    yield await asyncio.create_task(fail())
+
+async def main() -> None:
+    got = []
+    try:
+        async for v in gen():
+            got.append(v)
+    except ValueError as e:
+        print(got, e)
+
+asyncio.run(main())
+
+#### g005_cancel_reaches_async_gen
+import asyncio
+
+log: list[str] = []
+
+async def slow():
+    try:
+        await asyncio.sleep(1)
+        yield 1
+    except asyncio.CancelledError:
+        log.append("gen saw cancel")
+        raise
+
+async def consume() -> None:
+    async for _ in slow():
+        pass
+
+async def main() -> None:
+    t = asyncio.create_task(consume())
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        log.append("consumer cancelled")
+    print(log)
+
+asyncio.run(main())
+
+#### g006_class_aiter_anext_delegates_to_coroutine
+import asyncio
+
+class Pages:
+    def __init__(self, n: int) -> None:
+        self.i = 0
+        self.n = n
+    def __aiter__(self) -> "Pages":
+        return self
+    async def fetch(self) -> str:
+        await asyncio.sleep(0)
+        if self.i >= self.n:
+            raise StopAsyncIteration
+        self.i += 1
+        return f"page{self.i}"
+    async def __anext__(self) -> str:
+        return await self.fetch()
+
+async def main() -> None:
+    print([p async for p in Pages(3)])
+
+asyncio.run(main())
+
+#### g007_generator_closed_on_coroutine_cancel
+import asyncio
+
+log: list[str] = []
+
+def gen():
+    try:
+        yield 1
+        yield 2
+    finally:
+        log.append("gen closed")
+
+async def user() -> None:
+    g = gen()
+    next(g)
+    try:
+        await asyncio.sleep(1)
+    finally:
+        g.close()
+
+async def main() -> None:
+    t = asyncio.create_task(user())
+    await asyncio.sleep(0)
+    t.cancel()
+    try:
+        await t
+    except asyncio.CancelledError:
+        log.append("cancelled")
+    print(log)
+
+asyncio.run(main())
+
+#### g008_gather_of_async_gen_consumers
+import asyncio
+
+async def gen(tag: str, n: int):
+    for i in range(n):
+        await asyncio.sleep(0)
+        yield f"{tag}{i}"
+
+async def collect(tag: str, n: int) -> list[str]:
+    return [x async for x in gen(tag, n)]
+
+async def main() -> None:
+    print(await asyncio.gather(collect("a", 2), collect("b", 3), collect("c", 0)))
+
+asyncio.run(main())
+
+#### g009_coroutine_holds_generator_state_two_tasks
+import asyncio
+
+def ids():
+    n = 0
+    while True:
+        n += 1
+        yield n
+
+async def user(name: str, g, out: list[str]) -> None:
+    for _ in range(2):
+        await asyncio.sleep(0)
+        out.append(f"{name}{next(g)}")
+
+async def main() -> None:
+    g = ids()
+    out: list[str] = []
+    await asyncio.gather(user("a", g, out), user("b", g, out))
+    print(out)
+
+asyncio.run(main())
+
+#### g010_async_with_aexit_awaits_and_suppresses
+import asyncio
+
+class Retry:
+    def __init__(self) -> None:
+        self.n = 0
+    async def __aenter__(self) -> "Retry":
+        self.n += 1
+        return self
+    async def __aexit__(self, et, ev, tb) -> bool:
+        await asyncio.sleep(0)
+        return et is not None and self.n < 3
+
+async def main() -> None:
+    r = Retry()
+    attempts = []
+    for _ in range(4):
+        async with r:
+            attempts.append(r.n)
+            raise ConnectionError("x")
+    print(attempts)
+
+try:
+    asyncio.run(main())
+except ConnectionError:
+    print("escaped on third")

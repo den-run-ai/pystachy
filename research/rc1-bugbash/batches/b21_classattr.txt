@@ -1,0 +1,245 @@
+#### t001_annotation_only_read_via_class
+class C:
+    x: int
+    def __init__(self) -> None:
+        self.x = 5
+
+print(C().x)
+try:
+    print(C.x)
+except AttributeError as e:
+    print("AttributeError", e)
+
+#### t002_read_before_init_assign
+class C:
+    def __init__(self, early: bool) -> None:
+        if early:
+            print(self.describe())
+        self.v = 3
+    def describe(self) -> str:
+        try:
+            return str(self.v)
+        except AttributeError:
+            return "no v yet"
+
+C(True)
+print(C(False).describe())
+
+#### t003_self_aug_reads_class_writes_instance
+class C:
+    x = 0
+    def inc(self) -> int:
+        self.x += 1
+        return self.x
+
+a = C()
+b = C()
+print(a.inc(), a.inc(), b.inc(), C.x)
+C.x = 100
+print(a.x, b.x, C().inc())
+
+#### t004_del_instance_reveals_class
+class C:
+    v = "class"
+
+c = C()
+c.v = "inst"
+print(c.v)
+del c.v
+print(c.v)
+try:
+    del c.v
+except AttributeError:
+    print("AttributeError")
+
+#### t005_annotated_mutable_class_attr
+from typing import ClassVar
+
+class C:
+    items: ClassVar[list[int]] = []
+    def add(self, x: int) -> None:
+        self.items.append(x)
+
+a = C()
+a.add(1)
+C().add(2)
+print(C.items, a.items is C.items)
+
+#### t006_subclass_own_attr_independent
+class Base:
+    n = 1
+
+class Sub(Base):
+    n = 10
+
+Base.n = 2
+print(Base.n, Sub.n, Sub().n)
+Sub.n = 20
+print(Base.n, Sub.n, Base().n)
+
+#### t007_instance_shadow_then_class_change
+class C:
+    color = "red"
+
+a = C()
+b = C()
+b.color = "blue"
+C.color = "green"
+print(a.color, b.color, C.color)
+
+#### t008_class_attr_used_in_method_default_and_body
+class Cfg:
+    limit = 3
+    def clip(self, xs: list[int]) -> list[int]:
+        return xs[:self.limit]
+
+c = Cfg()
+print(c.clip([1, 2, 3, 4, 5]))
+Cfg.limit = 1
+print(c.clip([1, 2, 3]))
+c.limit = 4
+print(c.clip([1, 2, 3, 4, 5]), Cfg.limit)
+
+#### t009_class_attr_bool_toggle
+class Flags:
+    debug = False
+
+def log(msg: str) -> None:
+    if Flags.debug:
+        print("DEBUG", msg)
+
+log("a")
+Flags.debug = True
+log("b")
+f = Flags()
+print(f.debug)
+
+#### t010_class_attr_float_int_rebind
+class Rate:
+    r = 0.5
+
+print(Rate.r * 4)
+Rate.r = 0.25
+print(Rate().r * 4)
+
+#### t011_class_attr_tuple_and_str_ops
+class Meta:
+    tags = ("a", "b")
+    name = "meta"
+
+Meta.tags = Meta.tags + ("c",)
+Meta.name = Meta.name.upper()
+print(Meta.tags, Meta.name, Meta().tags[-1])
+
+#### t012_class_attr_from_other_class_attr
+class A:
+    base = 10
+    double = base * 2
+    names = ["x", "y"]
+    count = len(names)
+
+print(A.base, A.double, A.count)
+A.base = 1
+print(A.double)
+
+#### t013_classmethod_sets_class_attr_read_by_instances
+class Conf:
+    mode = "dev"
+    @classmethod
+    def set_mode(cls, m: str) -> None:
+        cls.mode = m
+    def show(self) -> str:
+        return self.mode
+
+c = Conf()
+Conf.set_mode("prod")
+print(c.show(), Conf.mode)
+
+#### t014_staticmethod_reads_class_attr
+class K:
+    factor = 3
+    @staticmethod
+    def apply(x: int) -> int:
+        return x * K.factor
+
+print(K.apply(2))
+K.factor = 5
+print(K().apply(2))
+
+#### t015_property_reads_class_attr
+class P:
+    unit = "cm"
+    def __init__(self, v: int) -> None:
+        self.v = v
+    @property
+    def label(self) -> str:
+        return f"{self.v}{self.unit}"
+
+p = P(3)
+print(p.label)
+P.unit = "mm"
+print(p.label)
+
+#### t016_class_attr_none_then_method_sets_instance_then_class
+class Job:
+    owner = None
+    def claim(self, who: str) -> None:
+        self.owner = who
+
+j1 = Job()
+j2 = Job()
+j1.claim("a")
+print(j1.owner, j2.owner, Job.owner)
+Job.owner = "default"
+print(j1.owner, j2.owner)
+j2.claim("b")
+print(j2.owner, Job.owner)
+
+#### t017_nested_class_attr_access
+class Outer:
+    class Inner:
+        level = 2
+    level = Inner.level + 1
+
+print(Outer.level, Outer.Inner.level)
+Outer.Inner.level = 7
+print(Outer.Inner.level, Outer.level)
+
+#### t018_class_attr_in_comprehension_via_class_name
+class C:
+    k = 3
+
+print([C.k * i for i in range(3)])
+C.k = 1
+print([C.k * i for i in range(3)])
+
+#### t019_dataclass_classvar_and_field
+from dataclasses import dataclass
+from typing import ClassVar
+
+@dataclass
+class Pt:
+    dims: ClassVar[int] = 2
+    x: int = 0
+    y: int = 0
+
+p = Pt(1)
+Pt.dims = 3
+print(p, p.dims, Pt.dims)
+
+#### t020_enum_class_attr_alongside
+from enum import Enum
+
+class Color(Enum):
+    R = 1
+    G = 2
+
+class Palette:
+    default = Color.R
+    def pick(self) -> Color:
+        return self.default
+
+p = Palette()
+print(p.pick())
+Palette.default = Color.G
+print(p.pick().name)

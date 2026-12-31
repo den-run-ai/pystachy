@@ -1,0 +1,261 @@
+#### n001_class_comprehension_hidden_var
+class C:
+    k = 3
+    xs = [1, 2]
+    ys = [x * 2 for x in xs]
+
+print(C.ys)
+try:
+    class D:
+        k = 3
+        zs = [x * k for x in range(2)]
+    print(D.zs)
+except NameError as e:
+    print("NameError", e)
+
+#### n002_except_var_unbound_after
+def f() -> str:
+    e = "before"
+    try:
+        raise ValueError("x")
+    except ValueError as e:
+        pass
+    try:
+        return e
+    except UnboundLocalError:
+        return "unbound"
+
+print(f())
+
+#### n003_except_var_module_level
+err = 1
+try:
+    raise KeyError("k")
+except KeyError as err:
+    pass
+try:
+    print(err)
+except NameError:
+    print("NameError")
+
+#### n004_unbound_local
+x = 10
+def f() -> int:
+    try:
+        return x
+    finally:
+        pass
+    x = 5
+    return x
+
+try:
+    print(f())
+except UnboundLocalError as e:
+    print("UnboundLocalError", e)
+
+#### n005_walrus_comprehension_binds_outer
+def f() -> tuple[list[int], int]:
+    y = 0
+    vals = [y := x * 2 for x in range(4)]
+    return vals, y
+
+print(f())
+
+#### n006_del_then_read
+def f() -> str:
+    v = "a"
+    del v
+    try:
+        return v
+    except UnboundLocalError:
+        return "deleted"
+
+print(f())
+
+#### n007_class_lambda_class_var
+class C:
+    k = 5
+    get = staticmethod(lambda: 1)
+
+print(C.get())
+
+#### n008_default_arg_from_class_scope
+class C:
+    k = 4
+    def m(self, n: int = k) -> int:
+        return n * 2
+
+print(C().m(), C().m(1))
+
+#### n009_nonlocal_in_nested_loop_closure
+def f() -> list[int]:
+    out = []
+    total = 0
+    def add(v: int) -> None:
+        nonlocal total
+        total += v
+        out.append(total)
+    for i in range(4):
+        add(i)
+    return out
+
+print(f())
+
+#### n010_global_declared_in_function_created
+def setup() -> None:
+    global CONFIG
+    CONFIG = {"a": 1}
+
+setup()
+print(CONFIG)
+
+#### n011_loop_var_after_loop
+for i in range(3):
+    pass
+print(i)
+for j in []:
+    pass
+try:
+    print(j)
+except NameError:
+    print("NameError")
+
+#### n012_shadow_builtin
+def f() -> int:
+    len = 5
+    return len
+
+print(f(), len("ab"))
+list_ = list
+print(list_("ab"))
+
+#### n013_closure_sees_later_assignment
+def f():
+    def g():
+        return val
+    val = 3
+    return g()
+
+print(f())
+
+#### n014_closure_before_assignment_nameerror
+def f():
+    def g():
+        return val
+    try:
+        r = g()
+    except NameError as e:
+        r = "NameError"
+    val = 3
+    return r
+
+print(f())
+
+#### n015_comprehension_shadow_param
+def f(x: int) -> tuple[list[int], int]:
+    ys = [x for x in range(3)]
+    return ys, x
+
+print(f(99))
+
+#### n016_generator_except_var
+def g():
+    try:
+        raise ValueError("v")
+    except ValueError as e:
+        yield str(e)
+    yield "after"
+
+print(list(g()))
+
+#### n017_class_var_vs_global
+x = "global"
+class C:
+    x = "class"
+    def m(self) -> str:
+        return x
+
+print(C().m(), C.x)
+
+#### n018_nested_class_scope
+class Outer:
+    v = 1
+    class Inner:
+        try:
+            w = v
+        except NameError:
+            w = -1
+
+print(Outer.Inner.w)
+
+#### n019_exception_name_reuse_loop
+def f() -> list[str]:
+    out = []
+    for i in range(3):
+        try:
+            if i % 2:
+                raise ValueError(str(i))
+        except ValueError as ex:
+            out.append(str(ex))
+    return out
+
+print(f())
+
+#### n020_star_assignment_scope
+def f():
+    a, *b = "xyz"
+    *c, d = [1, 2, 3]
+    return a, b, c, d
+
+print(f())
+
+#### n021_listcomp_closure_capture_iter_var
+fs = [lambda: x for x in range(3)]
+print([f() for f in fs])
+gs = [(lambda y: lambda: y)(x) for x in range(3)]
+print([g() for g in gs])
+
+#### n022_conditional_def
+import sys
+if len(sys.argv) > 5:
+    def h() -> str:
+        return "many"
+else:
+    def h() -> str:
+        return "few"
+print(h())
+
+#### n023_redefine_function
+def f() -> int:
+    return 1
+a = f()
+def f() -> int:
+    return 2
+print(a, f())
+
+#### n024_augassign_global_list_vs_rebind
+xs = [1]
+def mutate() -> None:
+    xs.append(2)
+def rebind() -> None:
+    global xs
+    xs = xs + [3]
+mutate()
+rebind()
+print(xs)
+
+#### n025_try_finally_variable_state
+def f() -> list[str]:
+    log = []
+    state = "init"
+    try:
+        state = "body"
+        raise RuntimeError
+    except RuntimeError:
+        log.append(state)
+        state = "handled"
+    finally:
+        log.append(state)
+    return log
+
+print(f())

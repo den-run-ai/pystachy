@@ -1,0 +1,353 @@
+#### e001_strenum_auto
+from enum import StrEnum, auto
+
+class Color(StrEnum):
+    RED = auto()
+    DARK_BLUE = auto()
+
+print(Color.RED, Color.DARK_BLUE.value, Color("red") is Color.RED, f"{Color.RED}!", Color.RED + "x")
+
+#### e002_intflag_ops
+from enum import IntFlag
+
+class Perm(IntFlag):
+    R = 4
+    W = 2
+    X = 1
+
+p = Perm.R | Perm.W
+print(p, Perm.W in p, Perm.X in p, int(p), p & Perm.W, bool(p & Perm.X))
+
+#### e003_enum_methods_classattr
+from enum import Enum
+
+class Planet(Enum):
+    MERCURY = (3.3e23, 2.4397e6)
+    EARTH = (5.976e24, 6.37814e6)
+    def __init__(self, mass: float, radius: float) -> None:
+        self.mass = mass
+        self.radius = radius
+    def gravity(self) -> float:
+        return 6.673e-11 * self.mass / (self.radius * self.radius)
+
+print(round(Planet.EARTH.gravity(), 3), Planet.MERCURY.radius)
+
+#### e004_enum_compare_is
+from enum import Enum, IntEnum
+
+class A(Enum):
+    X = 1
+class B(IntEnum):
+    X = 1
+
+print(A.X == 1, B.X == 1, A.X is A(1), B.X < 2, sorted([B.X, 0]), A.X.name, repr(A.X))
+
+#### e005_dataclass_kw_only_slots
+from dataclasses import dataclass, field
+
+@dataclass(kw_only=True)
+class Opts:
+    width: int = 80
+    tags: list[str] = field(default_factory=list)
+
+@dataclass(slots=True)
+class P:
+    x: int
+    y: int = 0
+
+o = Opts(width=10)
+o.tags.append("a")
+print(o, P(1), P(2, 3).y)
+
+#### e006_dataclass_inheritance_eq
+from dataclasses import dataclass
+
+@dataclass
+class A:
+    x: int
+
+@dataclass
+class B(A):
+    y: int = 0
+
+print(B(1, 2), A(1) == A(1), B(1) == B(1, 0), A(1) == B(1))
+
+#### e007_dataclass_fields_asdict_nested
+from dataclasses import dataclass, fields, astuple, asdict
+
+@dataclass
+class In:
+    a: int
+
+@dataclass
+class Out:
+    name: str
+    inner: In
+
+o = Out("n", In(5))
+print([f.name for f in fields(o)], astuple(o), asdict(o), o)
+
+#### e008_classmethod_reads_subclass_attr
+class A:
+    factor = 2
+    @classmethod
+    def scale(cls, x: int) -> int:
+        return x * cls.factor
+
+class B(A):
+    factor = 10
+
+class C(B):
+    pass
+
+print(A.scale(3), B.scale(3), C.scale(3), C().scale(1))
+
+#### e009_property_overrides_classattr
+class Base:
+    size = 1
+    def area(self) -> int:
+        return self.size * self.size
+
+class Dyn(Base):
+    def __init__(self, n: int) -> None:
+        self.n = n
+    @property
+    def size(self) -> int:
+        return self.n + 1
+
+print(Base().area(), Dyn(2).area())
+
+#### e010_class_attr_none_then_set_through_class
+class Svc:
+    client = None
+    retries = 3
+
+print(Svc.client, Svc().client)
+Svc.client = "conn"
+s = Svc()
+print(Svc.client, s.client, s.retries)
+
+#### e011_class_attr_label_augmented
+class Ver:
+    major = 1
+    minor = 2
+    label = "v"
+    label += str(major)
+    label += "." + str(minor)
+    major += 10
+
+print(Ver.label, Ver.major, Ver().label)
+
+#### e012_class_in_function_runs_once_reflection
+def make():
+    class Settings:
+        level = 1
+        name = "s"
+    s = Settings()
+    print(getattr(s, "level"), getattr(s, "missing", "dflt"))
+    setattr(s, "level", 5)
+    print(s.level, Settings.level, hasattr(s, "name"))
+
+make()
+
+#### e013_multiple_inheritance_mixin_no_conflict
+class JsonMixin:
+    def to_json(self) -> str:
+        return "{" + ", ".join(f'"{k}": {v!r}' for k, v in sorted(self.fields().items())) + "}"
+
+class Model:
+    def __init__(self, a: int, b: str) -> None:
+        self.a = a
+        self.b = b
+    def fields(self) -> dict[str, object]:
+        return {"a": self.a, "b": self.b}
+
+class User(Model, JsonMixin):
+    pass
+
+print(User(1, "x").to_json())
+
+#### e014_super_chain_kwargs
+class A:
+    def __init__(self, **kw: int) -> None:
+        self.a = kw.get("a", 0)
+
+class B(A):
+    def __init__(self, b: int, **kw: int) -> None:
+        super().__init__(**kw)
+        self.b = b
+
+x = B(2, a=1)
+print(x.a, x.b, B(3).a)
+
+#### e015_eq_hash_inheritance
+class P:
+    def __init__(self, x: int) -> None:
+        self.x = x
+    def __eq__(self, o: object) -> bool:
+        return isinstance(o, P) and o.x == self.x
+    def __hash__(self) -> int:
+        return hash(self.x)
+
+class Q(P):
+    pass
+
+print(P(1) == Q(1), Q(1) == P(1), len({P(1), Q(1), P(2)}), P(1) != Q(2))
+
+#### e016_lt_reflected_sort
+class V:
+    def __init__(self, n: int) -> None:
+        self.n = n
+    def __lt__(self, o: "V") -> bool:
+        return self.n < o.n
+    def __repr__(self) -> str:
+        return f"V{self.n}"
+
+vs = [V(3), V(1), V(2)]
+print(sorted(vs), max(vs), min(vs), V(1) > V(0))
+
+#### e017_star_gen_too_many
+def f(a, b):
+    return a + b
+
+def gen(n):
+    for i in range(n):
+        yield i
+
+for n in (2, 3, 1):
+    try:
+        print(f(*gen(n)))
+    except TypeError as e:
+        print("TypeError", e)
+
+#### e018_star_iter_partially_consumed
+def f(a, b, c):
+    return [a, b, c]
+
+it = iter([1, 2, 3, 4])
+next(it)
+print(f(*it))
+
+#### e019_star_dict_items_and_map_str
+def f(a, b):
+    return f"{a}|{b}"
+
+d = {"x": 1, "y": 2}
+print(f(*d.items()))
+print(*map(str, [1, 2, 3]), sep="+")
+print(max(*map(len, ["a", "bbb", "cc"])))
+
+#### e020_star_mixed_positions
+def f(a, b, c, d, e):
+    return (a, b, c, d, e)
+
+print(f(0, *map(int, "12"), *zip("a", "b"), 9))
+print(f(*(1, 2), *range(3)))
+
+#### e021_star_self_iterator_class
+class Cnt:
+    def __init__(self, n: int) -> None:
+        self.i = 0
+        self.n = n
+    def __iter__(self) -> "Cnt":
+        return self
+    def __next__(self) -> int:
+        if self.i >= self.n:
+            raise StopIteration
+        self.i += 1
+        return self.i
+
+def f(a: int, b: int, c: int) -> int:
+    return a * b * c
+
+print(f(*Cnt(3)))
+print(*Cnt(4))
+
+#### e022_star_len_lies
+class Liar:
+    def __len__(self) -> int:
+        return 10
+    def __iter__(self):
+        yield "a"
+        yield "b"
+
+def f(x, y):
+    return x + y
+
+print(f(*Liar()), list(Liar()), len(list(Liar())))
+
+#### e023_star_into_kwonly_and_defaults
+def f(a, b=5, *, c=7):
+    return a + b + c
+
+xs = [1]
+ys = [1, 2]
+print(f(*xs), f(*ys), f(*ys, c=0))
+
+#### e024_star_in_method_call
+class Calc:
+    def add(self, a: int, b: int) -> int:
+        return a + b
+
+c = Calc()
+print(c.add(*map(int, ["4", "5"])), c.add(*[1, 2]), Calc.add(c, *(3, 4)))
+
+#### e025_star_into_constructor
+class P:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+pts = [P(*xy) for xy in zip([1, 2], [3, 4])]
+print([(p.x, p.y) for p in pts])
+
+#### e026_int_to_bytes_kw
+import sys
+n = 0x1234
+print(n.to_bytes(length=2, byteorder="big"), n.to_bytes(2, byteorder="little"), n.to_bytes(4, sys.byteorder) == n.to_bytes(4, "little"))
+print(int.from_bytes(bytes=b"\x12\x34", byteorder="big"))
+
+#### e027_dict_kwargs_unannotated_func
+def config(**kw):
+    d = dict(host="h", port=1)
+    d.update(kw)
+    return d
+
+print(config(port=8080, debug="yes"))
+
+#### e028_counter_kwargs_ops
+from collections import Counter
+a = Counter(x=3, y=1)
+b = Counter(x=1, z=2)
+print(sorted((a + b).items()), sorted((a - b).items()), sorted((a | b).items()), sorted((a & b).items()))
+
+#### e029_enum_in_dataclass_default
+from dataclasses import dataclass
+from enum import Enum
+
+class St(Enum):
+    NEW = "new"
+    OLD = "old"
+
+@dataclass
+class Rec:
+    name: str
+    st: St = St.NEW
+
+r = Rec("a")
+r2 = Rec("b", St.OLD)
+print(r, r2.st.value, r.st is St.NEW)
+
+#### e030_slots_class_attr_readonly
+class P:
+    __slots__ = ("x",)
+    kind = "point"
+    def __init__(self, x: int) -> None:
+        self.x = x
+
+p = P(1)
+print(p.kind, P.kind)
+try:
+    p.kind = "other"
+except AttributeError as e:
+    print("AttributeError")

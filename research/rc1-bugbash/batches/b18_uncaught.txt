@@ -1,0 +1,149 @@
+#### z001_uncaught_in_asyncio_run
+import asyncio
+
+async def main() -> None:
+    print("start")
+    await asyncio.sleep(0)
+    raise ValueError("escaped main")
+
+asyncio.run(main())
+
+#### z002_uncaught_from_task
+import asyncio
+
+async def child() -> int:
+    await asyncio.sleep(0)
+    raise KeyError("child key")
+
+async def main() -> None:
+    t = asyncio.create_task(child())
+    print("waiting")
+    await t
+
+asyncio.run(main())
+
+#### z003_sys_exit_in_coroutine
+import asyncio
+import sys
+
+async def main() -> None:
+    print("before exit")
+    await asyncio.sleep(0)
+    sys.exit(3)
+
+asyncio.run(main())
+print("never")
+
+#### z004_uncaught_timeout
+import asyncio
+
+async def main() -> None:
+    print("go")
+    await asyncio.wait_for(asyncio.sleep(1), 0.01)
+
+asyncio.run(main())
+
+#### z005_uncaught_cancelled
+import asyncio
+
+async def main() -> None:
+    t = asyncio.create_task(asyncio.sleep(1))
+    await asyncio.sleep(0)
+    t.cancel()
+    print("awaiting cancelled")
+    await t
+
+asyncio.run(main())
+
+#### z006_uncaught_from_async_gen
+import asyncio
+
+async def gen():
+    yield 1
+    raise RuntimeError("gen broke")
+
+async def main() -> None:
+    async for v in gen():
+        print("got", v)
+
+asyncio.run(main())
+
+#### z007_uncaught_gather
+import asyncio
+
+async def bad(n: int) -> int:
+    await asyncio.sleep(0)
+    raise ZeroDivisionError(f"bad {n}")
+
+async def main() -> None:
+    print(await asyncio.gather(bad(1), bad(2)))
+
+asyncio.run(main())
+
+#### z008_sys_exit_string
+import sys
+print("out")
+sys.exit("fatal: message")
+
+#### z009_uncaught_custom_exc_args
+class AppError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(code, msg)
+
+print("x")
+raise AppError(5, "five")
+
+#### z010_uncaught_stopiteration_value_in_coroutine
+class W:
+    def __await__(self):
+        yield
+        return 1
+
+async def f() -> int:
+    return await W()
+
+c = f()
+c.send(None)
+c.send(None)
+
+#### z011_uncaught_exc_str_override
+class E(Exception):
+    def __str__(self) -> str:
+        return "custom text"
+
+print("before")
+raise E()
+
+#### z012_uncaught_keyerror_tuple
+d = {(1, 2): "a"}
+print(d[(1, 2)])
+print(d[(3, 4)])
+
+#### z013_exit_in_finally_of_task
+import asyncio
+import sys
+
+async def main() -> None:
+    try:
+        await asyncio.sleep(0)
+        raise ValueError("v")
+    finally:
+        print("finally")
+        sys.exit(4)
+
+asyncio.run(main())
+
+#### z014_uncaught_queue_empty
+import asyncio
+
+async def main() -> None:
+    q: asyncio.Queue[int] = asyncio.Queue()
+    print("empty?", q.empty())
+    q.get_nowait()
+
+asyncio.run(main())
+
+#### z015_uncaught_to_bytes
+n = 300
+print(n.to_bytes(2, "big"))
+print(n.to_bytes(1, "big"))

@@ -1,0 +1,220 @@
+#### v001_coroutine_recursion_500
+import asyncio
+
+async def depth(n: int) -> int:
+    if n == 0:
+        return 0
+    return 1 + await depth(n - 1)
+
+print(asyncio.run(depth(500)))
+
+#### v002_coroutine_recursion_900_with_sleep
+import asyncio
+
+async def depth(n: int) -> int:
+    if n == 0:
+        await asyncio.sleep(0)
+        return 0
+    return 1 + await depth(n - 1)
+
+print(asyncio.run(depth(900)))
+
+#### v003_async_gen_recursion_depth
+import asyncio
+
+async def nest(n: int):
+    if n == 0:
+        yield 0
+        return
+    async for v in nest(n - 1):
+        yield v + 1
+
+async def main() -> None:
+    print([v async for v in nest(150)])
+
+asyncio.run(main())
+
+#### v004_ten_thousand_tasks
+import asyncio
+
+async def w(i: int, acc: list[int]) -> None:
+    await asyncio.sleep(0)
+    acc[0] += i
+
+async def main() -> None:
+    acc = [0]
+    tasks = [asyncio.create_task(w(i, acc)) for i in range(10000)]
+    await asyncio.gather(*tasks)
+    print(acc[0])
+
+asyncio.run(main())
+
+#### v005_many_timers
+import asyncio
+
+async def w(i: int, out: list[int]) -> None:
+    await asyncio.sleep((i % 5) * 0.001)
+    out.append(i % 5)
+
+async def main() -> None:
+    out: list[int] = []
+    await asyncio.gather(*[w(i, out) for i in range(500)])
+    print(len(out), out[:5], sorted(set(out)))
+
+asyncio.run(main())
+
+#### v006_queue_throughput
+import asyncio
+
+async def prod(q: asyncio.Queue[int], n: int) -> None:
+    for i in range(n):
+        await q.put(i)
+
+async def cons(q: asyncio.Queue[int], n: int) -> int:
+    s = 0
+    for _ in range(n):
+        s += await q.get()
+    return s
+
+async def main() -> None:
+    q: asyncio.Queue[int] = asyncio.Queue(maxsize=8)
+    _, s = await asyncio.gather(prod(q, 20000), cons(q, 20000))
+    print(s)
+
+asyncio.run(main())
+
+#### v007_long_lived_coroutines_with_lists
+import asyncio
+
+async def holder(i: int) -> int:
+    data = [str(j) * 3 for j in range(200)]
+    await asyncio.sleep(0)
+    blob = "".join(data)
+    await asyncio.sleep(0)
+    return len(blob) + i
+
+async def main() -> None:
+    rs = await asyncio.gather(*[holder(i) for i in range(300)])
+    print(sum(rs), rs[:3])
+
+asyncio.run(main())
+
+#### v008_async_gen_many_items
+import asyncio
+
+async def gen(n: int):
+    for i in range(n):
+        if i % 1000 == 0:
+            await asyncio.sleep(0)
+        yield i
+
+async def main() -> None:
+    t = 0
+    async for v in gen(200000):
+        t += v
+    print(t)
+
+asyncio.run(main())
+
+#### v009_generator_recursion_yield_from
+def walk(n):
+    if n == 0:
+        yield 0
+        return
+    yield n
+    yield from walk(n - 1)
+
+print(sum(walk(400)))
+
+#### v010_cancel_many
+import asyncio
+
+async def sleeper() -> None:
+    await asyncio.sleep(10)
+
+async def main() -> None:
+    ts = [asyncio.create_task(sleeper()) for _ in range(1000)]
+    await asyncio.sleep(0)
+    for t in ts:
+        t.cancel()
+    rs = await asyncio.gather(*ts, return_exceptions=False) if False else None
+    done = 0
+    for t in ts:
+        try:
+            await t
+        except asyncio.CancelledError:
+            done += 1
+    print(done)
+
+asyncio.run(main())
+
+#### v011_exception_chain_deep_coroutines
+import asyncio
+
+async def layer(n: int) -> None:
+    if n == 0:
+        raise ValueError("bottom")
+    try:
+        await layer(n - 1)
+    except ValueError as e:
+        raise ValueError(f"{n}") from e
+
+async def main() -> None:
+    try:
+        await layer(50)
+    except ValueError as e:
+        print(e)
+
+asyncio.run(main())
+
+#### v012_big_string_building_async
+import asyncio
+
+async def piece(i: int) -> str:
+    await asyncio.sleep(0)
+    return chr(97 + i % 26) * (i % 7)
+
+async def main() -> None:
+    parts = await asyncio.gather(*[piece(i) for i in range(3000)])
+    s = "".join(parts)
+    print(len(s), s[:20], s.count("a"))
+
+asyncio.run(main())
+
+#### v013_dict_heavy_inference
+def build(n):
+    d = {}
+    for i in range(n):
+        k = i % 97
+        if k not in d:
+            d[k] = []
+        d[k].append(i)
+    return sum(len(v) for v in d.values()), len(d), d[5][:3]
+
+print(build(50000))
+
+#### v014_class_instances_many_gc
+class Node:
+    def __init__(self, v, nxt):
+        self.v = v
+        self.nxt = nxt
+
+def chain(n):
+    head = None
+    for i in range(n):
+        head = Node(i, head)
+    total = 0
+    while head is not None:
+        total += head.v
+        head = head.nxt
+    return total
+
+print(chain(100000))
+
+#### v015_set_subclass_many
+class Bag(set):
+    def heavy(self):
+        return sum(self)
+
+bags = [Bag(range(i, i + 10)) for i in range(2000)]
+print(sum(b.heavy() for b in bags), len(bags[-1]))

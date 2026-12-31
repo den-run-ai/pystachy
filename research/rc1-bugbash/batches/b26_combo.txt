@@ -1,0 +1,345 @@
+#### cb01_nonlocal_shared_between_tasks
+import asyncio
+
+async def main() -> None:
+    count = 0
+    async def inc() -> None:
+        nonlocal count
+        for _ in range(3):
+            c = count
+            await asyncio.sleep(0)
+            count = c + 1
+    await asyncio.gather(inc(), inc())
+    print(count)
+
+asyncio.run(main())
+
+#### cb02_closure_late_bind_before_run
+import asyncio
+
+async def main() -> None:
+    msg = "first"
+    async def show() -> str:
+        return msg
+    c = show()
+    msg = "second"
+    print(await c)
+
+asyncio.run(main())
+
+#### cb03_generic_class_async_method
+import asyncio
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    def __init__(self, v: T) -> None:
+        self.v = v
+    async def get(self) -> T:
+        await asyncio.sleep(0)
+        return self.v
+
+async def main() -> None:
+    print(await Box(3).get() + 1, (await Box("a").get()).upper())
+
+asyncio.run(main())
+
+#### cb04_protocol_async
+import asyncio
+from typing import Protocol
+
+class Source(Protocol):
+    async def read(self) -> str: ...
+
+class A:
+    async def read(self) -> str:
+        await asyncio.sleep(0)
+        return "a"
+
+class B:
+    async def read(self) -> str:
+        return "b"
+
+async def collect(srcs: list[Source]) -> str:
+    return "".join([await s.read() for s in srcs])
+
+print(asyncio.run(collect([A(), B(), A()])))
+
+#### cb05_namedtuple_async
+import asyncio
+from typing import NamedTuple
+
+class Res(NamedTuple):
+    name: str
+    code: int
+
+async def get(n: str) -> Res:
+    await asyncio.sleep(0)
+    return Res(n, len(n))
+
+async def main() -> None:
+    rs = await asyncio.gather(get("ab"), get("c"))
+    print(rs, [r.code for r in rs], rs[0].name)
+
+asyncio.run(main())
+
+#### cb06_dataclass_async_classattr
+import asyncio
+from dataclasses import dataclass
+
+@dataclass
+class Worker:
+    name: str
+    done: int = 0
+    total_done = 0
+    async def work(self, n: int) -> None:
+        for _ in range(n):
+            await asyncio.sleep(0)
+            self.done += 1
+            Worker.total_done += 1
+
+async def main() -> None:
+    ws = [Worker("a"), Worker("b")]
+    await asyncio.gather(ws[0].work(2), ws[1].work(3))
+    print(ws, Worker.total_done)
+
+asyncio.run(main())
+
+#### cb07_global_in_coroutine
+import asyncio
+
+log = []
+state = 0
+
+async def step(k: int) -> None:
+    global state
+    await asyncio.sleep(0)
+    state = state * 10 + k
+    log.append(state)
+
+async def main() -> None:
+    await asyncio.gather(step(1), step(2), step(3))
+    print(state, log)
+
+asyncio.run(main())
+
+#### cb08_generator_inside_coroutine_closure
+import asyncio
+
+async def main() -> None:
+    base = 10
+    def gen(n: int):
+        for i in range(n):
+            yield base + i
+    vals = []
+    for v in gen(3):
+        await asyncio.sleep(0)
+        vals.append(v)
+    base = 100
+    vals.extend(gen(2))
+    print(vals)
+
+asyncio.run(main())
+
+#### cb09_async_comprehension_closure_lambda
+import asyncio
+
+async def nums(n: int):
+    for i in range(n):
+        yield i
+
+async def main() -> None:
+    fs = [lambda x, i=i: x * i async for i in nums(3)]
+    print([f(10) for f in fs])
+
+asyncio.run(main())
+
+#### cb10_enum_in_async_state_machine
+import asyncio
+from enum import Enum
+
+class St(Enum):
+    A = 1
+    B = 2
+    C = 3
+
+async def advance(s: St) -> St:
+    await asyncio.sleep(0)
+    return St(s.value % 3 + 1)
+
+async def main() -> None:
+    s = St.A
+    seen = []
+    for _ in range(4):
+        s = await advance(s)
+        seen.append(s.name)
+    print(seen)
+
+asyncio.run(main())
+
+#### cb11_exception_class_unannotated_in_task
+import asyncio
+
+class JobError(Exception):
+    def __init__(self, job, reason):
+        super().__init__(f"{job}: {reason}")
+        self.job = job
+
+async def job(n: int) -> int:
+    await asyncio.sleep(0)
+    if n == 2:
+        raise JobError(n, "bad input")
+    return n
+
+async def main() -> None:
+    for n in range(3):
+        t = asyncio.create_task(job(n))
+        try:
+            print(await t)
+        except JobError as e:
+            print("failed", e.job, e, e.args)
+
+asyncio.run(main())
+
+#### cb12_star_map_into_coroutine
+import asyncio
+
+async def add3(a: int, b: int, c: int) -> int:
+    await asyncio.sleep(0)
+    return a + b + c
+
+async def main() -> None:
+    print(await add3(*map(int, "123")), await add3(*range(3)))
+
+asyncio.run(main())
+
+#### cb13_runtime_format_in_coroutine
+import asyncio
+
+async def render(tmpl: str, *vals: int) -> str:
+    await asyncio.sleep(0)
+    return tmpl.format(*vals)
+
+async def main() -> None:
+    print(await render("{}+{}={}", 1, 2, 3), await render("{1}{0}", 7, 8))
+
+asyncio.run(main())
+
+#### cb14_to_bytes_in_async_pipeline
+import asyncio
+
+async def encode(n: int) -> bytes:
+    await asyncio.sleep(0)
+    return n.to_bytes(2, "little")
+
+async def main() -> None:
+    parts = await asyncio.gather(encode(1), encode(258), encode(65535))
+    blob = b"".join(parts)
+    print(blob, [int.from_bytes(blob[i:i + 2], "little") for i in range(0, 6, 2)])
+
+asyncio.run(main())
+
+#### cb15_set_subclass_in_async
+import asyncio
+
+class Seen(set):
+    def mark(self, x):
+        new = x not in self
+        self.add(x)
+        return new
+
+async def visit(seen: Seen, x: int) -> bool:
+    await asyncio.sleep(0)
+    return seen.mark(x)
+
+async def main() -> None:
+    s = Seen()
+    print(await asyncio.gather(*[visit(s, x) for x in [1, 2, 1, 3, 2]]), sorted(s))
+
+asyncio.run(main())
+
+#### cb16_calendar_in_async
+import asyncio
+import calendar
+
+async def days(y: int, m: int) -> int:
+    await asyncio.sleep(0)
+    return calendar.monthrange(y, m)[1]
+
+async def main() -> None:
+    print(await asyncio.gather(*[days(2024, m) for m in range(1, 13)]))
+
+asyncio.run(main())
+
+#### cb17_inference_unannotated_async_dict_lists
+import asyncio
+
+async def tag(x):
+    await asyncio.sleep(0)
+    return "even" if x % 2 == 0 else "odd"
+
+async def main():
+    groups = {}
+    for x in range(6):
+        k = await tag(x)
+        if k not in groups:
+            groups[k] = []
+        groups[k].append(x)
+    print(groups)
+
+asyncio.run(main())
+
+#### cb18_property_async_backing
+import asyncio
+
+class Cache:
+    def __init__(self) -> None:
+        self._v: int | None = None
+    @property
+    def ready(self) -> bool:
+        return self._v is not None
+    async def load(self) -> int:
+        if self._v is None:
+            await asyncio.sleep(0)
+            self._v = 42
+        return self._v
+
+async def main() -> None:
+    c = Cache()
+    print(c.ready, await c.load(), c.ready, await c.load())
+
+asyncio.run(main())
+
+#### cb19_staticmethod_async
+import asyncio
+
+class U:
+    @staticmethod
+    async def double(x: int) -> int:
+        await asyncio.sleep(0)
+        return 2 * x
+
+async def main() -> None:
+    print(await U.double(4), await U().double(5))
+
+asyncio.run(main())
+
+#### cb20_async_gen_in_class_with_classattr
+import asyncio
+
+class Ticker:
+    step = 2
+    async def ticks(self, n: int):
+        for i in range(n):
+            await asyncio.sleep(0)
+            yield i * self.step
+
+async def main() -> None:
+    t = Ticker()
+    a = [x async for x in t.ticks(3)]
+    Ticker.step = 5
+    b = [x async for x in t.ticks(3)]
+    print(a, b)
+
+asyncio.run(main())

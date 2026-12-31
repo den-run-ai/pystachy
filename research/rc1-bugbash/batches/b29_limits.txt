@@ -1,0 +1,148 @@
+#### lim01_yield_in_try_async_gen
+import asyncio
+
+async def g():
+    try:
+        yield 1
+    finally:
+        print("cleanup")
+
+async def main() -> None:
+    async for v in g():
+        print(v)
+
+asyncio.run(main())
+
+#### lim02_yield_in_async_with_gen
+import asyncio
+
+class CM:
+    async def __aenter__(self) -> "CM":
+        return self
+    async def __aexit__(self, et, ev, tb) -> None:
+        print("exit")
+
+async def g():
+    async with CM():
+        yield 1
+
+async def main() -> None:
+    async for v in g():
+        print(v)
+
+asyncio.run(main())
+
+#### lim03_stored_async_gen
+import asyncio
+
+async def g():
+    yield 1
+    yield 2
+
+async def main() -> None:
+    it = g()
+    print(await it.__anext__())
+    async for v in it:
+        print(v)
+
+asyncio.run(main())
+
+#### lim04_taskgroup
+import asyncio
+
+async def job(n: int) -> int:
+    await asyncio.sleep(0)
+    return n
+
+async def main() -> None:
+    async with asyncio.TaskGroup() as tg:
+        t1 = tg.create_task(job(1))
+        t2 = tg.create_task(job(2))
+    print(t1.result() + t2.result())
+
+asyncio.run(main())
+
+#### lim05_gather_return_exceptions
+import asyncio
+
+async def bad() -> int:
+    raise ValueError("x")
+
+async def good() -> int:
+    return 1
+
+async def main() -> None:
+    r = await asyncio.gather(good(), bad(), return_exceptions=True)
+    print([type(x).__name__ for x in r])
+
+asyncio.run(main())
+
+#### lim06_gather_different_types
+import asyncio
+
+async def a() -> int:
+    return 1
+
+async def b() -> str:
+    return "b"
+
+async def main() -> None:
+    x, y = await asyncio.gather(a(), b())
+    print(x, y)
+
+asyncio.run(main())
+
+#### lim07_async_gen_asend
+import asyncio
+
+async def g():
+    v = yield 1
+    yield v
+
+async def main() -> None:
+    it = g()
+    print(await it.asend(None))
+    print(await it.asend(5))
+
+asyncio.run(main())
+
+#### lim08_to_thread_executor
+import asyncio
+
+def blocking(x: int) -> int:
+    return x * 2
+
+async def main() -> None:
+    print(await asyncio.to_thread(blocking, 4))
+
+asyncio.run(main())
+
+#### lim09_types_coroutine
+import types
+
+@types.coroutine
+def legacy():
+    yield
+
+async def main() -> int:
+    await legacy()
+    return 1
+
+c = main()
+c.send(None)
+try:
+    c.send(None)
+except StopIteration as e:
+    print(e.value)
+
+#### lim10_list_of_async_genexp
+import asyncio
+
+async def main() -> None:
+    async def nums():
+        yield 1
+        yield 2
+    ag = (x async for x in nums())
+    print(sum([x async for x in ag]))
+
+asyncio.run(main())

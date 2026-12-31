@@ -1,0 +1,67 @@
+#### tb01_from_bytes_long_leading_zeros
+print(int.from_bytes(b"\x00" * 50 + b"\x01", "big"))
+print(int.from_bytes(b"\x01" + b"\x00" * 50, "little"))
+print(int.from_bytes(bytes(9), "big"), int.from_bytes(bytes(100), "little", signed=True))
+
+#### tb02_to_bytes_long_length
+b = (1).to_bytes(20, "big")
+print(len(b), b[-1], b[:3])
+c = (258).to_bytes(16, "little")
+print(c[:3], len(c), c.hex())
+
+#### tb03_signed_long_ff
+b = (-1).to_bytes(16, "big", signed=True)
+print(b.hex(), int.from_bytes(b, "big", signed=True))
+print(int.from_bytes(b"\xff" * 12 + b"\xfe", "big", signed=True))
+print((-2).to_bytes(10, "little", signed=True).hex())
+
+#### tb04_from_bytes_9_bytes_fit
+for b in [b"\x00\x7f\xff\xff\xff\xff\xff\xff\xff", b"\xff\x80\x00\x00\x00\x00\x00\x00\x00"]:
+    try:
+        print(int.from_bytes(b, "big", signed=True))
+    except OverflowError as e:
+        print("OverflowError", e)
+
+#### tb05_unsigned_8_bytes_boundary
+for b in [b"\x7f\xff\xff\xff\xff\xff\xff\xff", b"\x80\x00\x00\x00\x00\x00\x00\x00"]:
+    try:
+        print(int.from_bytes(b, "big"))
+    except OverflowError as e:
+        print("OverflowError", e)
+print(int.from_bytes(b"\x80\x00\x00\x00\x00\x00\x00\x00", "big", signed=True))
+
+#### tb06_to_bytes_min_int64
+n = -(2**62) * 2
+print(n.to_bytes(8, "big", signed=True).hex(), n.to_bytes(9, "big", signed=True).hex())
+try:
+    n.to_bytes(8, "big")
+except OverflowError as e:
+    print("OverflowError", e)
+
+#### tb07_to_bytes_max_unsigned_fit
+n = 2**63 - 1
+print(n.to_bytes(8, "big").hex(), n.to_bytes(8, "little", signed=True).hex(), n.to_bytes(12, "big").hex())
+
+#### tb08_from_bytes_memoryless_sources
+import array
+print(int.from_bytes(array.array("B", [1, 2]).tobytes(), "big"))
+print(int.from_bytes(bytearray(b"\x00" * 10 + b"\x05"), "big"))
+print(int.from_bytes(list(range(1, 4)), "little"))
+
+#### tb09_to_bytes_zero_lengths
+print((0).to_bytes(0, "big"), (0).to_bytes(0, "little", signed=True))
+for n in [1, -1]:
+    try:
+        print(n.to_bytes(0, "big", signed=True))
+    except OverflowError as e:
+        print("OverflowError", e)
+
+#### tb10_negative_length
+try:
+    (1).to_bytes(-1, "big")
+except ValueError as e:
+    print("ValueError", e)
+try:
+    int.from_bytes(b"\x01", "sideways")
+except ValueError as e:
+    print("ValueError", e)
