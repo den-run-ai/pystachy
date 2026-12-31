@@ -1,20 +1,12 @@
 ## Native runtime coverage
 
-Commit `cb51df54dad748de1d631d2fb880ae9123066d62`: lines **90.5%** (4985 of 5510) and branches **76.0%** (4463 of 5874) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.2%, regions 86.1%. `pys_init` ran 9321 times: the program runs whose profiles were written.
+Commit `3376efb9e9f8575d0592f400baf2fa0c172c8d5e`: lines **90.5%** (4985 of 5510) and branches **76.0%** (4463 of 5874) of `runtime.c` (with the `ryu/` and `mpz/` files it includes), `pyembed.c` and `pyext.c`, as clang's source-based coverage counts them; functions 92.2%, regions 86.1%. `pys_init` ran 9321 times: the program runs whose profiles were written.
 Programs built by the native compiler against an instrumented runtime; `runtime.py`, compiled by Pystachy, is not measured, nor are the C probes. The compiler's own coverage is the [hosted compiler coverage](https://github.com/den-run-ai/pystachy/blob/badges/coverage.md).
 
 | Suite | Runs | Checks | Time |
 |---|---|---|---:|
-| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 12299 passed, 0 failed | 3694 s |
-| ffi | `tests/ffi/run.sh`, AOT and extension modules | 152 passed, 0 failed | 135 s |
-
-### Changed since 460ba50f80d9290f3b1d89248ac190bac8f73a24 (merge base `460ba50f80d9`)
-
-Changed lines of code: 126 of 131 run (96.2%); their branches: 165 of 224 taken (73.7%).
-
-| File | Lines not run | Branches not taken |
-|---|---|---|
-| `runtime.c` | 2963, 5044-5046, 5051 | 2671 (1 of 4), 2961 (5 of 12), 2963 (1 of 2), 2966 (1 of 4), 3650 (1 of 10), 3653 (1 of 4), 3655 (4 of 10), 3656 (1 of 4), 3983 (1 of 10), 3988 (4 of 10), 3989 (1 of 4), 4945 (2 of 4), 4950 (3 of 6), 4951 (2 of 6), 4960 (1 of 6), 5017 (2 of 6), 5021 (1 of 6), 5027 (1 of 2), 5042 (3 of 6), 5043 (3 of 4), 5044 (6 of 6), 5047 (1 of 4), 5048 (1 of 2), 5049 (5 of 10), 5054 (3 of 6), 6747 (1 of 2), 6749 (1 of 4), 6750 (1 of 4), 6764 (1 of 2) |
+| corpus | `tests/run.sh`, JIT and AOT (6 shards) | 12299 passed, 0 failed | 4389 s |
+| ffi | `tests/ffi/run.sh`, AOT and extension modules | 152 passed, 0 failed | 174 s |
 
 | File | Lines | Missed | Lines % | Branches | Missed | Branches % | Functions % | Regions % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
