@@ -69,10 +69,10 @@ class SharedCompilerWorkflowTests(unittest.TestCase):
         coverage = workflow('coverage.yml')['jobs']
         rows = coverage['runtime']['strategy']['matrix']['include']
         self.assertEqual([(row['suites'], row['shard']) for row in rows],
-                         [('corpus', f'{index}/6') for index in range(6)] + [('ffi', '')])
+                         [('corpus', f'{index}/9') for index in range(9)] + [('ffi', '')])
         hosted = coverage['hosted']['strategy']['matrix']['include']
         self.assertEqual([(row['suites'], row['shard']) for row in hosted],
-                         [('corpus', f'{index}/16') for index in range(16)] + [('ffi', ''), ('ir', ''), ('cache', ''), ('unit', '')])
+                         [('corpus', f'{index}/24') for index in range(24)] + [('ffi', ''), ('ir', ''), ('cache', ''), ('unit', '')])
         self.assertNotIn('needs', coverage['hosted'])  # Hosted instrumentation stays independent.
         self.assertEqual(coverage['runtime-report']['needs'], 'runtime')
         self.assertEqual(coverage['hosted-report']['needs'], 'hosted')

@@ -418,12 +418,14 @@ it lists more.
 The [Coverage workflow](../.github/workflows/coverage.yml) runs both measurements daily and on
 demand, and on pushes to `main` that change its setup or the suites' runners. PRs do not launch
 this exhaustive matrix; run it manually on a PR branch when coverage detail is needed.
-The compiler's coverage runs in twenty parallel jobs (the corpus in sixteen shards, and the FFI,
-IR, runtime-cache and unit suites in one each) and the runtime's in seven
-(the corpus in six shards and the FFI suite), following one verified compiler producer; a report job
+The compiler's coverage runs in 28 parallel jobs (the corpus in 24 shards, and the FFI,
+IR, runtime-cache and unit suites in one each) and the runtime's in ten
+(the corpus in nine shards and the FFI suite), following one verified compiler producer; a report job
 for each combines its parts. As for CI's groups, each job targets under ten minutes of work
 within a 15-minute limit. A hosted shard's work varies about 1.7 times with the runner: at ten
-shards, one to three of them reached the limit in most runs, so the corpus has sixteen. Each corpus
+shards, one to three of them reached the limit in most runs, and at sixteen, one to four in runs
+52893778857 and 52918030876, whose sixteen shards took 10,851 and at least 12,004 s in all, so the
+corpus has 24. Six runtime shards took 578 to 911 s, one cut at the limit, so it has nine. Each corpus
 part keeps its cases' times as `corpus-N.times` in its artifact, written as each case finishes, so
 a shard that runs out of time still shows where its time went.
 Job summaries show the summaries, and the reports are workflow
@@ -541,7 +543,7 @@ unexpected output. Its `match-dispatch-smoke.json` artifact is correctness evide
 paired performance and optional pyperf measurements have separate reproduction commands
 in [the match benchmark](../bench/match_dispatch/README.md).
 
-The PR `opt-in` worker and full-run `gc-aot-2` jobs run 20 independent example API suites through
+A code PR's qualification row and full runs' `gc-aot-0` jobs run 20 independent example API suites through
 `make test-pytest-workloads PYTEST_WORKLOAD_ARGS='--group examples'`, reusing the
 verified compiler. Splitting these checks between existing jobs leaves more room
 within the 15-minute budget without adding workers. `pytest-workloads.json` records every
@@ -553,7 +555,7 @@ Missing modules/results, empty suites, skips, xfails and failed builds fail this
 check. These tests supplement the exact CLI, FFI, upstream-reference and timing
 contracts below; they do not replace those distinct observations.
 
-The x86-64 PR `opt-in` worker (full-run `gc-aot-2`) also runs `make test-pytest-native` with the verified compiler
+A code PR's qualification row (full runs' x86-64 `hosted-1`) also runs `make test-pytest-native` with the verified compiler
 and pinned original pytest oracle. Its JIT examples retain the hosted compiler; repeated
 native builds use `PYTEST_NATIVE_COMPILER="$PWD/build/verify/pystachy2"`, with `PYSTACHY_HOME`
 pointing at the checkout. Test modules run first, at most four at once. Only after they
@@ -778,32 +780,32 @@ PR run's `tests-native-aot-*-times.log` artifacts (milliseconds and case).
 
 ### Full verification
 
-Pushes to `main` and manual runs execute all forty-four verification groups on both Linux
+Pushes to `main` and manual runs execute all 51 verification groups on both Linux
 architectures, except the back-out checks, which run on x86-64 only. They provide the exact-commit evidence required for releases. Local groups build
 their own bootstrap; CI builds it once per architecture. Large upstream regex runs alongside
 benchmark correctness, and Lint checks CPython port preservation. The full groups are:
 
 | Group | Work after bootstrap |
 |---|---|
-| `hosted`, `hosted-1` | The CPython-hosted compiler against stage 2 on every corpus case, a half each (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`). `hosted` also compares `check` results (`tools/irsame.sh --check`) and runs one case in 64 and a program of each hosted-driver path after the IR end to end, JIT and AOT. |
+| `hosted`, `hosted-1` | The CPython-hosted compiler against stage 2 on every corpus case, a half each (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`). `hosted` also compares `check` results (`tools/irsame.sh --check`) and runs one case in 64 and a program of each hosted-driver path after the IR end to end, JIT and AOT. The x86-64 `hosted-1` job then checks generated native pytest runner parity. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
-| `python-free-0`, `python-free-1`, `python-free-2`, `python-free-3` | Rebuild with no Python on `PATH`; four disjoint quarters of the suite with that compiler. |
-| `ubsan-0`, `ubsan-1`, `ubsan-2`, `ubsan-3`, `ubsan-4` | Sanitized compiler/runtime; five disjoint fifths of the JIT/AOT suite. |
+| `python-free-0` through `python-free-5` | Rebuild with no Python on `PATH`; six disjoint sixths of the suite with that compiler. |
+| `ubsan-0` through `ubsan-6` | Sanitized compiler/runtime; seven disjoint sevenths of the JIT/AOT suite. |
 | `gc-self` | Collector-stressed self-compilation and identical-IR check. |
-| `gc-ir-0`, `gc-ir-1`, `gc-ir-2` | Three disjoint thirds of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each third also compares `runtime.py`. The x86-64 `gc-ir-0` and `gc-ir-1` jobs then each check a third of the Lean corpus. |
-| `gc-jit-0`, `gc-jit-1` | Two disjoint halves of the JIT suite with program GC stress, one case in 16 of each half with the compiler stressed too. Execution uses its own weighted partition, independently of the identity thirds. The x86-64 `gc-jit-0` job then runs runtime ABI, cache, GC and generated-code ASan controls. |
-| `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. |
+| `gc-ir-0` through `gc-ir-3` | Four disjoint quarters of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each quarter also compares `runtime.py`. The x86-64 jobs then each check a fifth of the Lean corpus; `gc-jit-1` checks the other. |
+| `gc-jit-0`, `gc-jit-1` | Two disjoint halves of the JIT suite with program GC stress, one case in 16 of each half with the compiler stressed too. Execution uses its own weighted partition, independently of the identity quarters. The x86-64 `gc-jit-0` job then runs runtime ABI, cache, GC and generated-code ASan controls. |
+| `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. `gc-aot-0` then runs the shared pytest example assertions, and `gc-aot-2` native thread-stack controls. |
 | `dynany-optin-0` through `dynany-optin-2` | Three disjoint thirds of `tests/programs/`, opted into dynamic `Any`, compared with a fresh pinned-CPython oracle in JIT and AOT. |
-| `python-int-optin-0` through `python-int-optin-2` | Three disjoint thirds of `tests/programs/`, opted into promoting ints, with a fresh pinned-CPython oracle in JIT and AOT and exact reviewed limitations. |
+| `python-int-optin-0` through `python-int-optin-2` | Three disjoint thirds of `tests/programs/`, opted into promoting ints, with a fresh pinned-CPython oracle in JIT and AOT and exact reviewed limitations. On x86-64, `python-int-optin-2` then runs the bounded Lean null/union proofs. |
 | `runtime-cache` | The cached runtime's rules with both compilers, the two runs side by side; annotation-widening parity with CPython, native JIT/AOT and focused GC checks; then native program-cache invalidation and execution. |
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
 | `benchmarks` | Benchmark correctness/timings, real example CLI parity, JSON repair process cases and agent loopback HTTP; extended correctness checks reuse the verified compiler. |
-| `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side; then native thread-stack controls and, on x86-64, the bounded Lean null/union proofs. |
+| `scaling` | Every compiler-scaling shape, in two steps, shapes measured side by side; then, on x86-64, the Lean storage proofs. |
 | `backout-0` through `backout-9` | Each checks a tenth of the corpus with [`compiler_state_backout.py --all`](../tools/compiler_state_backout.py): backing out compiler state must leave every compile unchanged. Each also runs the restart oracle ([`inference_restarts.py --oracle`](../tools/inference_restarts.py)) on its cases: every case that restarts compiles once from its final facts as its attempts did, and a shard holds at least one. x86-64 only, since they compare the hosted frontend, which no target changes. A PR runs `backout-0` and `backout-1` on the halves of its selected cases instead, in `native-aot-3` and `benchmarks`. |
 
 GC identity and JIT execution have separate job budgets. The aggregate still requires
-all three identity thirds and every execution shard; case selection and stress intervals
+all four identity quarters and every execution shard; case selection and stress intervals
 are unchanged. The PR matrix retains its existing groups and budget.
 A failed group leaves the others running. The aggregate checks are
 `make verify (Linux x86-64, LLVM 18, Python 3.13)` and
@@ -889,23 +891,23 @@ GNU `date` and do not affect the comparison or test verdict.
 Identity timings are appended as cases finish, retaining completed work if a later
 case reaches the job limit. Their row order can differ between runs.
 
-The full GC identity thirds use `tests/gc_case_weights.txt` when present, falling
+The full GC identity quarters use `tests/gc_case_weights.txt` when present, falling
 back to the ordinary case weights otherwise. GC weights measure stressed compiler
 work, which can be large for imports whose programs run quickly. JIT halves and
 AOT thirds use ordinary JIT/AOT weights for execution and its deterministic
 compiler-stressed sample. Changing the identity weights therefore leaves the
 execution partition, order and sample unchanged. Each partition covers the full
-corpus; the aggregate requires all three identity thirds and every execution shard.
+corpus; the aggregate requires all four identity quarters and every execution shard.
 The PR profile retains its sparse selection. Weight changes affect placement and
 order, never coverage or stress intervals.
-A GC table `reserve W0 W1 W2` row would supply initial weights before balancing identity
+A GC table `reserve W0 W1 W2 W3` row would supply initial weights before balancing identity
 cases, in the table's weight units; a missing table or reserve row means zero reserve.
 The current table has none. Its header names the commit and CI run whose x86-64 and
 ARM64 `gc-ir-N-times.log` files it was refreshed from: each case's wall time for both
 compilations and their comparison, scaled to the median corpus program. JIT samples
 also enable the IR checker through `tests/run.sh`'s default.
 Refresh GC weights with `tools/case_weights.py -o tests/gc_case_weights.txt` and
-all three thirds' `gc-ir-N-times.log` files from one completed run; runtime, syntax and
+all four quarters' `gc-ir-N-times.log` files from one completed run; runtime, syntax and
 execution timings describe different work and should not be mixed into that table.
 `tools/case_weights.py` writes case weights only, so it does not carry a reserve into
 potentially different units. Identity now has its own jobs; do not reserve JIT work
@@ -916,8 +918,8 @@ GC self-compilation collects every 7,000 allocations and has a separate ten-minu
 At 1,000 it spent 23 minutes on 15,543 full-heap collections, and at 5,000 the compiler of
 v0.7.0-alpha.1 spent 590 seconds on 7,734, against the bound: collection is nearly all of its
 time. The wider interval still exercises thousands of collections without dominating CI.
-The compiler collecting every 1,000 allocations is checked by identity, once a run: `gc-ir-0`,
-`gc-ir-1` and `gc-ir-2` run independently of JIT and compile the cases of three disjoint thirds of
+The compiler collecting every 1,000 allocations is checked by identity, once a run: `gc-ir-0`
+through `gc-ir-3` run independently of JIT and compile the cases of four disjoint quarters of
 the corpus (`gc_shard_cases`, balanced as above) with it and with stage 2 unstressed, through
 `tools/irsame.sh` (`rt` for `rtmode_*` cases, with the IR check on), and require the same IR byte
 for byte, the same messages and the same exit status for every case, the same IR of `runtime.py`,
@@ -941,30 +943,31 @@ empty), so the stressed compiler builds the runtime that the job's GC tests use,
 cache, `opt`/`lli` and `clang`/link paths after the IR run under stress; the program-stressed run
 takes the shard's other cases. AOT keeps three jobs: projected from the same measurements, two
 would each take about 11.2 minutes of work, over the ten-minute target, and three take about 7.7.
-Identity runs in thirds since the typed-IR verifier, which the IR check runs under stress too, made
+Identity ran in thirds since the typed-IR verifier, which the IR check runs under stress too, made
 each x86-64 half take about 11.5 minutes, against 8 on v0.6.1, and one reach the 15-minute limit.
-Self-compilation, the three identity thirds and the five execution suites use separate runners
+It runs in quarters since x86-64 thirds, with a third of the Lean corpus each, took up to 13.9
+minutes, and one reached the limit in run 52935022836. Self-compilation, the four identity quarters and the five execution suites use separate runners
 and report their own durations.
-The final gate requires all nine groups, both execution modes, the intervals (1,000 for `gc-ir`
+The final gate requires all ten groups, both execution modes, the intervals (1,000 for `gc-ir`
 and the samples' compiler, 0 for the program-stressed runs' compiler, 1 for every program),
 distinct shard identities, each sample's identity (its period and its mode's offset, as many
 cases as its shard has positions at that offset, and with the program-stressed run's cases as
 many as the shard holds) and complete counts for every run: each mode's runs and samples together
 make as many checks as `tests/verify.sh` counts in the whole corpus in one mode (each report's
 `sources.mode_checks`), and its shards hold `sources.corpus_cases` cases between them; the
-`gc-ir` thirds together compare `sources.corpus_cases` cases and `sources.syntax_cases` checks
-with no difference. It rejects GC suites without all three `gc-ir` thirds, even in a contract that
+`gc-ir` quarters together compare `sources.corpus_cases` cases and `sources.syntax_cases` checks
+with no difference. It rejects GC suites without all four `gc-ir` quarters, even in a contract that
 omits them. `tests/verify.sh gc-stress` still runs all GC checks locally with one bootstrap;
-`gc-ir` runs the three identity thirds, `gc-jit` those and the two JIT halves, and `gc-aot` the
+`gc-ir` runs the four identity quarters, `gc-jit` those and the two JIT halves, and `gc-aot` the
 three AOT thirds.
-The native and opt-off suites run in thirds, Python-free in quarters, and UBSan in fifths
+The native and opt-off suites run in thirds, Python-free in sixths, and UBSan in sevenths
 (`tests/verify.sh`'s `shard_cases`). The gate requires each
 shard's identity and complete count, and that the shards together make as many checks as an
 unsharded suite: the JIT and AOT shards as many as `tests/verify.sh` counts in the whole corpus
 (each report's `sources.suite_checks`; opt-off's once per `PYSTACHY_OPT` setting), and the UBSan
-fifths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
-all three of their thirds, `python-free` rebuilds the compiler once and runs its four quarters,
-and `ubsan` builds the sanitized compiler once and runs its five fifths. Each such build is one
+sevenths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
+all three of their thirds, `python-free` rebuilds the compiler once and runs its six sixths,
+and `ubsan` builds the sanitized compiler once and runs its seven sevenths. Each such build is one
 process at a time; in a group without `gc-self`, it starts as a background job right after the
 bootstrap, beside the group's earlier steps, and its first shard waits for it (in that step without
 `ps`). The shard's `seconds` then count the wait and its tests, and `rebuild_seconds` the build's
@@ -1007,9 +1010,13 @@ runner it lands on. Since a half took 10.0-10.4 minutes on `znver3` runners in t
 and opt-off run in thirds. UBSan thirds took 10.85 and 10.87 minutes in CI run 40764559484,
 so UBSan was split into four quarters with an independent sanitized rebuild in each CI job.
 In [CI run 43263073296](https://github.com/den-run-ai/pystachy/actions/runs/43263073296),
-full x86-64 UBSan jobs reached 13m14s and Python-free reached 12m57s. UBSan now uses five
-shards and Python-free four, retaining their complete corpus and mode counts. The new placement
-still needs repeated CI timing evidence for the headroom target; the 15-minute job limit is unchanged.
+full x86-64 UBSan jobs reached 13m14s and Python-free reached 12m57s, so UBSan moved to five
+shards and Python-free to four. In run 52929148566, UBSan fifths still took up to 13m24s and
+Python-free quarters 12m45s on slow runners, whose sanitized and Python-free rebuilds alone took
+329 and 278 s of each job, so UBSan moved to six shards and Python-free to five. In run
+52949927532 they still took up to 703 and 705 s, too close to the limit at the 1.8 times
+between runners that run showed: UBSan now uses seven shards and Python-free six, retaining their
+complete corpus and mode counts. The 15-minute job limit is unchanged.
 The CPython-hosted compiler is checked by identity rather than by executing its output again:
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the
 exit status to equal stage 2's for every case (`sources.corpus_cases`): `tests-cpython` compares the
@@ -1212,9 +1219,9 @@ Lint and verification cache only the pinned release archive. `tools/setup_lean.p
 its SHA-256 on every restore, downloads a verified replacement for a missing or corrupt
 archive, and extracts a fresh toolchain. Compiled checkers and proof results are not cached.
 
-Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1`, `gc-ir-0` and
-`gc-ir-1` groups each run a third of `make check-lean-corpus` (`--shard 0/3`, `1/3` and `2/3`,
-every third program of one sorted selection) in four workers after their verify groups: the
+Complete Lean corpus sweeps run on main and manual CI. The x86-64 `gc-jit-1` and `gc-ir-0`
+to `gc-ir-3` groups each run a fifth of `make check-lean-corpus` (`--shard 0/5` to `4/5`, every
+fifth program of one sorted selection) in four workers after their verify groups: the
 corpus tool's tests
 (`tools/test_lean_corpus.py`), then each dynamic-`Any` test program compiled by
 the hosted compiler, failing unless Lean proves every dynamic payload read guarded
@@ -1224,7 +1231,7 @@ bounds and live, followed in `gc-jit-1` by `make check-lean-int` for promoting-i
 `lean-corpus.json` and `lean-int.json`. Full-run x86 `scaling`
 runs `make check-lean-storage` for [storage guards](../tools/lean_boundary/STORAGE.md),
 including programs that import opted-in modules, and upload `lean-storage.json`.
-Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `scaling`, on the explicit
+Code PRs run `make check-lean-guards` in the x86 `native-aot-1` job, and full CI in `python-int-optin-2`, on the explicit
 `null_guards.py`, `null_reloads.py`, `union_effects.py`, `union_guards.py`, `union_split.py`,
 `union_memory.py`, `union_defaults.py`, `gc_arrays.py` and `field_init.py` examples, uploading
 `lean-guards.json`. The selection and its limits are recorded in
@@ -1258,7 +1265,9 @@ job showed: in `native-aot-1`, after that row's AOT quarter, the release PR's 28
 checks the programs at positions I modulo N of those the file names. Each row uploads
 `lean-ratchet.json`, with each program's seconds. Arithmetic reports separately
 count actual checked overflow reconstructions and other observed arithmetic.
-All sweeps use two local processes within existing jobs and their 15-minute limits.
+The corpus, promoting-int and storage sweeps and the ratchet use four local processes, the bounded
+guard proofs two, within existing jobs and their 15-minute limits; storage in two took `scaling`
+to its limit in run 52935022836.
 On full runs, the corpus and integer proofs start after the verify group finishes;
 runtime-cache and program-cache probes retain their own job. This keeps those
 cache checks from sharing a time budget with the complete Lean corpora.

@@ -1,9 +1,9 @@
 # Report-only coverage (docs/testing.md#compiler-coverage, #native-runtime-coverage). make coverage: the
 # CPython-hosted compiler's own source under coverage.py, while it runs the differential, rejection and
-# deviation suite (JIT and AOT, in sixteen shards), the FFI and runtime-cache suites, its unit tests and
+# deviation suite (JIT and AOT, in 24 shards), the FFI and runtime-cache suites, its unit tests and
 # the IR checks of the programs the corpus does not compile (pystachy.py, runtime.py, bench/, tests/ir/).
 # make runtime-coverage: the native runtime's C code under clang's source-based coverage, while the
-# native compiler's programs run the corpus (in six shards) and the FFI suite. Each part runs in a job
+# native compiler's programs run the corpus (in nine shards) and the FFI suite. Each part runs in a job
 # of its own, as CI's groups do: under ten minutes of work, within a 15-minute limit (Lint's
 # tools/test_workflow_limits.py); a report job for each combines them. A failed test, or a process that
 # left no data, fails a run; no percentage does, and nothing waits for it. Daily and on demand, and on
@@ -79,29 +79,38 @@ jobs:
   hosted:
     name: hosted compiler coverage (${{ matrix.name }})
     runs-on: ubuntu-24.04
-    # Split the complete corpus sixteen ways: a shard's work varies about 1.7 times with the runner,
-    # and at ten ways one to three shards a run reached the 15-minute limit (#1766).
+    # Split the complete corpus 24 ways: a shard's work varies about 1.7 times with the runner, and
+    # the corpus grows; at ten ways one to three shards a run reached the 15-minute limit, and at
+    # sixteen one to four in runs 52893778857 and 52918030876 (#1766).
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: corpus 0 of 16, suites: corpus, shard: 0/16}
-          - {name: corpus 1 of 16, suites: corpus, shard: 1/16}
-          - {name: corpus 2 of 16, suites: corpus, shard: 2/16}
-          - {name: corpus 3 of 16, suites: corpus, shard: 3/16}
-          - {name: corpus 4 of 16, suites: corpus, shard: 4/16}
-          - {name: corpus 5 of 16, suites: corpus, shard: 5/16}
-          - {name: corpus 6 of 16, suites: corpus, shard: 6/16}
-          - {name: corpus 7 of 16, suites: corpus, shard: 7/16}
-          - {name: corpus 8 of 16, suites: corpus, shard: 8/16}
-          - {name: corpus 9 of 16, suites: corpus, shard: 9/16}
-          - {name: corpus 10 of 16, suites: corpus, shard: 10/16}
-          - {name: corpus 11 of 16, suites: corpus, shard: 11/16}
-          - {name: corpus 12 of 16, suites: corpus, shard: 12/16}
-          - {name: corpus 13 of 16, suites: corpus, shard: 13/16}
-          - {name: corpus 14 of 16, suites: corpus, shard: 14/16}
-          - {name: corpus 15 of 16, suites: corpus, shard: 15/16}
+          - {name: corpus 0 of 24, suites: corpus, shard: 0/24}
+          - {name: corpus 1 of 24, suites: corpus, shard: 1/24}
+          - {name: corpus 2 of 24, suites: corpus, shard: 2/24}
+          - {name: corpus 3 of 24, suites: corpus, shard: 3/24}
+          - {name: corpus 4 of 24, suites: corpus, shard: 4/24}
+          - {name: corpus 5 of 24, suites: corpus, shard: 5/24}
+          - {name: corpus 6 of 24, suites: corpus, shard: 6/24}
+          - {name: corpus 7 of 24, suites: corpus, shard: 7/24}
+          - {name: corpus 8 of 24, suites: corpus, shard: 8/24}
+          - {name: corpus 9 of 24, suites: corpus, shard: 9/24}
+          - {name: corpus 10 of 24, suites: corpus, shard: 10/24}
+          - {name: corpus 11 of 24, suites: corpus, shard: 11/24}
+          - {name: corpus 12 of 24, suites: corpus, shard: 12/24}
+          - {name: corpus 13 of 24, suites: corpus, shard: 13/24}
+          - {name: corpus 14 of 24, suites: corpus, shard: 14/24}
+          - {name: corpus 15 of 24, suites: corpus, shard: 15/24}
+          - {name: corpus 16 of 24, suites: corpus, shard: 16/24}
+          - {name: corpus 17 of 24, suites: corpus, shard: 17/24}
+          - {name: corpus 18 of 24, suites: corpus, shard: 18/24}
+          - {name: corpus 19 of 24, suites: corpus, shard: 19/24}
+          - {name: corpus 20 of 24, suites: corpus, shard: 20/24}
+          - {name: corpus 21 of 24, suites: corpus, shard: 21/24}
+          - {name: corpus 22 of 24, suites: corpus, shard: 22/24}
+          - {name: corpus 23 of 24, suites: corpus, shard: 23/24}
           # The IR checks take about eight and a half minutes and the FFI suite five and a half; together
           # they took 14 of the 15 minutes.
           - {name: ffi, suites: ffi, shard: ''}
@@ -195,18 +204,22 @@ jobs:
     needs: bootstrap
     name: native runtime coverage (${{ matrix.name }})
     runs-on: ubuntu-24.04
-    # Share the verified default compiler; each row still builds its own instrumented runtime.
+    # Share the verified default compiler; each row still builds its own instrumented runtime. (The
+    # corpus in nine shards: in six, they took 578 to 911 s, and run 52918030876 cut one at the limit.)
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: corpus 0 of 6, suites: corpus, shard: 0/6}
-          - {name: corpus 1 of 6, suites: corpus, shard: 1/6}
-          - {name: corpus 2 of 6, suites: corpus, shard: 2/6}
-          - {name: corpus 3 of 6, suites: corpus, shard: 3/6}
-          - {name: corpus 4 of 6, suites: corpus, shard: 4/6}
-          - {name: corpus 5 of 6, suites: corpus, shard: 5/6}
+          - {name: corpus 0 of 9, suites: corpus, shard: 0/9}
+          - {name: corpus 1 of 9, suites: corpus, shard: 1/9}
+          - {name: corpus 2 of 9, suites: corpus, shard: 2/9}
+          - {name: corpus 3 of 9, suites: corpus, shard: 3/9}
+          - {name: corpus 4 of 9, suites: corpus, shard: 4/9}
+          - {name: corpus 5 of 9, suites: corpus, shard: 5/9}
+          - {name: corpus 6 of 9, suites: corpus, shard: 6/9}
+          - {name: corpus 7 of 9, suites: corpus, shard: 7/9}
+          - {name: corpus 8 of 9, suites: corpus, shard: 8/9}
           - {name: ffi, suites: ffi, shard: ''}
     env:
       PYSTACHY_LLVM: /usr/lib/llvm-18/bin

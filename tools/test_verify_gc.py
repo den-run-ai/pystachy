@@ -1,5 +1,5 @@
 """Exercise the real GC verification shell with deterministic compiler/test doubles: the bounded
-self-compilation, the gc-ir thirds (the compiler collecting every 1000 allocations against stage 2,
+self-compilation, the gc-ir quarters (the compiler collecting every 1000 allocations against stage 2,
 through the real tools/irsame.sh) and the program-stressed suites, each with its compiler-stressed
 sample drawn from its own balanced shard; and the CI gate (merge_verification) on their reports."""
 from collections import Counter
@@ -33,7 +33,9 @@ WEIGHTS = {"tests/programs/x/example.py": 2600, "tests/deviations/example.py": 1
            **{case: 300 + index * 397 % 1700 for index, case in enumerate(FILLERS)}}
 # Stressed compilation has a different cost distribution from native JIT/AOT execution.
 GC_WEIGHTS = {case: 100 + index * 769 % 3100 for index, case in enumerate(CASES)}
-GC_RESERVE = [10000, 0, 0]
+GC_RESERVE = [10000, 0, 0, 0]
+# tests/verify.sh's GC identity quarters
+GC_IR_SHARDS = len(merge.GC_IR_STEPS)
 
 
 def checks(case):
@@ -57,18 +59,19 @@ def split(group):
             [case for i, case in enumerate(shard) if i % every != offset])
 
 
-def third(case):
-    """The gc-ir third that compiles CASE."""
-    return next(index for index, shard in enumerate(shards(3, gc=True)) if case in shard)
+def quarter(case):
+    """The gc-ir quarter that compiles CASE."""
+    return next(index for index, shard in enumerate(shards(GC_IR_SHARDS, gc=True)) if case in shard)
 
 
-GC_STEPS = ["gc-self", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-jit-0", "gc-jit-1", "gc-aot-0", "gc-aot-1", "gc-aot-2"]
+GC_STEPS = ["gc-self", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-ir-3", "gc-jit-0", "gc-jit-1", "gc-aot-0", "gc-aot-1", "gc-aot-2"]
 # group, mode and its steps after bootstrap
 SUITES = [("gc-jit-0", "jit", ["gc-jit-0"]), ("gc-jit-1", "jit", ["gc-jit-1"]),
           ("gc-aot-0", "aot", ["gc-aot-0"]), ("gc-aot-1", "aot", ["gc-aot-1"]), ("gc-aot-2", "aot", ["gc-aot-2"])]
 # The gate's contract for these groups alone (tests/verify.sh --list's, without the other groups)
-CONTRACT = ("all bootstrap gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2\n" +
+CONTRACT = ("all bootstrap gc-ir-0 gc-ir-1 gc-ir-2 gc-ir-3 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2\n" +
             "gc-ir-0 bootstrap gc-ir-0\ngc-ir-1 bootstrap gc-ir-1\ngc-ir-2 bootstrap gc-ir-2\n" +
+            "gc-ir-3 bootstrap gc-ir-3\n" +
             "".join(f"{group} bootstrap {' '.join(steps)}\n" for group, _, steps in SUITES))
 
 
@@ -274,7 +277,7 @@ os.execv(command[0], [*command, "--kill-after=0.2s", "0.2s" if mode == "timeout"
 
     def test_fixture_shards_hold_samples_in_their_own_order(self):
         # (the preconditions of the tests below: each shard's sample has a case, and is not its C order)
-        self.assertNotEqual(shards(3, gc=True), shards(3))
+        self.assertNotEqual(shards(GC_IR_SHARDS, gc=True), shards(GC_IR_SHARDS))
         for group, _, _ in SUITES:
             mode, shard, sample, rest = split(group)
             self.assertTrue(sample and rest, group)
@@ -284,8 +287,8 @@ os.execv(command[0], [*command, "--kill-after=0.2s", "0.2s" if mode == "timeout"
         result, report, _ = self.run_group("gc-ir-0")
         self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
         compiled = [case for command, case, stress in self.compiles() if command == "ir" and stress == "1000"]
-        self.assertCountEqual(compiled, shards(3, gc=True)[0])
-        self.assertNotEqual(set(compiled), set(shards(3)[0]))
+        self.assertCountEqual(compiled, shards(GC_IR_SHARDS, gc=True)[0])
+        self.assertNotEqual(set(compiled), set(shards(GC_IR_SHARDS)[0]))
         result, report, _ = self.run_group("gc-jit-0")
         self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
         weighted_runs = self.runs()
@@ -293,7 +296,7 @@ os.execv(command[0], [*command, "--kill-after=0.2s", "0.2s" if mode == "timeout"
         result, report, _ = self.run_group("gc-ir-0")
         self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
         compiled = [case for command, case, stress in self.compiles() if command == "ir" and stress == "1000"]
-        self.assertCountEqual(compiled, shards(3)[0])
+        self.assertCountEqual(compiled, shards(GC_IR_SHARDS)[0])
         result, report, _ = self.run_group("gc-jit-0")
         self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
         self.assertEqual(self.runs(), weighted_runs)
@@ -307,10 +310,10 @@ os.execv(command[0], [*command, "--kill-after=0.2s", "0.2s" if mode == "timeout"
         path.write_text("\n".join(line for line in path.read_text().splitlines() if not line.startswith("reserve ")) + "\n")
         result, report, _ = self.run_group("gc-ir-0")
         self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
-        expected = reference_shards(CASES, GC_WEIGHTS, DEFAULTS, 3)[0][0]
+        expected = reference_shards(CASES, GC_WEIGHTS, DEFAULTS, GC_IR_SHARDS)[0][0]
         compiled = [case for command, case, stress in self.compiles() if command == "ir" and stress == "1000"]
         self.assertCountEqual(compiled, expected)
-        self.assertNotEqual(set(compiled), set(shards(3, gc=True)[0]))
+        self.assertNotEqual(set(compiled), set(shards(GC_IR_SHARDS, gc=True)[0]))
         result, report, _ = self.run_group("gc-jit-0")
         self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
         _, _, sample, rest = split("gc-jit-0")
@@ -447,7 +450,7 @@ print((97 if name == "native" else 99), "passed, 0 failed")
         for mode, cases in observed.items():  # each case once in each mode
             self.assertEqual(Counter(cases), Counter(CASES), mode)
         self.assertFalse(samples["jit"] & samples["aot"])   # (the modes stress different cases here)
-        for group in ("gc-ir-0", "gc-ir-1", "gc-ir-2"):
+        for group in merge.GC_IR_STEPS:
             result, report, _ = self.run_group(group)
             self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
             reports[group] = report
@@ -483,23 +486,23 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                     with self.assertRaisesRegex(ValueError, "the sample must be the shard's cases"):
                         merge.validate_report({**report, "git": {"commit": "a" * 40}}, group, ["bootstrap", group])
 
-    def test_gc_ir_thirds_compile_every_case_once_stressed_as_stage2_does(self):
+    def test_gc_ir_quarters_compile_every_case_once_stressed_as_stage2_does(self):
         compiled = []
-        for group, index in (("gc-ir-0", 0), ("gc-ir-1", 1), ("gc-ir-2", 2)):
+        for index, group in enumerate(merge.GC_IR_STEPS):
             with self.subTest(group=group):
                 result, report, logs = self.run_group(group)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual([step["name"] for step in report["steps"]], ["bootstrap", group])
                 self.assertEqual(self.runs(), [])  # Identity must not also spend this job's budget on JIT.
                 step = report["steps"][1]
-                cases = shards(3, gc=True)[index]
+                cases = shards(GC_IR_SHARDS, gc=True)[index]
                 syntax = [case for case in cases if "/syntax_" in case]
                 self.assertEqual(step["name"], f"gc-ir-{index}")
                 self.assertEqual((step["ir_cases"], step["ir_identical"], step["runtime_identical"]),
                                  (len(cases), True, True))
                 self.assertEqual((step["check_cases"], step["check_identical"]), (len(syntax), True))
                 self.assertEqual((step["compiler_interval"], step["reference"]), (1000, "stage2"))
-                self.assertEqual((step["shard_index"], step["shard_count"]), (index, 3))
+                self.assertEqual((step["shard_index"], step["shard_count"]), (index, GC_IR_SHARDS))
                 self.assertEqual((report["sources"]["corpus_cases"], report["sources"]["syntax_cases"]), (len(CASES), 2))
                 self.assertIn(f"{len(cases)} programs identical", logs[f"gc-ir-{index}"])
                 self.assertIn("1 programs identical", logs[f"gc-ir-{index}"])   # (runtime.py)
@@ -511,7 +514,7 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                         rows = [line.split(" ", 1) for line in timing.read_text().splitlines()]
                         self.assertCountEqual([case for _, case in rows], selected)
                         self.assertTrue(all(ms.isascii() and ms.isdigit() for ms, _ in rows))
-                # each case of the third by both compilers (rt for runtime.py), syntax cases checked by both
+                # each case of the quarter by both compilers (rt for runtime.py), syntax cases checked by both
                 calls = self.compiles()
                 for case in cases:
                     for stress in ("-", "1000"):
@@ -519,7 +522,7 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                         self.assertEqual(calls.count(("check", case, stress)), int(case in syntax), (case, stress))
                 self.assertEqual(calls.count(("rt", "runtime.py", "1000")), 1)
                 compiled += [case for command, case, stress in calls if command == "ir" and stress == "1000"]
-        self.assertEqual(Counter(compiled), Counter(CASES))   # the thirds: every case once, stressed
+        self.assertEqual(Counter(compiled), Counter(CASES))   # the quarters: every case once, stressed
 
     def test_gc_ir_differences_and_missing_cases_cannot_pass(self):
         for mode, target, field, text in (
@@ -532,10 +535,10 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                 ("gc-rt-differs", None, "runtime_identical", "DIFF runtime.py"),
                 ("gc-ir-missing", None, "ir_identical", "programs identical")):
             with self.subTest(mode=mode):
-                index = third(target) if target else 1
-                group, cases = f"gc-ir-{index}", shards(3, gc=True)[index]
+                index = quarter(target) if target else 1
+                group, cases = f"gc-ir-{index}", shards(GC_IR_SHARDS, gc=True)[index]
                 irsame = self.root / "tools/irsame.sh"
-                if mode == "gc-ir-missing":   # irsame drops the third's last case and finds the others identical
+                if mode == "gc-ir-missing":   # irsame drops the quarter's last case and finds the others identical
                     irsame.rename(self.root / "tools/irsame-real.sh")
                     irsame.write_text('#!/bin/sh\n[ "$1" = --check ] || [ $# -le 3 ] || { n=$#; i=0; for a; do '
                                       'i=$((i + 1)); [ $i = 1 ] && set --; [ $i = $n ] || set -- "$@" "$a"; done; }\n'
@@ -550,7 +553,7 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                 self.assertEqual((step["name"], step["result"]), (f"gc-ir-{index}", "fail"))
                 self.assertIs(step[field], False)
                 self.assertIn(text, logs[step["name"]])
-                if mode == "gc-ir-missing":   # (all but one of the third's cases compared, and runtime.py)
+                if mode == "gc-ir-missing":   # (all but one of the quarter's cases compared, and runtime.py)
                     self.assertEqual((step["ir_cases"], step["runtime_identical"]), (len(cases) - 1, True))
                     self.assertIn(f"{len(cases) - 1} programs identical", logs[step["name"]])
                     self.assertEqual(sum(1 for command, _, stress in self.compiles()
@@ -561,8 +564,8 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                     merge.validate_report({**report, "git": {"commit": "a" * 40}}, group, ["bootstrap", group])
 
     def test_local_aliases_run_all_selected_gc_checks(self):
-        for group, expected in (("gc-stress", GC_STEPS), ("gc-ir", GC_STEPS[1:4]), ("gc-jit", GC_STEPS[1:6]),
-                                ("gc-aot", GC_STEPS[6:])):
+        for group, expected in (("gc-stress", GC_STEPS), ("gc-ir", GC_STEPS[1:5]), ("gc-jit", GC_STEPS[1:7]),
+                                ("gc-aot", GC_STEPS[7:])):
             with self.subTest(group=group):
                 result, report, logs = self.run_group(group)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

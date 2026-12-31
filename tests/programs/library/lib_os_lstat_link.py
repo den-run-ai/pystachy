@@ -1,6 +1,7 @@
 # os.lstat() of a symbolic link (made with ln -s) is the link's, and os.stat() its target's, as is
 # os.stat(..., follow_symlinks=False) the link's; a dangling link's lstat() succeeds where stat()
-# raises CPython's FileNotFoundError, named by the link
+# raises CPython's FileNotFoundError, named by the link. (Following a link sets its access time,
+# so the two results of the link are read with no follow between them.)
 import os
 import stat
 import subprocess
@@ -14,7 +15,7 @@ with open(target, "w") as f:
 subprocess.run(["ln", "-s", target, link], check=True)
 ls = os.lstat(link)
 print(stat.S_ISLNK(ls.st_mode), stat.S_ISREG(ls.st_mode), ls.st_size == len(target))
-print(stat.S_ISREG(os.stat(link).st_mode), os.stat(link).st_size, os.stat(link, follow_symlinks=False) == ls)
+print(stat.S_ISREG(os.stat(link).st_mode), os.stat(link).st_size, os.stat(link, follow_symlinks=False) == os.lstat(link))
 os.remove(target)
 print(stat.S_ISLNK(os.lstat(link).st_mode))
 try:

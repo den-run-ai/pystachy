@@ -178,23 +178,28 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
             self.assertIn('PATH="$lean_bin:$PATH"', step["run"])
         self.assertEqual(corpus["if"], "matrix.machine == 'x86_64' && "
                                        "(matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1' || "
-                                       "matrix.group == 'scaling' || matrix.group == 'native-aot-1')")
+                                       "matrix.group == 'gc-ir-2' || matrix.group == 'gc-ir-3' || matrix.group == 'scaling' || "
+                                       "matrix.group == 'python-int-optin-2' || matrix.group == 'native-aot-1')")
         # (a PR's bounded proofs run in its lightest AOT quarter, which full runs do not have)
         for event in ("pull_request", "push", "workflow_dispatch"):
             with self.subTest(event=event):
                 selected = [(row["machine"], row["group"]) for row in matrix_rows(verification, event)
                             if self.selects_matrix_row(corpus["if"], row, event)]
                 self.assertEqual(set(selected), {("x86_64", "native-aot-1")} if event == "pull_request" else
-                                 {("x86_64", "gc-jit-1"), ("x86_64", "gc-ir-0"), ("x86_64", "gc-ir-1"),
-                                  ("x86_64", "scaling")})
+                                 {("x86_64", "gc-jit-1"), ("x86_64", "gc-ir-0"), ("x86_64", "gc-ir-1"), ("x86_64", "gc-ir-2"),
+                                  ("x86_64", "gc-ir-3"), ("x86_64", "scaling"), ("x86_64", "python-int-optin-2")})
         # (four workers, explicitly: the step follows the verify group on an idle four-CPU
         # runner; locally 290 s against 410 s in two, peaking at 2.1 GB)
         self.assertIn("LEAN_CORPUS_FLAGS='--jobs 4 ", corpus["run"])
-        # (three thirds of the corpus, in gc-jit-1 and the short gc-ir-0 and gc-ir-1, each
-        # within 15 minutes: a half took gc-ir-0 to 12.4)
-        for shard in ("0/3", "1/3", "2/3"):
+        # (five fifths of the corpus, in gc-jit-1 and the four gc-ir quarters, each within 15 minutes:
+        # a half took gc-ir-0 to 12.4, and a third gc-ir-1 to the limit in run 52935022836)
+        for shard in ("0/5", "1/5", "2/5", "3/5", "4/5"):
             self.assertEqual(corpus["run"].count(f"LEAN_CORPUS_FLAGS='--jobs 4 --shard {shard} "), 1)
-        self.assertEqual(corpus["run"].count("--shard "), 3)
+        self.assertEqual(corpus["run"].count("--shard "), 5)
+        # (the promoting-int and storage sweeps in four workers too, as the Lean ratchet runs them:
+        # storage in two took scaling to the limit in run 52935022836)
+        self.assertIn("LEAN_INT_FLAGS='--jobs 4 ", corpus["run"])
+        self.assertIn("LEAN_STORAGE_FLAGS='--jobs 4 ", corpus["run"])
         self.assertEqual(verification["timeout-minutes"], "15")
         self.assertNotIn("continue-on-error", corpus)
         self.assertNotIn("continue-on-error", verification)
@@ -216,9 +221,11 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
         make.chmod(0o755)
         for group, expected in (("opt-in", []),
                                 ("gc-jit-1", ["check-lean-corpus", "check-lean-int"]),
-                                ("gc-ir-0", ["check-lean-corpus"]), ("gc-ir-1", ["check-lean-corpus"]), ("gc-ir-2", []),
+                                ("gc-ir-0", ["check-lean-corpus"]), ("gc-ir-1", ["check-lean-corpus"]),
+                                ("gc-ir-2", ["check-lean-corpus"]), ("gc-ir-3", ["check-lean-corpus"]),
                                 ("gc-jit-0", []), ("runtime-cache", []),
-                                ("scaling", ["check-lean-guards", "check-lean-storage"]), ("contracts", []),
+                                ("scaling", ["check-lean-storage"]), ("python-int-optin-2", ["check-lean-guards"]),
+                                ("python-int-optin-1", []), ("contracts", []),
                                 ("native-aot-1", ["check-lean-guards"]), ("native-aot-0", []), ("hosted", [])):
             with self.subTest(group=group):
                 env = dict(os.environ, VERIFY_GROUP=group, lean_bin=str(self.directory / "lean-bin"),
@@ -227,7 +234,7 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
                                            env=env, capture_output=True, text=True, timeout=10)
                 self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
                 lines = completed.stdout.splitlines()
-                if group in ("scaling", "native-aot-1"):
+                if group in ("python-int-optin-2", "native-aot-1"):
                     flags = lines.pop(lines.index("check-lean-guards") + 1)
                     self.assertTrue(flags.startswith("LEAN_GUARD_FLAGS="))
                     args = shlex.split(flags.removeprefix("LEAN_GUARD_FLAGS="))
@@ -257,7 +264,7 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
                     # annotation widening in opt-in)
                     opted = row["group"] == "opt-in" or row["group"].startswith(
                         ("dynany-optin-", "python-int-optin-")) or (event == "pull_request" and row["group"] == "native-aot-2")
-                    lean_full = row["machine"] == "x86_64" and row["group"] in ("gc-jit-1", "gc-ir-0", "gc-ir-1")
+                    lean_full = row["machine"] == "x86_64" and row["group"] in ("gc-jit-1", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-ir-3")
                     widening_full = event != "pull_request" and row["group"] == "runtime-cache"
                     self.assertEqual(self.selects_matrix_row(dependency["if"], row, event), opted or lean_full or widening_full)
 
