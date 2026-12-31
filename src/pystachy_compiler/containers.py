@@ -459,7 +459,13 @@ def gen_star_items(self, x: Node) -> Val:
     if is_tuple(v.t):
         return v
     if v.t in self.classes:
-        v = self.obj_iter(v, none, f"Value after * must be an iterable, not {tname(v.t)}")
+        o = v
+        v = self.obj_iterator(v, none, f"Value after * must be an iterable, not {tname(v.t)}")
+        # (LIST_EXTEND asks for a length hint after __iter__ and before the first item, as list()
+        # does: obj_iter's items, taken once it is asked)
+        self.obj_len_hint(o, "a display's *")
+        if not is_list(v.t) and not is_gen(v.t):
+            v = self.drain(v)
         if is_gen(v.t):
             return self.gen_list(v, "")  # (an __iter__ that yields, as bytearray's, or returns a generator: its items, taken here)
     elif v.t == "str":

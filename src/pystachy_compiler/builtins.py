@@ -2934,6 +2934,17 @@ def gen_len_hint(self, v: Val) -> None:
     c.tr.exit = done
     self.place(done)
 
+def gen_obj_len_hint(self, v: Val, show: str) -> None:
+    # the length hint that CPython's list(), tuple(), sorted(), list.extend() and a display's *
+    # (LIST_EXTEND) ask of v, an object of the program's classes or a stored interface's value,
+    # after its __iter__: its class's __len__ (len_hint); a stored interface's object is asked
+    # by its table's entry, where its class has __len__ (iface_lenhint_entry: a program whose
+    # classes define none keeps its tables); show names the consumer in a table's errors
+    if "__len__" in self.classes[v.t].methods:
+        self.len_hint(v)
+    elif self.is_iface(v.t) and any("__len__" in c.methods and not self.is_iface(c.name) for c in self.classes.values()):
+        self.iface_op(v, "lenhint|", [], "None", mk("iface_lenhint", "", self.line, []), show, [])
+
 def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = "", fill: str = "") -> Val:
     # sorted(d), max(t), ...: a dict's keys, or the items of a tuple (or NamedTuple) of one item
     # type, as a list, or the list an object's __iter__ steps through (which list() copies);
@@ -2971,14 +2982,8 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
         # (the generator its __iter__ just made, which a loop over it owns, as the call that made
         # it is the last: closed where an exception leaves the loop, owned_node)
         node = self.owned_node(items) if into is not None and is_gen(items.t) else None
-        hinted = name == "list" or name == "sorted" or name == "extend" or name == "tuple"
-        if hinted and "__len__" in self.classes[v.t].methods:
-            self.len_hint(v)
-        elif hinted and self.is_iface(v.t) and any("__len__" in c.methods and not self.is_iface(c.name) for c in self.classes.values()):
-            # (a stored interface's object, which CPython asks for its length hint after __iter__
-            # as it asks any other: each table's entry asks it where its class has __len__,
-            # iface_lenhint_entry; a program whose classes define none keeps its tables)
-            self.iface_op(v, "lenhint|", [], "None", mk("iface_lenhint", "", self.line, []), f"{name}()", [])
+        if name == "list" or name == "sorted" or name == "extend" or name == "tuple":
+            self.obj_len_hint(v, f"{name}()")
         if into is not None and self.obj_into(items, into, kind, fill, node):
             return Val("null", "None")
         if is_gen(items.t):
