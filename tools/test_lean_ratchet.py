@@ -192,9 +192,22 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             records, path = Path(directory, "records.jsonl"), Path(directory, "BASELINE.json")
 
+            # (each run reads this same checkout: its inputs and each commit's corpus comparison,
+            # which hash the checkout against the index, are worked out once, here and on first use;
+            # a run apiece took Lint's test 133 to 222 s on loaded runners)
+            seen = {}
+            changes = ratchet.corpus_changes
+
+            def corpus_changes(commit):
+                if commit not in seen:
+                    seen[commit] = changes(commit)
+                return seen[commit]
+
             def run(header, rows):
                 records.write_text("\n".join(json.dumps(line) for line in [{"header": header}, *rows]) + "\n")
-                with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        mock.patch.object(report, "inputs", return_value=current), \
+                        mock.patch.object(ratchet, "corpus_changes", corpus_changes):
                     return ratchet.main(["--from-records", str(records), "--baseline", str(path)])
 
             rows = [record(program) for program in programs]

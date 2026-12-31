@@ -212,4 +212,7 @@ jobs:
           # Generated regex matcher tests
           python3 -m unittest discover -s tools -p test_re_specialize.py
           TASKS
-          python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "${tasks[@]}" 'test_*verif*.py' 'test_compiler_state*.py'
+          # (the verification controls as two processes, which together run each of its modules once:
+          # in one they were Lint's longest task, 629 s of the step's 636 in run 52899681948)
+          python3 tools/lint_controls.py --make 'check-fast lint' --jobs 4 "${tasks[@]}" \
+            --split 'test_*verif*.py=test_*verification*.py,test_verify_*.py' 'test_*verif*.py' 'test_compiler_state*.py'
