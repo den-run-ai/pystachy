@@ -5,7 +5,7 @@
       "case": "tests/programs/classes/class_templates.py",
       "mode": "jit",
       "category": "unsupported-inference",
-      "diagnostic": "tests/programs/classes/class_templates.py:193: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:203)",
+      "diagnostic": "tests/programs/classes/class_templates.py:194: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:204)",
       "reason": "Recursive unannotated Chain construction specializes int and promoting-int arguments to different nested layouts; assigning x.next back to x is rejected.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
@@ -13,7 +13,7 @@
       "case": "tests/programs/classes/class_templates.py",
       "mode": "aot",
       "category": "unsupported-inference",
-      "diagnostic": "tests/programs/classes/class_templates.py:193: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:203)",
+      "diagnostic": "tests/programs/classes/class_templates.py:194: error: expected Chain[int, Chain[int, Chain[int, Chain]]], got Chain[int, Chain[int, Chain]] (compiling Chain.count() for the call at tests/programs/classes/class_templates.py:204)",
       "reason": "Recursive unannotated Chain construction specializes int and promoting-int arguments to different nested layouts; assigning x.next back to x is rejected.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
