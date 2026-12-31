@@ -361,7 +361,7 @@ if not os.environ.get("VERIFY_MOCK_SERIAL"):
         if time.monotonic() > deadline:
             raise SystemExit("the two private cache lanes did not overlap")
         time.sleep(0.01)
-print((97 if name == "native" else 99), "passed, 0 failed")
+print((125 if name == "native" else 127), "passed, 0 failed")
 ''')
         cache.chmod(0o755)
         listed = subprocess.run(["sh", "tests/verify.sh", "--list"], cwd=self.root, env=self.env,
@@ -392,7 +392,7 @@ print((97 if name == "native" else 99), "passed, 0 failed")
                 cache_step = report["steps"][1]
                 self.assertEqual(cache_step["compilers"], ["stage2", "CPython-hosted"])
                 self.assertEqual((cache_step["result"], cache_step["passed"], cache_step["expected"]),
-                                 ("pass", 196, 196), logs["runtime-cache"])
+                                 ("pass", 252, 252), logs["runtime-cache"])
                 self.assertNotIn("gc-self", result.stdout)
                 self.assertEqual((result.returncode, report["result"]), (0, "pass"), result.stdout + result.stderr)
         # (the self-compilation alone; the GC suites' own tests run them)
