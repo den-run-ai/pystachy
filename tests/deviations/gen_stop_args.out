@@ -6,6 +6,12 @@ maybe True NotImplementedError: e.args of the StopIteration that a generator or 
 maybe False ()
 iterator ()
 coroutine NotImplementedError: e.args of the StopIteration that a generator or coroutine raises as it returns a value is not supported: Pystachy does not keep the value there (r = yield from g gives it)
+coroutine int (5,)
+coroutine str ('w',)
+coroutine None ()
+coroutine throw NotImplementedError: e.args of the StopIteration that a generator or coroutine raises as it returns a value is not supported: Pystachy does not keep the value there (r = yield from g gives it)
+StopAsyncIteration ('done',)
+drain ()
 yield from gives never
 outer ()
 [exit 0]

@@ -1,9 +1,10 @@
 # Documented deviation (#490): in a program that reads an exception's args, the StopIteration that
 # next(), send() or throw() raises as a generator returns a value other than None, or that send()
-# raises as a coroutine returns one other than a number, a bool or a str, has args that raise
-# NotImplementedError where they are read: Pystachy does not keep the value there, where CPython's
-# args are (value,). A generator that returns None, an already finished generator and an
-# exhausted iterator give (), as CPython's do; yield from gives the value.
+# raises as a coroutine returns one other than a number, a bool or a str (from send() or
+# throw()), has args that raise NotImplementedError where they are read: Pystachy does not keep the
+# value there, where CPython's args are (value,). A generator or coroutine that returns None, an
+# already finished generator and an exhausted iterator give (), as CPython's do; yield from gives
+# the value, and the args of a StopAsyncIteration are its own.
 from collections.abc import Coroutine, Generator
 
 
@@ -31,6 +32,54 @@ def maybe(flag: bool) -> Generator[int, None, str | None]:
 
 async def items() -> list[int]:
     return [1, 2]
+
+
+async def counted() -> int:
+    return 5
+
+
+async def word() -> str:
+    return "w"
+
+
+async def silent() -> None:
+    return None
+
+
+class Pause:
+    def __await__(self) -> Generator[None, None, None]:
+        yield
+
+
+async def recovers() -> list[int]:
+    try:
+        await Pause()
+    except ValueError:
+        return [3]
+    return []
+
+
+class Countdown:
+    def __init__(self) -> None:
+        self.n = 1
+
+    def __aiter__(self) -> "Countdown":
+        return self
+
+    async def __anext__(self) -> int:
+        if self.n == 0:
+            raise StopAsyncIteration("done")
+        self.n -= 1
+        return self.n
+
+
+async def drain() -> None:
+    cd = Countdown()
+    try:
+        while True:
+            await cd.__anext__()
+    except StopAsyncIteration as e:
+        print("StopAsyncIteration", e.args)
 
 
 def show(label: str, e: StopIteration) -> None:
@@ -84,6 +133,32 @@ try:
     c.send(None)
 except StopIteration as e:
     show("coroutine", e)
+k: Coroutine[None, None, int] = counted()
+try:
+    k.send(None)
+except StopIteration as e:
+    show("coroutine int", e)
+w: Coroutine[None, None, str] = word()
+try:
+    w.send(None)
+except StopIteration as e:
+    show("coroutine str", e)
+z: Coroutine[None, None, None] = silent()
+try:
+    z.send(None)
+except StopIteration as e:
+    show("coroutine None", e)
+r: Coroutine[None, None, list[int]] = recovers()
+r.send(None)
+try:
+    r.throw(ValueError("x"))
+except StopIteration as e:
+    show("coroutine throw", e)
+d: Coroutine[None, None, None] = drain()
+try:
+    d.send(None)
+except StopIteration as e:
+    show("drain", e)
 o = outer()
 next(o)
 try:
