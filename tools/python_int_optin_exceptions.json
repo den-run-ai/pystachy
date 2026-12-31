@@ -1141,7 +1141,7 @@
       "case": "tests/programs/containers/items_join_int_float.py",
       "mode": "jit",
       "category": "unsupported-storage",
-      "diagnostic": "tests/programs/containers/items_join_int_float.py:41: error: expected int, got float: 'out' holds int items; annotate it with their union (out: list[int | float] = ...) (compiling halves(list[int]) for the call at tests/programs/containers/items_join_int_float.py:72)",
+      "diagnostic": "tests/programs/containers/items_join_int_float.py:41: error: expected int, got float: 'out' holds int items; annotate it with their union (out: list[int | float] = ...) (compiling halves(list[int]) for the call at tests/programs/containers/items_join_int_float.py:84)",
       "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
@@ -1149,7 +1149,7 @@
       "case": "tests/programs/containers/items_join_int_float.py",
       "mode": "aot",
       "category": "unsupported-storage",
-      "diagnostic": "tests/programs/containers/items_join_int_float.py:41: error: expected int, got float: 'out' holds int items; annotate it with their union (out: list[int | float] = ...) (compiling halves(list[int]) for the call at tests/programs/containers/items_join_int_float.py:72)",
+      "diagnostic": "tests/programs/containers/items_join_int_float.py:41: error: expected int, got float: 'out' holds int items; annotate it with their union (out: list[int | float] = ...) (compiling halves(list[int]) for the call at tests/programs/containers/items_join_int_float.py:84)",
       "reason": "A list or dict of ints holds promoting ints where a module opts in, so a float stored in it joins no int | float union, whose int payload is fixed-width: the store is rejected with the union to annotate.",
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },

@@ -58,6 +58,18 @@ def halving(n):
     print(xs)
 
 
+def mean(n):
+    vals = [n]
+    vals.append(n / 2)
+    return sum(vals) / len(vals)
+
+
+def counted(n):
+    vals = [n]
+    vals.append(n / 2)
+    return float(len(vals)), max(vals), vals[0]
+
+
 def ints_only():
     xs = [1, 2]
     xs.append(3)
@@ -72,6 +84,7 @@ halves([1, 3])
 branch(True)
 branch(False)
 halving(10)
+print(mean(6), counted(6))
 ints_only()
 laps = [61, 59]
 laps.append(60.5)

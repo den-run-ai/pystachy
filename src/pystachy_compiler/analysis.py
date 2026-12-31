@@ -2908,13 +2908,48 @@ def fresh_container(v: Node) -> bool:
     return v.kind == "call" and len(v.kids) == 1 and v.kids[0].kind == "name" and v.kids[0].s in ["list", "dict", "set"]
 
 
+# builtins whose result is never an argument given to them (a number, a str, a bool, or a new
+# container): what may_be takes a call of to give back no container it reads
+FRESH_CALLS: list[str] = ["len", "sum", "sorted", "list", "tuple", "set", "frozenset", "str", "repr", "any", "all", "float", "int", "bool", "abs", "round"]
+
+
+def may_be(n: Node, name: str) -> bool:
+    # may the value of expression n be the container that variable name holds (not an item of
+    # it, a copy or a number computed from it): the name itself, an arm of a conditional or of
+    # and/or, an assignment expression's value, or what may hold it (a display holding it, a
+    # comprehension that reads it)
+    # or return it (a call of a function that is given it, but of FRESH_CALLS, min() or max() of
+    # one iterable, and the container's own methods)
+    k = n.kind
+    if k == "name":
+        return n.s == name
+    if k == "ifexp":
+        return may_be(n.kids[1], name) or may_be(n.kids[2], name)
+    if k == "boolop":
+        return len([x for x in n.kids if may_be(x, name)]) > 0
+    if k == "walrus":
+        return may_be(n.kids[0], name)
+    if k == "tuple" or k == "list" or k == "set" or k == "dict":
+        return len([x for x in n.kids if may_be(x, name)]) > 0  # (a display that holds it)
+    if k == "binop" or k == "unary" or k == "cmp" or k == "fstr":
+        return False  # (a new value: a list's + and * make a new list)
+    if (k == "index" or k == "slice" or k == "attr") and n.kids[0].kind == "name" and n.kids[0].s == name:
+        return False  # (an item, a slice's new list or an attribute of the container)
+    if k == "call" and n.kids[0].kind == "name" and (n.kids[0].s in FRESH_CALLS or ((n.kids[0].s == "min" or n.kids[0].s == "max") and len([a for a in n.kids[1:] if a.kind != "kw"]) == 1)):
+        return False
+    if k == "call" and n.kids[0].kind == "attr" and n.kids[0].kids[0].kind == "name" and n.kids[0].kids[0].s == name:
+        return False  # (no list or dict method returns its object)
+    return mentions(n, [name])
+
+
 def gives_back(n: Node, name: str) -> bool:
     # does a return or yield in n (not of a function, class or lambda that n defines) give back
-    # a value that reads variable name: what code outside the function would then take
+    # the container that variable name holds (may_be): what code outside the function would
+    # then hold too
     if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
         return False
     if n.kind == "return" or n.kind == "yield":
-        return mentions(n, [name])
+        return len([x for x in n.kids if may_be(x, name)]) > 0
     for k in n.kids:
         if gives_back(k, name):
             return True
