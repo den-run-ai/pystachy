@@ -349,6 +349,12 @@ static List *warnopts;                 /* sys.warnoptions, made by its first rea
 /* GC_ROOT_RANGE(wr_fired): queued weak-reference callbacks must survive until invoked. */
 static void **wr_fired;                /* the fire functions of weak references whose referents died, */
 static I wr_head, wr_nfired, wr_cap;   /* [wr_head, wr_nfired) to run: roots (see weak references) */
+/* GC_ROOT(gen_stop): a finished generator's returned object stays reachable until its StopIteration takes it. */
+static VTuple *gen_stop;               /* in a program that reads an exception's args, those of the StopIteration that
+                                          next(), send() or throw() raises as its step finishes a generator: (v,) of
+                                          the v its gen.ret returned (NULL for None's ()), until that step raises it
+                                          (pys_gen_stopargs) or forgets it (pys_gen_retclear), as CPython's
+                                          StopIteration alone keeps it (generators.stop_kept) */
 /* GC_ROOT(xr): active exception state outlives the frame that created it. */
 static struct { Exc *cur, *handled, *shown, *pend, *closed, *tb; } xr;   /* the exception raised last, the one
                                      being handled, the uncaught one whose str() is being shown, the one a
@@ -435,6 +441,7 @@ __attribute__((noinline, no_sanitize("address"))) static void mark_roots(void) {
   if (wr_nfired > wr_head) scan((const W *)(wr_fired + wr_head), (const W *)(wr_fired + wr_nfired));   /* (NULL before the first) */
   if (xthrow) {                        /* exceptions are on, or one is being reported (NULL: none to scan) */
     scan((const W *)&xr, (const W *)(&xr + 1));
+    scan((const W *)&gen_stop, (const W *)(&gen_stop + 1));
     if (nunw) scan((const W *)unw, (const W *)(unw + nunw));   /* unw is NULL before the first */
   }
 }
@@ -1013,18 +1020,14 @@ static Exc *exc_raise(Str *kind, Str *msg);
 static Exc *exc_line(const char *m);
 static Exc *exc_exit(I c, Str *msg);
 /* a program that reads an exception's args (pys_exc_args_on): the run time's KeyErrors keep their
-   keys, its OSErrors their errno and strerror, as object values (fail_args, exc_line); bit 2: one
-   of its tables holds bytes keys, which a table holds as it holds strs, so that a key of that kind
-   is not known to be a str */
+   keys, its OSErrors their errno and strerror, as object values (fail_args, exc_line). A table
+   holds bytes keys as it holds strs: compiled code raises the KeyError of a bytes key itself, before
+   it calls an operation here that would (exceptions.gen_bytes_lookup), so that a key here of that
+   kind is a str */
 static int exc_args_on;
 /* GC_NO_ROOT(args_unknown): an immutable empty marker that references nothing: the args of an
    exception whose arguments no object value made here can hold (key_args, pys_exc_args) */
 static VTuple args_unknown;
-/* GC_NO_ROOT(stop_unknown): an immutable empty marker that references nothing: the args of the
-   StopIteration of a generator that returned a value (pys_gen_stopargs) */
-static VTuple stop_unknown;
-static int gen_valued;                 /* the generator that finished last returned a value other than None, which
-                                          its gen.ret tells (pys_gen_returned: generators.stop_kept) */
 static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a);
 static VTuple *key_args(I k, const char *d);
 static Exc *unicode_exc(Exc *e, Str *enc, Str *obj, I start, I end, Str *reason);
@@ -2958,8 +2961,7 @@ static Dyn *dyn_of(I v, const char *d) {
    an object of a class of the program, whose box only compiled code makes) */
 static int dyn_boxes(const char *d) {
   switch (*d) {
-  case 'i': case 'j': case 'J': case 'b': case 'f': case 'A': return 1;
-  case 's': return !(exc_args_on & 2);
+  case 'i': case 'j': case 'J': case 'b': case 'f': case 's': case 'A': return 1;
   case '?': return dyn_boxes(d + 1);
   case 'T': {
     I n = d[1] - '0'; const char *e = d + 2;
@@ -2971,8 +2973,7 @@ static int dyn_boxes(const char *d) {
 }
 /* (k,), the args of the KeyError of key k of descriptor d, in a program that reads an exception's
    args (else NULL); args_unknown for a key no box made here holds (an object of the program's
-   classes, a bytes, a str where a table may hold bytes: exceptions.gen_excargs_key), whose args
-   raise NotImplementedError where they are read */
+   classes), whose args raise NotImplementedError where they are read */
 static VTuple *key_args(I k, const char *d) {
   if (!exc_args_on) return 0;
   opt_in();   /* (the boxes below: a program that reads args stores object values, and is no plain one) */
@@ -5012,7 +5013,7 @@ void pys_exc_setcause(Exc *e, Exc *c) { e->cause = c; }
    key that compiled code checked is read back from its repr. A value no object value can hold, a
    UnicodeDecodeError's bytes or a slice key, raises NotImplementedError: a deviation
    (docs/language/compatibility.md) */
-void pys_exc_args_on(I bytes) { exc_args_on = bytes ? 3 : 1; }   /* 2: a table of the program holds bytes keys */
+void pys_exc_args_on(void) { exc_args_on = 1; }
 static _Noreturn NOMERGE void fail_args(const char *m, VTuple *a) {   /* pys_fail(m), of args a (NULL: from m) */
   if (a && xthrow && !io_intr) { Exc *e = exc_line(m); e->argv = a; xthrow(e); }
   pys_fail(m);
@@ -5034,7 +5035,6 @@ VTuple *pys_exc_args(Exc *e) {
   I v[1];
   opt_in();   /* (only a program that reads args calls it, which stores object values: no plain one) */
   if (e->obj) return pys_exc_oargs(e->obj);
-  if (e->argv == &stop_unknown) failf("NotImplementedError: e.args of the StopIteration that a generator or coroutine raises as it returns a value is not supported: Pystachy does not keep the value there (r = yield from g gives it)");
   if (e->argv == &args_unknown) failf("NotImplementedError: e.args of this %s is not supported: its arguments hold a value that no object value can hold here; read str(e) or repr(e)", e->kind->s);
   if (e->argv) return e->argv;
   Str *k = e->kind, *m = e->msg;
@@ -5222,8 +5222,20 @@ void pys_gen_unraisable(Exc *e, Str *name, void *p) {
   fputc('\n', stderr);
 }
 Exc *pys_gen_closed(void) { Exc *e = xr.closed; xr.closed = 0; return e; }
-void pys_gen_returned(I v) { gen_valued = (int)v; }
-void pys_gen_stopargs(Exc *e) { if (gen_valued) e->argv = &stop_unknown; gen_valued = 0; }
+void pys_gen_retval(Dyn *v) {          /* what a generator returns, v (NULL: a value no object value holds, whose */
+  I a[1] = {(I)v};                     /* args raise NotImplementedError where read; None: ()): gen_stop */
+  opt_in();
+  gen_stop = !v ? &args_unknown : v == DNONE ? 0 : pys_vtuple_from(a, 1);
+}
+void pys_gen_retclear(void) { gen_stop = 0; }
+void pys_gen_stopargs(Exc *e) { e->argv = gen_stop; gen_stop = 0; }
+Dyn *pys_exc_stop_value(Exc *e) {     /* e.value of a StopIteration: its first argument, None without one, as
+                                          StopIteration.__init__ sets it (exceptions.gen_exc_stop_value) */
+  int n; const char *k = exc_name(e, &n);
+  if (e->obj || strcmp(e->kind->s, "StopIteration")) failf("AttributeError: '%.*s' object has no attribute 'value'", n, k);
+  VTuple *t = pys_exc_args(e);
+  return t->len ? (Dyn *)t->a[0] : DNONE;
+}
 Exc *pys_exc_begin(void *ue, I mark) { /* a landing starts: put right what the raise left, handle the Exc */
   Exc *e = ue;
   xr.cur = e; io_busy = 0;

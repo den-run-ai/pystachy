@@ -42,6 +42,9 @@ class FnBuild:
         # operator or augmented assignment whose other operand is a proven scalar
         # (scalar_read_value). Its callee then hands back no object (gen_call_fn's quietret)
         self.idquiet: Node | None = None
+        # while an async for evaluates its iterable: that call node, which alone may call an async
+        # generator function, the loop owning the object it makes (coroutines.gen_async_for)
+        self.agenfor: Node | None = None
         # while return x or o.x's value compiles, of a field, global or cell x, in a function that
         # returns a number with its identity: the reads of x snapshot its object only where the
         # caller takes it (dyn_id_read)
@@ -78,6 +81,11 @@ class FnBuild:
         # stale_contexts), which decides how a read whose test is stale goes: from its syntax alone
         self.stalenodes: list[Node] = []
         self.stalemodes: list[str] = []
+        # the "is bound" flags of the variables that a del unbinds and that a stored generator
+        # expression reads late (generators.py's late_read): each in its cell's word after the
+        # value and its box (cell_flag_word), as the address of a bool, the function's own (the
+        # variable's lflag) or, in the generator's closure, the one its reads test (Gen.read)
+        self.delflags: dict[str, str] = {}
 
 
 class FnInfo:
@@ -217,6 +225,11 @@ class FnInfo:
         # type coro[None,None,R] (ret), R its return annotation or what its returns return (gret)
         # (coroutines.py, docs/internals.md#coroutines)
         self.aio = False
+        # an async def whose body yields (aio and gen too): an async generator function, whose calls
+        # only an async for (or an asynchronous comprehension) takes, the one that iterates the
+        # object it makes; its type coro[Y,None,None] (ret) names what it yields
+        # (coroutines.agen_declare)
+        self.agen = False
 
 
 class Closure:
@@ -260,6 +273,9 @@ class Closure:
         # the type the test narrowed it to: stale from the start, as one whose own test a yield
         # made stale is (specs.py's STALE), since the function may have bound it again
         self.seed: dict[str, str] = {}
+        # and the ones that a del in the function unbinds, whose cell holds an "is bound" flag,
+        # which each read tests (FnBuild.delflags)
+        self.dflags: dict[str, bool] = {}
 
 
 class ClassInfo:

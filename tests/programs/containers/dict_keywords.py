@@ -42,3 +42,27 @@ def opts(**kw):
 
 print(opts(a=True, b=False))
 print([dict(i=i, sq=i * i) for i in range(3)])
+
+
+# A name that a ** group repeats is CPython's TypeError as that group merges: after the group's
+# values, before a later group runs (after a whole run of keywords that follows a ** group)
+def attempt(label, f):
+    try:
+        print(label, f())
+    except TypeError as e:
+        print(label, "TypeError:", e)
+
+
+def kwdict(**kw: int):
+    return dict(a=1, **kw)
+
+
+attempt("display", lambda: dict(a=1, **{"a": 2}))
+attempt("two", lambda: dict(a=1, **{"b": 2}, **{"b": 3}))
+attempt("after", lambda: dict(**{"b": 2}, b=4))
+attempt("kwargs", lambda: kwdict(a=2))
+attempt("order", lambda: dict(a=trace("a", 1), **{"a": trace("d1", 2)}, b=trace("b", 3), **{"c": trace("d2", 4)}))
+attempt("run", lambda: dict(**{"b": trace("d", 2)}, b=trace("b", 4), c=trace("c", 5)))
+attempt("source", lambda: dict([("a", 1)], a=5))
+attempt("mapping", lambda: dict({"a": 1}, **{"a": 2}))
+attempt("fine", lambda: dict(a=1, **{"b": 2}, c=3))

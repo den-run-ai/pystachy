@@ -1,0 +1,13 @@
+b'aGk=' 1 True one
+0 'nope' KeyError('nope')
+0 ('nope',)
+1 b'z' KeyError(b'z')
+2 b'z' KeyError(b'z')
+3 b'z' KeyError(b'z')
+4 b'z' KeyError(b'z')
+5 b'q' KeyError(b'q')
+6 (b'p', 2) KeyError((b'p', 2))
+7 'gone' KeyError('gone')
+7 ('gone',)
+{} set() 6 {}
+[exit 0]

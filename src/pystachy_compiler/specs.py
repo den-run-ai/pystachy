@@ -56,6 +56,12 @@ STANDINS: dict[str, str] = {"zlib": "_pystachy_zlib", "binascii": "_pystachy_bin
 # puts the list's items in the tuple of their *args, which a tuple of run-time length cannot be
 # here where they are coroutines (asyncio.gather(*coros): calls.gen_star_list)
 STAR_LISTS: dict[str, str] = {"asyncio.tasks.gather": "_pystachy_gather_list"}
+# lib/'s asyncio.gather(a1, ..., aN) of awaitables that its loop over one type cannot take, of
+# different types (a task beside a coroutine) or of one that is no future (shields, gatherings):
+# the helper of its module that this names with N appended, for N up to MIXED_GATHER_MAX, which
+# takes them made futures at their own types (calls.gen_mixed_gather)
+MIXED_GATHERS: dict[str, str] = {"asyncio.tasks.gather": "_pystachy_gather_mixed"}
+MIXED_GATHER_MAX = 8
 # lib/'s module-level functions whose CPython counterpart is no Python function, by module and
 # name: a builtin (operator.add, which _operator implements in C) or a class (argparse's
 # ArgumentParser), neither of which binds to an object it is read through, as a def does (#2117).
@@ -1037,9 +1043,12 @@ OPS: dict[str, str] = {
     # and gen.ret suspend it (gen.ret finally); gen.promise is the address of its promise (of the
     # generator's own, or of a handle's), gen.resume runs it to its next suspend, and gen.drop
     # closes a generator a loop owns and destroys it (it reports what closing raises, as CPython
-    # reports an exception it ignores, so it never raises itself)
+    # reports an exception it ignores, so it never raises itself); gen.value reads the word of a
+    # finished generator's promise that holds what it returned (GENRET: a mach.addr of a handle's
+    # gen.promise) as the generator's result type R, an int or the packed slot *R that a
+    # slot.unpack reads (ircheck.gen_value_error), as the mach.load it stands for reads it
     "gen.start": "T A|1|0|1||0|str", "gen.yield": "T U|1-3|..|1|k:cleanup|0|%slot, %ptr, dyn", "gen.ret": "T|0-3|..|0||0|%slot, %ptr, dyn",
-    "gen.promise": "|0-1|1|0|t|0|gen -> %ptr", "gen.resume": "U|1|0|i||0|gen",
+    "gen.promise": "|0-1|1|0|t|0|gen -> %ptr", "gen.resume": "U|1|0|i||0|gen", "gen.value": "rL rD rO|1|1|0|t|1|%ptr -> scalar",
     "gen.drop": "A I rL wL rD wD rO wO rG wG rF wF|1|0|0||0|gen",
 }
 # What the rows say, by op. IROPS: the effects column without E (T ends a block; * as above).
@@ -1682,7 +1691,7 @@ RUNTIME: dict[str, str] = {
     "exc.brepr": "str:%ptr,str|A|", "exc.cls": "str:%ptr|A|", "exc.name": "str:exc|A|", "exc.qualname": "str:exc|A|", "exc.type": "str:exc|A|",
     "exc.setcause": "None:exc,opt[exc]|wO|", "exc.cause": "opt[exc]:exc|rO|", "exc.errcls": "str:int|A|",
     "exc.setargv": "None:exc,vtuple[dyn]|wO|", "exc.args": "vtuple[dyn]:exc|R A rO|",
-    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.args_on": "None:int|I|",
+    "exc.oargs": "vtuple[dyn]:%ptr|R rO|", "exc.stop_value": "dyn:exc|R A rO|", "exc.args_on": "None:|I|",
     # exception classes as values: class objects (runtime.c's exceptions)
     "exc.proto": "exc:str,%ptr|A I|", "exc.canon": "exc:exc|A I|", "exc.sub": "int:exc,exc,str||", "exc.module": "str:exc|A|", "exc.setmodule": "None:%ptr,str|R I|",
     "exc.ctor": "%ptr:exc,%ptr||", "exc.make": "exc:exc,int,str,str,int,int|R A|",
@@ -1690,11 +1699,11 @@ RUNTIME: dict[str, str] = {
     # generators: the unwind actions a suspended generator sets aside (gen.leave) and takes up
     # again when it resumes (gen.enter, which returns their depth below them); the reports of a
     # generator closed by its loop that yielded again or raised, and what one that close() closed
-    # raised (gen.closed: null if nothing); whether a generator returned a value other than None,
-    # and the args of the StopIteration of the step that finished it (generators.stop_kept)
+    # raised (gen.closed: null if nothing); what a generator returned, as the args of the
+    # StopIteration of the step that finished it (gen.retval: generators.stop_kept)
     "gen.enter": "int:%ptr|I|", "gen.leave": "%ptr:int|A I|",
     "gen.ignored": "None:str,%ptr|A I|", "gen.unraisable": "None:exc,str,%ptr|U|", "gen.closed": "exc:|I|",
-    "gen.returned": "None:int|I|", "gen.stopargs": "None:exc|I wO|",
+    "gen.retval": "None:dyn|R A I|", "gen.retclear": "None:|I|", "gen.stopargs": "None:exc|I wO|",
     "personality": "%i32:%i32,%i32,int,%ptr,%ptr|I|",
     "init": "None:%i32,%ptr,%ptr,%ptr,int|A I|", "finish": "None:|U|", "exit_hook": "None:%ptr|I|", "frameaddress": "%ptr:%i32||llvm.frameaddress.p0",
     # files and the standard streams

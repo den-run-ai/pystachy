@@ -3,6 +3,8 @@
 Each suite or task is mostly one CPython process. --jobs bounds how many run at once, so the
 remaining tasks fill CPUs that the longest suites leave idle (#1525). Commands start in order:
 make targets, then the two suites, then each --task (a bash -e script), longest first.
+--split PATTERN=A,B runs suite PATTERN as two processes, A's modules and B's, once both together
+name exactly PATTERN's modules in tools/, each once: the longest suite no longer bounds the step.
 """
 
 import argparse
@@ -39,12 +41,29 @@ def stop(processes):
         process.wait(timeout=5)
 
 
-def suite_commands(patterns, make_targets=(), tasks=()):
+def split_patterns(pattern, halves, directory="tools"):
+    """HALVES, two patterns whose modules in DIRECTORY are exactly PATTERN's, each in one of them."""
+    if len(halves) != 2 or not all(halves):
+        raise ValueError(f"--split {pattern} needs two patterns")
+    named = [{path.name for path in Path(directory).glob(half) if path.is_file()} for half in halves]
+    whole = {path.name for path in Path(directory).glob(pattern) if path.is_file()}
+    if not whole or named[0] & named[1] or named[0] | named[1] != whole:
+        raise ValueError(f"--split {pattern}: {' and '.join(halves)} must name its modules, each once "
+                         f"(left out: {sorted(whole - named[0] - named[1])}, both: {sorted(named[0] & named[1])}, "
+                         f"others: {sorted((named[0] | named[1]) - whole)})")
+    return list(halves)
+
+
+def suite_commands(patterns, make_targets=(), tasks=(), splits=None):
     if len(patterns) != 2:
         raise ValueError("Lint requires exactly two hosted control suites")
+    splits = splits or {}
+    if set(splits) - set(patterns):
+        raise ValueError("--split names a suite Lint does not run")
     commands = [["make", *make_targets]] if make_targets else []
-    commands += [[sys.executable, "-m", "unittest", "discover", "-s", "tools", "-p", pattern]
-                 for pattern in patterns]
+    commands += [[sys.executable, "-m", "unittest", "discover", "-s", "tools", "-p", part]
+                 for pattern in patterns
+                 for part in (split_patterns(pattern, splits[pattern]) if pattern in splits else [pattern])]
     for task in tasks:
         if not task.strip():
             raise ValueError("a Lint task must name a command")
@@ -62,8 +81,8 @@ def report(text):
     print("lint_controls: " + text, file=sys.stderr, flush=True)
 
 
-def run_controls(patterns, make_targets=(), tasks=(), jobs=0):
-    commands = suite_commands(patterns, make_targets, tasks)
+def run_controls(patterns, make_targets=(), tasks=(), jobs=0, splits=None):
+    commands = suite_commands(patterns, make_targets, tasks, splits)
     if jobs < 0:
         raise ValueError("--jobs must not be negative")
     limit = jobs or len(commands)
@@ -129,9 +148,21 @@ def main():
                         help="a bash -e script to run after the suites start; repeatable")
     parser.add_argument("--jobs", type=int, default=0,
                         help="at most this many commands at once (default: all of them)")
+    parser.add_argument("--split", action="append", default=[], metavar="PATTERN=A,B",
+                        help="run suite PATTERN as A's modules and B's, which must be exactly its own")
     parser.add_argument("patterns", nargs=2)
     arguments = parser.parse_args()
-    return run_controls(arguments.patterns, arguments.make.split(), arguments.task, arguments.jobs)
+    splits = {}
+    for item in arguments.split:
+        pattern, _, halves = item.partition("=")
+        if not halves or pattern in splits:
+            parser.error(f"--split takes PATTERN=A,B once a suite: {item}")
+        splits[pattern] = halves.split(",")
+    try:
+        suite_commands(arguments.patterns, arguments.make.split(), arguments.task, splits)
+    except ValueError as error:
+        parser.error(str(error))
+    return run_controls(arguments.patterns, arguments.make.split(), arguments.task, arguments.jobs, splits)
 
 
 if __name__ == "__main__":

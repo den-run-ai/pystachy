@@ -1957,6 +1957,35 @@ def deleted(body: list[Node], out: dict[str, bool], defs: bool = False) -> None:
                     deleted(kid.kids[1].kids, out, defs)
 
 
+def del_targets(n: Node, out: dict[str, bool]) -> None:
+    # the names that the del statements of code n unbind (not those of the functions, lambdas and
+    # classes it defines; not an except clause's name, which deleted also gives)
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return
+    if k == "del":
+        names: list[str] = []
+        for t in n.kids:
+            if t.kind == "name" or t.kind == "tuple" or t.kind == "list":
+                names_in(t, names)
+        for nm in names:
+            out[nm] = True
+    for kid in n.kids:
+        del_targets(kid, out)
+
+
+def except_targets(n: Node, out: dict[str, bool]) -> None:
+    # the names that the except clauses of code n bind (except E as name), which the end of the
+    # clause unbinds (not those of the functions, lambdas and classes it defines)
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return
+    if k == "except" and n.s != "":
+        out[n.s] = True
+    for kid in n.kids:
+        except_targets(kid, out)
+
+
 def none_assigns(body: list[Node], out: dict[str, list[Node]]) -> None:
     # every value module-level code (body, not its functions) assigns to each name; a name bound
     # any other way (for, with, +=, an annotation, unpacking, :=) gets an "omit" node
@@ -1992,6 +2021,204 @@ def none_assigns(body: list[Node], out: dict[str, list[Node]]) -> None:
                         out[kid.s] = []
                     out[kid.s].append(mk("omit", "", kid.line, []))
                 none_assigns(kid.kids[1].kids, out)
+
+
+def runs_late(v: Node, x: str) -> bool:
+    # does lambda or generator expression v name x in the code that runs where v runs, not where
+    # it is made: a lambda's body (not its defaults), a generator expression's code but its first
+    # iterable
+    if v.kind == "lambda":
+        return names_name(v.kids[1], x)
+    if v.kind == "listcomp" and v.s == "gen":
+        return len([j for j in range(len(v.kids)) if j != 2 and names_name(v.kids[j], x)]) > 0
+    return False
+
+
+def clause_reader(top: list[Node], h: Node, x: str) -> str:
+    # what runs in the handler of except clause h (except E as x) of module code top and reads the
+    # module's global x, not the variable of its own that the clause binds where x has another
+    # type, which is a name of the module bound to a lambda or a generator expression that reads x
+    # where it runs ("f()" for f = lambda: ..., "g" for g = (... for ...)) that the handler calls
+    # or iterates (runs_name), or there a call of such a lambda, or such a generator expression
+    # iterated by next(), a for statement or a comprehension; "" if none. A lambda or generator
+    # that the handler reaches otherwise (through another name, a container or a function) is not
+    # seen, and reads the global (docs/language/compatibility.md)
+    held: dict[str, str] = {}
+    pending = list(top)
+    while len(pending) > 0:
+        n = pending.pop()
+        if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+            continue
+        if n.kind == "assign" and len(n.kids) == 2 and n.kids[0].kind == "name" and runs_late(n.kids[1], x):
+            held[n.kids[0].s] = "lambda" if n.kids[1].kind == "lambda" else "gen"
+        pending.extend(n.kids)
+    body = h.kids[1]
+    for v in sorted(held):
+        if v != x and runs_name(body, v, held[v] == "gen") and not overwritten(top, h, x, v):
+            return v + ("()" if held[v] == "lambda" else "")
+    return clause_runs(body, x)
+
+
+def overwritten(top: list[Node], h: Node, x: str, v: str) -> bool:
+    # (clause_reader) is what name v holds where except clause h of module code top runs no
+    # lambda or generator expression that reads x: a statement of the block that holds h's try
+    # statement, before it, assigns v a value that cannot be such code (kills) or unbinds it
+    # (del v), and every binding of v after that one, up to h's try statement and in it, nested
+    # anywhere and in whatever form, gives v such a value too (binds_unkilled). Only those
+    # statements of the block run between the two, also where the block is a loop's; an
+    # assignment in a branch or a loop of its own is not one of the block's
+    stmts = try_block(top, h)
+    bound: dict[str, bool] = {}
+    local_names(top, bound)
+    k = -1
+    for j in range(len(stmts)):
+        if len([kid for kid in stmts[j].kids if kid is h]) > 0:
+            k = j
+    last = -1
+    for j in range(k):
+        if kills(stmts[j], x, v, bound):
+            last = j
+    if last < 0:
+        return False
+    for j in range(last + 1, k + 1):
+        if binds_unkilled(stmts[j], x, v, bound):
+            return False
+    return True
+
+
+def try_block(stmts: list[Node], h: Node) -> list[Node]:
+    # (overwritten) the statements of the block, in code stmts, that holds the try statement of
+    # except clause h, outside defs and classes; [] if none
+    for st in stmts:
+        if st.kind == "def" or st.kind == "class" or st.kind == "subclass":
+            continue
+        if len([kid for kid in st.kids if kid is h]) > 0:
+            return stmts
+        found = block_holding(st, h)
+        if len(found) > 0:
+            return found
+    return []
+
+
+def block_holding(n: Node, h: Node) -> list[Node]:
+    # (try_block) the block in node n's blocks, and its branches' (except, elif, case), that
+    # holds the try statement of h; [] if none
+    for kid in n.kids:
+        found = try_block(kid.kids, h) if kid.kind == "block" else block_holding(kid, h)
+        if len(found) > 0:
+            return found
+    return []
+
+
+def kills(st: Node, x: str, v: str, bound: dict[str, bool]) -> bool:
+    # (overwritten) does statement st, whatever it holds, give name v a value that reads neither
+    # x nor a name that module code binds (bound), which could hold a lambda or a generator that
+    # reads x (another name for one, a function that makes one), but only builtins and its own
+    # comprehensions' names, or unbind it: an assignment to v or to a tuple or list target that
+    # holds v, or a del
+    k = st.kind
+    names: list[str] = []
+    if (k == "assign" and len(st.kids) == 2) or (k == "annassign" and len(st.kids) == 3):
+        if st.kids[0].kind == "name" or st.kids[0].kind == "tuple" or st.kids[0].kind == "list":
+            names_in(st.kids[0], names)
+        return v in names and kill_value(st.kids[len(st.kids) - 1], x, bound)
+    if k == "del":
+        for t in st.kids:
+            if t.kind == "name" or t.kind == "tuple" or t.kind == "list":
+                names_in(t, names)
+        return v in names
+    return False
+
+
+def kill_value(e: Node, x: str, bound: dict[str, bool]) -> bool:
+    # (kills, binds_unkilled) can the value of expression e be no lambda or generator expression
+    # that reads x: it reads neither x nor a name that module code binds (bound), which could
+    # hold one (another name for one, a function that makes one), but only builtins and its own
+    # comprehensions' names
+    reads: dict[str, bool] = {}
+    free_reads(e, {}, reads)
+    return x not in reads and len([r for r in reads if r in bound]) == 0
+
+
+def binds_unkilled(n: Node, x: str, v: str, bound: dict[str, bool]) -> bool:
+    # (overwritten) does code n bind name v to a value that kill_value does not show to be no
+    # such code: an assignment (to v or a target that holds it), an annotated assignment, a for
+    # statement or a := whose value is not, and any augmented assignment, with ... as, import,
+    # except ... as, match capture or type statement of v, or def or class named v; also a := of
+    # v anywhere in a function, class or lambda it defines (a default's binds v here). del v is
+    # no binding
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return n.s == v or (k == "subclass" and len(n.kids) > 0 and n.kids[0].s == v) or walrus_of(n, v)
+    one: dict[str, bool] = {}
+    if k == "assign" or (k == "annassign" and len(n.kids) == 3) or k == "for":
+        for t in n.kids[:-1] if k == "assign" else n.kids[:1]:
+            target_names(t, one)
+        if v in one and not kill_value(n.kids[1] if k == "for" else n.kids[len(n.kids) - 1], x, bound):
+            return True
+    elif k == "augassign":
+        target_names(n.kids[0], one)
+        if v in one:
+            return True
+    elif k == "with":
+        for it in n.kids[:-1]:
+            if len(it.kids) == 2:
+                item: dict[str, bool] = {}
+                target_names(it.kids[1], item)
+                if v in item and not kill_value(it.kids[0], x, bound):
+                    return True
+    elif k == "walrus":
+        if n.s == v and not kill_value(n.kids[0], x, bound):
+            return True
+    elif k == "import":
+        if len([a for a in n.kids if a.s == v]) > 0:
+            return True
+    elif k == "except" or k == "pattern" or k == "typealias":
+        if v in n.s.split():
+            return True
+    for kid in n.kids:
+        if binds_unkilled(kid, x, v, bound):
+            return True
+    return False
+
+
+
+def runs_name(n: Node, v: str, gen: bool) -> bool:
+    # (clause_reader) does code n run what name v holds, outside the defs, classes and lambdas it
+    # defines: a call of v, or, for a generator (gen), v iterated by a for statement or a
+    # comprehension, or given to a call as an argument (next(v), list(v), "".join(v))
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass" or k == "lambda":
+        return False
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "name" and n.kids[0].s == v:
+        return True
+    if gen and k == "call" and len([a for a in n.kids[1:] if a.kind == "name" and a.s == v]) > 0:
+        return True
+    if gen and (k == "for" or k == "listcomp") and len(n.kids) > 2 and n.kids[1 if k == "for" else 2].kind == "name" and n.kids[1 if k == "for" else 2].s == v:
+        return True
+    for kid in n.kids:
+        if runs_name(kid, v, gen):
+            return True
+    return False
+
+
+def clause_runs(n: Node, x: str) -> str:
+    # (clause_reader) a call in code n of a lambda that reads x where it runs, or a generator
+    # expression that does iterated there: "the lambda" or "the generator expression", else ""
+    k = n.kind
+    if k == "def" or k == "class" or k == "subclass":
+        return ""
+    if k == "call" and len(n.kids) > 0 and n.kids[0].kind == "lambda" and runs_late(n.kids[0], x):
+        return "the lambda"
+    if k == "call" and len(n.kids) > 1 and n.kids[0].kind == "name" and n.kids[0].s == "next" and runs_late(n.kids[1], x):
+        return "the generator expression"
+    if (k == "for" or k == "listcomp") and len(n.kids) > 2 and runs_late(n.kids[1 if k == "for" else 2], x):
+        return "the generator expression"
+    for kid in n.kids:
+        found = clause_runs(kid, x)
+        if found != "":
+            return found
+    return ""
 
 
 def lambda_def(n: Node) -> Node:

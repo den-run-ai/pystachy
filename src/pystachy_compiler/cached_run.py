@@ -31,8 +31,9 @@ BUILD_ENV: list[str] = [
 # as its environment entry, NAME=VALUE, or as NAME alone when it is unset.
 # docs/program-cache.md classifies every setting a compilation reads.
 # PYSTACHY_IRCHECK changes no executable, but whether a miss verified its IR: by default it did, and
-# stored the program only where the verifier found nothing (a compilation that warned is not cached),
-# so a default launch must not hit what PYSTACHY_IRCHECK=0 built unverified. (1 bypasses: prepare.)
+# stored the program only where the verifier found nothing (a finding ends the compilation, and with
+# warn a compilation that warned is not cached), so a default launch must not hit what
+# PYSTACHY_IRCHECK=0 built unverified. (1 bypasses: prepare.)
 KEYED_ENV: list[str] = [
     "PYSTACHY_OPT", "PYSTACHY_JIT_INLINE", "PYSTACHY_JIT_OPT", "PYSTACHY_DEBUG_LINES",
     "PYSTACHY_RUNTIME_C_CACHE", "PYSTACHY_PATH", "PYSTACHY_PROGRAM_CACHE_INPUTS",

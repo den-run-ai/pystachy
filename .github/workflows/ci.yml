@@ -107,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' || '["x86_64","aarch64"]') }}
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7"]') }}
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7","backout-8","backout-9"]') }}
         # (the back-out checks compare the hosted frontend's IR and state, which no target changes:
         # x86-64 runs them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
         exclude:
@@ -119,6 +119,8 @@ jobs:
           - {machine: aarch64, group: backout-5}
           - {machine: aarch64, group: backout-6}
           - {machine: aarch64, group: backout-7}
+          - {machine: aarch64, group: backout-8}
+          - {machine: aarch64, group: backout-9}
     env:
       VERIFY_PROFILE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
       PYSTACHY_LLVM: /usr/lib/llvm-18/bin
@@ -143,18 +145,18 @@ jobs:
         # New groups keep the full setup until their dependencies have been checked.
         run: |
           case "$VERIFY_GROUP" in
-            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0123]|gc-self|gc-ir-[012]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-7]|safety-0|opt-in)
+            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0123]|gc-self|gc-ir-[012]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-9]|safety-0|opt-in)
               tools/setup.sh --minimal ;;
             ubsan-[0-4]|safety-1) tools/setup.sh --sanitizer ;;
             *) tools/setup.sh --verify ;;
           esac
 
       - name: Opt-in, widening and Lean corpus CPython dependencies
-        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1') && matrix.machine == 'x86_64')
+        if: startsWith(matrix.group, 'dynany-optin-') || startsWith(matrix.group, 'python-int-optin-') || matrix.group == 'opt-in' || matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-2') || ((matrix.group == 'gc-jit-1' || matrix.group == 'gc-ir-0' || matrix.group == 'gc-ir-1') && matrix.machine == 'x86_64')
         run: python3 -m pip install "$(sed -n '/^typing_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^mypy_extensions==/p' tools/requirements-dev.txt)" "$(sed -n '/^librt==/p' tools/requirements-dev.txt)" "$(sed -n '/^ast-serialize==/p' tools/requirements-dev.txt)"
 
       - name: Workload pytest oracle dependency
-        if: matrix.group == 'benchmarks' || ((github.event_name == 'pull_request' && matrix.group == 'hosted') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
+        if: matrix.group == 'benchmarks' || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2')
         run: python3 -m pip install "$(sed -n '/^pytest==/p' tools/requirements-dev.txt)"
 
       # No run-id or token: download-artifact can only select this workflow run here.
@@ -171,10 +173,10 @@ jobs:
         run: tests/verify.sh "$VERIFY_GROUP"
 
       - name: Run Python tool calls through both Wasm backends
-        # (PR: native-aot-0; full runs: native-2, their shortest x86 group, 419 and 407 s in runs
-        # 52876410872 and 52868684326, against 566 s for opt-off-0's verify group, whose job this
-        # step took to 15 minutes in both. In native-0 it had done the same)
-        if: matrix.machine == 'x86_64' && (matrix.group == 'native-aot-0' || matrix.group == 'native-2')
+        # (full runs: native-2, their shortest x86 group, 419 and 407 s in runs 52876410872 and
+        # 52868684326, against 566 s for opt-off-0's verify group, whose job this step took to 15
+        # minutes in both, as in native-0 before; PRs: the second variants worker, below)
+        if: matrix.machine == 'x86_64' && matrix.group == 'native-2'
         env:
           PYSTACHY: build/verify/pystachy2
         run: |
@@ -298,10 +300,10 @@ jobs:
           path: build/wasm/package
           if-no-files-found: error
 
-      # These hosted/native controls run sequentially after a short GC JIT group (full runs) or
-      # after native-aot-0's group and Wasm calls (PRs); neither placement adds a job.
+      # These hosted/native controls run sequentially after a short GC JIT group (full runs) or in the
+      # second variants worker (PRs, below); neither placement adds a job.
       - name: Runtime ABI and GC root checker controls
-        if: matrix.machine == 'x86_64' && ((github.event_name != 'pull_request' && matrix.group == 'gc-jit-0') || (github.event_name == 'pull_request' && matrix.group == 'native-aot-0'))
+        if: matrix.machine == 'x86_64' && matrix.group == 'gc-jit-0'
         run: |
           tools/setup.sh --sanitizer
           # Generated-code ASan controls run in x86 gc-jit-0 (full) or safety-1 (PRs).
@@ -380,17 +382,18 @@ jobs:
         if: matrix.machine == 'aarch64' && matrix.group == 'opt-off-2'
         run: python3 -m unittest discover -s tools -p test_unwind_stop.py -v
 
+      # (PRs: the second variants worker, below)
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
-        if: matrix.group == 'native-aot-1' || matrix.group == 'scaling'
+        if: matrix.group == 'scaling'
         run: |
           python3 -m unittest discover -s tools -p test_runtime_thread.py
           python3 -m unittest discover -s tools -p test_stack_floor.py
           python3 -m unittest discover -s tools -p test_runtime_signatures.py
 
-      # PRs use the short safety worker; full runs use the existing x86 GC JIT worker.
+      # Full runs use the existing x86 GC JIT worker; PRs the qualification job's row (below).
       # setup.sh already validates LLVM; compiler-rt supplies the runtime and preload library.
       - name: Generated user and runtime ASan controls
-        if: matrix.machine == 'x86_64' && ((github.event_name == 'pull_request' && matrix.group == 'safety-1') || (github.event_name != 'pull_request' && matrix.group == 'gc-jit-0'))
+        if: matrix.machine == 'x86_64' && github.event_name != 'pull_request' && matrix.group == 'gc-jit-0'
         run: |
           tools/setup.sh --sanitizer
           python3 -m unittest discover -s tools -p test_runtime_asan.py -v
@@ -409,8 +412,8 @@ jobs:
 
       - name: Native program cache invalidation and execution
         # Full runs keep this independent probe on both architectures' runtime-cache jobs.
-        # Pull requests run it in native-aot-1, after its group and Lean proofs.
-        if: matrix.group == 'runtime-cache' || (github.event_name == 'pull_request' && matrix.group == 'native-aot-1')
+        # Pull requests run it in the first variants worker (pr-variants), after its configurations.
+        if: matrix.group == 'runtime-cache'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-program-cache PROGRAM_CACHE_COMPILER=build/verify/pystachy2
@@ -441,9 +444,10 @@ jobs:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-workloads PYTEST_WORKLOAD_COMPILER=build/verify/pystachy2 PYTEST_WORKLOAD_ARGS='--group examples'
 
-      # Retain the hosted compiler and original pytest oracle without using Lint's budget.
+      # Retain the hosted compiler and original pytest oracle without using Lint's budget (a PR's
+      # in the qualification job's row).
       - name: Generated native pytest runner parity
-        if: matrix.machine == 'x86_64' && ((github.event_name == 'pull_request' && matrix.group == 'hosted') || (github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'))
+        if: matrix.machine == 'x86_64' && github.event_name != 'pull_request' && matrix.group == 'gc-aot-2'
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-native PYTEST_NATIVE_COMPILER="$PWD/build/verify/pystachy2"
@@ -529,19 +533,164 @@ jobs:
         with:
           name: verified-bootstrap-x86_64
           path: build/ci-bootstrap
-      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan), and the
-      # program cache and runtime controls in native-aot-1 and native-aot-0: six of the seven
-      # sampled configurations fill these two workers, and native-aot-3 runs cflags-O0.
+      # The native JIT quarters run in verification groups (tests/verify.sh's PR plan): six of the
+      # seven sampled configurations and the controls below fill these two workers, and
+      # native-aot-3 runs cflags-O0.
       - name: Sampled configurations on representative and changed cases
         env:
           VARIANT_WORKER: ${{ matrix.worker }}
           VERIFY_BOOTSTRAP_DIR: build/ci-bootstrap
         run: python3 tools/pr_variants.py --worker "$VARIANT_WORKER"
+      # Fixed-cost controls with the restored compiler and independent runtime caches, after the
+      # configurations, which alone grow with a PR's changed cases: on representatives alone each
+      # worker's took 73 s, while native-aot-1 and native-aot-0 reached 865 and 671 s with these
+      # (PR run 52887671164).
+      - name: Native program cache invalidation and execution
+        if: matrix.worker == 0
+        env:
+          PYSTACHY_HOME: ${{ github.workspace }}
+        run: make test-program-cache PROGRAM_CACHE_COMPILER=build/verify/pystachy2
+      - name: Runtime ABI and GC root checker controls
+        if: matrix.worker == 1
+        run: |
+          tools/setup.sh --sanitizer
+          # Generated-code ASan controls run in x86 gc-jit-0 (full) or the qualification row (PRs).
+          # (each module in a process of its own, four at once: one process took 214 s for them all)
+          PYSTACHY_CACHE_TEST_LLVM="$PYSTACHY_LLVM" python3 tools/run_test_modules.py --jobs 4 \
+            --exclude test_runtime_asan.py 'test_runtime_*.py'
+          PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
+            tools/check_cpu_buffers.sh '-fsanitize=address,undefined'
+          PY=python3 CC="$PYSTACHY_LLVM/clang" ASAN_OPTIONS=detect_leaks=1 \
+            tools/check_cpu_buffers.sh --negative-control '-fsanitize=address,undefined'
+      - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
+        if: matrix.worker == 1
+        run: |
+          python3 -m unittest discover -s tools -p test_runtime_thread.py
+          python3 -m unittest discover -s tools -p test_stack_floor.py
+          python3 -m unittest discover -s tools -p test_runtime_signatures.py
+      # (on a full run in x86 native-2, above; native-aot-0 took 786 s with it on a slow runner in PR
+      # run 52899681332)
+      - name: Run Python tool calls through both Wasm backends
+        if: matrix.worker == 1
+        env:
+          PYSTACHY: build/verify/pystachy2
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y wasi-libc libclang-rt-18-dev-wasm32 lld-18
+          export PYSTACHY_HOME="$PWD"
+          wasm/build.sh runtime-wasm
+          # The native emitter while the probes and the compiler built as Wasm build beside it;
+          # nothing before the wait reads it. -O0 builds it in about 40 s rather than 135 s at -O1
+          # and 185 s at -O2, and writes the same modules about as fast for the small programs below.
+          PYSTACHY_AOT_OPT=0 wasm/build.sh emitter > "$RUNNER_TEMP/emitter.log" 2>&1 &
+          emitter=$!
+          wasm/build.sh gc-mark-probe build/wasm/gc-mark-probe.wasm
+          node --no-warnings wasm/run.mjs build/wasm/gc-mark-probe.wasm
+          python3 -m pip install --only-binary=:all: wasmtime==51.0.0
+          python3 wasm/run_wasmtime.py build/wasm/gc-mark-probe.wasm
+          wasm/build.sh compiler-wasm
+          wait "$emitter" || { cat "$RUNNER_TEMP/emitter.log"; exit 1; }
+          wasm/build.sh gc-globals-probe
+          probe=build/wasm/gc-globals
+          WASM_GUEST_ROOTS=0 wasm/build.sh direct wasm/test_gc_globals_guest.py "$probe/globals.wasm"
+          WASM_EH=standard wasm/build.sh direct wasm/test_gc_locals_guest.py "$probe/locals.wasm"
+          build/wasm/tir_wasm wasm/test_gc_packed.tir "$probe/packed.wasm"
+          for guest in globals locals packed; do
+            node --no-warnings wasm/run.mjs --runtime "$probe/runtime.wasm" "$probe/$guest.wasm"
+            python3 wasm/run_wasmtime.py --runtime "$probe/runtime.wasm" "$probe/$guest.wasm"
+          done
+          WASM_GUEST_ROOTS=0 build/wasm/tir_wasm wasm/test_gc_packed.tir "$probe/no-roots.wasm"
+          if node --no-warnings wasm/run.mjs --runtime "$probe/runtime.wasm" "$probe/no-roots.wasm" 2>"$probe/control.err"; then exit 1; fi
+          grep -Fxq "missing guest roots: required 8, found 0" "$probe/control.err"
+          python3 -m unittest wasm.test_wasmtime wasm.test_wasmtime_codemode
+          node --no-warnings --test wasm/test_codemode.mjs
+          # Code mode without Node (web.mjs) and its package, under Node and in the runner's Chrome
+          # through Playwright; then the package that the next step uploads.
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-audit --no-fund --ignore-scripts playwright-core@1.63.0
+          NODE_PATH="$RUNNER_TEMP/playwright/node_modules" node --no-warnings --test wasm/test_web.mjs wasm/test_package.mjs
+          node wasm/package.mjs build/wasm/package
+          direct_cases=(tests/programs/apps/ouro2_*.py tests/programs/runtime/rt_float_hex.py
+                        tests/programs/strings/str_dict_hash.py tests/programs/language/varargs_tuple_lifetime.py
+                        tests/programs/numbers/int_masked_low32.py
+                        tests/programs/classes/builtin_list_gc.py tests/programs/classes/builtin_dict_gc.py
+                        tests/programs/inference/dynany_bound_methods.py
+                        tests/programs/inference/dynany_identity_promote_generic.py
+                        tests/programs/inference/dynany_math_rounding_promote.py
+                        tests/programs/inference/dynany_cmp_union_fields.py
+                        tests/programs/inference/dynany_identity_typed.py
+                        tests/programs/classes/protocol_append.py
+                        tests/programs/classes/classvar_callable_closure.py
+                        tests/programs/classes/classvar_callable_factory.py
+                        tests/programs/classes/protocol_special_lookup.py
+                        tests/programs/imports/import_except_as.py
+                        tests/programs/language/unbound_builtin_except.py
+                        tests/programs/inference/object_search_list_needles.py
+                        tests/programs/inference/object_search_deque.py
+                        tests/programs/inference/object_search_union_list.py
+                        tests/programs/generators/gen_expression_walrus.py
+                        tests/programs/generators/iterator_join_dynamic.py
+                        tests/programs/generators/dynany_generator_try_call.py
+                        tests/programs/generators/dynany_generator_standin_names.py
+                        tests/programs/library/dynany_itertools_lists.py
+                        tests/programs/library/platform_target.py
+                        tests/programs/library/lib_argparse_python_int.py)
+          routes=$(mktemp)
+          WASM_TIR_LOG="$routes" tests/run.sh "$PYSTACHY" "wasm wasm-tir" "${direct_cases[@]}" \
+            tests/programs/language/varargs_stack.py tests/programs/reflection/reflect_vars_widths.py \
+            tests/programs/reflection/getattr_hook_lookup.py \
+            tests/programs/io/bfile_basic.py tests/programs/io/bfile_truncate_read.py \
+            tests/programs/numbers/float_span.py tests/programs/upstream/upstream_math_fma.py \
+            tests/programs/language/recursion_stack_floor.py
+          # A matching recording through LLVM fallback must not mask lost direct coverage.
+          for source in "${direct_cases[@]}"; do
+            grep -Fxq "$source emitted" "$routes" || { cat "$routes"; exit 1; }
+          done
+          # Include a user-defined exception whose uncaught __str__ also raises.
+          tests/run.sh "$PYSTACHY" wasm tests/programs/exceptions/exc_class_strfail.py
+          # Collection in LLVM/WASI commands and directly emitted programs (wasm/spill_roots.py,
+          # guest roots): weak references and gc.collect(), then a collection at every allocation.
+          # Built without the spills, every stressed case must fail, or the stress could not tell a
+          # lost reference.
+          tests/run.sh "$PYSTACHY" "wasm wasm-tir" tests/programs/library/lib_gc_collect.py \
+            tests/programs/library/lib_weakref_*.py tests/programs/runtime/rt_list_vacated.py \
+            tests/programs/upstream/upstream_weakref.py
+          stress_cases=(tests/programs/classes/inheritance_secondary_properties.py
+                        tests/programs/containers/container_identity_in.py
+                        tests/programs/exceptions/exc_recursion_unwind.py
+                        tests/programs/generators/gen_cm_gc.py tests/programs/language/walrus_unbound.py
+                        tests/programs/library/lib_enum_init.py tests/programs/strings/bytes_codecs.py
+                        tests/programs/runtime/rt_ascii_edges.py tests/programs/reflection/type_alias_values.py
+                        tests/programs/numbers/python_int_any_storage.py)
+          PYSTACHY_GC_STRESS_PROGRAM=1 tests/run.sh "$PYSTACHY" wasm "${stress_cases[@]}" \
+            tests/programs/apps/example_nanogpt_training.py tests/programs/upstream/upstream_textwrap_layout.py
+          control=$(mktemp)
+          WASM_SPILL_CONTROL=1 PYSTACHY_GC_STRESS_PROGRAM=1 tests/run.sh "$PYSTACHY" wasm "${stress_cases[@]}" > "$control" || true
+          [ "$(tail -1 "$control")" = "0 passed, ${#stress_cases[@]} failed" ] || { cat "$control"; exit 1; }
+          direct_stress=(tests/programs/classes/builtin_list_gc.py tests/programs/classes/builtin_dict_gc.py
+                         tests/programs/generators/gen_gc.py tests/programs/generators/gen_basic.py
+                         tests/programs/strings/str_dict_hash.py tests/programs/numbers/int_masked_low32.py
+                         tests/programs/apps/ouro2_hashmap.py tests/programs/apps/ouro2_classes.py)
+          : > "$routes"
+          WASM_TIR_LOG="$routes" PYSTACHY_GC_STRESS_PROGRAM=1 tests/run.sh "$PYSTACHY" wasm-tir "${direct_stress[@]}"
+          for source in "${direct_stress[@]}"; do
+            grep -Fxq "$source emitted" "$routes" || { cat "$routes"; exit 1; }
+          done
+          # (the control relinks runtime.wasm, without spills, beside copies of the runtime and emitters)
+          cp -Rp build/wasm build/wasm-control && rm build/wasm-control/runtime.wasm
+          WASM_RUNTIME=build/wasm-control WASM_SPILL_CONTROL=1 PYSTACHY_GC_STRESS_PROGRAM=1 \
+            tests/run.sh "$PYSTACHY" wasm-tir "${direct_stress[@]}" > "$control" || true
+          [ "$(tail -1 "$control")" = "0 passed, ${#direct_stress[@]} failed" ] || { cat "$control"; exit 1; }
+          # Standard exceptions: Binaryen converts an LLVM command's catches to try_table.
+          npm install --prefix "$RUNNER_TEMP/binaryen" --no-audit --no-fund --ignore-scripts binaryen@132.0.0
+          PATH="$RUNNER_TEMP/binaryen/node_modules/.bin:$PATH" WASM_EH=standard tests/run.sh "$PYSTACHY" wasm \
+            tests/programs/exceptions/exc_class_strfail.py tests/programs/classes/property_read.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: pr-variants-${{ matrix.worker }}
-          path: build/variants
+          path: |
+            build/variants
+            build/program-cache-checks.json
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -550,10 +699,11 @@ jobs:
   # archive, and the Lean ratchet over the whole corpus in six shards (about six minutes each, by
   # sixteen shards' 1.7 to 4.1 in verify groups); on a PR, the row its skipped job showed, the
   # Lean ratchet on its sample's programs (the release PR's 283 took 369 s, which brought
-  # native-aot-1 to its 15-minute limit on a slow runner), then pyperformance and the shared
-  # pytest examples with the verified compiler. The ratchet compiles with the hosted compiler.
+  # native-aot-1 to its 15-minute limit on a slow runner), then the generated ASan controls,
+  # pyperformance and the shared pytest examples with the verified compiler. The ratchet compiles
+  # with the hosted compiler.
   qualification:
-    name: ${{ github.event_name == 'pull_request' && 'PR qualification (Lean ratchet, pyperformance, pytest examples)' || format('Full-run qualification ({0})', matrix.task) }}
+    name: ${{ github.event_name == 'pull_request' && 'PR qualification (Lean ratchet, ASan, pyperformance, pytest examples)' || format('Full-run qualification ({0})', matrix.task) }}
     if: github.event_name != 'pull_request' || needs.bootstrap.outputs.plan_x86_64 == 'code'
     needs: bootstrap
     runs-on: ubuntu-24.04
@@ -633,9 +783,15 @@ jobs:
           python3 tools/release_notes.py check "docs/releases/$release_version.md"
           python3 tools/release.py --version "$release_version" --target linux-x86_64 --output-dir build/release-smoke
           python3 tools/release_smoke.py "build/release-smoke/pystachy-$release_version-linux-x86_64.tar.gz"
-      # A PR's pyperformance and shared pytest example checks, with the verified compiler, after its
-      # Lean ratchet: full runs check them in benchmarks and gc-aot-2, but a PR's opt-in and
-      # benchmarks rows reached 15 minutes with them (run 52868690662).
+      # A PR's generated ASan controls, pyperformance, shared pytest examples and runner parity, with the
+      # verified compiler, after its Lean ratchet: full runs check them in gc-jit-0, benchmarks and
+      # gc-aot-2, but a PR's safety-1, opt-in and benchmarks rows reached 15 minutes or nearly with
+      # them (runs 52868690662 and 52887671164).
+      - name: Generated user and runtime ASan controls
+        if: matrix.task == 'lean-ratchet-pr'
+        run: |
+          tools/setup.sh --sanitizer
+          python3 -m unittest discover -s tools -p test_runtime_asan.py -v
       - name: Workload pytest oracle dependency
         if: matrix.task == 'lean-ratchet-pr'
         run: python3 -m pip install "$(sed -n '/^pytest==/p' tools/requirements-dev.txt)"
@@ -649,6 +805,12 @@ jobs:
         env:
           PYSTACHY_HOME: ${{ github.workspace }}
         run: make test-pytest-workloads PYTEST_WORKLOAD_COMPILER=build/verify/pystachy2 PYTEST_WORKLOAD_ARGS='--group examples'
+      # (hosted took 814 s with it on a slow runner in PR run 52899681332)
+      - name: Generated native pytest runner parity
+        if: matrix.task == 'lean-ratchet-pr'
+        env:
+          PYSTACHY_HOME: ${{ github.workspace }}
+        run: make test-pytest-native PYTEST_NATIVE_COMPILER="$PWD/build/verify/pystachy2"
       - name: Upload the PR's benchmark and pytest reports
         if: ${{ !cancelled() && matrix.task == 'lean-ratchet-pr' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -658,6 +820,10 @@ jobs:
             build/pyperformance-smoke.json
             build/pytest-pyperformance.json
             build/pytest-workloads.json
+            build/pytest-native/examples.json
+            build/pytest-native-aot/examples.json
+            build/pytest-controls.json
+            build/pytest-upstream-bundled.json
           if-no-files-found: error
           retention-days: 7
           overwrite: true

@@ -1633,7 +1633,9 @@ def gen_del_name(self, n: Node) -> None:
     self.nonecmp = False
     self.narrowed.pop(name, "")
     self.narrowed.pop(HELD + name, "")
-    if name in self.ltype and name in self.lflag:
+    if name in self.ltype and self.lflag.get(name, "") == self.fn.build.delflags.get(name, "-"):
+        self.mem_store(Val(self.lflag[name], "&bool"), Val("false", "bool"))  # (its cell's flag)
+    elif name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')
@@ -1840,6 +1842,7 @@ def gen_augassign(self, n: Node) -> None:
             if is_opt(kx.t) and not nk:
                 self.guard(self.ptr_cmp('==', kx, Val('null', 'None')).v, "KeyError: None")
                 key = self.to_slot(self.deref(kx))  # (a key of d's type, as its store takes it: an int key is the int its box holds)
+            self.bytes_lookup(kx, kv[0], "pys_dict_has", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0]))  # (a bytes key's KeyError: exceptions.py)
             if self.dict_int(o.t):
                 cur = self.big_dict_value(o, self.rt("pys_dict_entry", "i64", [f"ptr {o.v}", f"i64 {key}"], self.key_fx(kv[0])))
             else:

@@ -3982,6 +3982,7 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
     kx = Val("", "")  # a dict's key that may be None (see nonekey)
     bigkey = Val("", "")  # a promoting int key of a dict of int keys (dict_key_args)
     bk = Val("", "")  # d.pop(k) of a bool where the keys are ints (bool_find)
+    popkey = Val("", "")  # d.pop(k)'s key, as the dict takes it (bytes_lookup)
     numx = Val("", "")  # xs.index(x), count(x) or remove(x) of a number x of another type
     numok = "true"  # (whether an item can equal it, see numkey)
     idquery = Val("", "")
@@ -4143,6 +4144,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
                 if m == "pop" and bool_for_int(v.t, K):
                     bk = v
                 v = self.dkey(v, K)
+                if m == "pop":
+                    popkey = v
             elif key == "dict.setdefault" and i == 0 and bool_for_int(v.t, K):
                 self.store_key(v, K)  # (rejected)
             elif key == "dict.get" and i == 1 and self.optdefault(v, V) != V:
@@ -4260,6 +4263,8 @@ def gen_bmethod(self, o: Val, m: str, args: list[Node], first: bool = False) -> 
     if kx.t != "":
         res = self.nonekey(kx, av[2][4:] if m == "get" else "", fn, av, x, K, o.t, "*" + rtype if optget else "")
     else:
+        if popkey.t != "" and fn == "pys_dict_pop":
+            self.bytes_lookup(popkey, K, "pys_dict_has", av, x)  # (a bytes key's KeyError: exceptions.py)
         # (d.get(k)'s value or None: its optional type, which no operand gives)
         res = self.rt(self.dict_key_fn(fn, bigkey) if bigkey.t != "" else fn, "i64" if slot else rtt(rtype), av, x, "*" + rtype if optget else "")
     if numok != "true" and m == "count":

@@ -158,8 +158,42 @@ def erase_casts(function):
     return function
 
 
+GEN_VALUE = "gen_value_reads"  # (a function record's loads that as_promise_loads made of gen.value ops)
+
+
+def as_promise_loads(function):
+    """A function record whose gen.value ops, each a typed read of a finished generator's returned
+    value that the compiler's verifier holds to the generator (ircheck.gen_value_error), read as
+    the mach.load of the promise's word that each stands for: an int, which a slot.unpack takes as
+    %slot. The adapters model that load as they did before gen.value (#2286); the function's
+    GEN_VALUE list names each such load's result, so that a rule may hold only for a finished
+    generator's returned word (check_lean_gc's result through a handle's type)."""
+    blocks = [b for b in function["blocks"] if isinstance(b, dict) and isinstance(b.get("operations"), list)]
+    words, read = {}, []
+    for block in blocks:
+        for op in block["operations"]:
+            if isinstance(op, dict) and op.get("op") == "gen.value":
+                op["op"] = "mach.load"
+                if isinstance(op.get("results"), list) and len(op["results"]) == 1:
+                    read.append(f"%t{op['results'][0]}")
+                if isinstance(op.get("results"), list) and len(op["results"]) == 1 and op.get("type") != "int":
+                    words[f"%t{op['results'][0]}"] = True
+                op["type"] = "int"
+    if read:
+        function[GEN_VALUE] = read
+    if words:
+        for block in blocks:
+            for op in block["operations"]:
+                if isinstance(op, dict) and op.get("op") == "slot.unpack" and isinstance(op.get("operands"), list):
+                    for operand in op["operands"]:
+                        if isinstance(operand, dict) and operand.get("value") in words:
+                            operand["type"] = "%slot"
+    return function
+
+
 def read_snapshot(path, limit=MAX_BYTES):
-    # (its functions, and those of the null checks' evidence, without casts: erase_casts)
+    # (its functions, and those of the null checks' evidence, without casts: erase_casts; with
+    # their promise reads as loads: as_promise_loads)
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     with os.fdopen(descriptor, "rb") as source:
         require(stat.S_ISREG(os.fstat(source.fileno()).st_mode), "snapshot must be a regular file")
@@ -169,11 +203,11 @@ def read_snapshot(path, limit=MAX_BYTES):
     if isinstance(snapshot, dict):
         for function in snapshot["functions"] if isinstance(snapshot.get("functions"), list) else []:
             if isinstance(function, dict) and isinstance(function.get("blocks"), list):
-                erase_casts(function)
+                erase_casts(as_promise_loads(function))
         for evidence in snapshot["nullcheck_evidence"] if isinstance(snapshot.get("nullcheck_evidence"), list) else []:
             for side in ("before", "after"):
                 if isinstance(evidence, dict) and isinstance(evidence.get(side), dict) and isinstance(evidence[side].get("blocks"), list):
-                    erase_casts(evidence[side])
+                    erase_casts(as_promise_loads(evidence[side]))
     return snapshot, hashlib.sha256(raw).hexdigest()
 
 
@@ -398,6 +432,18 @@ def infer_certificate(nodes, entry=0):
 
 
 _EFFECTS = [None, None]  # (the snapshot whose effect summaries the second holds)
+
+
+def owned_cells(snapshot, symbol):
+    """The words of function symbol's environment that the frontend names as cells only their
+    owner stores (IFn.ownedcells, in the typed-after snapshot's lowering record), else none."""
+    lowering = snapshot.get("lowering") if isinstance(snapshot, dict) else None
+    functions = lowering.get("functions") if isinstance(lowering, dict) else None
+    record = functions.get(symbol) if isinstance(functions, dict) else None
+    words = record.get("ownedcells") if isinstance(record, dict) else None
+    if not isinstance(words, list) or not all(type(word) is int and word >= 0 for word in words):
+        return set()
+    return set(words)
 
 
 def snapshot_effects(snapshot):
@@ -773,12 +819,36 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
         for op in block["operations"]:
             if (op["op"] == "mach.addr" and len(op["operands"]) == 2 and len(op["results"]) == 1
                     and op["operands"][0]["value"] in environments and op["operands"][1]["value"].isdigit()):
-                environment_words[f"%t{op['results'][0]}"] = op["operands"][0]["value"]
+                environment_words[f"%t{op['results'][0]}"] = (op["operands"][0]["value"], int(op["operands"][1]["value"]))
+    words_of = {}  # cell pointer -> (the environment, the word) it was loaded from
     for block in live:
         for op in block["operations"]:
             if (op["op"] == "mach.load" and op["text"] == "" and op["type"] == "%ptr" and len(op["operands"]) == 1
                     and len(op["results"]) == 1 and op["operands"][0]["value"] in environment_words):
                 cells[f"%t{op['results'][0]}"] = f"<cell>%t{op['results'][0]}"
+                words_of[f"%t{op['results'][0]}"] = environment_words[op["operands"][0]["value"]]
+    # The cells that only their owner stores, which cannot run during a call this function makes
+    # (the frontend's IFn.ownedcells, which the typed-IR proofs trust too: ir.owned_cell_casts):
+    # the words it names of the function's own environment, loaded from its env slot. A call
+    # keeps what such a cell holds; a store through another address, or a generator's own
+    # suspension, still may write it.
+    owned_words = owned_cells(snapshot, symbol) if cells else set()
+    # (an env slot holds the function's own environment where its address reaches nothing but
+    # accesses and each write into it stores the env parameter, as the closure's entry does)
+    own_slots = {slot for slot, typ in slots.items() if typ == "env" and slot not in escaped}
+    for block in live:
+        for op in block["operations"]:
+            if (op["op"] in SLOT_ACCESS - {"mem.load", "mach.load"} and op["operands"]
+                    and op["operands"][0]["value"] in own_slots
+                    and not (op["op"] == "mem.store" and len(op["operands"]) == 2
+                             and op["operands"][1]["value"].startswith("%a")
+                             and definitions.get(op["operands"][1]["value"], ("",))[0] == "env")):
+                own_slots.discard(op["operands"][0]["value"])
+    own_environments = {f"%t{op['results'][0]}" for block in live for op in block["operations"]
+                        if op["op"] == "mem.load" and op["type"] == "env" and len(op["results"]) == 1
+                        and len(op["operands"]) == 1 and op["operands"][0]["value"] in own_slots}
+    owned = {pointer for pointer, (environment, word) in words_of.items()
+             if environment in own_environments and word in owned_words}
     effects = snapshot_effects(snapshot) if cells else None
     # (a cell pointer existed before this call of the function, so it points into none of the
     # function's own stack slots, unless a slot's address is stored into memory; callees store
@@ -788,7 +858,20 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
 
     def cell_write(op):
         """None where op writes no closure cell; the cell pointer where it is a mem.store of a dyn
-        value through one (which other cells' pointers may alias); "all" where it may write any."""
+        value through one (which other cells' pointers may alias); "all" where it may write any;
+        "calls" where it is a call that may write any but the owned ones (a call or another
+        operation of effects, but a generator's own suspension: gen.resume runs another one)."""
+        written = cell_write_any(op)
+        if written == "all" and op["op"] not in {"mem.store", "mach.store"} and (
+                not op["op"].startswith("gen.") or op["op"] == "gen.resume"):
+            return "calls"
+        return written
+
+    def cell_written(written, pointer):
+        """Whether a write of cell_write's kind may change what the cell at pointer holds."""
+        return written is not None and written != pointer and not (written == "calls" and pointer in owned)
+
+    def cell_write_any(op):
         kind, operands = op["op"], op["operands"]
         if not cells or kind in {"mem.load", "mach.load", "phi"}:
             return None
@@ -863,9 +946,11 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
         state = {pair for pair in state if pair[0] not in results}
         written = cell_write(op)
         if written is not None:
-            # (a write that may reach a cell ends every cell's pairs; its own store pairs it again)
-            state = {pair for pair in state if not pair[1].startswith("<cell>")}
+            # (a write that may reach a cell ends that cell's pairs; its own store pairs it again)
+            state = {pair for pair in state if not (pair[1].startswith("<cell>")
+                                                    and cell_written(written, pair[1][len("<cell>"):]))}
             if written in cells:
+                state = {pair for pair in state if pair[1] != cells[written]}
                 state.add((operands[1]["value"], cells[written]))
         elif kind == "mem.load" and address in cells and op["type"] == "dyn" and len(results) == 1:
             state.add((f"%t{op['results'][0]}", cells[address]))
@@ -1079,8 +1164,8 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
             written = cell_write(op)
             if written is not None:
                 # (before the op and its unwind edge: code it runs may write a cell, then raise)
-                for location in sorted(cells.values()):
-                    if written not in cells or location != cells[written]:
+                for pointer, location in sorted(cells.items(), key=lambda item: item[1]):
+                    if cell_written(written, pointer):
                         following({"op": "havoc", "dst": location})
                         cell_havocs += 1
             if kind in {"gen.promise", "gen.resume", "gen.drop"} and len(operands) != 1:
@@ -1239,7 +1324,7 @@ def normalize_snapshot(snapshot, function, max_blocks=1024, max_instructions=MAX
     return candidate, {"function": symbol, "stage": "typed-after", "nodes": len(nodes),
                        "payloads": payloads, "layouts": sum(len(node["tags"]) for node in nodes if node["op"] == "class_payload"),
                        "paired_guards": paired_guards,
-                       "cells": len(cells), "cell_havocs": cell_havocs,
+                       "cells": len(cells), "owned_cells": len(owned), "cell_havocs": cell_havocs,
                        "threaded_edges": threaded, "omitted_blocks": len(blocks) - len(live),
                        "escaped_slots": len(escaped),
                        "scope": "dyn.payload guards in one normalized function", "limitations": LIMITATIONS}

@@ -1,0 +1,10 @@
+item 0
+item 10
+item 20
+[0, 10, 20, 30]
+before break 0
+before break 10
+full 0
+full 10
+else ran
+[exit 0]

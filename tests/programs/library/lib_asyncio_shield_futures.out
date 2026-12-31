@@ -1,0 +1,13 @@
+ensure_future(shield): True 1
+ensure_future(gather): True [2, 1]
+shield(shield): 2
+shield(gather): [1, 2]
+shield(done shield): 1
+wait: 2 0 [1, 3]
+wait first: [1] 1
+wait gathers: [[1], [2]] 0
+as_completed: [1, 2, 3]
+async for: True 1
+async for: True 2
+as_completed gathers: [[1], [2, 2]]
+[exit 0]

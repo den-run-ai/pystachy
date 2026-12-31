@@ -745,12 +745,36 @@ decides, so that an `if` on it compiles only the branch for a coroutine or the o
 else (asyncio's `ensure_future()`: a future whose static type is a class may be `None`, so its
 `isinstance()` is decided as the program runs, and both branches would compile).
 
-`StopIteration.value` needs a static type, which a builtin exception's attribute has not. A `try`
-statement whose body drives one coroutine variable and can raise `StopIteration` nowhere else
-(`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()` or
-`throw()` of that variable finishes it (`stop_keep`, `FnBuild.stopslot`), and its one
-`except StopIteration as e` clause reads `e.value` from the slot (`stop_read`). `e.value`
-anywhere else is still rejected.
+A `try` statement whose body drives one coroutine variable and can raise `StopIteration` nowhere
+else (`stop_pattern`) keeps what the coroutine returns in a slot of the function as each `send()`
+or `throw()` of that variable finishes it (`stop_keep`, `FnBuild.stopslot`), and its one
+`except StopIteration as e` clause reads `e.value`, of its static type, from the slot
+(`stop_read`). Elsewhere `e.value` is the first of the exception's args, an object value, so a
+program that reads it keeps every exception's args (`exceptions.gen_exc_stop_value`). A
+generator's type does not tell what it returns: in such a program its `gen.ret` keeps the value's
+object in runtime.c's `gen_stop`, a root of the collector, until the step that finished it raises
+the `StopIteration` that takes it, or forgets it (`generators.stop_kept`).
+
+An async generator (an `async def` that yields, `FnInfo.agen`) compiles as a coroutine does, and
+its call makes a handle of type `coro[Y,None,None]`, where `Y` is what it yields. No value of that
+type leaves the `async for` that iterates the call (`FnBuild.agenfor`, `agen_call`), so the type
+needs no kind of its own. A `yield` stores its item as a generator's does and sets `GENRET` to 1;
+an `await` suspends with `GENRET` 0. The loop (`agen_for`) resumes the handle. When the handle
+finishes, the loop ends. When it suspends at a yield, the loop clears the flag, binds the item and
+runs the body. When it suspends at an await, the loop's coroutine suspends too, and passes what is
+thrown into it into the handle, as `await` does. The loop drops the handle where it is left, as a
+`for` loop drops the generators it owns. No `yield` of an async generator may be where closing it
+would run code (`agen_problem`, `agen_close_runs`), so dropping it runs none, where CPython closes
+it later through the event loop's hooks. The promise words of each kind:
+
+| Word | Generator | Coroutine | Async generator |
+|---|---|---|---|
+| `GENVAL` (0) | the yielded value | zero, or 1 once a step keeps its result | the item at a yield, zero at an await |
+| `GENRET` (1) | the returned value | the returned value | 1 at a yield, 0 at an await (it returns nothing) |
+| `GENSTATE`, `GENCMD`, `GENNAME` (2-4) | state, command, name | the same | the same |
+| `GENSEND`, `GENEXC` (5, 6), with `Gen.gproto` | the sent value, the thrown exception | the same | the same |
+| `GENVALP`, `GENRETP` (7, 8), promoting ints | the item's and the returned int's pointers | the returned int's | the item's |
+| The identity word after them, in dynamic `Any` | a yielded or returned number's box | a returned number's box | an item's box |
 
 <a id="whole-program-optimization"></a>
 <a id="two-tiers"></a>
@@ -1252,7 +1276,7 @@ are required before promotion. `make verify` keeps the standard tier.
 | `PYSTACHY_PROFILE_USE=FILE` | Make `build` optimize with the indexed profile `FILE`; not together with `PYSTACHY_PROFILE_GENERATE` |
 | `PYSTACHY_DEBUG_LINES=0\|1` | Deterministic Python file, function and instruction line metadata in LLVM IR, which executables keep as DWARF line tables; no local variable descriptions. Unset, `build` and cached `run` give the program's functions line tables, which [tracebacks](#errors-and-cleanup) read, and `ir`, JIT code and `runtime.py` have none; `1` gives all of them line tables; `0` gives none. `build -g` sets `1` for one build. Part of the runtime and program cache keys. See [source attribution](../bench/source_attribution/README.md) for JIT and profiler limits. |
 | `PYSTACHY_TIMING=1` | Print monotonic compiler [stage durations](#compiler-stage-timings) to stderr; nested totals overlap |
-| `PYSTACHY_IRCHECK=0\|1` | The compiler [verifies the typed IR](typed-ir.md#validation) of a program: unset, each function after analysis and once more as it is lowered where a later stage changed it. What the verifier finds is then a warning on stderr: the program compiles as it does without the check, and is not cached. `1` verifies after each pass that changed a function, makes a finding an internal error, reports an internal error or compiler exception that a [trial](#frontend-and-specialization) meets instead of compiling without the trial, and verifies `runtime.py` too; `0`, or any other value, turns the check off |
+| `PYSTACHY_IRCHECK=0\|1\|warn` | The compiler [verifies the typed IR](typed-ir.md#validation) of a program: unset, each function after analysis and once more as it is lowered where a later stage changed it. What the verifier finds then ends the compilation, once it has its result, as an error that names the function, says that the check is the compiler's own and asks for a report. `warn` verifies the same way and makes a finding a warning on stderr: the program compiles as it does without the check, and is not cached. `1` verifies after each pass that changed a function, makes a finding an internal error, reports an internal error or compiler exception that a [trial](#frontend-and-specialization) meets instead of compiling without the trial, and verifies `runtime.py` too; `0`, or any other value, turns the check off |
 | `PYSTACHY_IRFX=1` | Print function effect summaries to stderr |
 | `PYSTACHY_DYNAMIC_ANY_FALLBACK=1` | Compile a module whose code is rejected again with [dynamic `Any`](dynamic-any.md#falling-back-to-dynamic-any), then with its untyped `json.loads()` results as `Any` values, each with a warning; bypasses the program cache |
 | `PYSTACHY_OPT_IN` | Opt every module of the program in, as if its source began with the comments: `dynamic-any`, `python-int` or both, comma-separated, adding `lib` for Pystachy's own `lib/` modules; see [opting in a whole program](dynamic-any.md#opting-in-a-whole-program). Bypasses the program cache |

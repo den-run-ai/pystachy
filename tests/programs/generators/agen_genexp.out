@@ -1,0 +1,21 @@
+async first 0
+async first 10
+async first 20
+await element 2
+await element 4
+await element 6
+[1, 3]
+[0, 0, 1, 0, 1, 2]
+method 0
+method 1
+method 2
+constructed 2
+before the loop
+count 1
+count 0
+constructed 1
+constructed before it runs 0
+receiver read first 100
+receiver read first, keyword 200
+done
+[exit 0]

@@ -449,6 +449,7 @@ one, whatever block defines it.
 | `gen.ret` | ends its block | 0 to 3 | 2: temporary, temporary | 0 | none | none | `%slot, %ptr, dyn` |
 | `gen.promise` | none | 0 to 1 | 1 | 0 | `t` | none | `gen -> %ptr` |
 | `gen.resume` | `U` | 1 | 0 | 0, or 2 as an invoke | none | none | `gen` |
+| `gen.value` | `rL`, `rD`, `rO` | 1 | 1 | 0 | `t` | first | `%ptr -> scalar` |
 | `gen.drop` | `A`, `I`, `rL`, `wL`, `rD`, `wD`, `rO`, `wO`, `rG`, `wG`, `rF`, `wF` | 1 | 0 | 0 | none | none | `gen` |
 
 | Type class | Admits |
@@ -743,7 +744,27 @@ where its function may bind it meanwhile
 words of it, which its consumer unpacks as the union: a `slot.pack` of a value of the union or of
 a union of fewer of its members, null where it has `None`, the first promise word of a generator
 it delegates to, or a phi or select of such words (`ircheck.yield_word_error`;
-[`suspensions.tir`](../tools/fixtures/typed_ir/suspensions.tir)). A read in an `except`
+[`suspensions.tir`](../tools/fixtures/typed_ir/suspensions.tir)). What a finished generator or
+coroutine returned, which `yield from` or `await` gives, `gen.value` reads from the word of its
+promise that holds it (`GENRET`, at the `mach.addr` of a handle's `gen.promise`): as an `int`, or
+as the packed slot `*R` that a `slot.unpack` reads, R the generator's result type
+([#2286](https://github.com/den-run-ai/pystachy/issues/2286)). The verifier holds its operand to
+that word and, where the function shows what made the handle (a coroutine's type `coro[Y,S,R]`,
+or a call of a generator function whose `gret` it knows), its type to that result type
+(`ircheck.gen_value_error`;
+[`returned_values.tir`](../tools/fixtures/typed_ir/returned_values.tir)). That the generator has
+finished, as the test of its state before the read shows, is the op's contract, which no type
+states; the frontend reads the word in one place (`gen_returned`). Its producer, `gen.ret`, is
+held to the function's result type, its header's `gret`: the value's slot is the `int` of an
+`int` result or the `slot.pack` `*R` of a value of R, so that the word holds only R
+(`ircheck.gen_ret_error`; [`returned_slots.tir`](../tools/fixtures/typed_ir/returned_slots.tir)).
+An item it yields is read from word 0 of the promise: through a `slot.unpack`, but for an `int`,
+whose word is the int and which a `mach.load` reads; the union proof takes that load, of a
+`gen[int]`'s `gen.promise` at no offset, as an `int` payload, which `gen.yield` held the word to
+(`UnionProof.yielded_int`; [`yielded_items.tir`](../tools/fixtures/typed_ir/yielded_items.tir)).
+It lowers to the load that the
+`mach.load` it stands for printed, and the Lean checks read it as that load
+(`check_lean_boundary.as_promise_loads`). A read in an `except`
 clause keeps what the test showed, unless the op that raised may store the cell. The verifier runs
 the general solver for every function with such a read.
 For a function whose only obligations are optional reads, a bounded check can prove loads
@@ -915,7 +936,9 @@ checks their places, operands and metadata; lowering alone emits the `llvm.coro.
 In identity-tracking code, scalar and optional numeric `gen.yield` has three operands: its raw
 `%slot`, a `%ptr` high word (null unless the channel holds promoting ints), and a
 nullable `dyn` identity companion. The verifier requires that shape for those
-channels and rejects a nonnull placeholder when no high word exists. Lowering
+channels and rejects a nonnull placeholder when no high word exists. An async generator's
+`await` suspends with the constant slot 0 alone; where its items carry more words, the verifier
+takes a one-word `gen.yield` for that await and refuses any other slot. Lowering
 stores the companion immediately after the existing five/seven/nine-word promise;
 it never writes the high placeholder outside that frame. A consumer copies the
 companion into its private result slot before another resume. Isolated ordinary
@@ -1371,15 +1394,20 @@ The compiler verifies the IR of every program it compiles (`Gen.verify`, the pas
 `IRModule.verify_machine`), and `PYSTACHY_IRCHECK` says what a finding is and how often a
 function is verified.
 
-- Unset, a function is verified as analysis leaves it and, where a pass, exception lowering or
-  `keep_bindings` changed it, once more as it is lowered. A finding is a warning on stderr, one
-  line for each of the first five functions and a count of the rest, once the compilation has
-  its result: the program compiles exactly as it does without the check, and a compilation that
-  warned is not [cached](program-cache.md). A finding in an attempt that the driver discarded
-  (a [trial](internals.md#frontend-and-specialization) that failed) warns too, as one "in an
-  attempt whose result was discarded"; only a finding in the result's own IR says that the
-  compiled program may misbehave. Bad IR that one pass makes and a later stage removes again
-  is not seen.
+- Unset or empty, a function is verified as analysis leaves it and, where a pass, exception
+  lowering or `keep_bindings` changed it, once more as it is lowered. A finding ends the
+  compilation once it has its result, as an error on stderr: one line for each of the first five
+  functions, by their IR's names, and a count of the rest, the first saying that this is the
+  compiler's own check of the code it generated, not an error in the program, asking for a
+  report and naming `PYSTACHY_IRCHECK=warn`. Nothing is run, written or
+  [cached](program-cache.md). A finding in an attempt that the driver discarded (a
+  [trial](internals.md#frontend-and-specialization) that failed) is one too, as one "in an
+  attempt whose result was discarded". Bad IR that one pass makes and a later stage removes
+  again is not seen.
+- `PYSTACHY_IRCHECK=warn` verifies as the default does, and a finding is a warning on stderr
+  instead, in the same lines: the program compiles exactly as it does without the check, and a
+  compilation that warned is not cached. Only a finding in the result's own IR says that the
+  compiled program may misbehave.
 - With `PYSTACHY_IRCHECK=1` a finding is an internal error, as the rules of this page state it
   ("with `PYSTACHY_IRCHECK=1` the verifier rejects"). A function is verified again after each
   pass and stage that changed it, so the error comes where the bad IR was made, in a trial too,
@@ -1387,7 +1415,7 @@ function is verified.
 - `PYSTACHY_IRCHECK=0` verifies nothing: the check takes 1.8 times the compiler's own
   compilation, which the bootstrap therefore runs without it.
 
-`tools/test_typed_ir_check_modes.py` holds the three modes to this.
+`tools/test_typed_ir_check_modes.py` holds the four modes to this.
 
 - `make check-ir` verifies generated IR, among its checks each operand's type against its
   value's [definition](#operation-reference) and each op's [source line](#locations), and checks
@@ -1424,6 +1452,13 @@ What the check takes from the frontend without proving it:
   generator or coroutine that a call may resume (`Closure.nlw`, `Closure.resumed`); the proofs
   then keep the cell's facts across any call
   ([#2277](https://github.com/den-run-ai/pystachy/issues/2277)).
+- `gen.value`'s type where the function does not show what made the handle (a generator that a
+  parameter, a container or a field holds): the generator's result type as the frontend gives
+  it, and, everywhere, that the generator has finished
+  ([#2286](https://github.com/den-run-ai/pystachy/issues/2286)). The frontend emits none such
+  today: it takes the value of `yield from` only where it delegates to a call of a generator
+  function, and `await`'s handle has its coroutine type, so every `gen.value` has a producer the
+  verifier sees.
 
 See the [testing guide](testing.md) for the full workflow. Historical corpus sizes and
 self-compile timings in the design log are not current test totals or performance claims.

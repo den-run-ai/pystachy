@@ -18,7 +18,7 @@ PREFIX = "src.pystachy_compiler."
 LOOKUP = set("""
 analysis.BINDERS analysis.READS_ONLY_FNS analysis.ID_ARITH analysis.ID_FRESH analysis.ID_CMP analysis.ID_SEQ builtins.FSPRIMS
 builtins.CASTARG builtins.CASTBARE builtins.CASTBUILTINS builtins.CASTONE builtins.CASTTWO builtins.STORED_DICTS
-ctypes_schema.SCALARS ctypes_schema.MARKERS analysis.STALE_CALLS analysis.STALE_ARITH
+ctypes_schema.SCALARS ctypes_schema.MARKERS analysis.STALE_CALLS analysis.STALE_ARITH generators.CONSUMERS
 bigints.BIGOPS bigints.BKEY bigints.PROMOTES bigints.NUMOPS bigints.NUMCALLS
 containers.SEARCH_SCALARS specs.CONTAINER_HEADERS builtin_bases.BITER builtin_bases.BREV builtin_bases.BITEM builtin_bases.BSTORE
 builtin_bases.BDEL builtin_bases.BLEN builtin_bases.BTRUTH builtin_bases.BIN builtin_bases.BSHOW
@@ -45,7 +45,7 @@ reflection.BUILTIN_TYPES reflection.CALLABLE_KINDS reflection.CLASS_BUILTINS ref
 scalar_ir.SCALAR_INTS scalar_ir.SCALAR_BIN scalar_ir.SCALAR_FLOAT
 scalar_ir.SCALAR_ICMP scalar_ir.SCALAR_FCMP scalar_ir.SCALAR_CASTS scope.COMPNAMES
 specs.PYBUILTINS specs.MODNAMES specs.ANNKINDS specs.GENERICS specs.CBUILTIN
-specs.ABSTRACT_DECOS specs.STANDINS specs.NOBIND specs.STAR_LISTS specs.PYFUNCS specs.PYQUALNAMES specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.TEMPCALLS specs.NOCALL
+specs.ABSTRACT_DECOS specs.STANDINS specs.NOBIND specs.STAR_LISTS specs.MIXED_GATHERS specs.PYFUNCS specs.PYQUALNAMES specs.STANDIN_GENS specs.STANDIN_TYPES specs.OPAQUE specs.TYPEMODS specs.BOPENS specs.TEMPCALLS specs.NOCALL
 specs.IOPS specs.CHECKED specs.IRT specs.FOPS specs.FRT specs.ICMP specs.FCMP
 specs.SPECIAL specs.UNCALLED specs.REFL specs.ORDOP specs.DUNDER specs.UNARY
 specs.CALLS specs.RTL specs.RTRECORDS specs.RT_TBAA specs.TBAA_SIZES specs.TBAA_NAMES specs.ERRNO specs.MODFUNCS

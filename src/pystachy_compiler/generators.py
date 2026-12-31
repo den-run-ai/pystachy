@@ -43,7 +43,12 @@ from src.pystachy_compiler.specs import (
     exc_derives,
 )
 from src.pystachy_compiler.syntax import Node, add_kid, comp_names, has_kind, made_var, mk, names_in
-from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, is_opt, lib_source, numeric_identity, typestr
+from src.pystachy_compiler.utils import gelem, generator_identity, generator_slots, gsend, return_identity, is_coro, is_gen, is_list, lib_source, numeric_identity, typestr
+
+
+# an async generator's yields (coroutines.agen_problem tells most at its declaration)
+AGEN_SENT = "the value of a yield in an async generator (what asend() sends it) is not supported: yield as a statement, as async for takes the items"
+AGEN_CLOSE = "a yield where closing an async generator runs its code (in a try statement, a with or async with block, or a loop over a generator whose close does) is not supported: async for drops the generator where it is left, and CPython closes it later, through the event loop; yield outside those statements"
 
 
 def with_yield(body: list[Node]) -> bool:
@@ -130,13 +135,14 @@ def finished_exit(b: Blk) -> None:
         b.code[len(b.code) - 1].k = 1
 
 
-def gen_pep479(self, e: Val, what: str = "generator") -> None:
+def gen_pep479(self, e: Val, what: str = "generator", stop: str = "StopIteration") -> None:
     # PEP 479's RuntimeError, raised for StopIteration e that leaves a generator (what: or a
-    # coroutine): its __cause__ is e where the program reads it (Gen.causeread)
+    # coroutine, or an async generator, whose stop is StopAsyncIteration too): its __cause__ is e
+    # where the program reads it (Gen.causeread)
     if not self.causeread:
-        self.raise_("RuntimeError", self.sconst(f"{what} raised StopIteration"))
+        self.raise_("RuntimeError", self.sconst(f"{what} raised {stop}"))
         return
-    r = self.exc_value("RuntimeError", [Val(self.sconst(f"{what} raised StopIteration"), "str")])
+    r = self.exc_value("RuntimeError", [Val(self.sconst(f"{what} raised {stop}"), "str")])
     self.rt("pys_exc_setcause", "void", [f"ptr {r.v}", f"ptr {e.v}"])
     self.throw(r)
 
@@ -175,7 +181,7 @@ def comp_clauses(c: Node, body: list[Node], inline: bool) -> list[Node]:
             comp_shared(c, j, shared)
             body = [mk("compfor", "", line, [x.kids[0], x.kids[1], inner, mk("names", " ".join(shared), line, [])])]
         elif x.kind == "compfor":
-            body = [mk("for", "", line, [x.kids[0], x.kids[1], inner])]
+            body = [mk("for", x.s, line, [x.kids[0], x.kids[1], inner])]  # (async for: an asynchronous generator expression's)
         else:
             body = [mk("if", "", line, [x.kids[0] if x.kind == "compif" else x, inner, mk("block", "", line, [])])]
     return body
@@ -216,7 +222,7 @@ def gen_gen_declare(self, f: FnInfo, d: Node) -> str:
         f.gtry = f.gtry or has_kind(st, "try")
     f.gclose = f.gclose or f.gtry
     if len(d.kids) > 3 and d.kids[3].s == "async":
-        return "async generators are not supported yet: give the items from a class whose __aiter__ returns an object with an async def __anext__, which async for takes"
+        return self.agen_declare(f, d)  # (an async generator function: coroutines.py)
     if d.kids[1].kind == "noann":
         f.generic = True  # (its first yield decides what it yields, for each call's argument types)
         f.ret = ""
@@ -445,9 +451,18 @@ def gen_gen_end(self, f: FnInfo) -> None:
         lo = self.label()
         self.cbr(self.exc_match(e, self.builtin_catch("StopIteration")), ls, lo)
         self.place(ls)
-        self.pep479(e, "coroutine" if f.aio else "generator")
+        self.pep479(e, "async generator" if f.agen else "coroutine" if f.aio else "generator")
         finished_exit(self.blk)
         self.place(lo)
+        if f.agen:
+            # (PEP 525: StopAsyncIteration, which would end the loop that iterates it, too)
+            la = self.label()
+            lo = self.label()
+            self.cbr(self.exc_match(e, self.builtin_catch("StopAsyncIteration")), la, lo)
+            self.place(la)
+            self.pep479(e, "async generator", "StopAsyncIteration")
+            finished_exit(self.blk)
+            self.place(lo)
         self.throw(e)
         finished_exit(self.blk)
     f.noret = False
@@ -486,11 +501,12 @@ def gen_gen_unhandle(self) -> None:
 
 
 def gen_gen_ret(self, v: Val) -> None:
-    # the generator being compiled finishes, returning v: its final suspend (and whether v is
-    # other than None, where the StopIteration of the step that finishes it tells: stop_kept)
+    # the generator being compiled finishes, returning v: its final suspend (where the program
+    # keeps the args of the StopIteration its finishing step raises, v as they hold it first:
+    # stop_kept)
     self.gen_unhandle()
     if stop_kept(self) and not self.curfn.aio:
-        self.rt("pys_gen_returned", "void", [f"i64 {stop_valued(self, v)}"])
+        stop_value(self, v)
     i = Ins("gen.ret", "", "")
     if v.t == BIG:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
@@ -629,6 +645,18 @@ def gen_gen_suspend(self, slot: str, k: int, sub: Val, thrown: str = "", hi: str
         self.place(lgo)
 
 
+def agen_close_runs(self) -> bool:
+    # would closing the async generator being compiled where it yields now run code of the
+    # program: inside a with or async with block, a try statement (agen_problem refuses both at
+    # the declaration), or a for loop over a generator whose close may run code (owned_loop's
+    # "close" exit). An async for over another async generator, and a for loop over a generator
+    # whose close runs none ("agen" and "drop" exits), only drop what they own
+    for x in self.exits:
+        if x.kind == "with" or (x.kind == "finally" and x.v != "agen" and x.v != "drop"):
+            return True
+    return False
+
+
 def gen_yield_value(self, n: Node) -> Val:
     # the value of yield v (yield, (yield)) in an expression: what send() sent to the generator as
     # it resumed it (None from next(), a for loop and throw()), of type S | None for a generator
@@ -636,6 +664,8 @@ def gen_yield_value(self, n: Node) -> Val:
     f = self.curfn
     if n.s == "from":
         self.err("the value of yield from is supported assigned to a variable (r = yield from g()); a yield from elsewhere in an expression is not")
+    if f.agen:
+        self.err(AGEN_SENT)
     self.yield_stmt(n)
     if f.gsend == "None":
         self.genreads[f.ret] = True
@@ -669,9 +699,9 @@ def gen_yield_stmt(self, n: Node) -> None:
     v = self.expr(n.kids[0], y) if len(n.kids) > 0 else Val("null", "None")
     if y == "":
         if "?" in v.t:
-            self.err(f"cannot infer what {short(f.name)}() yields from an empty {typestr(v.t)}; annotate it -> Iterator[T]")
+            self.err(f"cannot infer what {short(f.name)}() yields from an empty {typestr(v.t)}; annotate it -> {'AsyncIterator' if f.agen else 'Iterator'}[T]")
         y = v.t
-        f.ret = self.gen_type(y, f.gsend)
+        f.ret = self.agen_type(y) if f.agen else self.gen_type(y, f.gsend)
     elif v.t != y and not (v.t == BIG and y == "int"):
         v = self.coerce(v, y)
     if dead:
@@ -680,6 +710,13 @@ def gen_yield_stmt(self, n: Node) -> None:
         self.unreachable()
         return
     w = ["0", "", ""] if y == "None" else self.gen_slots(v, gelem(f.ret))
+    if f.agen:
+        # an async generator's item: GENRET 1 tells the async for that steps it so (an await
+        # suspends it with 0), and nothing runs where that loop drops it here (agen_problem)
+        if agen_close_runs(self):
+            self.err(AGEN_CLOSE)
+        p = self.gen_promise(Val("", ""))
+        self.mstore("int", "1", self.maddr("int", p, str(GENRET)))
     self.gen_suspend(w[0], self.gen_cleanup(), Val("", ""), "", w[1], w[2])
 
 
@@ -912,11 +949,24 @@ def gen_gen_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # promoting int's pointer is in GENRETP. Read once, it is forgotten (gen_forget), but where
     # keep asks to keep it (lib/_pystachy_coro.py's peek: coroutines.py)
     pr = self.gen_promise(h)
-    s = self.mload("int", self.maddr("int", pr, str(GENRET)))
+    a = self.maddr("int", pr, str(GENRET))
     if r == BIG:
+        s = self.mload("int", a)
         v = self.big(Val(s, "int"), self.mload("%ptr", self.maddr("int", pr, str(GENRETP))))
     else:
-        v = self.from_word(s, r)
+        # (the word read as what the generator returns, an int or the packed slot of an r, which
+        # the IR check holds to the generator's result type where it sees what made it:
+        # ircheck.gen_value_error; the mach.load and from_word it stands for, op for op)
+        t = self.rec_type(r)
+        w = Ins("gen.value", "int" if t == "int" else "*" + t, "")
+        w.a = [Val(a, "%ptr")]
+        self.put(w, 1)
+        v = Val(tmpname(w.r[0]), "int")
+        if t != "int":
+            u = Ins("slot.unpack", t, "")
+            u.a = [Val(tmpname(w.r[0]), "*" + t)]
+            self.put(u, 1)
+            v = Val(tmpname(u.r[0]), t)
     # (and a number's identity box, which gen.ret kept: utils.return_identity)
     ia = self.maddr("int", pr, str(generator_slots(self.gproto, int_program(), False))) if return_identity(r, self.idhere()) else ""
     identity = self.mload("dyn", ia) if ia != "" else ""
@@ -940,6 +990,8 @@ def gen_gen_forget(self, p: str, identity: bool = False) -> None:
     self.mstore("int", "0", self.maddr("int", p, str(GENRET)))
     if int_program():
         self.mstore("int", "0", self.maddr("int", p, str(GENRETP)))
+    if stop_kept(self):
+        self.rt("pys_gen_retclear", "void", [])  # (and its StopIteration's args: stop_kept)
     if identity:
         self.mstore("dyn", "null", self.maddr("int", p, str(generator_slots(self.gproto, int_program(), False))))
 
@@ -1005,9 +1057,9 @@ def gen_gen_resume_enter(self, st: str) -> str:
 def gen_gen_next(self, h: Val, done: str, returned: bool = False, fresh: str = "") -> str:
     # the next step of generator h: done if it has finished (so a finished generator is never
     # resumed), else it is resumed (a ValueError if it is running: it resumed itself), and done
-    # (or fresh, if given: stop_raise) if it finishes then, its return value forgotten unless the
-    # code there reads it (returned: gen_returned). The address of its promise, where the value it
-    # yielded is
+    # if it finishes then (fresh instead, if given, which raises its StopIteration: stop_raise),
+    # its return value forgotten unless the code there reads it (returned: gen_returned). The
+    # address of its promise, where the value it yielded is
     p = self.gen_promise(h)
     st = self.maddr("int", p, str(GENSTATE))
     s0 = self.mload("int", st)
@@ -1021,7 +1073,7 @@ def gen_gen_next(self, h: Val, done: str, returned: bool = False, fresh: str = "
     i.a = [h]
     self.add(i)
     self.rt("pys_recursion_restore", "void", [f"i64 {resumed}"])
-    self.gen_finished(p, st, fresh if fresh != "" else done, returned)
+    self.gen_finished(p, st, fresh if fresh != "" else done, returned or fresh != "")
     return p
 
 
@@ -1094,7 +1146,7 @@ def gen_owned_loop(self, owned: list[Val], close: bool, tgt: Node, seqs: list[Va
             mark = Val(self.scalar("sub", [mark, Val(self.mload("int", self.fn.gbase), "int")]), "int")
         slot = self.alloca("exc", "")
         hf = self.label()
-    fx = Exit("finally", "", outer)
+    fx = Exit("finally", "close" if close else "drop", outer)  # (agen_close_runs)
     fx.body = drops
     fx.nloops = len(self.loops)
     fx.nexcs = len(self.excs)
@@ -1241,7 +1293,7 @@ def gen_gen_next_value(self, g: Val, dflt: Val) -> Val:
         self.gen_stop()
         if fresh != "":
             self.place(fresh)
-            stop_raise(self)
+            stop_raise(self, p)
         self.place(end)
         return v
     d = self.coerce(dflt, t)
@@ -1274,28 +1326,36 @@ def gen_gen_stop(self) -> None:
 
 
 def stop_kept(self) -> bool:
-    # does the StopIteration that next(), send() or throw() raises as its step finishes a generator
-    # tell whether the generator returned a value other than None, whose CPython StopIteration(value)
-    # holds it, but not Pystachy's: in a program that reads an exception's args, with exceptions on,
-    # its args raise NotImplementedError where they are read (runtime.c's pys_gen_stopargs,
-    # tests/deviations/gen_stop_args.py); () where it returned None, as an already finished one's
+    # does the program keep the args of the StopIteration that next(), send() or throw() raises as
+    # the step it takes finishes a generator, CPython's StopIteration(value) of the value it returns
+    # (() for None, as an already finished generator's): one that reads an exception's args, with
+    # exceptions on. A generator's type does not tell what it returns, so its gen.ret keeps the
+    # value's object in the run time (runtime.c's gen_stop, a root of the collector) until that step
+    # raises it (stop_raise) or forgets it (gen_forget); str(e) and repr(e) stay "" and
+    # "StopIteration()" (tests/deviations/gen_stop_value.py)
     return EXCARGS[0] and self.eh and not self.rtmode
 
 
-def stop_valued(self, v: Val) -> str:
-    # is v, a value that a generator or coroutine returns, other than None (stop_kept): an i64
+def stop_value(self, v: Val) -> None:
+    # v, what a generator (or coroutine) returns, as the run time keeps it for its StopIteration
+    # (stop_kept): null for a value that no object value holds, whose args raise
+    # NotImplementedError where they are read; a None that v may be leaves them empty, as
+    # CPython's StopIteration()
     if v.t == "None":
-        return "0"
-    if v.t == "dyn" or is_opt(v.t) or v.t in self.classes:
-        none = self.dyn_test(v, ["None"]) if v.t == "dyn" else self.isnull(v)
-        return self.select(none, Val("0", "int"), Val("1", "int"))
-    return "1"
+        self.rt("pys_gen_retclear", "void", [])
+        return
+    box = self.dyn_id_box(v).v if self.dyn_boxable(v.t) == "" else "null"
+    self.rt("pys_gen_retval", "void", [f"ptr {box}"])
 
 
-def stop_raise(self) -> None:
-    # the StopIteration of the step that has just finished a generator (stop_kept)
+def stop_raise(self, p: str) -> None:
+    # the StopIteration of the step that has just finished the generator whose promise is at p (""
+    # for a coroutine's send(): coro_stop), its args what it returned (stop_value), which the
+    # promise then forgets
     e = Val(self.rt("pys_exc_new", "ptr", [f"ptr {self.sconst('StopIteration')}", f"ptr {self.sconst('')}", "ptr null"]), "exc")
     self.rt("pys_gen_stopargs", "void", [f"ptr {e.v}"])
+    if p != "":
+        self.gen_forget(p)
     self.throw(e)
 
 
@@ -1435,13 +1495,14 @@ def gen_gen_throw(self, g: Val, args: list[Node]) -> Val:
         self.err("generator.throw() takes one argument, the exception (throw(type, value, traceback) is deprecated and not supported)")
     e = self.exc_operand(args[0])
     done = self.label()
-    p = self.gen_throw_into(g, e, done)
+    kept = stop_kept(self)
+    p = self.gen_throw_into(g, e, done, kept)  # (done: g finished as it ran, stop_raise's)
     v = self.gen_value(p, gelem(g.t))
     end = self.label()
     self.br(end)
     self.place(done)
-    if stop_kept(self):
-        stop_raise(self)  # (done: g finished as it ran)
+    if kept:
+        stop_raise(self, p)
     else:
         self.gen_stop()
     self.place(end)
@@ -1487,7 +1548,7 @@ def gen_gen_send(self, g: Val, args: list[Node]) -> Val:
     if fresh != "":
         self.place(fresh)
         self.mstore("int", "0", sa)
-        stop_raise(self)
+        stop_raise(self, p)
     self.place(end)
     return r
 
@@ -1791,7 +1852,9 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
     dels: dict[str, bool] = {}
     deleted(fbody, dels)
     t = self.ltype[x] if x in self.ltype else ""
-    if x in dels or t == "" or t == NONEVAR or "?" in t:
+    if t == "" or t == NONEVAR or "?" in t:
+        return ""
+    if x in dels and not unbound_late(self, f, fbody, x, g):
         return ""
     if narrowed_at(self, x, g) != t and not seedable(self, f, x, g):
         return ""
@@ -1806,6 +1869,85 @@ def late_read(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> str:
         self.newhints[key] = LATECELL
         return "ask"
     return ""
+
+
+def unbound_late(self, f: FnInfo, fbody: list[Node], x: str, g: Node) -> bool:
+    # may generator expression g read x, which a del of f or the end of f's except clause
+    # unbinds, from f's cell where it runs: f keeps x's "is bound" flag in the cell
+    # (FnBuild.delflags, where an earlier pass asked for the cell), which each read in g's own
+    # code tests, raising CPython's NameError where x is unbound (Closure.dflags). Not where a
+    # lambda in g names x (it reads the cell without the flag), g reads x once, as it starts
+    # (stale_test), or an except clause binds x where the generator may run in the clause
+    # (outside_clauses): one that binds x to an exception of another type makes a variable of its
+    # own for the clause (bind_as), which g would not read
+    if lambda_names(g, x) or stale_test(self, f, x, g):
+        return False
+    if except_binds(fbody, x) and not outside_clauses(self, fbody, x, g):
+        return False
+    return x not in self.cells or x in self.fn.build.delflags
+
+
+def except_binds(body: list[Node], x: str) -> bool:
+    # does an except clause of code body bind x (except E as x), not in the functions it defines
+    pending = list(body)
+    while len(pending) > 0:
+        n = pending.pop()
+        if n.kind == "except" and n.s == x:
+            return True
+        if n.kind != "def" and n.kind != "class" and n.kind != "subclass" and n.kind != "lambda":
+            pending.extend(n.kids)
+    return False
+
+
+CONSUMERS = ["next", "list", "tuple", "sorted", "sum", "set", "min", "max", "any", "all"]
+
+
+def outside_clauses(self, fbody: list[Node], x: str, g: Node) -> bool:
+    # can the generator of expression g run only outside the except clauses of the function (body
+    # fbody) that bind x: a statement of the function's own body assigns the expression (or one
+    # that g is the first iterable of: first_of) to a name, which the function declares neither
+    # global nor nonlocal, no statement that holds such a clause names (uses_name), and each
+    # statement before the last of those names only as the one argument of a builtin that takes
+    # the generator's items there and keeps no reference to it (CONSUMERS: next(g), list(g)). No
+    # code reaches the generator in a clause then, where x may be a variable of the clause's own
+    gl: dict[str, bool] = {}
+    globals_in(fbody, gl)
+    for i in range(len(fbody)):
+        st = fbody[i]
+        if ((st.kind == "assign" and len(st.kids) == 2) or (st.kind == "annassign" and len(st.kids) == 3)) and first_of(st.kids[len(st.kids) - 1], g) and st.kids[0].kind == "name":
+            name = st.kids[0].s
+            if name == x or name in gl or len([b for b in fbody if declares_nonlocal(b, name)]) > 0 or uses_name(st.kids[len(st.kids) - 1], name):
+                return False
+            # (a builtin that the program or the function binds the name of is no consumer)
+            own = [c for c in CONSUMERS if not self.bound(c) and len([b for b in fbody if binds(b, c, False) > 0]) == 0]
+            last = -1
+            for k in range(len(fbody)):
+                if except_binds([fbody[k]], x):
+                    if uses_name(fbody[k], name):
+                        return False
+                    last = k
+            for k in range(last):
+                if k != i and not consumed_only(fbody[k], name, own):
+                    return False
+            return True
+    return False
+
+
+def consumed_only(n: Node, name: str, own: list[str]) -> bool:
+    # does code n name variable name only as the one argument of a call of a builtin of own (not
+    # in a def, lambda or class of n, which may keep it: uses_name sees those too)
+    if n.kind == "call" and len(n.kids) == 2 and n.kids[0].kind == "name" and n.kids[0].s in own and n.kids[1].kind == "name" and n.kids[1].s == name:
+        return True
+    if n.kind == "def" or n.kind == "class" or n.kind == "subclass" or n.kind == "lambda":
+        return not uses_name(n, name)
+    if (n.kind == "name" or n.kind == "alias") and n.s == name:
+        return False
+    if n.kind == "deco" and (n.s == name or n.s.startswith(name + ".")):
+        return False
+    for k in n.kids:
+        if not consumed_only(k, name, own):
+            return False
+    return True
 
 
 def narrowed_at(self, x: str, g: Node) -> str:
@@ -1825,7 +1967,7 @@ def seedable(self, f: FnInfo, x: str, g: Node) -> bool:
     return self.stale_testable(t, narrowed_at(self, x, g)) and not stale_test(self, f, x, g) and not lambda_names(g, x)
 
 
-def gen_genexp_value(self, n: Node) -> Val:
+def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
     # a generator expression (e for t in it if c) as a value: an anonymous generator function, as
     # CPython's (never a list): it is evaluated here, the rest where the generator runs. The
     # variables of this function it reads are passed to it as they are now, which is what they
@@ -1839,28 +1981,41 @@ def gen_genexp_value(self, n: Node) -> Val:
     # the typed-IR check can follow as it does a local's, but a lambda that the generator makes
     # takes the cell, so that one reads the cell). Where no cell can hold it, a parameter bound
     # once takes its value from here (docs/language/semantics.md#generators), and another variable
-    # bound again is an error, as are a comprehension's variable and one that may be unbound
+    # bound again is an error, as are a comprehension's variable and one that may be unbound.
+    # aio: an asynchronous generator expression (async_genexp), whose function is an async
+    # generator's, which only the async for that iterates it calls (coroutines.agen_genexp)
     line = n.line
     noann = mk("noann", "", line, [])
     body = comp_clauses(n, [mk("expr", "", line, [mk("yield", "", line, [n.kids[0]])])], False)
     # its first iterable: a value made here, or range(), enumerate(), zip() or reversed() of
-    # arguments evaluated here (those are no values: the generator's loop makes them)
+    # arguments evaluated here (those are no values: the generator's loop makes them), or the
+    # call of an async generator function that an async first clause iterates, which its loop
+    # makes too, as async for takes an async generator's object where its call makes it (its
+    # arguments evaluated here; the call runs none of its code: coroutines.agen_callee)
     first = n.kids[2]
-    packed = self.zip_pack(first)
+    afirst = aio and n.pyname == "async"
+    packed = self.zip_pack(first) if not afirst else None
     if packed is not None:
         first = packed  # (zip(*rows), made here as CPython makes it: calls.py)
     ps: list[Node] = [mk("param", ".0", line, [noann, noann])]
     itn = mk("name", ".0", line, [])
-    if self.iterator_call(first):
-        ps = []
+    inside = afirst and self.agen_callee(first)
+    # (a method's receiver too is evaluated here, before the arguments, as CPython resolves the
+    # callable first: an argument may bind its name to another object)
+    receiver = inside and first.kids[0].kind == "attr"
+    if self.iterator_call(first) or inside:
+        ps = [mk("param", ".r", line, [noann, noann])] if receiver else []
         cargs: list[Node] = []
         for j in range(len(first.kids) - 1):
             a = first.kids[j + 1]
             ps.append(mk("param", f".{j}", line, [noann, noann]))
             cargs.append(mk("kw", a.s, line, [mk("name", f".{j}", line, [])]) if a.kind == "kw" else mk("name", f".{j}", line, []))
-        itn = mk("call", "", line, [first.kids[0]] + cargs)
-    loop = mk("for", "", line, [n.kids[1], itn, mk("block", "", line, body)])
+        callee = mk("attr", first.kids[0].s, line, [mk("name", ".r", line, [])]) if receiver else first.kids[0]
+        itn = mk("call", "", line, [callee] + cargs)
+    loop = mk("for", "async" if afirst else "", line, [n.kids[1], itn, mk("block", "", line, body)])
     d = mk("def", "<genexpr>", line, [mk("params", "0,-1", line, ps), noann, mk("block", "", line, [loop])])
+    if aio:
+        d.kids.append(mk("deco", "async", line, []))  # (an async def's mark: coroutines.is_async)
     free: dict[str, bool] = {}
     closure_free(d, free)
     f = self.curfn
@@ -1869,6 +2024,7 @@ def gen_genexp_value(self, n: Node) -> Val:
     late: list[str] = []
     once: dict[str, bool] = {}
     seed: dict[str, str] = {}
+    dflags: dict[str, bool] = {}
     for x in free:
         if x in self.compvars:
             self.err(f"a generator expression that reads '{x}', a variable of a comprehension around it, is not supported (it would read the variable's last value when it runs)")
@@ -1902,6 +2058,8 @@ def gen_genexp_value(self, n: Node) -> Val:
             how = LATECELL if self.drying > 0 else late_read(self, f, fbody, x, n)
         if how == LATECELL and self.drying == 0:
             late.append(x)  # (not passed: its closure takes the cell, see below)
+            if x in self.fn.build.delflags:
+                dflags[x] = True  # (its reads test the cell's flag: unbound_late)
             nt = narrowed_at(self, x, n)
             if nt != self.ltype[x]:
                 seed[x] = nt  # (a test narrowed it here: seedable)
@@ -1950,12 +2108,14 @@ def gen_genexp_value(self, n: Node) -> Val:
         d.kids[2].kids.insert(0, mk("nonlocal", "", line, [mk("name", x, line, []) for x in nonl]))
     firsts: list[Node] = []
     own: FnInfo | None = None
-    if self.iterator_call(first):
+    if self.iterator_call(first) or inside:
+        if receiver:
+            firsts.append(self.vnode(self.expr(first.kids[0].kids[0], "")))
         for a in first.kids[1:]:
             firsts.append(self.vnode(self.expr(a.kids[0] if a.kind == "kw" else a, "")))
     else:
         self.gencall = ""
-        it = self.iterable(self.expr(first, ""))  # (made here)
+        it = self.expr(first, "") if afirst else self.iterable(self.expr(first, ""))  # (made here; an async clause's, which async for takes as it is)
         if self.owned_gen(it, first) > 0:
             own = self.gencallf  # (a generator it alone holds: its loop owns it)
         firsts.append(self.vnode(it))
@@ -1970,6 +2130,7 @@ def gen_genexp_value(self, n: Node) -> Val:
         c.f.gfirst = own
         c.once = once
         c.seed = seed
+        c.dflags = dflags
         for x in late:
             c.late[x] = self.fnkey(f) + LATE + x
         return self.call_fn(c.f, [Val(made.v, "env")], firsts + [mk("name", x, line, []) for x in caps])

@@ -57,6 +57,10 @@ Each shape is a family of programs whose size grows with N:
            depth, as the work of the passes that walk each function with those inside it does
            (Gen.scan_imports scanned each def's body twice, so the innermost's 2 ** (depth + 1)
            times; CPython's parser refuses the 100 levels of indentation of depth 99, N = 24503)
+  agens    one coroutine of async for loops nested in one another, each over a call of an async
+           generator, sqrt(N / 12) deep (6, 9, 12 and 18 for N = 500 to 4000; CPython refuses more
+           than 20 statically nested blocks): each loop's body holds the loops inside it, which the
+           passes over a loop must not walk again for each loop around them
 Each cell is the median of RUNS runs of "COMMAND ir main.py -o /dev/null" in seconds, startup
 included; "x" is its growth from the previous N (2.0 is linear when N doubles, 4.0 quadratic).
 --ops adds, for each COMMAND that runs a .py file (the CPython-hosted compiler), the number of
@@ -324,12 +328,21 @@ def nested(n):
     return {"main.py": src}
 
 
+def agens(n):
+    depth = math.isqrt(n // 12)
+    src = ["async def items(k: int):", "    yield k", "    yield k + 1", "", "", "async def main() -> int:", "    t = 0"]
+    src += ["    " * (i + 1) + f"async for x{i} in items({i}):" for i in range(depth)]
+    src.append("    " * (depth + 1) + "t += " + " + ".join(f"x{i}" for i in range(depth)))
+    src += ["    return t", "", "", "co = main()", "try:", "    co.send(None)", "except StopIteration as e:", "    print(e.value)"]
+    return {"main.py": src}
+
+
 SHAPES = {"funcs": funcs, "globals": globals_, "both": both, "long": long, "top": top, "classes": classes, "modules": modules,
           "fields": fields, "calls": calls, "imports": imports, "stdlib": stdlib, "breaks": breaks, "exits": exits, "elifs": elifs,
           "topelifs": topelifs, "strelifs": strelifs, "comps": comps, "chain": chain,
           "lookups": lookups, "gdicts": gdicts, "dropped": dropped, "nones": nones, "nulls": nulls,
           "handlers": handlers, "samehandlers": samehandlers, "rows": rows, "looplocals": looplocals, "loopunions": loopunions,
-          "pyintcalls": pyintcalls, "nested": nested}
+          "pyintcalls": pyintcalls, "nested": nested, "agens": agens}
 
 
 def write(d, files):

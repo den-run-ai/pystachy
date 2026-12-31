@@ -14,7 +14,8 @@ from pathlib import Path
 import check_lean_access as access
 import check_lean_boundary as boundary
 import check_lean_fields as fields
-from check_lean_effects import RUNTIME, summaries, targs
+from check_lean_effects import RUNTIME, WRITES, runtime_writes, summaries, targs
+from check_lean_effects import writes as effect_writes
 from src.pystachy_compiler.specs import BIG  # (check_lean_effects puts the checkout on sys.path)
 from src.pystachy_compiler.utils import numeric_identity
 
@@ -85,6 +86,193 @@ def field_word(classes, layouts, cls, index):
     return cls, index
 
 
+ANY_KIND = -1  # (closure_cells: every closure's object may be written but at its construction)
+
+
+def closure_kind(typ):
+    """The closure K a value of type fn[c:K:name] is an object of, else None."""
+    if typ.startswith("fn[c:") and typ.endswith("]"):
+        kind = typ[5:].partition(":")[0]
+        return int(kind) if kind.isdigit() else None
+    return None
+
+
+def own_environments(fn, producers, uses):
+    """fn's loads of its own environment: a mem.load env of an env slot whose address reaches
+    nothing but loads and stores of it and into which only the env parameter is stored."""
+    environment = {f"%a{n}" for n, p in enumerate(fn["parameters"]) if p["representation"] == "env"}
+    slots = {f"%{op['text'] or 'h'}.{op['results'][0]}" for op in fn["slots"]
+             if op["immediate"] == 0 and op["type"] == "env" and len(op["results"]) == 1}
+    own = {slot for slot in slots if all(
+        position == 0 and (op["op"] == "mem.load" or (op["op"] == "mem.store" and len(op["operands"]) == 2
+                                                      and op["operands"][1]["value"] in environment))
+        for op, position in uses.get(slot, ()))}
+    return {value for value, op in producers.items() if op["op"] == "mem.load" and op["type"] == "env"
+            and len(op["operands"]) == 1 and op["operands"][0]["value"] in own}
+
+
+def stored_on_every_path(fn, made, cell, label, offset):
+    """Whether every path from cell's allocation (op made) to the operation at label:offset of fn
+    stores into it whole (a path that allocates it again starts a new cell's): along each
+    operation's targets, a check's and its block's handler."""
+    blocks = {block["label"]: block for block in fn["blocks"]}
+    start = next((block["label"], at) for block in fn["blocks"] for at, op in enumerate(block["operations"]) if op is made)
+    pending, seen = [(start[0], start[1] + 1)], set()
+    while pending:
+        where, at = pending.pop()
+        for index, op in enumerate(blocks[where]["operations"][at:], at):
+            if where == label and index == offset:
+                return False
+            if op is made or (op["op"] in {"mem.store", "mach.store"} and direct_access(op)
+                              and op["operands"][0]["value"] == cell):
+                break
+            check = fn["check_targets"].get(op["descriptor"] or op["text"], "") if op["op"] == "check" else ""
+            for successor in [*op["targets"], blocks[where]["handler"], check]:
+                if successor in blocks and successor not in seen:
+                    seen.add(successor)
+                    pending.append((successor, 0))
+    return True
+
+
+def closure_cells(snapshot):
+    """The closure cells of union type T that typed union memory keys ("cell", T) (memory_key).
+
+    A closure's object (its environment) is the rt alloc that a value of type fn[c:K:name] is of,
+    or that a direct call of @c.K.n is given as its environment (a generator expression's); K's
+    code is each function @c.K.n, whose environment parameter holds such an object, as each
+    function of kind K is called (trusted: cells reach closures through environments alone). Its
+    construction stores into its word k (mach.store at mach.addr(object, k)) the pointer of a cell:
+    a cell the constructing function allocates (rt alloc, used only to load or store it whole at
+    an address of type &T, and as a construction's stored pointer), or one it loads from word j
+    of its own environment, which is what each construction of its own kind stores there. A word
+    of K whose every construction stores a cell of T alone is a cell of T: a closure's load of
+    that word's pointer from its own environment (own_environments) is a ("cell", T) address, as
+    is each allocated cell of T. A word is initialized where each allocated cell any construction
+    stores there is stored into on every path from its allocation to that construction.
+
+    Returns {"pointers": {id(op): key}, "initialized": {id(op)}, "words": {id(op): (K, k)},
+    "constructions": {id(op)}}: the ops that make a cell's pointer, those whose cell holds a
+    member when its closure runs, the environment word each load reads, the construction stores.
+    (A cell is initialized at a construction where every path from its allocation to the
+    construction stores into it.)"""
+    functions = snapshot["functions"]
+    kinds = {}
+    for fn in functions:
+        parts = fn["symbol"].split(".")
+        if (len(parts) == 3 and parts[0] == "@c" and parts[1].isdigit() and parts[2].isdigit()
+                and fn["parameters"] and fn["parameters"][0]["representation"] == "env"):
+            kinds[fn["symbol"]] = int(parts[1])
+    words, broken = {}, set()  # (K, k) -> {(ref, initialized)}; kinds whose objects are written otherwise
+    loads, allocs, constructions = {}, {}, set()  # id(env word load) -> (K, k); id(alloc) -> its types
+    for fn in functions:
+        producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+        located = [(block["label"], offset, op) for block in fn["blocks"] for offset, op in enumerate(block["operations"])]
+        uses = {}
+        for _, _, op in located:
+            for position, operand in enumerate(op["operands"]):
+                uses.setdefault(operand["value"], []).append((op, position))
+        own = own_environments(fn, producers, uses)
+        kind = kinds.get(fn["symbol"])
+        for _, _, op in located:
+            address = producers.get(op["operands"][0]["value"]) if op["operands"] else None
+            if (kind is not None and op["op"] == "mach.load" and op["type"] == "%ptr" and op["text"] == ""
+                    and len(op["operands"]) == 1 and len(op["results"]) == 1 and address is not None
+                    and address["op"] == "mach.addr" and len(address["operands"]) == 2
+                    and address["operands"][0]["value"] in own and address["operands"][1]["value"].isdigit()):
+                loads[id(op)] = (kind, int(address["operands"][1]["value"]))
+        objects = {}
+        for value, used in uses.items():
+            made = producers.get(value)
+            if made is None or made["op"] != "rt" or made["text"] != "alloc":
+                continue
+            # (a value of type fn[c:K:name], or the environment a direct call of K's code is given)
+            found = {closure_kind(op["operands"][position]["type"]) for op, position in used} | {
+                kinds.get(op["text"]) for op, position in used
+                if op["op"] == "call" and position == 0 and op["operands"][0]["type"] == "env"}
+            found.discard(None)
+            if len(found) == 1:
+                objects[value] = found.pop()
+            broken.update(found)  # (one object of two kinds)
+        built = []  # (label, offset, op, kind, word) of each construction store
+        for label, offset, op in located:
+            if op["op"] not in {"mem.store", "mach.store"} or len(op["operands"]) != 2:
+                continue
+            target = op["operands"][0]["value"]
+            address = producers.get(target)
+            base = address["operands"][0] if address is not None and address["op"] == "mach.addr" and address["operands"] else None
+            if target in objects:
+                broken.add(objects[target])  # (a store at the object itself)
+            elif base is not None and base["value"] not in objects:
+                # (a closure's object written but at its construction: its own environment, or a
+                # value of a closure type or of type env, whatever its kind)
+                made = producers.get(base["value"]) or {}
+                typ = {base["type"], made.get("type") or ""}
+                if base["value"] in own and kind is not None:
+                    broken.add(kind)
+                broken.update(closure_kind(typ_) for typ_ in typ if closure_kind(typ_) is not None)
+                if "env" in typ:
+                    broken.add(ANY_KIND)
+            elif (address is not None and address["op"] == "mach.addr" and len(address["operands"]) == 2
+                    and address["operands"][0]["value"] in objects):
+                kind_of, index = objects[address["operands"][0]["value"]], address["operands"][1]["value"]
+                if not index.isdigit():
+                    broken.add(kind_of)
+                    continue
+                constructions.add(id(op))
+                built.append((label, offset, op, kind_of, int(index)))
+        for label, offset, op, kind_of, index in built:
+            cell = op["operands"][1]["value"]
+            made = producers.get(cell)
+            if made is not None and made["op"] == "rt" and made["text"] == "alloc" and cell not in objects:
+                if id(made) not in allocs:
+                    # (its types: of each whole load or store of it; None where it is used otherwise
+                    # but as a construction's stored pointer)
+                    types = set()
+                    for use, position in uses.get(cell, ()):
+                        if position == 0 and direct_access(use) and use["operands"][0]["type"].startswith("&"):
+                            types.add(use["operands"][0]["type"][1:])
+                        elif not (position == 1 and id(use) in constructions):
+                            types = None
+                            break
+                    allocs[id(made)] = types
+                ref, initialized = ("alloc", id(made)), stored_on_every_path(fn, made, cell, label, offset)
+            elif made is not None and id(made) in loads:
+                ref, initialized = ("env",) + loads[id(made)], True
+            else:
+                ref, initialized = ("unknown",), False
+            words.setdefault((kind_of, index), set()).add((ref, initialized))
+    def resolve(word, seen=frozenset()):
+        """(the types of the cells word holds, whether each is initialized), or None where unknown."""
+        if word[0] in broken or ANY_KIND in broken or word not in words:
+            return None
+        types, initialized = set(), True
+        for ref, stored in words[word]:
+            if ref[0] == "alloc" and allocs.get(ref[1]) is not None:
+                types |= allocs[ref[1]]
+                initialized &= stored
+            elif ref[0] == "env" and ref[1:] in seen:
+                continue  # (by induction over constructions: the others' cells)
+            elif ref[0] == "env" and resolve(ref[1:], seen | {word}) is not None:
+                inner, stored = resolve(ref[1:], seen | {word})
+                types |= inner
+                initialized &= stored
+            else:
+                return None
+        return types, initialized
+    found = {"pointers": {}, "initialized": set(), "words": {}, "constructions": constructions}
+    for made, types in allocs.items():
+        if types is not None and len(types) == 1 and union_members(next(iter(types))) is not None:
+            found["pointers"][made] = ("cell", next(iter(types)))
+    for load, word in loads.items():
+        resolved = resolve(word)
+        found["words"][load] = word
+        if resolved is not None and len(resolved[0]) == 1 and union_members(next(iter(resolved[0]))) is not None:
+            found["pointers"][load] = ("cell", next(iter(resolved[0])))
+            if resolved[1]:
+                found["initialized"].add(load)
+    return found
+
+
 def union_context(snapshot):
     """What the union inventory types memory by, or None without the classes tables: the field
     words some view types as a union (a field address *U of a union U, in any function), their
@@ -121,7 +309,8 @@ def union_context(snapshot):
             if info.get("role"):
                 holders.add(info["role"])
             holders.update(info.get("overlaps") or [])
-    context = {"classes": classes, "layouts": layouts, "words": words, "holders": holders, "transports": set()}
+    context = {"classes": classes, "layouts": layouts, "words": words, "holders": holders, "transports": set(),
+               "cells": closure_cells(snapshot)}
     # (the least set: a function returns a union value's address as another type where a ret's
     # operand is a union value by its own provenance, given what its callees return)
     while True:
@@ -169,6 +358,9 @@ def memory_key(context, producers, address):
     if address.startswith("@"):
         return ("global", address)
     op = producers.get(address)
+    cells = (context.get("cells") or {}).get("pointers") or {} if context is not None else {}
+    if op is not None and id(op) in cells:
+        return cells[id(op)]  # (a closure cell's: closure_cells, in the union check's context)
     if (context is not None and op is not None and op["op"] == "field.addr" and len(op["operands"]) == 1
             and op["operands"][0]["type"] in context["layouts"]):
         return ("field", field_word(context["classes"], context["layouts"], op["operands"][0]["type"], op["immediate"]))
@@ -585,13 +777,29 @@ def builtin_bases(snapshot):
 
 def container_items(typ, builtins=None):
     """The item type variables a receiver of type typ binds (list[T], set[T], dict[K, V]; a class
-    whose objects are a builtin container binds that container's, builtin_bases)."""
+    whose objects are a builtin container binds that container's, builtin_bases; an optional
+    receiver binds its container's: null holds no items; a builtin method bound to one,
+    fn[d:append:list[str]], its receiver's, as check_lean_gc's container reads it)."""
+    while typ.startswith("opt[") and typ.endswith("]"):
+        typ = typ[4:-1]
+    if typ.startswith("fn[d:") and typ.endswith("]") and typ.count(":") >= 2:
+        typ = typ[typ.index(":", 5) + 1:-1]
+        while typ.startswith("opt[") and typ.endswith("]"):
+            typ = typ[4:-1]
     typ = (builtins or {}).get(typ, typ)
     if typ.startswith(("list[", "set[", "frozenset[")) and typ.endswith("]") and len(targs(typ)) == 1:
         return {"T": targs(typ)[0]}
     if typ.startswith("dict[") and typ.endswith("]") and len(targs(typ)) == 2:
         return dict(zip(("K", "V"), targs(typ), strict=True))
     return {}
+
+
+def item_variable(typ):
+    """The receiver's item variable a word parameter typ names (*T, *K, *V, *U, *opt[V]), or None."""
+    typ = typ[1:] if typ.startswith("*") else ""
+    if typ.startswith("opt[") and typ.endswith("]"):
+        typ = typ[4:-1]
+    return typ if typ in {"T", "K", "V", "U"} else None
 
 
 def bound_word(typ, items):
@@ -627,15 +835,33 @@ WORD_LOOKUPS = frozenset({
     "list.remove_identity", "repr", "set.discard", "set.has", "set.remove", "vtuple.count", "vtuple.index"})
 
 
-def word_writes(fn, producers, types, builtins=None):
+def yielded(typ):
+    """The item a generator of handle type typ yields (gen[Y], gen[Y,S,R], coro[Y,S,R]), or None."""
+    return targs(typ)[0] if typ.startswith(("gen[", "coro[")) and typ.endswith("]") and targs(typ) else None
+
+
+def returned_type(snapshot, fn):
+    """What generator function fn returns, the word its gen.ret writes and gen.value reads: the R
+    of its handle type gen[Y,S,R] or coro[Y,S,R], else lowering's gret of it, else None."""
+    own = fn.get("return_representation") or ""
+    if own.startswith(("gen[", "coro[")) and own.endswith("]") and len(targs(own)) == 3:
+        return targs(own)[2]
+    record = ((snapshot.get("lowering") or {}).get("functions") or {}).get(fn["symbol"])
+    gret = record.get("gret") if isinstance(record, dict) else None
+    return gret if isinstance(gret, str) and gret else None
+
+
+def word_writes(fn, producers, types, builtins=None, returned=None):
     """Each word fn writes into storage that holds generic words (the words a slot.unpack reads):
     (value, item types it may be read as, site). A runtime function of WORD_STORES stores (or
     returns) each of those value words (*T, *K, *V) as its own annotation (*X) or its receiver's
     item type (a dict.fromkeys its result's) says; list.store a list's item; tuple.store the tuple
-    item its text names; gen.yield its generator's item; and a store at a promise's first word the
-    item of that promise's generator. An item type of None: a word of no type this check knows,
-    such as any value word of a runtime function neither WORD_STORES nor WORD_LOOKUPS lists.
-    (vtuple.make's operands are union values, each a typed union memory write: writes_of.)"""
+    item its text names; gen.yield its generator's (or coroutine's) item; gen.ret what its
+    generator returns (returned: returned_type, the word gen.value reads); and a store at a
+    promise's first word the item of that promise's generator. An item type of None: a word of no
+    type this check knows, such as any value word of a runtime function neither WORD_STORES nor
+    WORD_LOOKUPS lists. (vtuple.make's operands are union values, each a typed union memory write:
+    writes_of.)"""
     found = []
     own = fn.get("return_representation") or ""
     for block in fn["blocks"]:
@@ -662,22 +888,31 @@ def word_writes(fn, producers, types, builtins=None):
                         found.append((args[position]["value"], {bound_word(op["type"], items),
                                                                  bound_word(args[position]["type"], items)}, site))
                         continue
+                    variable = item_variable(parameters[position])
+                    if variable is not None and variable not in items:
+                        # (a receiver whose items this check does not know, which may be any
+                        # container: a word read as its item, which the word's own type does not say)
+                        found.append((args[position]["value"], {None}, site))
+                        continue
                     found.append((args[position]["value"], {bound_word(parameters[position], items),
                                                              bound_word(args[position]["type"], {})}, site))
             elif kind == "list.store" and len(args) == 3:
                 items = container_items(types.get(args[0]["value"], args[0]["type"]), builtins)
-                found.append((args[2]["value"], {items.get("T"), bound_word(args[2]["type"], {})}, site))
+                found.append((args[2]["value"], {items["T"], bound_word(args[2]["type"], {})} if "T" in items
+                              else {None}, site))
             elif kind == "tuple.store" and len(args) == 2:
                 found.append((args[1]["value"], {op["text"] or None}, site))
             elif kind == "gen.yield" and args:
-                found.append((args[0]["value"], {targs(own)[0] if own.startswith("gen[") else None}, site))
+                found.append((args[0]["value"], {yielded(own)}, site))
+            elif kind == "gen.ret" and args:
+                found.append((args[0]["value"], {returned}, site))
             elif kind in {"mem.store", "mach.store"} and len(args) == 2:
                 address = producers.get(args[0]["value"])
                 if address is not None and address["op"] == "mach.addr" and [a["value"] for a in address["operands"][1:]] == ["0"]:
                     address = producers.get(address["operands"][0]["value"])
                 if address is not None and address["op"] == "gen.promise":
                     typ = types.get(address["operands"][0]["value"], "") if address["operands"] else own
-                    found.append((args[1]["value"], {targs(typ)[0] if typ.startswith("gen[") else None}, site))
+                    found.append((args[1]["value"], {yielded(typ)}, site))
     return found
 
 
@@ -757,7 +992,7 @@ def memory_keys(snapshot):
             written.add(("return", symbol))
         producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
         types = value_types(fn)
-        for value, items, _ in word_writes(fn, producers, types, builtins):
+        for value, items, _ in word_writes(fn, producers, types, builtins, returned_type(snapshot, fn)):
             for typ in items - {None}:
                 if union_members(typ) is not None and not packed_word(fn, producers, types, value, typ, builtins=builtins):
                     conflicts.add(("packed", typ))
@@ -804,8 +1039,13 @@ def memory_keys(snapshot):
             for op in block["operations"]:
                 for position, a in enumerate(op["operands"]):
                     key = memory_key(context, producers, a["value"]) if a["value"].startswith(("@", "%t")) else None
-                    if key is not None and key in keys and not (position == 0 and direct_access(op)):
-                        conflicts.add(key)
+                    if key is not None and key in keys and not (position == 0 and direct_access(op)) and not (
+                            key[0] == "cell" and position == 1 and id(op) in context["cells"]["constructions"]):
+                        conflicts.add(key)  # (a cell's pointer may be stored into its closure's object)
+                    elif (key is None and position == 0 and op["op"] in {"mem.store", "mach.store"}
+                          and a["value"].startswith("%t") and a["type"].startswith("&")
+                          and ("cell", a["type"][1:]) in keys):
+                        conflicts.add(("cell", a["type"][1:]))  # (a store that may write such a cell)
                 if op["op"] in {"mach.addr", "mach.store", "mem.store"} and op["operands"] and context is not None:
                     cls = op["operands"][0]["type"]
                     if cls in context["holders"]:
@@ -1457,6 +1697,28 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         tracked = {address: key for address, used in uses.items() if all(used)
                    for key in [("global", address)] if key in keys}
         effects = snapshot_effects(snapshot)
+    # Closure cells of union type whose every write is proved (closure_cells' ("cell", T) keys):
+    # locations by their pointer, as tracked globals are, which a whole store through that pointer
+    # copies a value into. A store through another address but a slot's, a field's or a tracked
+    # global's, and code that may write objects, may change one into a value of its domain; but
+    # code a call runs (a call, an initializer, an indirect call, a runtime function, a
+    # generator's resumption) changes none of the words of the function's own environment that
+    # the frontend names in ownedcells, which only their owner stores, as the payload check keeps
+    # them. A closure's cell holds a value of its domain when the closure runs, or null where a
+    # construction may store its pointer before a store into it; one fn allocates, null.
+    cell_places = {}  # pointer -> (key, location, owned, what it holds at fn's entry or None)
+    if typed and context is not None:
+        owned_words = boundary.owned_cells(snapshot, fn["symbol"])
+        for value, op in producers.items():
+            key = context["cells"]["pointers"].get(id(op))
+            if key is None or key not in domains:
+                continue
+            if op["op"] == "rt":
+                cell_places[value] = (key, f"<cell>{value}", False, None)
+            else:
+                initial = domains[key] if id(op) in context["cells"]["initialized"] else sorted(set(domains[key]) | {NULL})
+                cell_places[value] = (key, f"<cell>{value}", context["cells"]["words"][id(op)][1] in owned_words, initial)
+    cell_locations = {place: owned for _, place, owned, _ in cell_places.values()}  # (owned: ownedcells)
     # Definition flags (def_flags): a load of one is a condition (condition, decide); a word it
     # follows, loaded where a witness of a load of it is defined, is in its domain.
     flag_words, flag_loads = {}, {}
@@ -1573,8 +1835,36 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
         if kind in {"mem.store", "mach.store"}:
             # (a store to a field, a slot or a tracked global writes no other global: typed memory)
             address = op["operands"][0]["value"] if op["operands"] else ""
-            return not (address in slots or address in tracked or (producers.get(address) or {}).get("op") == "field.addr")
+            return not (address in slots or address in tracked or address in cell_places
+                        or (producers.get(address) or {}).get("op") == "field.addr")
         return kind in {"icall", "init", "gen.start", "gen.resume", "gen.drop", "gen.yield", "landing"}
+    def cell_effect(op):
+        """None where op changes no closure cell location (cell_places) by an effect; "calls"
+        where code it runs may store one, but none fn's ownedcells names; "all" where it may write
+        any: a store through another address, a generator's own suspension or an operation of
+        unknown effects."""
+        kind, args = op["op"], op["operands"]
+        if kind in {"mem.load", "mach.load", "phi", "br", "cbr", "check", "switch", "ret", "ret.none",
+                    "unreachable", "landing"}:
+            return None
+        if kind in {"mem.store", "mach.store"}:
+            address = args[0]["value"] if args else ""
+            if (address in cell_places and direct_access(op)) or address in slots or address in tracked \
+                    or (producers.get(address) or {}).get("op") == "field.addr":
+                return None  # (typed memory: a cell's own store, a slot, a global or a field)
+            return "all"
+        if kind in {"call", "init"}:
+            tokens = effects.get(op["text"] if kind == "call" else "@init." + op["text"])
+            checked = getattr(effects, "identity_argument", None)
+            if tokens is None or (kind == "call" and checked is not None and not checked(op, fn["symbol"], set(slots))):
+                return "calls"
+            return "calls" if "U" in tokens or "U?" in tokens or WRITES & set(tokens) else None
+        if kind == "rt":
+            return "calls" if runtime_writes(op) else None
+        tokens = set(boundary.IROPS.get(kind, "*").split())
+        if "*" not in tokens and not effect_writes(tokens):
+            return None
+        return "all" if kind.startswith("gen.") and kind != "gen.resume" else "calls"
     def assumed(op, result):
         """The domain a load, unpacked word, parameter or result of op is assumed in (domains), or
         None. A field's or global's load may also find it unassigned (null)."""
@@ -1898,6 +2188,16 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
             pairs = {pair for pair in pairs if pair[1] not in tracked}
         elif address in tracked and op["op"] in {"mem.load", "mach.load"} and direct_access(op) and len(results) == 1:
             pairs.add((canonical(next(iter(results))), address))
+        if cell_places:
+            # (a cell changes where the graph havocs or assigns it: a load of it holds what it holds
+            # until then)
+            effect = cell_effect(op)
+            if (op["op"] in {"mem.store", "mach.store"} and address in cell_places and direct_access(op)) or effect == "all":
+                pairs = {pair for pair in pairs if pair[1] not in cell_locations}
+            elif effect == "calls":
+                pairs = {pair for pair in pairs if pair[1] not in cell_locations or cell_locations[pair[1]]}
+            elif address in cell_places and op["op"] in {"mem.load", "mach.load"} and direct_access(op) and len(results) == 1:
+                pairs.add((canonical(next(iter(results))), cell_places[address][1]))
         return frozenset(pairs)
     entry_pairs = {entry: frozenset()}
     for _ in range(1000):
@@ -2267,6 +2567,10 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
             assume(value, tags)
     if null_mode:
         assume("null", [NULL])
+    for pointer, (key, place, _, initial) in cell_places.items():
+        if initial is not None:
+            follow({"op": "havoc", "dst": place})
+            assume(place, initial)
     for address, key in tracked.items():
         # (unassigned, or what a write proved in its domain stored; stored, where fn runs only
         # after @main.init stores it: late_functions)
@@ -2387,6 +2691,17 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                     changed = after if key not in domains else (
                         "node", {"op": "guard", "value": address, "tags": domains[key], "yes": after, "no": stop})
                     emit({"op": "choice", "yes": after, "no": ("node", {"op": "havoc", "dst": address, "next": changed})})
+            effect = cell_effect(op) if cell_places else None
+            stored = args[0]["value"] if kind in {"mem.store", "mach.store"} and args and args[0]["value"] in cell_places \
+                and direct_access(op) else None
+            if effect is not None or stored is not None:
+                # (a cell such code may store, or another one than a store's own, which may be it)
+                for pointer, (key, place, owned, _) in cell_places.items():
+                    if pointer == stored or (effect == "calls" and owned) or (effect is None and stored is None):
+                        continue
+                    after = len(nodes) + 1
+                    emit({"op": "choice", "yes": after, "no": ("node", {"op": "havoc", "dst": place, "next": (
+                        "node", {"op": "guard", "value": place, "tags": domains[key], "yes": after, "no": stop})})})
             if kind in {"br", "gen.start", "gen.yield"}:
                 # (a generator's first resumption, or a suspension, goes on where it resumes: its
                 # caller runs meanwhile, which writes no private slot or box, and the tracked
@@ -2441,6 +2756,11 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                         follow({"op": "copy", "dst": args[0]["value"], "src": canonical(args[1]["value"])})
                 elif kind in {"mem.store", "mach.store"} and args and args[0]["value"] in tracked and direct_access(op):
                     emit({"op": "jump", "next": assign(args[0]["value"], args[1]["value"], len(nodes) + 1)})
+                elif kind in {"mem.store", "mach.store"} and args and args[0]["value"] in cell_places and direct_access(op):
+                    emit({"op": "jump", "next": assign(cell_places[args[0]["value"]][1], args[1]["value"], len(nodes) + 1)})
+                elif kind == "rt" and results and results[0] in cell_places:
+                    # (a new cell holds null until stored)
+                    emit({"op": "jump", "next": assign(cell_places[results[0]][1], "null", len(nodes) + 1)})
                 elif kind in {"mach.store", "landing"} and args and args[0]["value"] in slots:
                     follow({"op": "havoc", "dst": args[0]["value"]})
                 if kind == "select" and not null_mode and len(args) == 3 and domain(results[0]) is not None:
@@ -2487,6 +2807,8 @@ def normalize(snapshot, fn, null_obligations=None, immutable_boxes=False, return
                             unbind(result, args[0]["value"])
                     elif kind in {"mem.load", "mach.load"} and args and args[0]["value"] in tracked and direct_access(op):
                         follow({"op": "copy", "dst": result, "src": args[0]["value"]})
+                    elif kind in {"mem.load", "mach.load"} and args and args[0]["value"] in cell_places and direct_access(op):
+                        follow({"op": "copy", "dst": result, "src": cell_places[args[0]["value"]][1]})
                     elif (kind in {"mem.load", "mach.load"} and args and witnessed(args[0]["value"])
                           and ("global", args[0]["value"]) in domains):
                         # (stored where a witnessed flag was set: its domain; else maybe unassigned)

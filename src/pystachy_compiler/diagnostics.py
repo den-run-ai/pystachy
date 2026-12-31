@@ -493,11 +493,13 @@ def fallback_choice(line: int, context: list[str] | None, cause: int) -> str:
     return ""
 
 
-# PYSTACHY_IRCHECK (ircheck_mode): whether the compiler verifies the typed IR it builds (ircheck.py),
-# and what a finding of the verifier's is. By default one is a warning, never an error: a program
-# that compiles without the verifier compiles with it, to the same code (#409)
-IRCHECK_OFF = 0  # "0", or any value but "1": nothing is verified
-IRCHECK_WARN = 1  # unset or empty: a finding warns, once the compilation has its result
+# PYSTACHY_IRCHECK (ircheck_mode, ircheck_fatal): whether the compiler verifies the typed IR it
+# builds (ircheck.py), and what a finding of the verifier's is. By default one ends the compilation
+# once it has its result, as an internal error that names the function (check_warnings), so that
+# no program runs whose code the check found bad; "warn" verifies the same way and makes a finding
+# a warning, the program compiling to the same code as it does unverified (#409)
+IRCHECK_OFF = 0  # "0", or any value but "", "warn" and "1": nothing is verified
+IRCHECK_WARN = 1  # unset, empty or "warn": a finding is reported once the compilation has its result
 IRCHECK_ERROR = 2  # "1": a finding is an internal error, which ends the compilation
 # is a verification under way whose findings warn (check_begin): fail() raises CheckFailed, which the
 # check takes as its finding, whatever else an error would do there (a trial's Untried, a Fallback)
@@ -530,7 +532,13 @@ def ircheck_mode(runtime: bool) -> int:
     setting = os.getenv("PYSTACHY_IRCHECK", "")
     if setting == "1":
         return IRCHECK_ERROR
-    return IRCHECK_WARN if setting == "" and not runtime else IRCHECK_OFF
+    return IRCHECK_WARN if (setting == "" or setting == "warn") and not runtime else IRCHECK_OFF
+
+
+def ircheck_fatal() -> bool:
+    # is what a verification of IRCHECK_WARN's finds an error, which ends the compilation once it
+    # has its result (check_warnings): PYSTACHY_IRCHECK unset or empty; "warn" makes it a warning
+    return os.getenv("PYSTACHY_IRCHECK", "") == ""
 
 
 def check_begin(name: str) -> bool:
@@ -565,16 +573,21 @@ def check_found(name: str, error: str) -> None:
 
 
 def check_warnings() -> None:
-    # warn of what the compilation's verifications found, on stderr: in the IR that is its result
+    # report what the compilation's verifications found, on stderr: in the IR that is its result
     # (CHECKFAILS), then in the attempts it discarded (CHECKPAST, said to be so; a function of both
     # once, as the result has it). Each of the first CHECKSHOWN functions on a line, by its IR's
     # name and with the finding as the verifier words it (a report quotes both), the first with
     # what to do about it, then how many more there are. Only a finding in the result's IR says
     # that the compiled program may misbehave: a discarded attempt's IR is no part of it. Both
-    # are emptied. A compilation that warned is not cached (WARNED)
+    # are emptied. By default (ircheck_fatal) each line is an error, the first saying that the
+    # check is the compiler's own, and the compilation ends; with PYSTACHY_IRCHECK=warn they are
+    # warnings, and a compilation that warned is not cached (WARNED)
     names: list[str] = []
     found: list[str] = []
+    fatal = ircheck_fatal()
+    kind = "error" if fatal else "warning"
     risk = "; the compiled program may misbehave." if len(CHECKFAILS) > 0 else "."
+    anyway = ", though the compiled program may misbehave" if len(CHECKFAILS) > 0 else ""
     for name in CHECKFAILS:
         names.append(name)
         found.append(CHECKFAILS[name])
@@ -584,16 +597,20 @@ def check_warnings() -> None:
             found.append(CHECKPAST[name] + ", in an attempt whose result was discarded")
     n = len(names)
     for k in range(min(n, CHECKSHOWN)):
-        if k == 0:
+        if k == 0 and fatal:
+            print(f"pystachy: error: internal check failed in {names[k]} ({found[k]}). This is the compiler's own check of the code it generated, not an error in your program: please report it at https://github.com/den-run-ai/pystachy/issues. To keep working, set PYSTACHY_IRCHECK=warn, which compiles the program anyway{anyway}; PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
+        elif k == 0:
             print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]}){risk} Please report it at https://github.com/den-run-ai/pystachy/issues. PYSTACHY_IRCHECK=1 makes this an error, PYSTACHY_IRCHECK=0 turns the check off.", file=sys.stderr)
         else:
-            print(f"pystachy: warning: internal check failed in {names[k]} ({found[k]})", file=sys.stderr)
+            print(f"pystachy: {kind}: internal check failed in {names[k]} ({found[k]})", file=sys.stderr)
     if n > CHECKSHOWN:
-        print(f"pystachy: warning: internal check failed in {n - CHECKSHOWN} more function{'s' if n - CHECKSHOWN > 1 else ''}", file=sys.stderr)
+        print(f"pystachy: {kind}: internal check failed in {n - CHECKSHOWN} more function{'s' if n - CHECKSHOWN > 1 else ''}", file=sys.stderr)
     if n > 0:
         WARNED[0] = True
         CHECKFAILS.clear()
         CHECKPAST.clear()
+        if fatal:
+            sys.exit(1)
 
 
 def fail(msg: str, line: int, context: list[str] | None = None, cause: int = 0) -> None:

@@ -69,7 +69,7 @@ class CensusTests(unittest.TestCase):
             fake.write_text(f"""#!{sys.executable}
 import os, sys
 text = open(sys.argv[2]).read()
-assert os.environ.get("PYSTACHY_IRCHECK") is None
+assert os.environ.get("PYSTACHY_IRCHECK") == "warn"
 assert os.path.dirname(os.path.abspath(sys.argv[2])) == {tmp!r}
 if "reject" in text:
     print(sys.argv[2] + ":1: error: rejected", file=sys.stderr)

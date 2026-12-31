@@ -41,6 +41,9 @@ class Flow:
         # around them there may delete: a break unbinds them
         self.unb: list[str] = []
         self.marks: dict[str, bool] = {}
+        # module code's: the globals that a del or the end of an except clause of it unbinds,
+        # which a generator expression's own code may read once that has run (fl_expr)
+        self.genlate: dict[str, bool] = {}
         self.call: dict[str, bool] = {}
         self.called = False
         # field mode, over __init__: which fields may be seen unassigned (".f" in defd = assigned)
@@ -238,6 +241,7 @@ def gen_flow_program(self, top: list[Node], mod: str, mfns: list[FnInfo], mcls: 
         if st.kind == "newtype":
             gl[st.s] = True  # (as a def does, N = NewType(...) binds N when it runs)
     mfl = Flow(gl, {})
+    deleted(top, mfl.genlate)
     self.fvars = {}
     for st in top:
         # (a statement inside a compound one calls user code only if the compound one does)
@@ -1001,6 +1005,13 @@ def gen_fl_expr(self, fl: Flow, e: Node) -> None:
         # not surely bound after it)
         self.fl_expr(fl, e.kids[2])
         mark = len(fl.log)
+        if e.s == "gen":
+            # (a generator expression's own code runs where the generator does: in module code,
+            # perhaps once a del or an except clause has unbound a global that it reads, which it
+            # then tests, as a lambda does, CPython's NameError)
+            for nm in fl.genlate:
+                if nm in fl.defd:
+                    fl.drop(nm)
         self.fl_target(fl, e.kids[1])
         for c in e.kids[3:]:
             if c.kind == "compfor":

@@ -1,0 +1,8 @@
+coroutine 20
+exception failed after 1
+inner cancelled True True
+done task 0
+timed out, inner still running True
+slow done
+saved ['important finished', 'caller cancelled']
+[exit 0]

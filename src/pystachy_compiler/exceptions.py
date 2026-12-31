@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.pystachy_compiler.analysis import (
     binds_as,
     binds_other,
+    clause_reader,
     collect,
     deleted,
     globals_in,
@@ -11,6 +12,7 @@ from src.pystachy_compiler.analysis import (
     other_bindings,
     reads,
 )
+from src.pystachy_compiler.coroutines import suspends
 from src.pystachy_compiler.diagnostics import EXCARGS, LISTSTUBS, STUBS, NeedArgs, dynamic_program, shown, stub_key
 from src.pystachy_compiler.frames import Exit
 from src.pystachy_compiler.ir import Data, Ins, Try, Val, tmpname
@@ -186,7 +188,7 @@ def gen_try_(self, n: Node) -> None:
                 self.place(l)
             self.narrowed = dict(hsts[j + 1])
             if h.s != "":
-                self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h))
+                self.bind_as(h.s, e, "exc" if vals[j] else self.as_type(h), h)
             x = Exit("handler", old, self.handler)
             x.name = h.s
             x.imported = h.mchk
@@ -315,7 +317,7 @@ def gen_unnarrowed(self, bodies: list[list[Node]]) -> dict[str, str]:
         for b in bodies:
             collect(b, names)
             deleted(b, names, True)
-        yields = len(self.fn.build.cellyield) > 0 and len([st for b in bodies for st in b if has_kind(st, "yield") or has_kind(st, "await")]) > 0
+        yields = len(self.fn.build.cellyield) > 0 and len([st for b in bodies for st in b if has_kind(st, "yield") or suspends(st)]) > 0
         for nm in self.narrowed:
             if nm not in names and "." not in nm and not (nm.startswith(HELD) and nm[len(HELD) :] in names):
                 if nm in self.fn.build.cellcall or (yields and nm in self.fn.build.cellyield):
@@ -512,7 +514,7 @@ def gen_as_type(self, h: Node) -> str:
         c = self.classes[c].base
     return "exc"
 
-def gen_bind_as(self, name: str, e: Val, t: str) -> None:
+def gen_bind_as(self, name: str, e: Val, t: str, h: Node | None = None) -> None:
     # except ... as name: name is exception e, or its object (of class t of the program). Where
     # name has another type, or no type yet but another binding in its scope (which may give it
     # one), it gets a variable of its own for the clause (the end of which unbinds both, see
@@ -534,10 +536,24 @@ def gen_bind_as(self, name: str, e: Val, t: str) -> None:
         f = self.global_reader(name) if self.modlevel else ""
         if f != "":
             self.err(f"except ... as {short(name)} is not supported here: the module's global '{short(name)}' has another type, so the clause binds a variable of its own, which {f}() would not see (use another name)")
+        # (nor a lambda or a generator expression of module code that reads the global where it
+        # runs, which clause h's handler may call or iterate: clause_reader)
+        node = self.curfn.node
+        w = clause_reader(node.kids if node.kind == "block" else [], h, name) if self.modlevel and h is not None else ""
+        if w != "":
+            who = w if w.startswith("the ") else short(w[:-2]) + "()" if w.endswith("()") else "the generator expression in " + short(w)
+            self.err(f"except ... as {short(name)} is not supported here: the module's global '{short(name)}' has another type, so the clause binds a variable of its own, which {who} would not see (use another name)")
         self.shadows.append([name, self.ltype.get(name, ""), self.lreg.get(name, ""), self.lflag.get(name, "")])
         if name in self.lflag:
             del self.lflag[name]
-        self.alloca(t, name)
+        if name in self.cells:
+            # (a variable that a stored generator expression reads late is in a cell, whose type
+            # is the variable's: the clause's variable is a slot of its own, FnBuild.delflags)
+            cell = self.cells.pop(name)
+            self.alloca(t, name)
+            self.cells[name] = cell
+        else:
+            self.alloca(t, name)
     self.store_name(name, v)
 
 def gen_global_reader(self, name: str) -> str:
@@ -620,12 +636,16 @@ def gen_unbind(self, x: Exit) -> None:
     name = x.name
     if x.imported != "":
         self.mstore('bool', 'false', self.imp_flag(x.imported, True))
-    if name in self.ltype and name in self.lflag:
+    if name in self.ltype and self.lflag.get(name, "") == self.fn.build.delflags.get(name, "-"):
+        self.mem_store(Val(self.lflag[name], "&bool"), Val("false", "bool"))  # (its cell's flag)
+    elif name in self.ltype and name in self.lflag:
         self.mstore('bool', 'false', self.lflag[name])
     elif name != "" and name not in self.ltype and name in self.gflag:
         self.mstore('bool', 'false', f'@g.{name}.def')
     for s in self.shadows:
-        if s[0] == name and s[3] != "":
+        if s[0] == name and s[3] != "" and s[3] == self.fn.build.delflags.get(name, "-"):
+            self.mem_store(Val(s[3], "&bool"), Val("false", "bool"))  # (its cell's flag)
+        elif s[0] == name and s[3] != "":
             self.mstore('bool', 'false', s[3])
         elif s[0] == name and s[1] == "" and name in self.gflag:
             self.mstore('bool', 'false', f'@g.{name}.def')
@@ -1092,6 +1112,27 @@ def gen_exc_args_of(self, o: Val, n: Node) -> Val:
     self.notnone(o, "AttributeError: 'NoneType' object has no attribute 'args'")
     return Val(self.rt("pys_exc_oargs", "ptr", [f"ptr {o.v}"]), "vtuple[dyn]")
 
+def gen_exc_stop_value(self, o: Val, n: Node) -> Val:
+    # e.value of exception o (node n) outside the try statement that reads a coroutine's
+    # (coroutines.stop_pattern): a StopIteration's first argument, None without one, as
+    # StopIteration.__init__ sets it, an object value (runtime.c's pys_exc_stop_value), and of
+    # an exception of another class, AttributeError. Its args are those the program keeps as it
+    # reads an exception's args (exc_args_of: NeedArgs), with what a generator returned
+    # (generators.stop_kept). Where a class derives from StopIteration, whose __init__ may set
+    # value otherwise, a compile error
+    if self.rtmode:
+        self.err("the attributes of an exception (e.value) are not supported in runtime mode")
+    subs = [c for c in self.classes.values() if c.exc != "" and exc_derives(c.exc, "StopIteration")]
+    if len(subs) > 0:
+        self.err(f"e.value of an exception is not supported where a class derives from StopIteration ({short(subs[0].name)}, whose __init__ may set it otherwise); catch it by its class")
+    if not EXCARGS[0]:
+        if self.drying:
+            return Val("null", "dyn")  # (typed only: an attempt that compiles it restarts)
+        raise NeedArgs()
+    if is_opt(o.t):
+        o = self.unwrap(o, "AttributeError: 'NoneType' object has no attribute 'value'")
+    return Val(self.rt("pys_exc_stop_value", "ptr", [f"ptr {o.v}"]), "dyn")
+
 def decode_only(self, me: str) -> bool:
     # does name me of the code being compiled hold only UnicodeDecodeErrors: bound by its except
     # clauses that name that class (alone, or in a tuple of it), and by nothing else of its scope
@@ -1131,13 +1172,43 @@ def gen_key_error(self, k: Val) -> None:
         return
     self.raise_("KeyError", self.repr(k).v)
 
-def gen_excargs_key(self, kt: str) -> None:
-    # in a program that reads an exception's args, a dict's key type or a set's element type kt:
-    # bytes (also in a tuple), which the run time's tables hold as they hold strs, makes the run
-    # time leave the args of its KeyErrors of such keys unknown (Gen.bytekeys: pys_exc_args_on),
-    # since it cannot tell a str key from a bytes one
-    if EXCARGS[0] and not self.rtmode and "bytes" in kt:
-        self.bytekeys = True
+def gen_bytes_lookup(self, k: Val, kt: str, has: str, av: list[str], x: str) -> None:
+    # in a program that reads an exception's args, before a dict's or set's operation that raises
+    # KeyError for key k of a table of key type kt (av: its table and k's slot first; has: the
+    # table's membership test): where kt holds bytes, which tables hold as they hold strs, so that
+    # the run time's KeyError would give a str for it, a missing k raises the compiled KeyError
+    # first (key_error: k's repr, args unknown). Only where kt runs no user code, a hash or an
+    # equality that the test would call a second time: bytes and tuples of bytes and scalars (a
+    # tuple that holds an object is a descriptor that the run time leaves unknown: key_args)
+    if not EXCARGS[0] or not self.eh or self.rtmode or "bytes" not in kt or not hashes_plainly(kt):
+        return
+    skip = ""
+    if is_opt(k.t):
+        # (None: what the operation does with it, after the test)
+        skip = self.label()
+        check = self.label()
+        self.cbr(self.isnull(k), skip, check)
+        self.place(check)
+    miss = self.label()
+    hit = self.label()
+    found = self.rt(has, "i64", av[:2], x)
+    self.cbr(self.num_cmp("==", Val(found, "int"), Val("0", "int")).v, miss, hit)
+    self.place(miss)
+    self.key_error(self.deref(k) if is_opt(k.t) else k)
+    self.place(hit)
+    if skip != "":
+        self.br(skip)
+        self.place(skip)
+
+def hashes_plainly(t: str) -> bool:
+    # does hashing and comparing a key of type t run no user code: a number, a str, a bytes, None,
+    # and tuples of these (gen_bytes_lookup)
+    u = unopt(t)
+    if u in ["int", "float", "bool", "str", "bytes", "None", BIG]:
+        return True
+    if is_tuple(u):
+        return all(hashes_plainly(x) for x in targs(u))
+    return False
 
 def args_unknown_module(self, c: str) -> str:
     # the module of lib's (EXCARGS_UNKNOWN) that defines exception class c or a base of it, whose

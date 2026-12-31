@@ -1,0 +1,125 @@
+; gen.value: what a finished generator or coroutine returned, which yield from or await gives,
+; read from the word of its promise that holds it (GENRET, word 1) as the type the generator
+; returns: an int, or the packed slot *R that a slot.unpack reads (#2286). Before, a mach.load
+; read the word as a machine int, and a union that boxed it had no payload of its tag. Where the
+; function shows what made the handle (a call of a generator function, whose gret is its result
+; type, or a coroutine's type coro[Y,S,R]) the read's type must be that result type; elsewhere
+; (a generator a parameter holds) it is the frontend's word. Each function without an expected
+; error verifies; tools/test_typed_ir_text.py reads the words with mach.load to see them fail.
+
+module version=4 unions=[int:1 str:2] {
+}
+
+function @a_generator_that_returns_an_int() -> gen[int] coroutine gret=int {
+entry:
+  gen.start(str null) -> L1
+L1:
+  ~%t2 ~%t3 = gen.ret(%slot 5)
+}
+
+function @a_generator_that_returns_a_str() -> gen[int] coroutine gret=str {
+entry:
+  gen.start(str null) -> L1
+L1:
+  ~%t2 ~%t3 = gen.ret(%slot 0)
+}
+
+function @a_generator_that_returns_a_union() -> gen[int] coroutine gret=union[int,str] {
+entry:
+  gen.start(str null) -> L1
+L1:
+  ~%t2 ~%t3 = gen.ret(%slot 0)
+}
+
+function @its_returned_int_boxed_in_a_union() -> union[int,str] {
+  %a.1 = slot name=a : int
+entry:
+  %t2 = call callee=@a_generator_that_returns_an_int : gen[int]
+  %t3 = gen.promise(gen[int] %t2) : %ptr
+  %t4 = mach.addr element=int (%ptr %t3, int 1) : %ptr
+  %t5 = gen.value(%ptr %t4) : int
+  mem.store(&int %a.1, int %t5)
+  %t6 = mem.load(&int %a.1) : int
+  %t7 = rt entry=ubox (int 1, *int %t6) : union[int,str]
+  ret(union[int,str] %t7)
+}
+
+function @its_returned_union_read_after_a_tag_test() -> int {
+entry:
+  %t2 = call callee=@a_generator_that_returns_a_union : gen[int]
+  %t3 = gen.promise(gen[int] %t2) : %ptr
+  %t4 = mach.addr element=int (%ptr %t3, int 1) : %ptr
+  %t5 = gen.value(%ptr %t4) : *union[int,str]
+  %t6 = slot.unpack(*union[int,str] %t5) : union[int,str]
+  %t7 = union.tag(union[int,str] %t6) : int
+  %t8 = num.cmp == (int %t7, int 1) : bool
+  cbr(bool %t8) -> L9, L10
+L9:
+  ~%t11 %t12 = union.payload member=int (union[int,str] %t6) : *int
+  %t13 = slot.unpack(*int %t12) : int
+  ret(int %t13)
+L10:
+  ret(int 0)
+}
+
+function @a_coroutines_returned_value_read_as_its_type(c: coro[None,None,int]) -> int {
+entry:
+  %t1 = gen.promise(coro[None,None,int] %a0) : %ptr
+  %t2 = mach.addr element=int (%ptr %t1, int 1) : %ptr
+  %t3 = gen.value(%ptr %t2) : int
+  ret(int %t3)
+}
+
+; (a generator that a parameter holds: what made it is not shown, and the read's type is taken)
+function @a_parameters_generator_returned_value(g: gen[int]) -> int {
+entry:
+  %t1 = gen.promise(gen[int] %a0) : %ptr
+  %t2 = mach.addr element=int (%ptr %t1, int 1) : %ptr
+  %t3 = gen.value(%ptr %t2) : int
+  ret(int %t3)
+}
+
+function @a_returned_str_read_as_an_int() -> int {
+entry:
+  %t2 = call callee=@a_generator_that_returns_a_str : gen[int]
+  %t3 = gen.promise(gen[int] %t2) : %ptr
+  %t4 = mach.addr element=int (%ptr %t3, int 1) : %ptr
+  ; expected-error {{gen.value reads what %t2 returned as int, which returns str}}
+  %t5 = gen.value(%ptr %t4) : int
+  ret(int %t5)
+}
+
+function @a_coroutines_returned_value_read_as_another_type(c: coro[None,None,str]) -> int {
+entry:
+  %t1 = gen.promise(coro[None,None,str] %a0) : %ptr
+  %t2 = mach.addr element=int (%ptr %t1, int 1) : %ptr
+  ; expected-error {{gen.value reads what %a0 returned as int, which returns str}}
+  %t3 = gen.value(%ptr %t2) : int
+  ret(int %t3)
+}
+
+function @a_word_of_no_promise_read_as_a_returned_value(p: %ptr) -> int {
+entry:
+  %t1 = mach.addr element=int (%ptr %a0, int 1) : %ptr
+  ; expected-error {{gen.value reads %t1, which is no address of a generator's returned value (word 1 of a handle's gen.promise)}}
+  %t2 = gen.value(%ptr %t1) : int
+  ret(int %t2)
+}
+
+function @another_word_of_the_promise_read_as_a_returned_value(g: gen[int]) -> int {
+entry:
+  %t1 = gen.promise(gen[int] %a0) : %ptr
+  %t2 = mach.addr element=int (%ptr %t1, int 0) : %ptr
+  ; expected-error {{gen.value reads %t2, which is no address of a generator's returned value (word 1 of a handle's gen.promise)}}
+  %t3 = gen.value(%ptr %t2) : int
+  ret(int %t3)
+}
+
+function @a_returned_value_read_as_no_word(g: gen[int]) -> float {
+entry:
+  %t1 = gen.promise(gen[int] %a0) : %ptr
+  %t2 = mach.addr element=int (%ptr %t1, int 1) : %ptr
+  ; expected-error {{gen.value gives float: a promise's word holds an int or a packed slot *T}}
+  %t3 = gen.value(%ptr %t2) : float
+  ret(float %t3)
+}

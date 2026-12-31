@@ -1,0 +1,11 @@
+[0, 1, 2] ['a', 'b'] [0.5]
+[None, None] []
+tick 2
+tick 3
+got 1
+ValueError: raised by the generator
+got 1
+RuntimeError: async generator raised StopAsyncIteration
+got 1
+RuntimeError: async generator raised StopIteration
+[exit 0]

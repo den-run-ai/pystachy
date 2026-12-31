@@ -7,7 +7,9 @@ class Node:
     def __init__(self, kind: str, s: str, line: int, kids: list[Node] | None = None):
         self.kind = kind
         self.s = s
-        self.pyname = ""  # a private def's or nested class's source name, before its binding is mangled
+        # a private def's or nested class's source name, before its binding is mangled; on a
+        # generator expression, "async" where its first for clause is async (its s is "gen")
+        self.pyname = ""
         self.tpsource = ""  # a def/class's type-parameter spellings, when lexical mangling changes them
         self.line = line
         self.kids: list[Node] = kids if kids is not None else []  # (mk's: no list made to replace)
@@ -344,6 +346,19 @@ def comp_names(c: Node, out: list[str]) -> None:
     for x in c.kids[3:]:
         if x.kind == "compfor":
             names_in(x.kids[0], out)
+
+def async_genexp(n: Node) -> bool:
+    # is n an asynchronous generator expression: one with an async for clause, or an await
+    # outside its first iterable (which the code around it evaluates)
+    if n.s != "gen" or (n.kind != "listcomp" and n.kind != "asynccomp"):
+        return False
+    if n.kind == "asynccomp":
+        return True
+    for j in range(len(n.kids)):
+        if j != 2 and has_kind(n.kids[j], "await"):
+            return True
+    return False
+
 
 def has_kind(n: Node, kind: str) -> bool:
     # does n hold a node of kind (outside the functions, classes and lambdas it defines)

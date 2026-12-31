@@ -4,6 +4,7 @@ from src.pystachy_compiler.builtin_bases import BARITH, BCMP, BIN, BITEM, BITER,
 from src.pystachy_compiler.utils import is_union, umembers
 from src.pystachy_compiler.bigints import TSLOT_BIG, big_tree, big_viewable, held, narrow_type, narrows, search_type
 from src.pystachy_compiler.analysis import collect, comp_shared, comp_unbound, comp_vars, constant_writes, deleted, kept_remainder, key_reads, local_names, only_none, stack_aliases, stack_kept, walrus_changes, walrus_names, walrus_sources, binds_count
+from src.pystachy_compiler.coroutines import suspends
 from src.pystachy_compiler.diagnostics import DYNPRAGMA, LINES, NONEUSES, STRICT, dynamic_program, int_lists, shown, stub_key, where
 from src.pystachy_compiler.dynamic import boxed_list_items, comparison_builtin, dyn_dict_pair, dyn_dried, dyn_holds_none, dyn_key_hash, dyn_memo, dyn_memo_of, dyn_narrowing, dyn_xmap, comparison_container_pair, comparison_invalid, comparison_property_type
 from src.pystachy_compiler.frames import FmtArgs, IterArg
@@ -57,7 +58,7 @@ from src.pystachy_compiler.specs import (
     UNSUPPORTED,
     is_excname,
 )
-from src.pystachy_compiler.syntax import Node, comp_names, has_kind, made_var, mk, names_in
+from src.pystachy_compiler.syntax import Node, async_genexp, comp_names, has_kind, made_var, mk, names_in
 from src.pystachy_compiler.union_arithmetic import unarith
 from src.pystachy_compiler.unions import field_value, match_subject_fact
 from src.pystachy_compiler.utils import (
@@ -337,11 +338,11 @@ def gen_forget(self, body: list[Node], tgt: Node) -> dict[str, str]:
     # after it; a copy of the state after it is returned. (An attribute's fact does not outlast
     # the loop's start: its body runs again after what it does: unions.py's path_void.) A def or
     # class statement binds its name too, and so does a := in the target (for d[(x := v)] in ...),
-    # but for x := x, which leaves x the value it was (walrus_changes). So does a yield in it, of
-    # a closure's variable that its owner may bind again (cell_void; and path_void, of one that a
-    # call may let it bind again)
+    # but for x := x, which leaves x the value it was (walrus_changes). So does a yield in it, or
+    # an await, async for or async with (coroutines.suspends), of a closure's variable that its
+    # owner may bind again (cell_void; and path_void, of one that a call may let it bind again)
     self.path_void()
-    if len(self.fn.build.cellyield) > 0 and len([st for st in body if has_kind(st, "yield") or has_kind(st, "await")]) > 0:
+    if len(self.fn.build.cellyield) > 0 and len([st for st in body if has_kind(st, "yield") or suspends(st)]) > 0:
         self.cell_void(self.fn.build.cellyield)
     if len(self.narrowed) > 0:
         names: dict[str, bool] = {}
@@ -1411,6 +1412,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         return self.listcomp(n.kids[0], want, "", "", None, k[:-4], resultsoft)
     if k == "asynccomp" and n.s != "gen":
         return self.listcomp(n, want, "", "", None, "list", resultsoft)  # (an asynchronous list comprehension: its async for clauses' loops are async_for's)
+    if (k == "asynccomp" or k == "listcomp") and async_genexp(n):
+        return self.agen_genexp(n)  # (an asynchronous generator expression, which only async for takes: coroutines.py)
     if k == "dictstar":
         return self.dict_merge(n, want)
     if k == "await":
@@ -1486,7 +1489,7 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
     if k == "ifexp":
         return self.ifexp(n, want, resultsoft)
     if k == "call":
-        return self.call(n, want, resultsoft)
+        return self.agen_call(n, self.call(n, want, resultsoft))  # (an async generator's object only async for takes: coroutines.py)
     if k == "enummember":
         return self.enum_member(n, want)  # (an enum member, its class attribute's default: Loader's enum_classes)
     if k == "enumalias":
@@ -1645,6 +1648,8 @@ def gen_expr_now(self, n: Node, want: str, returnctx: bool = False, resultsoft: 
         sv = self.stop_read(n) if o.t == "exc" and n.s == "value" else Val("", "")
         if sv.t != "":
             return sv  # (StopIteration.value of a coroutine's send(None): coroutines.stop_pattern)
+        if unopt(o.t) == "exc" and n.s == "value":
+            return self.exc_stop_value(o, n)  # (elsewhere, of its args: exceptions.py)
         if is_coro(unopt(o.t)):
             self.err(f"'coroutine' object attribute '{n.s}' is not supported")
         if o.t == "exc" and n.s == "__cause__" and self.causeread:
@@ -4299,6 +4304,11 @@ def gen_listcomp(self, n: Node, want: str, mode: str = "", into: str = "", arg: 
     # "discard": discarding each from set into, as s.difference_update(e for ...) does; kind
     # "dict": {k: v for ...} (e is the tuple of k and v), setting d[k] = v in a fresh dict.
     # Later for and if clauses are loops and tests nested in the first loop, in their order
+    if async_genexp(n):
+        # (an asynchronous generator expression that a consumer of items would take at once, as
+        # list() or sum() takes a generator's: CPython's TypeError, an async generator being no
+        # iterable; async for alone takes one: coroutines.agen_genexp)
+        self.err("an asynchronous generator expression (an await in a generator expression) is no iterable, which CPython refuses with TypeError: 'async_generator' object is not iterable; make the list with an asynchronous list comprehension, [await ... for ...], or iterate it with async for")
     h = Ins("", "", "")
     if mode == "any" or mode == "all":
         res = self.alloca("bool", "")

@@ -253,8 +253,10 @@ class LeanBoundaryWorkflowTests(unittest.TestCase):
         for event in ("pull_request", "push", "workflow_dispatch"):
             for row in matrix_rows(verification, event):
                 with self.subTest(event=event, **row):
+                    # (a PR's opt-in checks of dynamic Any and promoting ints run in native-aot-2, its
+                    # annotation widening in opt-in)
                     opted = row["group"] == "opt-in" or row["group"].startswith(
-                        ("dynany-optin-", "python-int-optin-"))
+                        ("dynany-optin-", "python-int-optin-")) or (event == "pull_request" and row["group"] == "native-aot-2")
                     lean_full = row["machine"] == "x86_64" and row["group"] in ("gc-jit-1", "gc-ir-0", "gc-ir-1")
                     widening_full = event != "pull_request" and row["group"] == "runtime-cache"
                     self.assertEqual(self.selects_matrix_row(dependency["if"], row, event), opted or lean_full or widening_full)

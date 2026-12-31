@@ -670,14 +670,14 @@ L1:
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 1)
             self.assertIn("@f: unexpected error in block entry", result.stderr)
-            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+            for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.RETURNED_VALUES, self.YIELDED_ITEMS, self.CALLS, self.DEFINITIONS, self.STORES):
                 result = subprocess.run([sys.executable, str(ROOT / "tools/typed_ir_text.py"), "verify", str(fixture)],
                                         capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("functions verify as expected", result.stdout)
 
     def test_annotated_fixtures_are_in_the_printed_form_but_for_their_comments(self):
-        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.CALLS, self.DEFINITIONS, self.STORES):
+        for fixture in (self.INVALID, self.CLASSES, self.FIELDS, self.OPTIONAL, self.STRUCTURE, self.CLASS_READS, self.CELL_READS, self.DYNAMIC_CELL_READS, self.IDENTITY_BUFFER, self.SUSPENSIONS, self.PROMISE_VALUES, self.RETURNED_VALUES, self.YIELDED_ITEMS, self.CALLS, self.DEFINITIONS, self.STORES):
             with self.subTest(fixture=fixture.name):
                 bare = "\n".join(line for line in fixture.read_text().split("\n") if not line.lstrip().startswith(";"))
                 bare = re.sub(r"\n{3,}", "\n\n", bare).lstrip("\n")
@@ -689,6 +689,10 @@ L1:
     STRUCTURE = FIXTURES / "structure.tir"
     CLASS_READS = FIXTURES / "class_reads.tir"
     CELL_READS = FIXTURES / "cell_reads.tir"
+    RETURNED_VALUES = FIXTURES / "returned_values.tir"
+    RETURNED_SLOTS = FIXTURES / "returned_slots.tir"
+    RETYPED_INDEX = FIXTURES / "retyped_index.tir"
+    YIELDED_ITEMS = FIXTURES / "yielded_items.tir"
     DYNAMIC_CELL_READS = FIXTURES / "dynamic_cell_reads.tir"
     IDENTITY_BUFFER = FIXTURES / "identity_buffer.tir"
     SUSPENSIONS = FIXTURES / "suspensions.tir"
@@ -1134,6 +1138,71 @@ L4:
             self.assertEqual(text.verify_errors(source), ["@a_cell_read_in_a_landing_block_after_a_raising_call_that_writes_a_list: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None",
                                                           "@a_cell_read_in_a_handler_after_a_store_to_the_exceptions_slot: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None",
                                                           "@an_owned_cell_read_in_a_landing_block_after_a_call_of_unknown_effects: unexpected error in block L21: rt operand 0 reads %t10 as str without a proof that it is not None"])
+
+    def test_a_generators_returned_value_is_read_as_its_result_type(self):
+        # gen.value reads the word of a finished generator's promise that holds what it returned
+        # as the type the generator returns (#2286): an int that a union then boxes, or a union
+        # whose tag a test narrows. Read with mach.load, as before, the word is a machine int, and
+        # the union's box of it has no payload of its tag. The read's type is held to what made
+        # the handle where the function shows it, and its operand to the promise's word
+        from src.pystachy_compiler import ircheck
+
+        source = self.RETURNED_VALUES.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (7, 5))
+        loads = source.replace("%t5 = gen.value(%ptr %t4) : int\n  mem.store", "%t5 = mach.load(%ptr %t4) : int\n  mem.store")
+        self.assertNotEqual(loads, source)
+        self.assertEqual([p.split(":")[0] for p in text.verify_errors(loads)], ["@its_returned_int_boxed_in_a_union"])
+        # (the rule taken away: each read it rejects is admitted)
+        with patch.object(ircheck, "gen_value_error", lambda gen, i, defs: ""):
+            missed = [p.split(":")[0] for p in text.verify_errors(source)]
+        rejected = [r["symbol"] for r, e in zip(records, expected, strict=True) if e]
+        self.assertEqual(sorted(missed), sorted(rejected))
+
+    def test_a_generators_int_item_is_an_int_payload(self):
+        # next(), send(), a for statement and a delegating generator read a gen[int]'s item from
+        # word 0 of its promise with mach.load, which a union then boxes: the proof reads that word
+        # as an int, which gen.yield held it to. Another word, a str generator's item word and a box
+        # whose tag names another member are still refused; taken away, the rule admits neither read
+        from src.pystachy_compiler import union_proof
+
+        source = self.YIELDED_ITEMS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (2, 3))
+        with patch.object(union_proof.UnionProof, "yielded_int", lambda proof, addr: False):
+            missed = [p.split(":")[0] for p in text.verify_errors(source)]
+        self.assertEqual(sorted(missed), sorted(admitted))
+
+    def test_a_list_index_from_a_union_payload_is_an_int(self):
+        # list.get's index is an int, whatever the list holds: a payload read as it is held to
+        # int, which its box's tag shows, and an untested union's payload is still refused
+        source = self.RETYPED_INDEX.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        self.assertEqual([bool(e) for e in expected], [False, True])
+
+    def test_a_generator_returns_only_its_result_type(self):
+        # gen.ret's slot is the int of an int result or a slot.pack of the result type R, which a
+        # gen.value of what the function makes reads as R (#2286): the promise's word holds only R
+        from src.pystachy_compiler import ircheck
+
+        source = self.RETURNED_SLOTS.read_text()
+        self.assertEqual(text.verify_errors(source), [])
+        expected = text.expectations(source)
+        records = text.parse_functions(source)
+        admitted = [r["symbol"] for r, e in zip(records, expected, strict=True) if not e]
+        self.assertEqual((len(admitted), len(expected) - len(admitted)), (4, 3))
+        # (the rule taken away: each return it rejects is admitted)
+        with patch.object(ircheck, "gen_ret_error", lambda gen, fn, i, defs: ""):
+            missed = [p.split(":")[0] for p in text.verify_errors(source)]
+        rejected = [r["symbol"] for r, e in zip(records, expected, strict=True) if e]
+        self.assertEqual(sorted(missed), sorted(rejected))
 
     def test_a_cell_that_only_its_owner_stores_keeps_its_facts_across_a_call(self):
         # A closure's cell that no nested function assigns, of a function that is no generator a

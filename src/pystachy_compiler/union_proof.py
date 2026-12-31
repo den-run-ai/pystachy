@@ -6,6 +6,7 @@ stable. It keeps one state per block, not a product of whole-function execution 
 """
 from __future__ import annotations
 from src.pystachy_compiler.dataflow import forward_fixpoint, live_values, truth_read
+from src.pystachy_compiler.diagnostics import int_program
 from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, owned_cell_casts, slot_register, tmpname
 from src.pystachy_compiler.specs import BIG, FXBIT, RAWW, RUNTIME
 from src.pystachy_compiler.symbols import ClassInfo
@@ -922,9 +923,10 @@ class UnionProof:
         receiver = self.native.get(i.a[0].v, "")
         if t == "S":
             return receiver if receiver != "" else t
-        if receiver.startswith("list[") and (i.op == "list.load" or (i.op == "rt" and i.s == "list.get")):
+        if at == 0 and receiver.startswith("list[") and (i.op == "list.load" or (i.op == "rt" and i.s == "list.get")):
             # The packed result still carries the receiver definition's semantic
-            # element, independently of narrowed operand or result annotations.
+            # element, independently of narrowed operand or result annotations
+            # (the result alone: the index is an int, whatever the list holds).
             return targs(receiver)[0]
         if receiver.startswith("dict[") and (t == "*K" or t == "*V"):
             return targs(receiver)[0 if t == "*K" else 1]
@@ -1087,6 +1089,16 @@ class UnionProof:
             t = self.native[a.v] if a.v in self.native else "int" if self.integer(a.v) else "?"
             s.set(k, [t])
         return k
+
+    def yielded_int(self, addr: str) -> bool:
+        # is addr word 0 of the promise of a generator that yields int (a gen.promise of a gen[int],
+        # read at no offset): the word where each of its suspensions puts what it yields, which
+        # gen.yield's own check holds to the generator's element type (gen_slots); an int's word is
+        # the int itself, which next(), send(), a for statement and a delegating generator read
+        # with mach.load (from_slot), where another type's has its slot.unpack. A promoting int's
+        # word is only its low half, so a program that opts in to them keeps the general rule
+        d = self.defs[addr] if addr in self.defs else None
+        return d is not None and d.op == "gen.promise" and len(d.a) == 1 and is_gen(d.a[0].t) and gelem(d.a[0].t) == "int" and not int_program()
 
     def integer(self, v: str) -> bool:
         return (v[1:] if v.startswith("-") else v).isdigit()
@@ -1322,7 +1334,9 @@ class UnionProof:
                 s.copy(pkey("U:", r), mk)
             if r in self.tagvals:
                 s.copy(pkey("T:", r), "MT:" + addr)
-            if r in self.bitsneeded:
+            if r in self.bitsneeded and op == "mach.load" and i.t == "int" and self.yielded_int(addr):
+                s.set(pkey("B:", r), ["int"])
+            elif r in self.bitsneeded:
                 s.copy(pkey("B:", r), "MB:" + addr)
             return
         if (op == "mem.store" or op == "mach.store"):

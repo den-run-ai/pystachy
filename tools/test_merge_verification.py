@@ -1454,7 +1454,7 @@ class PullRequestProfileTests(unittest.TestCase):
             self.assertEqual(Counter(pairs), Counter((case, mode) for case in self.corpus))
         self.assertEqual({step["name"]: step["ci_group"] for step in native if step["modes"] == ["jit"]},
                          {"tests-native-jit-0": "hosted", "tests-native-jit-1": "native-aot-0",
-                          "tests-native-jit-2": "safety-1", "tests-native-jit-3": "contracts"})
+                          "tests-native-jit-2": "safety-1", "tests-native-jit-3": "native-aot-1"})
         for group in ("hosted", "native-aot-0", "native-aot-1", "native-aot-2", "native-aot-3",
                       "safety-0", "safety-1", "opt-in", "contracts", "gc-self", "benchmarks"):
             path = self.directory / f"verification-{group}" / "verification.json"
@@ -1465,8 +1465,8 @@ class PullRequestProfileTests(unittest.TestCase):
 
     def test_pr_backout_check_runs_in_two_workers_on_the_halves_of_the_pr_sample(self):
         # (no job row of its own: the PR matrix is at its budget)
-        self.assertEqual(self.groups["native-aot-3"], ["bootstrap", "tests-native-aot-3", "backout-0"])
-        self.assertEqual(self.groups["benchmarks"], ["bootstrap", "benchmarks", "example-cli", "backout-1"])
+        self.assertEqual(self.groups["native-aot-3"], ["bootstrap", "tests-native-aot-3", "gc-jit-0", "backout-0"])
+        self.assertEqual(self.groups["benchmarks"], ["bootstrap", "gc-aot-0", "benchmarks", "example-cli", "backout-1"])
         self.assertEqual([name for name in self.groups["all"] if name in merge.BACKOUT_STEPS], ["backout-0", "backout-1"])
         result = self.merge()
         steps = {step["name"]: step for step in result["steps"] if step["name"] in merge.BACKOUT_STEPS}
@@ -1506,8 +1506,7 @@ class PullRequestProfileTests(unittest.TestCase):
     def test_scaling_halves_keep_exact_coverage_across_pr_workers(self):
         self.assertEqual(self.groups["safety-1"], ["bootstrap", "tests-native-jit-2", "tests-opt-off-0", "ubsan-0",
                                                    "scaling-0"])
-        self.assertEqual(self.groups["opt-in"], ["bootstrap", "dynany-optin-0", "python-int-optin-0",
-                                                 "annotation-widening", "scaling-1"])
+        self.assertEqual(self.groups["opt-in"], ["bootstrap", "runtime-cache", "annotation-widening", "scaling-1"])
         result = self.merge()
         self.assertEqual({step["name"]: step["ci_group"] for step in result["steps"]
                           if step["name"] in merge.SCALING_STEPS},
@@ -1546,7 +1545,7 @@ class PullRequestProfileTests(unittest.TestCase):
                 ("hosted", lambda data: data["steps"][2].update(modes=["aot"])),
                 ("native-aot-0", lambda data: data["steps"][2].update(modes=["jit", "aot"])),
                 ("native-aot-1", lambda data: data["steps"][1].update(compiler="CPython-hosted")),
-                ("contracts", lambda data: data["steps"][1]["selected_cases"].pop()),
+                ("native-aot-1", lambda data: data["steps"][1]["selected_cases"].pop()),
                 ("safety-1", lambda data: data["steps"][1].update(shard_count=2)),
                 ("native-aot-1", lambda data: data["steps"][0].update(bootstrap_bundle_id="f" * 64)),
                 ("safety-0", lambda data: data["steps"][1].update(ir_cases=data["steps"][1]["ir_cases"] + 1)),
@@ -1555,17 +1554,17 @@ class PullRequestProfileTests(unittest.TestCase):
                 ("safety-0", lambda data: data["steps"][2].update(python_on_path=True)),
                 ("safety-1", lambda data: data["steps"][2].update(PYSTACHY_OPT=[])),
                 ("safety-1", lambda data: data["steps"][3].update(cflags="")),
-                ("contracts", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
-                ("gc-self", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
-                ("opt-in", lambda data: data["steps"][1]["optin"].update(subset=False)),
-                ("opt-in", lambda data: data["steps"][2]["python_int_optin"]["results"].pop()),
-                ("opt-in", lambda data: data["steps"][3]["widening"]["cases"].pop()),
-                ("native-aot-3", lambda data: data["steps"][2]["selected_cases"].pop()),
-                ("native-aot-3", lambda data: data["steps"][2]["selected_cases"].reverse()),
-                ("benchmarks", lambda data: data["steps"][3].update(shard_count=merge.BACKOUT_SHARDS)),
-                ("native-aot-3", lambda data: data["steps"][2]["backout"]["modes"]["admit"].update(
-                    same=data["steps"][2]["cases"] - 1)),
-                ("benchmarks", lambda data: data["steps"][3]["backout"]["modes"].pop("decl"))):
+                ("native-aot-3", lambda data: data["steps"][2]["stressed_sample"].update(expected=1, passed=1)),
+                ("benchmarks", lambda data: data["steps"][1]["stressed_sample"].update(expected=1, passed=1)),
+                ("native-aot-2", lambda data: data["steps"][2]["optin"].update(subset=False)),
+                ("native-aot-2", lambda data: data["steps"][3]["python_int_optin"]["results"].pop()),
+                ("opt-in", lambda data: data["steps"][2]["widening"]["cases"].pop()),
+                ("native-aot-3", lambda data: data["steps"][3]["selected_cases"].pop()),
+                ("native-aot-3", lambda data: data["steps"][3]["selected_cases"].reverse()),
+                ("benchmarks", lambda data: data["steps"][4].update(shard_count=merge.BACKOUT_SHARDS)),
+                ("native-aot-3", lambda data: data["steps"][3]["backout"]["modes"]["admit"].update(
+                    same=data["steps"][3]["cases"] - 1)),
+                ("benchmarks", lambda data: data["steps"][4]["backout"]["modes"].pop("decl"))):
             changed = copy.deepcopy(self.data[group])
             mutate(changed)
             self.write(group, changed)

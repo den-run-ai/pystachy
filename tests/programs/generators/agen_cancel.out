@@ -1,0 +1,10 @@
+the generator caught the cancellation
+got 1
+got 2
+the loop ended False
+propagated True
+the generator caught thrown in
+got after the throw
+the consumer finished
+the driver saw the end
+[exit 0]

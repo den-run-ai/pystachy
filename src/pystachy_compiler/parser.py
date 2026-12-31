@@ -1839,6 +1839,7 @@ class Parser:
                         gen = start(a)
                     fl = self.line()
                     a = self.comp(a, line)
+                    a.pyname = "async" if a.s == "async" else ""  # (its first clause's: Node.pyname)
                     a.s = "gen"
                     if cls and len(c.kids) == n and self.peek() == ")":
                         self.invalid(fl)  # (class C(x for x in y): only a call takes one)
@@ -1995,6 +1996,7 @@ class Parser:
             e = self.nitem()
             if self.compnext():
                 e = self.comp(e, line)
+                e.pyname = "async" if e.s == "async" else ""  # (its first clause's: Node.pyname)
                 e.s = "gen"
             elif self.peek() == ",":
                 e = mk("tuple", "", line, [e])

@@ -610,7 +610,9 @@ def gen_new_closure(self, n: Node, key: str) -> Closure:
                 self.err(f"cannot infer the type of '{x}', which {'the lambda' if n.kind == 'lambda' else name + '()'} reads, where it is defined: annotate it ({x}: {ann})")
         else:
             self.err(f"{'the lambda' if n.kind == 'lambda' else name + '()'} reads '{x}', which is not assigned yet where it is defined: not supported (assign it before)")
-        if x in dels:
+        if x in dels and not (n.pyname == "<genexpr>" and x in self.fn.build.delflags):
+            # (but a stored generator expression's variable whose cell holds its "is bound" flag,
+            # which its reads test: generators.py's unbound_late)
             self.err(f"{'the lambda' if n.kind == 'lambda' else name + '()'} reads '{x}', which del unbinds: not supported")
         c.caps.append(x)
         c.ctypes.append(t)
@@ -975,6 +977,11 @@ def gen_read(self, n: Node, want: str) -> Val:
     # That proves initialization even if flow conservatively marked an earlier import as
     # a possible call. Module code, foreign reads and functions defined earlier keep checks.
     initialized = constant and not self.modlevel and owner(name) == self.curfn.mod and self.curfn.node.kind == "def" and self.intat[name] < self.curfn.node.line
+    if self.curfn.clo >= 0 and name in self.closures[self.curfn.clo].dflags and name in self.fn.build.delflags and name in self.ltype:
+        # (a stored generator expression's variable that a del in the function around it may have
+        # unbound: its cell's flag, FnBuild.delflags)
+        bad = self.scalar('xor', [Val(self.mem_load(Val(self.fn.build.delflags[name], '&bool')).v, 'bool'), Val('true', 'bool')])
+        self.guard(bad, f"NameError: cannot access free variable '{name}' where it is not associated with a value in enclosing scope")
     if n.chk and name in self.ltype:
         if name in self.lflag and name not in self.compvars:
             bad = self.scalar('xor', [Val(self.mem_load(Val(self.lflag[name], '&bool')).v, 'bool'), Val('true', 'bool')])

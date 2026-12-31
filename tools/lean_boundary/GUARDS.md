@@ -258,6 +258,28 @@ function, which loads the cell from its environment, is checked as if given that
 a contract that lets the object or its cell escape, or assigns the cell, publishes the cell
 in the caller and lets its content change.
 
+A function that a class attribute holds is bound to each new object before its `__init__` runs:
+a `Callable` whose environment word holds the object (a capture), which the object's own field
+then holds (as in `classvar_callable_factory.py`). The check follows a capture as the object it
+holds. A function makes one where it stores an object under construction into the environment
+word of a two-word `Callable` it allocates, whose code and environment words are each stored
+once, in its block, before any other use of it there (`fresh_callables`; an interface box, a
+table word and an object word, has this shape and is followed the same way); a call of a binder
+returns one. A binder (`binds_first`, checked on the binder's own IR; the compiler's
+`dyn.callback.bind` functions) uses its first parameter, at least once, only to store it into
+the environment word of such a `Callable`, directly or packed into an item of a fresh tuple
+stored there, and uses each such `Callable` otherwise only to return it. It reads no field of the object and is
+given no contract, so it has no field record. Storing a capture into a field of the one object
+it holds, which the function allocated, is no escape: other code can then reach the capture only
+through that object. From there on, a contract's callee given the object and each load of a field
+that a capture was stored into could reach the capture and call it with the object, so each is an
+escape of the object (`H:` locations follow which objects may hold a capture). Every other use of
+a capture (a call, a store into other memory or another object, a return, a load of its code or
+environment word) is an escape of the object it holds. A function that uses its first parameter
+otherwise is no binder, and a call of it is checked as any other. So an object that holds a
+capture must be complete before its `__init__` runs, and a class whose `__init__` assigns a
+field that its code reads unflagged is still rejected once a bound attribute is stored.
+
 A call of a generator function runs only its entry block: it returns at `gen.start`, which
 suspends the generator before its body. The field check therefore takes a generator's
 post-condition at `gen.start` (its body's stores come later). Each read of its body is
@@ -289,14 +311,25 @@ field's store, a flag set before its field, a base whose code reads the shadowed
 unflagged, a def called before a field it reads is stored, a lambda escaping before one is
 stored, a def that assigns its cell (later stores may miss self), a def that passes self on
 early, an incomplete object stored into a published cell, a `Callable` lambda called before
-a field it reads is stored and an adapter that also uses its environment must each be
-rejected; so must a call that does not meet a tampered (stronger) contract.
+a field it reads is stored, an adapter that also uses its environment, and a read before a
+field's store through its address stored in a slot or joined by a phi must each be rejected
+(the model follows a field address only as the address of a load or store: any other use is an
+escape of its object); so must a call that does not meet a tampered (stronger) contract.
+A program compiled in its temporary directory binds two class attributes through a binder (one
+a closure, which the binder packs into a tuple) and one through a `Callable` that the constructor
+makes; its records are proved. Lean rejects each mutation of its IR: a field read before its
+store; the capture loaded back from its field, given to a call, stored into a global or into
+another object that escapes, or returned, before the object is complete; the made `Callable`
+stored into a global before or after it holds the object; `__init__` given the object while it
+holds a capture; and a binder that also stores its object, its `Callable` or its tuple into a
+global. With every function taken as a binder, the last three are accepted.
 The class layouts, the classes table, the IR's operand views and typed memory are trusted, as
 are that only compiled allocations make objects of the program's classes, that complete
 objects' flags are set only after their fields and the closure layout (`functions.py`'s cells,
-`closure()`'s environments and `Callable`s); a raw access other than its class word counts as
-an escape (conservatively), and functions beyond the boundary adapter's bounds are
-unsupported.
+`closure()`'s environments and `Callable`s); a capture adds no trust (a fresh `rt alloc` is
+memory that only its uses reach, and each use of the `Callable` but those above is an escape). A
+raw access other than its class word counts as an escape (conservatively), and functions beyond
+the boundary adapter's bounds are unsupported.
 
 ## Run
 
@@ -329,8 +362,8 @@ collector-scanning obligations ([GC.md](GC.md)) in `examples/union_guards.py`,
 `examples/union_defaults.py`, `examples/gc_arrays.py`, `examples/null_guards.py`,
 `examples/null_reloads.py` and `examples/field_init.py`.
 This small gate does not claim complete-corpus acceptance. Programs whose union values
-come from closure cells or from library initializers' defaults remain investigation targets
-(Typed union memory, below, covers fields, globals, containers and callees).
+come from library initializers' defaults remain investigation targets (Typed union memory,
+below, covers fields, globals, containers, closure cells and callees).
 [`test_lean_union_effects.py`](../test_lean_union_effects.py) corrupts
 `union_effects.py`: each kind of possible box write, placed in the callee `bump`,
 restores the conservative rules; a return outside its declared
@@ -387,12 +420,17 @@ value word stores it as its annotation (`*X`) or its receiver's item type says (
 container subclass's by lowering's `builtin`); one that returns it where a key is missing (a
 default, which `dict.get` and its kin store nowhere) gives it the call's result type;
 `list.store` a list's item, `tuple.store` the item its text names, `gen.yield` its generator's
-item and a store at a promise's first word that generator's item; a runtime function that only
+(or coroutine's `coro[Y,S,R]`) item, `gen.ret` what its generator returns (the `R` of its handle
+type, else lowering's `gret`, the word a `gen.value` reads) and a store at a promise's first word
+that generator's item; a runtime function that only
 compares or looks up its value words (`list.remove`, `set.has`, `repr`, ...) writes none, and
 any other runtime function's value words are of no known type. Each such word must be a `slot.pack` of a
 `U` value, null (or a word literal 0) where `U` has it, a phi or select of such words or a word read as `U` (a list,
 tuple or runtime read of `*U`, a `U` generator's promise, a private slot that holds only such
-words), else `U`'s key is none; a written word of no known type leaves no packed key.
+words), else `U`'s key is none; a written word of no known type leaves no packed key. In
+`gen_value_returned.py`, `delegate` reads `sub_union`'s returned box through `gen.value`: it is
+rejected where `sub_union` returns its str's raw word or a literal word, or has no known result
+type (without `gen.ret`'s write, Lean accepted each).
 Each read assumes the key's domain: a load of the memory, an unpacked word, a parameter (of a
 function whose address code takes, only while indirect calls are proved) and a call's
 result. A function's address is taken where an operand names it, anywhere but as a direct
@@ -422,6 +460,29 @@ operation that may write globals (`check_lean_effects`) may change to a value of
 A load of it is paired with it, as a private slot's load is, until it is stored or such an
 operation runs: a test of the loaded value narrows the global, so a reload after a None test
 is not None (`vars()` of a module global in a loop).
+
+A closure cell of a union `T` is typed union memory too, a key `("cell", T)` (`closure_cells`).
+A closure's object is the `rt alloc` that a value of type `fn[c:K:name]` is of, or that a direct
+call of `@c.K.n` is given as its environment (a generator expression's). Its construction
+stores into word k (`mach.store` at `mach.addr(object, k)`) a cell's pointer: a cell the
+constructing function allocates, or the pointer it loads from word j of its own environment, which
+is what each construction of its own kind stores at j. A word is a cell of `T` where every
+construction stores there a cell that is only loaded and stored whole at addresses of type `&T`,
+or passed to a construction. Any other address of type `&T` stored through, or a cell pointer
+used otherwise, leaves `T` no key. Each store into a cell, by its owner or by a closure
+(`nonlocal`), is a write of the key. Within a function a cell is a location, as a tracked
+global is. A closure's cell holds a member of its domain when the closure runs, or null unless
+every path from each allocated cell's allocation to each construction that stores it stores into
+it (a path that allocates it again starts a new cell's). A cell the function
+allocates is null until stored. A store through another address than a slot, field or global,
+and code that may write objects, may change a cell to a value of its domain. A call,
+initializer, indirect call, runtime function or generator resumption changes none of the
+function's own environment's words that `ownedcells` names, which only their owner stores.
+Its own suspension may change any. In `closure_call_narrowed.py`, `union_isinstance`'s `g`
+tests its owner's `int | str` cell, calls `cb`, and reads the cell again as the str its test
+found. Lean rejects `g` where it loads the cell from the word of `cb`'s cell, where the owner
+stores null or a raw word into the cell, where the owner stores it only after `g` has run, and
+where `ownedcells` does not name the cell.
 
 A word read as `None` (`slot.unpack` of a tuple's `None` item, at a variable index) is null:
 the IR's operand and container item types are trusted, as for every other packed word.
@@ -480,7 +541,12 @@ failed or its first join's edge is made true, the first branch or a `not`'s is s
 swapped. In another, a global's reload after its None test must be rejected when null is
 stored into it, or a call that writes it runs, between its load and the test, or the test's
 branches are swapped; and a tuple item read as `None` must not pass the null test of the union
-it joins.
+it joins. A word written through an optional receiver (a `dict.set` on an `opt[dict[...]]` local)
+is a word of its container's item type, as through any other receiver: the key's raw str word
+stored as a value of build's dict, whose values show reads as union boxes, must be rejected. A
+receiver whose items its type does not give (`%ptr`, `dyn`) may be any container: a word it stores
+as an item (`*T`, `*K`, `*V`) is of no known type, not of its own annotation, so the same store
+through such a receiver must be rejected too.
 
 Inventory follows union-derived operands through every result-producing
 operation, including opaque operations, and conservatively tracks raw memory,

@@ -399,42 +399,50 @@ reads must be assigned where it is written. Where the function may bind the vari
 the expression (by an assignment, an augmented assignment, a `for` or `with` target, a `:=`,
 also in a comprehension or in a nested function's or lambda's default, or a `match` capture),
 the generator reads it when it runs, from the function's cell, as in CPython, if its type is
-known where the expression is written and is not `None`, no `del` or `except ... as` clause
-unbinds it, the function declares it neither `global` nor `nonlocal`, and no binding makes it a
-dynamic `Any` variable. Where one of the function's tests narrowed it there (a `None` test of an
-optional, an `isinstance()` test of a union or of a class with subclasses), each read in the
-generator's own code tests it again, as a closure does whose test is stale
-([compatibility](compatibility.md#errors-and-control-flow)), if no lambda in the expression
-names it and the expression does not test it itself where such a test may not hold, as described
-below (in an `if` clause before a `for` clause, or anywhere in a generator function). Two more
-conditions apply. No generator expression inside it that is itself made a value (yielded, passed
-to a function, iterated by a `for` clause) reads the variable in its own code, which is all of
-it but its first iterable: where one does, each stored generator expression of the function
-takes that variable's value. One that a consumer such as `sum()` or `sorted()` iterates in place
-reads the variable as the expression around it does. And, for a variable whose type a test can
-narrow (an optional, a union, a class with subclasses, a protocol), the generator's own test of
-it must still hold where the generator reads it. It does where the generator cannot start before
-the variable is bound for the last time: a statement of the function's own body assigns the
-expression, or one that it is the first iterable of (or an argument of the `zip()` or
-`enumerate()` call that is), to one name, nothing else in the function names that name until the
-statement that binds the variable last has run (the only statement after that one to bind it,
-binding it once), and neither a `match` capture nor a `:=` in the function, or in a function or
-lambda nested in it, has the variable's name as its target. Elsewhere no `for` clause of the
-expression may follow an `if` clause that names the variable (such a loop runs again after the
-generator has yielded), and, where the enclosing function is a generator, the expression may
-test the variable nowhere: not in an `if` clause, a conditional expression's condition or an
-operand of `and` or `or`. Where these conditions do not hold, the expression is rejected where
-the bindings other than `:=` and `match` captures (a loop's counting twice) bind a parameter
-more than once or a local twice or more. Otherwise the generator reads the value that the
-variable has where the expression is written, which differs from CPython's result where the
-generator runs after the rebinding. Each expression decides for itself, and for each variable,
-so one that reads a variable when it runs may iterate one that took its value
+known where the expression is written and is not `None`, the function declares it neither
+`global` nor `nonlocal`, and no binding makes it a dynamic `Any` variable. Where a `del` or the
+end of an `except ... as` clause unbinds it, the function keeps its "is bound" flag in its cell,
+and a read after that raises CPython's `NameError` for a free variable, if no lambda in the
+expression names it and the expression does not read it once as it starts (below); for an
+`except ... as` clause, also if the generator can run only outside such clauses: a statement of
+the function's own body assigns the expression to one name, which no statement that holds such
+a clause names, and the statements before the last of those name it only as the one argument of
+a builtin such as `next()` or `list()`. Where one of
+the function's tests narrowed it there (a `None` test of an optional, an `isinstance()` test of
+a union or of a class with subclasses), each read in the generator's own code tests it again, as
+a closure does whose test is stale ([compatibility](compatibility.md#errors-and-control-flow)),
+if no lambda in the expression names it and the expression does not test it itself where such a
+test may not hold, as described below (in an `if` clause before a `for` clause, or anywhere in a
+generator function). Two more conditions apply. No generator expression inside it that is itself
+made a value (yielded, passed to a function, iterated by a `for` clause) reads the variable in
+its own code, which is all of it but its first iterable: where one does, each stored generator
+expression of the function takes that variable's value. One that a consumer such as `sum()` or
+`sorted()` iterates in place reads the variable as the expression around it does. And, for a
+variable whose type a test can narrow (an optional, a union, a class with subclasses, a
+protocol), the generator's own test of it must still hold where the generator reads it. It does
+where the generator cannot start before the variable is bound for the last time: a statement of
+the function's own body assigns the expression, or one that it is the first iterable of (or an
+argument of the `zip()` or `enumerate()` call that is), to one name, nothing else in the
+function names that name until the statement that binds the variable last has run (the only
+statement after that one to bind it, binding it once), and neither a `match` capture nor a `:=`
+in the function, or in a function or lambda nested in it, has the variable's name as its target.
+Elsewhere no `for` clause of the expression may follow an `if` clause that names the variable
+(such a loop runs again after the generator has yielded), and, where the enclosing function is a
+generator, the expression may test the variable nowhere: not in an `if` clause, a conditional
+expression's condition or an operand of `and` or `or`. Where these conditions do not hold, the
+expression is rejected where the bindings other than `:=` and `match` captures (a loop's
+counting twice) bind a parameter more than once or a local twice or more. Otherwise the
+generator reads the value that the variable has where the expression is written, which differs
+from CPython's result where the generator runs after the rebinding. Each expression decides for
+itself, and for each variable, so one that reads a variable when it runs may iterate one that
+took its value
 ([#2269](https://github.com/den-run-ai/pystachy/issues/2269); deviations:
 [the test may be out of date](../../tests/deviations/gen_expression_param_narrowed_early.py),
 [the generator may start first](../../tests/deviations/gen_expression_param_narrowed_reached.py),
 [an inner generator expression is made a value](../../tests/deviations/gen_expression_param_inner_stored.py),
 [also among a display's items](../../tests/deviations/gen_expression_param_inner_stored_dynamic.py),
-[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py)).
+[two expressions decide differently](../../tests/deviations/gen_expression_param_rebound_mixed.py),
+[the generator may run in an `except ... as` clause](../../tests/deviations/gen_expression_except_as_during.py)).
 
 A `for` loop over a generator that its iterable expression has just made (a call of a generator
 function, or of an `__iter__` or `__reversed__` that yields, also inside `enumerate()`, `zip()`
@@ -453,8 +461,8 @@ into it, runs the manager's `__exit__` as CPython does, and `contextlib.contextm
 generator through these calls (see [context managers](#context-managers)).
 
 `close()` is supported as a statement; its value (what a generator returns as it closes, in
-CPython 3.13) is not. `throw(type, value, traceback)`, async generators and frame
-introspection are not supported, nor `yield from` of an iterator that is no generator in a
+CPython 3.13) is not. `throw(type, value, traceback)` and frame introspection are not
+supported, nor `yield from` of an iterator that is no generator in a
 generator that takes a value from `send()` (CPython sends the value on to the iterator, which has
 no `send()`). A generator the program drops while it is suspended is not closed (see
 [deviations](compatibility.md#memory-and-resource-lifetime)).
@@ -464,8 +472,9 @@ no `send()`). A generator the program drops while it is suspended is not closed 
 `async def`, `await`, `async with`, `async for` and asynchronous comprehensions compile natively
 (PEP 492, PEP 530). A coroutine runs on the program's one thread and suspends only where it
 awaits; `asyncio` runs coroutines as tasks on that thread, without I/O
-([differences](../../lib/compatibility.md#asyncio)). Async generators and asynchronous generator
-expressions are not supported yet.
+([differences](../../lib/compatibility.md#asyncio)). An async generator (PEP 525) compiles where
+`async for` iterates the object its call makes, and so does an asynchronous generator expression
+(`(x async for x in it)`, or an `await` in a generator expression) where `async for` iterates it.
 
 | Form | Behavior |
 |---|---|
@@ -478,15 +487,22 @@ expressions are not supported yet.
 | `Coroutine[Y, S, R]` | An annotation of a variable, parameter, field or list item (`typing`'s or `collections.abc`'s) with `None` or `Any` as `Y` and `S` |
 | `async with A() as a, B() as b:` | Awaits `__aenter__()`, binds its value, then awaits `__aexit__()` as the block ends: with the exception that leaves it (`type, value, tb`), which a true result suppresses, or with `None, None, None` at its end and where it `break`s, `continue`s or `return`s. The managers are objects of the program's classes that define both methods, which CPython looks up before `__aenter__()` runs |
 | `async for x in it: ... else: ...` | Calls `it.__aiter__()` once, then awaits its `__anext__()` for each item until that raises `StopAsyncIteration`, which ends the loop as exhaustion does (the `else` block runs); a `StopAsyncIteration` that the body raises goes on. `it` is an object of a class that defines `__aiter__`, which returns one whose class defines `__anext__` |
+| `async def g(...)` that yields, in `async for x in g(...)` | An async generator: each step runs `g` to its next `yield` (the item) or its end (exhaustion), suspending the loop's coroutine where `g` awaits, and passing what is thrown into that coroutine (a task's cancellation) into `g`'s await. A `StopAsyncIteration` or `StopIteration` that leaves `g` is `RuntimeError: async generator raised StopAsyncIteration` (or `StopIteration`). Its type comes of `AsyncGenerator[Y, None]`, `AsyncIterator[Y]` or `AsyncIterable[Y]`, or of its first `yield`. Where the loop is left with `g` suspended (`break`, `return`, an exception, a cancellation), `g` is dropped: nothing of `g` runs then, as no `yield` of `g` may be where closing it would run code. CPython closes it later, through the event loop |
 | `[e async for x in it if c]`, `{...}`, `{k: v ...}` | Asynchronous comprehensions: `async for` clauses, first or later, mixed with `for` and `if` clauses, and `await` in the element and conditions |
 | An object without the protocol | CPython 3.13's message, at compile time where the manager's or iterable's class lacks a method (`'X' object does not support the asynchronous context manager protocol (missed __aexit__ method)`, `'async for' requires an object with __aiter__ method, got list`), and as the program runs where `__aenter__()`, `__aexit__()` or `__anext__()` gives something that is not awaitable (`'async for' received an invalid object from __anext__: int`) |
 
 A coroutine yields `None` to the code that runs it, and is sent `None`: an `__await__` that
 yields a value, `send()` of a value other than `None`, `@types.coroutine` generators and the
 coroutine's attributes (`cr_await`, `cr_frame`, `__name__`) are compile-time errors, and so are
-`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, async
-generators (an `async def` that yields) and asynchronous generator expressions
-(`(x async for x in it)`, or an `await` in a generator expression). A coroutine whose return type
+`await` of an `Any` value and of a union, `e.value` of a `StopIteration` anywhere else, an
+asynchronous generator expression anywhere but the `async for` that iterates it (`list()`,
+`sum()` and the other consumers of an iterable take none, as CPython raises `TypeError`: an async
+generator is no iterable; nor may one be stored first, `g = (await f(x) for x in xs)` before
+`[y async for y in g]`, which CPython runs), and an async generator's object anywhere but the `async for` that
+iterates it as the call makes it (stored, passed, returned or awaited; its `__anext__()`, `asend()`, `athrow()` and
+`aclose()`; `aiter()` and `anext()` of it), a `yield` whose value is read, and a `yield` in a
+`try` statement or a `with` or `async with` block of one.
+ A coroutine whose return type
 cannot hold `None` and that reaches its end, as where an `async with`'s `__aexit__` suppresses
 what its block raises, raises `RuntimeError`, as such a function does. A
 coroutine that is never awaited writes no `RuntimeWarning`, one that the program drops while it

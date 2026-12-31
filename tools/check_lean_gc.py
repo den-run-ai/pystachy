@@ -61,7 +61,7 @@ LIMITATIONS = (
     "words that may be pointers are written only into scanned arrays. The runtime's array kinds "
     "(allocators, copies, columns and writes keep their arrays' kinds; empty.kind sets the kind of a "
     "dict's or set's next tables), the exported type holes and key descriptors, lowering's builtin view "
-    "of each list or dict subclass and that the words its construction copies into one's header form a "
+    "of each list, dict, set or frozenset subclass and that the words its construction copies into one's header form a "
     "valid header (as field initialization trusts it), IR operand and declared types, item types and "
     "the Python adapter are trusted; a program's proof needs every "
     "function accepted. Does not prove pointers in other atomic memory (strings, buffers), GC roots "
@@ -69,11 +69,13 @@ LIMITATIONS = (
 
 
 # The program's classes that the IR's type names can mean (use_classes): the classes whose names
-# are a type placeholder's (class K, class T), each list or dict subclass's builtin view (Rows's
+# are a type placeholder's (class K, class T), each builtin container subclass's builtin view (Rows's
 # list[str]), and the struct indexes of its hidden header words with each one's word of the
 # builtin container's header (" list.2" is word 2).
 _CLASSES = {"named": frozenset(), "views": {}, "headers": {}}
-HEADER_FAMILIES = {"list": " list.", "dict": " dict."}  # (check_lean_fields' HEADER)
+HEADER_FAMILIES = {"list": " list.", "dict": " dict.", "set": " set.", "frozenset": " frozenset."}
+# (a builtin container subclass's hidden header words, as lowering names them; check_lean_fields'
+# HEADER names the list and dict ones)
 
 
 def use_classes(snapshot):
@@ -90,7 +92,7 @@ def use_classes(snapshot):
         made = view[:view.find("[")] if isinstance(view, str) and view.endswith("]") and "[" in view else ""
         prefix = HEADER_FAMILIES.get(made)
         if prefix is None:
-            continue  # (only a list or dict subclass, whose header the field check names)
+            continue  # (only a list, dict, set or frozenset subclass, which has such a header)
         views[name] = view
         fields = (layouts.get(name) or {}).get("fields") or []
         headers[name] = {k: int(field[len(prefix):]) for k, field in enumerate(fields)
@@ -102,12 +104,17 @@ def use_classes(snapshot):
 def container(typ):
     """The list, dict or set type a value of type typ is, if any: an optional one's (null has no
     array), the receiver of a builtin method bound to it (fn[d:append:list[str]] is the list), or a
-    list or dict subclass's builtin view (use_classes)."""
+    builtin container subclass's builtin view (use_classes)."""
     while typ.startswith("opt[") and typ.endswith("]"):
         typ = typ[4:-1]
     if typ.startswith("fn[d:") and typ.endswith("]") and typ.count(":") >= 2:
         typ = typ[typ.index(":", 5) + 1:-1]
     return _CLASSES["views"].get(typ, typ)
+
+
+def builtin_name(view):
+    """The builtin a subclass's view names: list, dict, set or frozenset (its header's text)."""
+    return view[:view.find("[")]
 
 
 def family(typ):
@@ -452,12 +459,12 @@ HEADER_COPY = frozenset({"field.addr", "mach.addr", "mach.load", "mem.store"})  
 
 
 def header_copies(fn, producers, types, kinds, slots):
-    """The header copies of fn's new list and dict subclass objects (use_classes): {(block, offset
-    of its last store): (object, source)}. Lowering makes such an object with alloc.fixed, then
-    stores into each of its header words (fields " list.k" or " dict.k") the word k of one
-    container of its builtin family's header (mach.load of mach.addr(source, k), text list.header
-    or dict.header), with nothing but those addresses, loads and stores between the first load and
-    the last store. The field check proves each header word stored before any read, and trusts the
+    """The header copies of fn's new list, dict, set and frozenset subclass objects (use_classes):
+    {(block, offset of its last store): (object, source)}. Lowering makes such an object with
+    alloc.fixed, then stores into each of its header words (fields " list.k", " dict.k", " set.k"
+    or " frozenset.k") the word k of one container of its builtin family's header (mach.load of
+    mach.addr(source, k), text list.header, dict.header, set.header or frozenset.header), with
+    nothing but those addresses, loads and stores between the first load and the last store. The field check proves each header word stored before any read, and trusts the
     stored words to form a valid header: the object's arrays are then the source's. Any other
     store into a subclass's header, and a raw store into a subclass object, is unsupported."""
     views, headers = _CLASSES["views"], _CLASSES["headers"]
@@ -473,10 +480,17 @@ def header_copies(fn, producers, types, kinds, slots):
             made = producers.get(address)
             if made is not None and made["op"] == "field.addr" and made["operands"]:
                 holder = made["operands"][0]
-                if holder["type"] in views and made["immediate"] in headers.get(holder["type"], {}):
+                # (an optional holder's object too: opt[Tags]'s field k is Tags' field k)
+                held = [typ for typ in (holder["type"], types.get(holder["value"]) or "")]
+                for k, typ in enumerate(held):
+                    while typ.startswith("opt[") and typ.endswith("]"):
+                        typ = typ[4:-1]
+                    held[k] = typ
+                cls = next((typ for typ in held if typ in views), None)
+                if cls is not None and made["immediate"] in headers.get(cls, {}):
                     if op["op"] != "mem.store" or len(op["operands"]) != 2:
-                        raise boundary.Unsupported("a raw store into a list or dict subclass's header")
-                    stores.setdefault(holder["value"], []).append((op, holder["type"], made["immediate"]))
+                        raise boundary.Unsupported("a raw store into a builtin container subclass's header")
+                    stores.setdefault(holder["value"], []).append((op, cls, made["immediate"]))
                 continue
             # (a raw address: the object itself, or an element of it)
             base = made["operands"][0]["value"] if made is not None and made["op"] == "mach.addr" and made["operands"] else address
@@ -484,7 +498,7 @@ def header_copies(fn, producers, types, kinds, slots):
             while typ.startswith("opt[") and typ.endswith("]"):
                 typ = typ[4:-1]
             if typ in views or (maker is not None and maker["op"] == "alloc.fixed" and maker["type"] in views):
-                raise boundary.Unsupported("a raw store into a list or dict subclass object")
+                raise boundary.Unsupported("a raw store into a builtin container subclass object")
     copies = {}
     for holder, group in stores.items():
         cls = group[0][1]
@@ -496,7 +510,7 @@ def header_copies(fn, producers, types, kinds, slots):
             address = producers.get(load["operands"][0]["value"]) if load is not None and load["op"] == "mach.load" \
                 and load["text"] == "" and len(load["operands"]) == 1 else None
             if address is None or address["op"] != "mach.addr" or len(address["operands"]) != 2 \
-                    or address["text"] != family(views[cls]) + ".header" \
+                    or address["text"] != builtin_name(views[cls]) + ".header" \
                     or address["operands"][1]["value"] != str(words[index]):
                 sources.add(None)
                 continue
@@ -516,14 +530,70 @@ def header_copies(fn, producers, types, kinds, slots):
             complete = all(op["op"] in HEADER_COPY and (op["op"] != "mem.store" or id(op) in ours) for op in window) \
                 and max(places[id(op)][1] for op, _, _ in group) == last
         if not complete:
-            raise boundary.Unsupported("a list or dict subclass's header is not copied from one container at its construction")
+            raise boundary.Unsupported("a builtin container subclass's header is not copied from one container at its construction")
         copies[(label, last)] = (holder, source)
     return copies
 
 
+def declared_results(snapshot, returns):
+    """Whether a generator frame's GENRET word holds, for a handle of static type coro[Y,S,R] or
+    gen[Y,S,R], an R word or null: where each generator function's gen.ret packs only the R its
+    own handle type declares (generator_returns), and each other store into a frame's word stores
+    null into GENRET (as result() and a dropped generator clear it) or into none of its words but
+    those the frame's own code writes. A handle's static type is the IR's (trusted), so the
+    generator a handle of type coro[Y,S,R] names declares R."""
+    for fn in snapshot["functions"]:
+        if not (fn.get("recursion") or {}).get("generator"):
+            continue
+        handle = fn.get("return_representation") or ""
+        parts = targs(handle) if handle.startswith(("coro[", "gen[")) and handle.endswith("]") else []
+        found = returns.get(fn["symbol"])
+        if found is None or (found and (len(parts) != 3 or any(typ != parts[2] for typ in found))):
+            return False
+    for fn in snapshot["functions"]:
+        producers = {f"%t{n}": op for block in fn["blocks"] for op in block["operations"] for n in op["results"]}
+        operations = [op for block in fn["blocks"] for op in block["operations"]]
+        # (what may address a frame: a gen.promise, and what mach.addr, field.addr, select or phi
+        # make of one; a store's address among them is a frame word only as mach.addr(promise, k))
+        frames = {f"%t{n}" for op in operations if op["op"] == "gen.promise" for n in op["results"]}
+        changed = True
+        while changed:
+            changed = False
+            for op in operations:
+                if op["op"] in {"mach.addr", "field.addr", "select", "phi"} and any(
+                        operand["value"] in frames for operand in op["operands"]):
+                    made = {f"%t{n}" for n in op["results"]} - frames
+                    if made:
+                        frames |= made
+                        changed = True
+        for op in operations:
+            if op["op"] in {"call", "icall", "init"} and any(operand["value"] in frames for operand in op["operands"]):
+                return False  # (a frame's address given to code that may store through it)
+            if op["op"] == "mach.addr" and op["operands"] and op["operands"][0]["type"].startswith(("gen[", "coro[")):
+                return False  # (an address into a generator's frame other than its promise's)
+            if op["op"] not in {"mem.store", "mach.store"} or len(op["operands"]) != 2:
+                continue
+            if op["operands"][1]["value"] in frames:
+                return False  # (a frame's address kept in memory, which a later store may go through)
+            if op["operands"][0]["value"] not in frames:
+                continue
+            address = producers.get(op["operands"][0]["value"])
+            base = producers.get(address["operands"][0]["value"]) if (
+                address is not None and address["op"] == "mach.addr" and len(address["operands"]) == 2) else None
+            if base is None or base["op"] != "gen.promise":
+                return False
+            index = address["operands"][1]["value"]
+            if not index.isdigit() or (int(index) == GENRET and op["operands"][1]["value"] not in {"0", "null"}):
+                return False
+    return True
+
+
 def program_tables(snapshot):
-    """What normalize reads of the whole program: its interface tables and generators' returns."""
-    return {"interfaces": interface_tables(snapshot), "returns": generator_returns(snapshot)}
+    """What normalize reads of the whole program: its interface tables, generators' returns and
+    whether a handle's static type gives what its generator returned (declared_results)."""
+    returns = generator_returns(snapshot)
+    return {"interfaces": interface_tables(snapshot), "returns": returns,
+            "declared_results": declared_results(snapshot, returns)}
 
 
 def indirect_callees(op, producers, types, interfaces, declared):
@@ -829,7 +899,7 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
             found.add(holds_pointer(part))
         return found != {False}
 
-    # (a new list or dict subclass object has no arrays its uses may assume, alloc.fixed's unknown
+    # (a new builtin container subclass object has no arrays its uses may assume, alloc.fixed's unknown
     # tags, until its last header word is stored from its source container: header_copies)
     copied = header_copies(fn, producers, types, kinds, slots)
     labels = {block["label"] for block in fn["blocks"]}
@@ -1005,9 +1075,17 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                     word = int(address["operands"][1]["value"]) if address["operands"][1]["value"].isdigit() else -1
                     address = base
             if address is not None and address["op"] == "gen.promise" and address["operands"] and word == GENRET:
-                # (what the generator function a direct call made returned: each gen.ret's pack type)
+                # (what the generator function a direct call made returned: each gen.ret's pack type;
+                # else the R of the handle's static type coro[Y,S,R], where declared_results holds)
                 made = producers.get(address["operands"][0]["value"])
                 returned = program["returns"].get(made["text"]) if made is not None and made["op"] == "call" else None
+                if (returned is None and program.get("declared_results") and producer["results"]
+                        and f"%t{producer['results'][0]}" in fn.get(boundary.GEN_VALUE, ())):
+                    handle = address["operands"][0]
+                    for typ in (handle["type"], types.get(handle["value"], "")):
+                        if typ.startswith(("coro[", "gen[")) and typ.endswith("]") and len(targs(typ)) == 3:
+                            returned = [targs(typ)[2]]
+                            break
                 return None if returned is None else described + returned
             if address is not None and address["op"] == "gen.promise" and address["operands"]:
                 if word != GENVAL:
@@ -1260,7 +1338,7 @@ def normalize(snapshot, fn, memory=None, declared=None, program=None):
                 tags = None if tag is None else sorted({tag, SCANNED}) if kinds[holder] == "set" else [tag]
                 emit({"op": "choice", "yes": len(nodes) + 1, "no": made(kept, tags, len(nodes) + 1)})
             if (label, offset) in copied:
-                # (a new list or dict subclass object's last header word: it has its source's arrays)
+                # (a new builtin container subclass object's last header word: it has its source's arrays)
                 holder, source = copied[(label, offset)]
                 emit({"op": "jump", "next": moved(holder, source, len(nodes) + 1)})
             if kind in ("mem.store", "mach.store") and direct_access(op) and args[0]["value"] in private and args[0]["value"] in kinds:

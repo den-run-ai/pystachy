@@ -162,7 +162,7 @@ ROOT=$(pwd)
 # this explicit profile and the independently reproduced sample; a PR report is never full evidence.
 PROFILE=${VERIFY_PROFILE:-full}
 case $PROFILE in
-  full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=4; UBSAN_SHARDS=5; OPTIN_SHARDS=3; BACKOUT_SHARDS=8 ;;
+  full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=4; UBSAN_SHARDS=5; OPTIN_SHARDS=3; BACKOUT_SHARDS=10 ;;
   pr) NATIVE_SHARDS=4; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=2 ;;
   *) echo "verify: unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
@@ -181,22 +181,24 @@ plan() {
       # (the hosted IR oracle's first half, with its end-to-end sample, nears 11 minutes alone)
       hosted) echo 'bootstrap tests-cpython tests-native-jit-0'; return ;;
       native-aot-0) echo 'bootstrap tests-native-jit-1 tests-native-aot-0'; return ;;
-      # (with the bounded Lean proofs, the thread-stack controls and the program cache probe)
-      native-aot-1) echo 'bootstrap tests-native-aot-1'; return ;;
-      # (the two runtime-cache lanes, side by side)
-      native-aot-2) echo 'bootstrap tests-native-aot-2 runtime-cache'; return ;;
+      # (then the bounded Lean proofs)
+      native-aot-1) echo 'bootstrap tests-native-jit-3 tests-native-aot-1'; return ;;
+      # (the opt-in checks of the PR sample, which grow with its changed cases, beside a quarter whose
+      # row has no other step: runtime-cache's fixed 430 s took this row to 827 s in PR run 52887671164)
+      native-aot-2) echo 'bootstrap tests-native-aot-2 dynany-optin-0 python-int-optin-0'; return ;;
       # (with a half of the back-out check on the PR sample: state a PR adds must be taken back with the rest)
-      native-aot-3) echo 'bootstrap tests-native-aot-3 backout-0'; return ;;
+      native-aot-3) echo 'bootstrap tests-native-aot-3 gc-jit-0 backout-0'; return ;;
       # (the hosted IR oracle's other half; the Python-free rebuild runs beside it)
       safety-0) echo 'bootstrap tests-cpython-1 python-free-0'; return ;;
       # (the sanitized rebuild runs beside a JIT quarter and opt-off)
       safety-1) echo 'bootstrap tests-native-jit-2 tests-opt-off-0 ubsan-0 scaling-0'; return ;;
-      opt-in) echo 'bootstrap dynany-optin-0 python-int-optin-0 annotation-widening scaling-1'; return ;;
-      # (the AOT GC suite after GC self-compilation, which runs alone within its bound; the JIT one
-      # runs in contracts, after its JIT quarter: with both, gc-self took 713 s in run 52868690662)
-      gc-self) echo 'bootstrap gc-self gc-aot-0'; return ;;
-      benchmarks) echo 'bootstrap benchmarks example-cli backout-1'; return ;;
-      contracts) echo "bootstrap tests-native-jit-3 gc-jit-0 $CONTRACT_STEPS"; return ;;
+      # (the two runtime-cache lanes, side by side, a fixed cost)
+      opt-in) echo 'bootstrap runtime-cache annotation-widening scaling-1'; return ;;
+      # (GC self-compilation alone, within its bound: the GC suites of the PR sample, which grow with
+      # its changed cases, run in native-aot-3 and benchmarks)
+      gc-self) echo 'bootstrap gc-self'; return ;;
+      benchmarks) echo 'bootstrap gc-aot-0 benchmarks example-cli backout-1'; return ;;
+      contracts) echo "bootstrap $CONTRACT_STEPS"; return ;;
       # (local aliases, no CI groups: a native quarter alone)
       tests-native-jit-[0-3]|tests-native-aot-[0-3]) echo "bootstrap $1"; return ;;
       bootstrap) ;; # shared below
@@ -207,7 +209,7 @@ plan() {
     bootstrap) echo 'bootstrap' ;;
     # (in the order a run of all records them: the contracts' steps, as their lanes report them, after
     # the opt-in sweeps)
-    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7' ;;
+    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9' ;;
     # (the IR oracle's halves have a job each: together they took 9.5 to 15.3 minutes of one job)
     hosted) echo 'bootstrap tests-cpython' ;;
     hosted-1) echo 'bootstrap tests-cpython-1' ;;
@@ -251,15 +253,15 @@ plan() {
     contracts) echo "bootstrap $CONTRACT_STEPS" ;;
     benchmarks) echo 'bootstrap benchmarks example-cli' ;;
     scaling) echo 'bootstrap scaling-0 scaling-1' ;;
-    backout-[0-7]) echo "bootstrap $1" ;;
-    backout) echo 'bootstrap backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7' ;; # local alias
+    backout-[0-9]) echo "bootstrap $1" ;;
+    backout) echo 'bootstrap backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9' ;; # local alias
     *) echo "verify: unknown group: $1" >&2; return 2 ;;
   esac
 }
-[ $# -le 1 ] || { echo 'usage: tests/verify.sh [all|hosted|hosted-1|native-0|native-1|native-2|native|opt-off-0|opt-off-1|opt-off-2|opt-off|python-free-0|python-free-1|python-free-2|python-free-3|python-free|ubsan-0|ubsan-1|ubsan-2|ubsan-3|ubsan-4|ubsan|gc-self|gc-ir-0|gc-ir-1|gc-ir-2|gc-ir|gc-jit-0|gc-jit-1|gc-jit|gc-aot-0|gc-aot-1|gc-aot-2|gc-aot|gc-stress|runtime-cache|dynany-optin-0|dynany-optin-1|dynany-optin-2|dynany-optin|python-int-optin-0|python-int-optin-1|python-int-optin-2|python-int-optin|contracts|benchmarks|scaling|backout-0|backout-1|backout-2|backout-3|backout-4|backout-5|backout-6|backout-7|backout|--list]' >&2; exit 2; }
+[ $# -le 1 ] || { echo 'usage: tests/verify.sh [all|hosted|hosted-1|native-0|native-1|native-2|native|opt-off-0|opt-off-1|opt-off-2|opt-off|python-free-0|python-free-1|python-free-2|python-free-3|python-free|ubsan-0|ubsan-1|ubsan-2|ubsan-3|ubsan-4|ubsan|gc-self|gc-ir-0|gc-ir-1|gc-ir-2|gc-ir|gc-jit-0|gc-jit-1|gc-jit|gc-aot-0|gc-aot-1|gc-aot-2|gc-aot|gc-stress|runtime-cache|dynany-optin-0|dynany-optin-1|dynany-optin-2|dynany-optin|python-int-optin-0|python-int-optin-1|python-int-optin-2|python-int-optin|contracts|benchmarks|scaling|backout-0|backout-1|backout-2|backout-3|backout-4|backout-5|backout-6|backout-7|backout-8|backout-9|backout|--list]' >&2; exit 2; }
 GROUP=${1:-all}
 if [ "$GROUP" = --list ]; then
-  groups='all bootstrap hosted hosted-1 native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7'
+  groups='all bootstrap hosted hosted-1 native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9'
   [ "$PROFILE" != pr ] || groups='all bootstrap hosted native-aot-0 native-aot-1 native-aot-2 native-aot-3 safety-0 safety-1 opt-in contracts gc-self benchmarks'
   for g in $groups; do
     printf '%s %s\n' "$g" "$(plan "$g")"
@@ -535,7 +537,7 @@ x=""
 step bootstrap $r "$s" "$L" "$x"
 fi
 
-# Self-compilation has its own CI runner (a PR's gc-self job too, whose AOT GC suite runs after it ends);
+# Self-compilation has its own CI runner (a PR's gc-self job too);
 # all/local runs can overlap earlier checks.
 # Bound it separately from the CI job,
 # leaving time to write/upload a failed report. timeout forwards TERM to its process group,

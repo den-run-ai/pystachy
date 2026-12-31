@@ -555,8 +555,10 @@ class _AsCompletedIterator:
         self._futs = futs
         self._todo = [True for f in futs]
         self._todo_count = len(futs)
-        for f in futs:
-            f.add_done_callback(self._handle_completion)
+        # Pystachy port: each future's own done callback, which knows its index (see _completion())
+        self._callbacks = [self._completion(i) for i in range(len(futs))]
+        for i in range(len(futs)):
+            futs[i].add_done_callback(self._callbacks[i])
         if futs and timeout is not None:
             self._timeout_handle = (
                 loop.call_later(timeout, self._handle_timeout)
@@ -586,18 +588,22 @@ class _AsCompletedIterator:
     def _handle_timeout(self) -> None:
         for i in range(len(self._futs)):  # Pystachy port: (see __init__)
             if self._todo[i]:
-                self._futs[i].remove_done_callback(self._handle_completion)
+                self._futs[i].remove_done_callback(self._callbacks[i])  # Pystachy port: (see __init__)
                 self._done.put_nowait(-1)  # Sentinel for _wait_for_one().
                 self._todo[i] = False
         self._todo_count = 0
 
-    def _handle_completion(self, f: futures.Future) -> None:  # Pystachy port: annotated
+    def _completion(self, i: int) -> "Callable[[futures.Future], None]":
+        # Pystachy port: the done callback of _futs[i], which _handle_completion() takes as the
+        # index of the future done: its argument is the future that holds the result, which is
+        # a shield's or a gathering's outer future where CPython's is the awaitable itself
+        def done(f: futures.Future) -> None:
+            self._handle_completion(i)
+        return done
+
+    def _handle_completion(self, i: int) -> None:  # Pystachy port: (see _completion())
         if not self._todo_count:
             return  # _handle_timeout() was here first.
-        # Pystachy port: the index of f in _futs, which _todo marks done (see __init__)
-        i = 0
-        while self._futs[i] is not f:
-            i += 1
         self._todo[i] = False
         self._todo_count -= 1
         self._done.put_nowait(i)
@@ -683,6 +689,8 @@ def ensure_future(coro_or_future, *, loop: "base_events.BaseEventLoop | None" = 
     # awaitable of another class is not supported (inspect.isawaitable())
     if isinstance(coro_or_future, _PystachyGathering):
         return coro_or_future  # Pystachy port: what gather() returns (see _PystachyGathering)
+    if isinstance(coro_or_future, _PystachyShield):
+        return coro_or_future  # Pystachy port: what shield() returns, CPython's outer future (see _PystachyShield)
     if isinstance(coro_or_future, futures.Future):
         if loop is not None and loop is not futures._get_loop(coro_or_future):
             raise ValueError('The future belongs to a different loop than '
@@ -946,10 +954,214 @@ def _pystachy_gather(coros_or_futures, return_exceptions):
     return gathering  # Pystachy port: (see _PystachyGathering)
 
 
+def _pystachy_gather_children(kids: list[futures.Future], held, results):
+    # Pystachy port: the rest of gather() for awaitables that _pystachy_gather()'s loop over one
+    # type cannot take: of different types (a task beside a coroutine, a shield beside one), or of
+    # one that is no future (shields, gatherings). The compiler made each a future at its own
+    # type, in gather()'s order, a coroutine given twice once (calls.gen_mixed_gather), and calls
+    # _pystachy_gather_mixed1() to _pystachy_gather_mixed8() (below) with them and their futures,
+    # which CPython's gather() holds: a task or another future itself, a shield's or a
+    # gathering's outer future (the object CPython's shield() and gather() return). kids holds
+    # those futures, held the children, which the gathering keeps (a class template of their
+    # types, apart from a gathering of one type's), and results() reads their results at their
+    # own types, where _pystachy_gather() reads its children's. A future given twice is waited
+    # for once, as gather()'s arg_to_fut finds it
+    children: list[futures.Future] = []
+    nfuts = 0
+    nfinished = 0
+    done_futs: list[futures.Future] = []
+    loop: "base_events.BaseEventLoop | None" = None
+    futs: list[futures.Future] = []
+    for i, fut in enumerate(kids):
+        first = 0
+        while kids[first] is not fut:
+            first += 1
+        if first == i:
+            if loop is None:
+                loop = futures._get_loop(fut)
+            nfuts += 1
+            futs.append(fut)
+        children.append(fut)
+
+    outer = _GatheringFuture([child for child in children], loop=loop)
+    gathering = _PystachyGathering(outer, held)
+
+    def _done_callback(fut: futures.Future) -> None:
+        nonlocal nfinished
+        nfinished += 1
+
+        if outer.done():
+            if not fut.cancelled():
+                # Mark exception retrieved.
+                fut.exception()
+            return
+
+        if fut.cancelled():
+            # Check if 'fut' is cancelled first, as
+            # 'fut.exception()' will *raise* a CancelledError
+            # instead of returning it.
+            exc = futures._pystachy_exception(fut._make_cancelled_error())
+            outer.set_exception(exc)
+            return
+        else:
+            exc = fut.exception()
+            if exc is not None:
+                outer.set_exception(exc)
+                return
+
+        if nfinished == nfuts:
+            # All futures are done; create a list of results
+            # and set it to the 'outer' future.
+            try:
+                res = results()
+            except OverflowError as exc:
+                # (a result past 64 bits: see _pystachy_gather())
+                outer.set_exception(exc)
+                return
+
+            if outer._cancel_requested:
+                # If gather is being cancelled we must propagate the
+                # cancellation regardless of *return_exceptions* argument.
+                # See issue 32684.
+                exc = futures._pystachy_exception(children[-1]._make_cancelled_error())
+                outer.set_exception(exc)
+            else:
+                gathering._results = res
+                outer.set_result(None)
+
+    for fut in futs:
+        if fut.done():
+            done_futs.append(fut)
+        else:
+            fut.add_done_callback(_done_callback)
+
+    # Run done callbacks after GatheringFuture created so any post-processing
+    # can be performed at this point
+    for fut in done_futs:
+        _done_callback(fut)
+    return gathering
+
+
+# Pystachy port: gather() of N children k1, ..., kN and their futures f1, ..., fN, which
+# _pystachy_gather_children() takes (above); the results' list is a comprehension's, as
+# _pystachy_gather()'s is, which also takes results that are all None
+def _pystachy_gather_mixed1(k1, f1):
+    return _pystachy_gather_children([f1], (k1,), lambda: [r for r in (k1.result(),)])
+
+
+def _pystachy_gather_mixed2(k1, k2, f1, f2):
+    return _pystachy_gather_children([f1, f2], (k1, k2), lambda: [r for r in (k1.result(), k2.result())])
+
+
+def _pystachy_gather_mixed3(k1, k2, k3, f1, f2, f3):
+    return _pystachy_gather_children([f1, f2, f3], (k1, k2, k3), lambda: [r for r in (k1.result(), k2.result(), k3.result())])
+
+
+def _pystachy_gather_mixed4(k1, k2, k3, k4, f1, f2, f3, f4):
+    return _pystachy_gather_children([f1, f2, f3, f4], (k1, k2, k3, k4), lambda: [r for r in (k1.result(), k2.result(), k3.result(), k4.result())])
+
+
+def _pystachy_gather_mixed5(k1, k2, k3, k4, k5, f1, f2, f3, f4, f5):
+    return _pystachy_gather_children([f1, f2, f3, f4, f5], (k1, k2, k3, k4, k5), lambda: [r for r in (k1.result(), k2.result(), k3.result(), k4.result(), k5.result())])
+
+
+def _pystachy_gather_mixed6(k1, k2, k3, k4, k5, k6, f1, f2, f3, f4, f5, f6):
+    return _pystachy_gather_children([f1, f2, f3, f4, f5, f6], (k1, k2, k3, k4, k5, k6), lambda: [r for r in (k1.result(), k2.result(), k3.result(), k4.result(), k5.result(), k6.result())])
+
+
+def _pystachy_gather_mixed7(k1, k2, k3, k4, k5, k6, k7, f1, f2, f3, f4, f5, f6, f7):
+    return _pystachy_gather_children([f1, f2, f3, f4, f5, f6, f7], (k1, k2, k3, k4, k5, k6, k7), lambda: [r for r in (k1.result(), k2.result(), k3.result(), k4.result(), k5.result(), k6.result(), k7.result())])
+
+
+def _pystachy_gather_mixed8(k1, k2, k3, k4, k5, k6, k7, k8, f1, f2, f3, f4, f5, f6, f7, f8):
+    return _pystachy_gather_children([f1, f2, f3, f4, f5, f6, f7, f8], (k1, k2, k3, k4, k5, k6, k7, k8), lambda: [r for r in (k1.result(), k2.result(), k3.result(), k4.result(), k5.result(), k6.result(), k7.result(), k8.result())])
+
+
+class _PystachyShield:
+    # Pystachy port: what shield() returns, CPython's outer future, which a future of the loop
+    # holds with none of the inner's result (a future a program makes holds None); a class
+    # template of the inner's type, whose result() and await give the inner's result once the
+    # outer has finished without being cancelled. Its methods are the outer future's
+
+    def __init__(self, outer: futures.Future, inner) -> None:
+        self._outer = outer
+        self._inner = inner
+
+    def __repr__(self) -> str:
+        return repr(self._outer)
+
+    def result(self):
+        self._outer._pystachy_check_result()
+        return self._inner.result()
+
+    def __await__(self):
+        outer = self._outer
+        if not outer.done():
+            outer._asyncio_future_blocking = True
+            futures._pystachy_blocking.append(outer)
+            yield  # This tells Task to wait for completion.
+        if not outer.done():
+            raise RuntimeError("await wasn't used with future")
+        return self.result()  # May raise too.
+
+    def get_loop(self) -> "base_events.BaseEventLoop":
+        return self._outer.get_loop()
+
+    def cancel(self, msg: str | None = None) -> bool:
+        return self._outer.cancel(msg)
+
+    def cancelled(self) -> bool:
+        return self._outer.cancelled()
+
+    def done(self) -> bool:
+        return self._outer.done()
+
+    def exception(self) -> BaseException | None:
+        return self._outer.exception()
+
+    def add_done_callback(self, fn: "Callable[[futures.Future], None]") -> None:
+        self._outer.add_done_callback(fn)
+
+    def remove_done_callback(self, fn: "Callable[[futures.Future], None]") -> int:
+        return self._outer.remove_done_callback(fn)
+
+
 def shield(arg):
     """Wait for a future, shielding it from cancellation."""
-    # Pystachy port: not supported
-    raise NotImplementedError("asyncio.shield() is not supported yet: await the task, and catch the CancelledError")
+    inner = ensure_future(arg)
+    # Pystachy port: no shortcut that gives inner itself where it is done, as shield() gives one
+    # type: the outer then finishes as inner did, at once (below)
+    loop = inner.get_loop()  # Pystachy port: also of a shield's or a gathering's (futures._get_loop)
+    outer = loop.create_future()
+
+    # Pystachy port: the callback reads inner itself, which CPython's is given: a shield's or a
+    # gathering's callback is given its outer future, and inner may be one
+    def _inner_done_callback(done: futures.Future) -> None:  # Pystachy port: annotated
+        if outer.cancelled():
+            if not inner.cancelled():
+                # Mark inner's result as retrieved.
+                inner.exception()
+            return
+
+        if inner.cancelled():
+            outer.cancel()
+        else:
+            exc = inner.exception()
+            if exc is not None:
+                outer.set_exception(exc)
+            else:
+                outer.set_result(None)  # Pystachy port: inner keeps its result (_PystachyShield)
+
+    def _outer_done_callback(outer: futures.Future) -> None:  # Pystachy port: annotated
+        if not inner.done():
+            inner.remove_done_callback(_inner_done_callback)
+
+    if inner.done():
+        _inner_done_callback(outer)  # Pystachy port: (see above: its argument is not read)
+    else:
+        inner.add_done_callback(_inner_done_callback)
+        outer.add_done_callback(_outer_done_callback)
+    return _PystachyShield(outer, inner)  # Pystachy port: (see _PystachyShield)
 
 
 def run_coroutine_threadsafe(coro, loop):
