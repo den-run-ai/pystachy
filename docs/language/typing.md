@@ -855,6 +855,8 @@ the container with (`names: list[int | str] = ...`;
 [rejection](../../tests/errors/containers/items_union_str.py),
 [declined](../../tests/errors/containers/items_join_declined.py)), where the variable or field
 holds a container of its own ([rejection](../../tests/errors/containers/items_union_alias.py)).
+A module variable is not one of its own where a function, class or lambda of the module names
+it, even as a local of its own.
 A list made by a call of a function without a return
 annotation, assigned where a list of joined items is kept or returned by a function that
 returns one, makes that function return the joined list type, as a fresh result. So does a
