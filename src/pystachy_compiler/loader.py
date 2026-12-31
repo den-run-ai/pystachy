@@ -2603,7 +2603,7 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
     # NamedTemporaryFile() through a name of mods (tempfile.TemporaryFile(...)) or funcs (bound by
     # from tempfile import ...), whose mode is a literal or which gives none (a binary file's
     # "w+b"), of gettempdir() without arguments, of mkstemp(), or of mkdtemp() with arguments (the
-    # builtin's takes none), without a star argument; else ""
+    # builtin's takes none), or of TemporaryDirectory(), without a star argument; else ""
     if n.kind != "call" or len(n.kids) == 0:
         return ""
     f = n.kids[0]
@@ -2614,7 +2614,7 @@ def tempfile_call(n: Node, mods: dict[str, bool], funcs: dict[str, str]) -> str:
         what = funcs[f.s]
     if what == "gettempdir":
         return "_pys_tempfile_gettempdir" if len(n.kids) == 1 else ""
-    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1):
+    if what == "mkstemp" or (what == "mkdtemp" and len(n.kids) > 1) or what == "TemporaryDirectory":
         return "" if any([a.kind == "starred" or a.kind == "dstar" for a in n.kids[1:]]) else "_pys_tempfile_" + what
     if what != "TemporaryFile" and what != "NamedTemporaryFile":
         return ""
@@ -2660,8 +2660,9 @@ def bare_calls(n: Node, name: str) -> int:
 
 def tempfile_calls(n: Node) -> None:
     # module body n's calls of the builtin tempfile's TemporaryFile() and NamedTemporaryFile(), whose
-    # mode is a literal or which give none, of gettempdir() and mkstemp(), and of mkdtemp() with
-    # arguments (without, it is the builtin's, as the compiler's own call is), through a name that a top-level
+    # mode is a literal or which give none, of gettempdir() and mkstemp(), of mkdtemp() with arguments
+    # (without, it is the builtin's, as the compiler's own call is), and of TemporaryDirectory()
+    # (lib/_pystachy_tempdir.py's class, whose module only such a call loads), through a name that a top-level
     # import binds and nothing else in the module binds (import tempfile, import tempfile as t, from
     # tempfile import NamedTemporaryFile as N), where tempfile is the builtin module (no module of
     # the program's own replaces it): each is made a call of the TEMPCALLS name for its
@@ -2678,7 +2679,7 @@ def tempfile_calls(n: Node) -> None:
             if a.kind != "alias" or len(a.kids) == 0:
                 continue
             mod = st.s == "" and a.kids[0].s == "tempfile"
-            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp"]
+            fn = st.s == "from" and len(a.kids) == 2 and a.kids[1].s == "tempfile" and a.kids[0].s in ["tempfile.TemporaryFile", "tempfile.NamedTemporaryFile", "tempfile.gettempdir", "tempfile.mkstemp", "tempfile.mkdtemp", "tempfile.TemporaryDirectory"]
             if (not mod and not fn) or bind_count(n.kids, a.s) != 2 or local_binds(n, a.s):
                 continue
             if mod:
@@ -2713,8 +2714,11 @@ def tempfile_calls(n: Node) -> None:
     while at < len(n.kids) and n.kids[at].kind == "import" and n.kids[at].s == "from" and all([a.kind == "alias" and len(a.kids) == 2 and a.kids[0].s.startswith("__future__.") for a in n.kids[at].kids]):
         at += 1
     first = min([used[k] for k in used])
-    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in TEMPCALLS if k in used]) + "\n"
-    n.kids = n.kids[:at] + [Parser(Lexer(src, first).file()).module().kids[0]] + n.kids[at:]
+    files = [k for k in TEMPCALLS if k in used and k != "_pys_tempfile_TemporaryDirectory"]
+    src = "from _pystachy_tempfile import " + ", ".join([TEMPCALLS[k] + " as " + k for k in files]) + "\n" if len(files) > 0 else ""
+    if "_pys_tempfile_TemporaryDirectory" in used:
+        src += "from _pystachy_tempdir import TemporaryDirectory as _pys_tempfile_TemporaryDirectory\n"
+    n.kids = n.kids[:at] + Parser(Lexer(src, first).file()).module().kids + n.kids[at:]
 
 
 def bytearray_import(n: Node) -> None:

@@ -141,19 +141,20 @@ OPAQUE: dict[str, bool] = {"_weakref": True, "_pystachy_mappingproxy": True, "_p
 # io defines is the C module _io's in CPython, as are the binary files of _pystachy_bfile),
 # mappingproxy, a builtin type, and enum's FlagBoundary and EnumCheck (lib/_pystachy_enum.py)
 TYPEMODS: dict[str, str] = {"_weakref": "weakref", "io": "_io", "_pystachy_mappingproxy": "builtins", "_pystachy_bfile": "_io", "_pystachy_enum": "enum",
-                            "_pystachy_collections_abc": "collections.abc", "_pystachy_tempfile": "tempfile", "_pystachy_osstat": "os"}
+                            "_pystachy_collections_abc": "collections.abc", "_pystachy_tempfile": "tempfile", "_pystachy_tempdir": "tempfile", "_pystachy_osstat": "os"}
 # binary files (lib/_pystachy_bfile.py): the names the loader binds a module's open() of a literal binary
 # mode to (binary_opens), each to the factory of the class CPython's open() makes for that mode, and their type
 BOPENS: dict[str, str] = {"_pys_bfile_reader": "open_reader", "_pys_bfile_writer": "open_writer",
                           "_pys_bfile_random": "open_random", "_pys_bfile_raw": "open_raw"}
 BFILE = "_pystachy_bfile$BinaryIO"  # (the type of each: its objects are of the class open() makes, which derives from it)
-# temporary files (lib/_pystachy_tempfile.py): the names the loader binds a module's calls of the builtin
-# tempfile's TemporaryFile(), NamedTemporaryFile(), gettempdir(), mkstemp() and mkdtemp() with arguments
-# to (tempfile_calls), each to the function for the call and, for a file, whether its mode is binary or text
+# temporary files (lib/_pystachy_tempfile.py, and lib/_pystachy_tempdir.py's TemporaryDirectory): the
+# names the loader binds a module's calls of the builtin tempfile's TemporaryFile(), NamedTemporaryFile(),
+# gettempdir(), mkstemp(), mkdtemp() with arguments and TemporaryDirectory() to (tempfile_calls), each
+# to the function or class for the call and, for a file, whether its mode is binary or text
 TEMPCALLS: dict[str, str] = {"_pys_tempfile_temporary_binary": "temporary_binary", "_pys_tempfile_temporary_text": "temporary_text",
                              "_pys_tempfile_named_binary": "named_binary", "_pys_tempfile_named_text": "named_text",
                              "_pys_tempfile_gettempdir": "gettempdir", "_pys_tempfile_mkstemp": "mkstemp",
-                             "_pys_tempfile_mkdtemp": "mkdtemp"}
+                             "_pys_tempfile_mkdtemp": "mkdtemp", "_pys_tempfile_TemporaryDirectory": "TemporaryDirectory"}
 # os.stat(), os.lstat() and os.stat_result (lib/_pystachy_osstat.py): the names the loader binds a
 # module's calls of the builtin os's stat() and lstat() and its reads of stat_result as a class to
 # (os_stat_calls), each to its function or class

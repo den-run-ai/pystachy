@@ -2123,9 +2123,18 @@ gives as bytes, are a compile-time error
 
 - A mode that is not a literal is a compile-time error, as it decides whether the file is a text
   or a binary one ([error test](../tests/errors/library/lib_tempfile_mode_variable.py)), as are
-  the functions as values and calls through an import in a function. `SpooledTemporaryFile`,
-  `TemporaryDirectory` (whose cleanup needs `weakref.finalize`) and the module's other names
-  remain unsupported.
+  the functions as values and calls through an import in a function. `SpooledTemporaryFile` and
+  the module's other names remain unsupported.
+- `TemporaryDirectory()` (`lib/_pystachy_tempdir.py`, which only a call of it loads) makes its
+  directory as `mkdtemp()` does (`suffix`, `prefix`, `dir`), gives its name to a `with` statement
+  and removes it with everything in it at the statement's end, also when the body raises, unless
+  `delete=False`, and by `cleanup()`, as CPython does
+  ([test](../tests/programs/library/lib_tempfile_tempdir.py)). It has no finalizer: an object
+  dropped without either keeps its directory, where CPython removes it when the object is
+  collected (with a `ResourceWarning`). A removal that fails for permissions is not retried after
+  resetting them, as CPython's is (`shutil.rmtree()` here takes no `onexc`): it raises, or with
+  `ignore_cleanup_errors=True` leaves what it could not remove. The class as a value, and a
+  subclass of it, are compile-time errors.
 - `TemporaryFile()`'s file is named by the absolute path of the file it made and deleted at once,
   where CPython's is named by its descriptor, an int
   ([deviation](../tests/deviations/lib_tempfile_name.py)).

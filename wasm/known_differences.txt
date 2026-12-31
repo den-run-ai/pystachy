@@ -89,6 +89,7 @@ os_descriptors descriptors
 os_inheritable descriptors
 
 lib_shutil enosys
+lib_tempfile_tempdir enosys
 
 io_keyboard_interrupt signal
 io_keyboard_interrupt_full signal

@@ -222,6 +222,41 @@ class ImportFileKindTests(unittest.TestCase):
                 self.assertNotIn("_pys_os_stat_result", found)
                 self.assertNotIn("_pystachy_osstat", str(imports))
 
+    def test_tempdir_calls(self):
+        # Calls of tempfile.TemporaryDirectory() through a name that only top-level imports bind
+        # become calls of lib/_pystachy_tempdir.py's class, whose module only they import
+        # (loader.tempfile_calls); the class as a value, a subclass of it and a star argument stay
+        # tempfile's, which the compiler rejects as before
+        def made(source):
+            body = parsed(source)
+            loader.tempfile_calls(body)
+            found = []
+
+            def walk(n):
+                if n.kind == "call" and n.kids and n.kids[0].kind == "name":
+                    found.append(n.kids[0].s)
+                for k in n.kids:
+                    walk(k)
+            walk(body)
+            imports = [a.kids[0].s for st in body.kids if st.kind == "import" for a in st.kids if a.kind == "alias" and a.kids]
+            return found, imports
+
+        for source, both in [('import tempfile\nwith tempfile.TemporaryDirectory() as d:\n    print(d)\n', False),
+                             ('from tempfile import TemporaryDirectory as TD\nt = TD(dir="x", delete=False)\n', False),
+                             ('import tempfile as t\nt.TemporaryDirectory(suffix="s")\nt.mkdtemp("s")\n', True)]:
+            with self.subTest(source=source):
+                found, imports = made(source)
+                self.assertIn("_pys_tempfile_TemporaryDirectory", found)
+                self.assertIn("_pystachy_tempdir.TemporaryDirectory", imports)
+                self.assertEqual(any(m.startswith("_pystachy_tempfile.") for m in imports), both)
+                self.assertNotIn("tempfile.TemporaryDirectory", imports)
+        for source in ['import tempfile\nC = tempfile.TemporaryDirectory\n', 'import tempfile\ntempfile.TemporaryDirectory(*[])\n',
+                       'from tempfile import TemporaryDirectory\nclass S(TemporaryDirectory):\n    pass\nS()\n']:
+            with self.subTest(source=source):
+                found, imports = made(source)
+                self.assertNotIn("_pys_tempfile_TemporaryDirectory", found)
+                self.assertNotIn("_pystachy_tempdir.TemporaryDirectory", imports)
+
     def test_os_stat_calls_leave_lib_modules(self):
         # lib's CPython genericpath and posixpath call os.stat() and os.lstat() in functions that a
         # program using them does not compile: the hook leaves lib's modules alone, so such a
