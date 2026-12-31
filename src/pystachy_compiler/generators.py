@@ -1906,14 +1906,18 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
     ps: list[Node] = [mk("param", ".0", line, [noann, noann])]
     itn = mk("name", ".0", line, [])
     inside = afirst and self.agen_callee(first)
+    # (a method's receiver too is evaluated here, before the arguments, as CPython resolves the
+    # callable first: an argument may bind its name to another object)
+    receiver = inside and first.kids[0].kind == "attr"
     if self.iterator_call(first) or inside:
-        ps = []
+        ps = [mk("param", ".r", line, [noann, noann])] if receiver else []
         cargs: list[Node] = []
         for j in range(len(first.kids) - 1):
             a = first.kids[j + 1]
             ps.append(mk("param", f".{j}", line, [noann, noann]))
             cargs.append(mk("kw", a.s, line, [mk("name", f".{j}", line, [])]) if a.kind == "kw" else mk("name", f".{j}", line, []))
-        itn = mk("call", "", line, [first.kids[0]] + cargs)
+        callee = mk("attr", first.kids[0].s, line, [mk("name", ".r", line, [])]) if receiver else first.kids[0]
+        itn = mk("call", "", line, [callee] + cargs)
     loop = mk("for", "async" if afirst else "", line, [n.kids[1], itn, mk("block", "", line, body)])
     d = mk("def", "<genexpr>", line, [mk("params", "0,-1", line, ps), noann, mk("block", "", line, [loop])])
     if aio:
@@ -2008,6 +2012,8 @@ def gen_genexp_value(self, n: Node, aio: bool = False) -> Val:
     firsts: list[Node] = []
     own: FnInfo | None = None
     if self.iterator_call(first) or inside:
+        if receiver:
+            firsts.append(self.vnode(self.expr(first.kids[0].kids[0], "")))
         for a in first.kids[1:]:
             firsts.append(self.vnode(self.expr(a.kids[0] if a.kind == "kw" else a, "")))
     else:
