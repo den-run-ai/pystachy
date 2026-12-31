@@ -740,6 +740,33 @@ verify group restored. [Issue #1178](https://github.com/den-run-ai/pystachy/issu
 records historical slow jobs and the measured headroom acceptance criteria; configured
 limits alone do not establish current run times.
 
+### Sizing a pull request
+
+A PR's checks grow with its new and changed cases. `tools/ci_sample.py` adds them to about 80
+representatives, and the PR rows run that sample in every sampled configuration: seven variants,
+optimizer off, UBSan, Python-free, GC stress, opt-in, back-out and the Lean ratchet, most in both
+JIT and AOT. A case costs about its AOT time, not one count: in the v0.15.0-alpha.2 release PR,
+the 45 of 312 changed cases that took over 2 seconds in AOT carried 81% of their 347 AOT seconds.
+
+| PR runs | Changed cases | Their AOT seconds | Rows after the bootstrap | Rows cut at 15 minutes |
+|---|---:|---:|---|---|
+| 52756336120 (alpha.1) | 132 | about 57 | 7,110 s in 13 rows, the longest 695 s | none |
+| 52829965355, 52856419955, 52860776226, 52868690662 (alpha.2) | 302 to 312 | 347 | about 9,300 s in 13 rows, 80% of their combined limit | three to five in each first attempt; none when 52868690662's four were rerun on faster runners |
+
+(AOT seconds from run 52868690662's `tests-native-aot-*-times.log`, scaled to a runner whose median
+corpus program takes 0.29 s in AOT.) Between the two, each AOT second of changed cases added about
+7.5 seconds to the rows, over about 6,700 s for the representatives and the complete native corpus.
+Runners differ: in run 52868690662 the median AOT program took 0.28 s in one row and 0.42 s in
+another, so a row that averages 600 s can reach 870 s.
+
+Keep a PR's changed cases within about **120 AOT seconds** and **150 cases**: the 14 PR rows then
+average about 550 s on a typical runner. Give a new case that takes more than **2 AOT seconds**
+(about seven median programs) to a tests-only PR of its own, with others up to the same total,
+unless the change cannot be tested without it. To time cases, run
+`PYSTACHY_CASE_TIMES=times.log tests/run.sh build/verify/pystachy2 aot CASE...` beside a few corpus
+programs, twice (the first AOT builds in a fresh cache include the runtime's, about 7 s), or read a
+PR run's `tests-native-aot-*-times.log` artifacts (milliseconds and case).
+
 ### Full verification
 
 Pushes to `main` and manual runs execute all forty-four verification groups on both Linux
