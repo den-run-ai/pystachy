@@ -550,6 +550,7 @@ check-fast-compiler:
 	$(PY) -m unittest discover -s tools -p test_compiler_abi_stages.py
 	$(PY) -m unittest discover -s tools -p test_runtime_records.py
 	$(PY) -m unittest discover -s tools -p test_runtime_parts.py
+	$(PY) -m unittest discover -s tools -p test_split_runtime.py
 
 check-fast-lean:
 	$(PY) -m unittest discover -s tools -p 'test_lean_boundary*.py'
@@ -653,6 +654,7 @@ lean-ratchet:
 check-repository:
 	$(PY) tools/check_repository_hygiene.py
 	$(PY) -m unittest discover -s tools -p test_repository_hygiene.py
+	$(PY) tools/split_runtime.py --check
 	$(PY) tools/check_doc_links.py
 	$(PY) -m unittest discover -s tools -p test_doc_links.py
 
