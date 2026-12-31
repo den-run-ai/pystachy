@@ -348,7 +348,7 @@ class LimitTests(unittest.TestCase):
                                       [(machine, group) for machine, group in itertools.product(("x86_64", "aarch64"), groups)
                                        if machine == "x86_64" or group not in alone])
         pr_groups = {row["group"] for row in matrix_rows(job, "pull_request")}
-        self.assertFalse({"python-free-3", "python-free-4", "ubsan-4", "ubsan-5", "gc-ir-3"} & pr_groups)
+        self.assertFalse({"python-free-3", "python-free-5", "ubsan-4", "ubsan-6", "gc-ir-3"} & pr_groups)
 
     def test_wasm_tool_calls_and_their_package_run_once_on_a_short_x86_row(self):
         # (a full run's in the qualification job's archive row, after the bootstrap it restores: in x86
@@ -626,7 +626,7 @@ class LimitTests(unittest.TestCase):
         # Sanitizer groups must not wait on an apt mirror for BLAS packages or a runtime the image has.
         verification = workflows()["ci.yml"]["jobs"]["verification"]
         toolchain = next(step for step in verification["steps"] if step.get("name") == "LLVM 18 toolchain")
-        self.assertIn("ubsan-[0-5]|safety-1) tools/setup.sh --sanitizer ;;", toolchain["run"])
+        self.assertIn("ubsan-[0-6]|safety-1) tools/setup.sh --sanitizer ;;", toolchain["run"])
         base = ["git", "make", "python3"]
         runtime = ["libclang-rt-18-dev"]
         blas = ["libblas3", "libopenblas0-pthread"]
@@ -690,8 +690,9 @@ class LimitTests(unittest.TestCase):
                 self.assertCountEqual(selected_rows(job, install["if"], event), expected)
 
     def test_stack_size_controls_run_once_per_machine_on_short_rows(self):
-        # (a PR's in the second variants worker; full runs' in dynany-optin-0, 535 s on x86-64 in run
-        # 52929148566, where scaling with them and the bounded Lean proofs took up to 863 s)
+        # (a PR's in the second variants worker; full runs' in gc-aot-2, 403 to 484 s on x86-64 without its
+        # former pytest steps: scaling with them and the bounded Lean proofs took up to 863 s, and
+        # dynany-optin-0 841 in run 52949927532)
         jobs = workflows()["ci.yml"]["jobs"]
         commands = ("test_runtime_thread.py", "test_stack_floor.py", "test_runtime_signatures.py")
         owners = {name: [step for step in job.get("steps", [])
@@ -705,7 +706,7 @@ class LimitTests(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertCountEqual(selected_rows(jobs["verification"], verification["if"], event),
                                       [] if event == "pull_request" else
-                                      [{"machine": machine, "group": "dynany-optin-0"} for machine in ("x86_64", "aarch64")])
+                                      [{"machine": machine, "group": "gc-aot-2"} for machine in ("x86_64", "aarch64")])
         self.assertIn("matrix.worker == 1", variants["if"])
         self.assertNotIn("continue-on-error", verification)
         self.assertNotIn("continue-on-error", variants)

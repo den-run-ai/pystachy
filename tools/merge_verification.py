@@ -21,13 +21,14 @@ import python_int_gate
 ROOT = Path(__file__).resolve().parent.parent
 SUITE_STEPS = {"tests-cpython", "tests-native-0", "tests-native-1", "tests-native-2",
                "tests-opt-off-0", "tests-opt-off-1", "tests-opt-off-2", "runtime-cache", "python-free-0",
-               "python-free-1", "python-free-2", "python-free-3", "python-free-4", "ubsan-0", "ubsan-1", "ubsan-2",
-               "ubsan-3", "ubsan-4", "ubsan-5", "gc-jit-0", "gc-jit-1", "gc-aot-0", "gc-aot-1", "gc-aot-2"}
+               "python-free-1", "python-free-2", "python-free-3", "python-free-4", "python-free-5", "ubsan-0",
+               "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5", "ubsan-6", "gc-jit-0", "gc-jit-1", "gc-aot-0",
+               "gc-aot-1", "gc-aot-2"}
 # Steps that run one of the disjoint shards of the corpus (tests/verify.sh shard_cases), and how many
 # shards their suite has: the name ends in the shard index.
 SHARDED_STEPS = {f"{suite}-{index}": count for suite, count in
-                 (("tests-native", 3), ("tests-opt-off", 3), ("python-free", 5),
-                  ("ubsan", 6), ("gc-ir", 4), ("gc-jit", 2), ("gc-aot", 3))
+                 (("tests-native", 3), ("tests-opt-off", 3), ("python-free", 6),
+                  ("ubsan", 7), ("gc-ir", 4), ("gc-jit", 2), ("gc-aot", 3))
                  for index in range(count)}
 # The PR profile keeps full native coverage in four JIT and four AOT quarters. Each alternate configuration runs
 # the common deterministic sample in one worker; these are not partial shards of the full gate.
@@ -606,7 +607,7 @@ def merge_reports(directory, groups, expected_commit=None, machine=None, subset=
             raise ValueError(f"{what} shards must cover the same full-suite check count as the corpus")
     # The shards of a GC suite, which runs in one mode, make as many as the corpus has in one mode
     # (sources.mode_checks), their stressed samples included, and hold as many cases as it does
-    # (sources.corpus_cases); the UBSan sixths, which run in both modes one at a time, twice as many.
+    # (sources.corpus_cases); the UBSan sevenths, which run in both modes one at a time, twice as many.
     mode_checks = reports[wanted[0]]["sources"]["mode_checks"]
     if profile == "pr":
         validate_pr_native_coverage(reports)

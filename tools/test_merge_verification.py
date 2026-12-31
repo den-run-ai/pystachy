@@ -452,11 +452,11 @@ class ContractTests(unittest.TestCase):
                       "python-int-optin"):
             self.assertNotIn(alias, groups)  # Compatibility aliases must not duplicate CI work.
         for group in ("gc-self", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-ir-3", "gc-jit-0", "gc-jit-1", "gc-aot-0", "gc-aot-1", "gc-aot-2",
-                      "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5", "python-free-0", "python-free-1",
-                      "python-free-2", "python-free-3", "python-free-4"):
+                      "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5", "ubsan-6", "python-free-0",
+                      "python-free-1", "python-free-2", "python-free-3", "python-free-4", "python-free-5"):
             self.assertEqual(groups[group], ["bootstrap", group])
         self.assertEqual(groups["runtime-cache"], ["bootstrap", "runtime-cache", "annotation-widening"])
-        for group in ("gc-aot-3", "gc-ir-4", "ubsan-6", "python-free-5"):
+        for group in ("gc-aot-3", "gc-ir-4", "ubsan-7", "python-free-6"):
             self.assertNotIn(group, groups)
         # a job for each half of the IR oracle, the first with its sample (together they neared 15
         # minutes)
@@ -496,8 +496,9 @@ class ContractTests(unittest.TestCase):
             self.assertEqual([step["name"] for step in result["steps"]], groups["all"])
             for group in ("opt-off-0", "opt-off-1", "opt-off-2", "gc-self", "gc-ir-0", "gc-ir-1", "gc-ir-2", "gc-ir-3", "gc-jit-0", "gc-jit-1",
                           "gc-aot-0", "gc-aot-1", "gc-aot-2", "hosted", "hosted-1", "native-0", "native-1", "native-2",
-                          "python-free-0", "python-free-1", "python-free-2", "python-free-3", "python-free-4", "ubsan-0", "ubsan-1",
-                          "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5", "runtime-cache", "contracts", "benchmarks",
+                          "python-free-0", "python-free-1", "python-free-2", "python-free-3", "python-free-4", "python-free-5",
+                          "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5", "ubsan-6", "runtime-cache",
+                          "contracts", "benchmarks",
                           "scaling", "dynany-optin-0", "dynany-optin-1", "dynany-optin-2",
                           *(f"python-int-optin-{index}" for index in range(merge.PYTHON_INT_SHARDS)),
                           *merge.BACKOUT_STEPS):
@@ -508,7 +509,7 @@ class ContractTests(unittest.TestCase):
                     merge.merge_reports(directory, groups, COMMIT)
                 path.write_text(original)
             for group in ("gc-jit-1", "gc-aot-0", "gc-aot-2", "native-0", "opt-off-1", "python-free-1",
-                          "python-free-2", "python-free-3", "python-free-4", "ubsan-0", "ubsan-4", "ubsan-5"):
+                          "python-free-2", "python-free-3", "ubsan-0", "ubsan-4", "ubsan-6"):
                 path = directory / f"verification-{group}" / "verification.json"
                 original = path.read_text()
                 for delta in (-1, 1):
@@ -550,7 +551,7 @@ class ContractTests(unittest.TestCase):
                     with self.subTest(suite_checks=suite), self.assertRaisesRegex(ValueError, error):
                         merge.merge_reports(directory, groups, COMMIT)
             # the shards of each GC suite make the checks of the corpus in one mode (sources.mode_checks),
-            # and the UBSan sixths twice as many
+            # and the UBSan sevenths twice as many
             for checks, error in ((11, "GC JIT shards must cover the same full-suite check count"), (10, None)):
                 for path in paths:
                     data = json.loads(path.read_text())
@@ -659,8 +660,8 @@ class ContractTests(unittest.TestCase):
     def test_full_partitions_preserve_every_corpus_case_and_check(self):
         corpus = hosted_corpus()
         self.assertTrue(corpus)
-        for suite, count, modes in (("python-free", 5, ["jit", "aot"]),
-                                     ("ubsan", 6, ["jit"]), ("coverage", 10, ["jit", "aot"])):
+        for suite, count, modes in (("python-free", 6, ["jit", "aot"]),
+                                     ("ubsan", 7, ["jit"]), ("coverage", 10, ["jit", "aot"])):
             with self.subTest(suite=suite):
                 if suite != "coverage":
                     self.assertEqual(merge.SHARDED_STEPS[f"{suite}-0"], count)
@@ -700,8 +701,8 @@ class ContractTests(unittest.TestCase):
                            lambda step: step.update(shard_count=str(step["shard_count"])),
                            lambda step: step.pop("shard_count")]
         for group in ("native-0", "native-1", "native-2", "opt-off-0", "opt-off-1", "opt-off-2",
-                      "python-free-0", "python-free-1", "python-free-2", "python-free-3", "python-free-4",
-                      "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5"):
+                      "python-free-0", "python-free-1", "python-free-2", "python-free-3", "python-free-4", "python-free-5",
+                      "ubsan-0", "ubsan-1", "ubsan-2", "ubsan-3", "ubsan-4", "ubsan-5", "ubsan-6"):
             mutations[group] = shard_mutations + [lambda step: step.update(passed=step["expected"] - 1),
                                                   lambda step: step.update(failed=1),
                                                   lambda step: step.pop("expected")]

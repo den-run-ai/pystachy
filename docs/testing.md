@@ -780,7 +780,7 @@ PR run's `tests-native-aot-*-times.log` artifacts (milliseconds and case).
 
 ### Full verification
 
-Pushes to `main` and manual runs execute all 49 verification groups on both Linux
+Pushes to `main` and manual runs execute all 51 verification groups on both Linux
 architectures, except the back-out checks, which run on x86-64 only. They provide the exact-commit evidence required for releases. Local groups build
 their own bootstrap; CI builds it once per architecture. Large upstream regex runs alongside
 benchmark correctness, and Lint checks CPython port preservation. The full groups are:
@@ -790,13 +790,13 @@ benchmark correctness, and Lint checks CPython port preservation. The full group
 | `hosted`, `hosted-1` | The CPython-hosted compiler against stage 2 on every corpus case, a half each (`tests-cpython` and `tests-cpython-1`): identical IR, messages and exit status (`tools/irsame.sh`). `hosted` also compares `check` results (`tools/irsame.sh --check`) and runs one case in 64 and a program of each hosted-driver path after the IR end to end, JIT and AOT. The x86-64 `hosted-1` job then checks generated native pytest runner parity. |
 | `native-0`, `native-1`, `native-2` | Three disjoint thirds of the native differential suite, JIT and AOT. |
 | `opt-off-0`, `opt-off-1`, `opt-off-2` | Three disjoint thirds of the native suite with IR optimizations disabled. |
-| `python-free-0` through `python-free-4` | Rebuild with no Python on `PATH`; five disjoint fifths of the suite with that compiler. |
-| `ubsan-0` through `ubsan-5` | Sanitized compiler/runtime; six disjoint sixths of the JIT/AOT suite. |
+| `python-free-0` through `python-free-5` | Rebuild with no Python on `PATH`; six disjoint sixths of the suite with that compiler. |
+| `ubsan-0` through `ubsan-6` | Sanitized compiler/runtime; seven disjoint sevenths of the JIT/AOT suite. |
 | `gc-self` | Collector-stressed self-compilation and identical-IR check. |
 | `gc-ir-0` through `gc-ir-3` | Four disjoint quarters of the corpus: the compiler collecting every 1,000 allocations gives stage 2's IR, messages and exit status for every case and stage 2's `check` results. Each quarter also compares `runtime.py`. The x86-64 jobs then each check a fifth of the Lean corpus; `gc-jit-1` checks the other. |
 | `gc-jit-0`, `gc-jit-1` | Two disjoint halves of the JIT suite with program GC stress, one case in 16 of each half with the compiler stressed too. Execution uses its own weighted partition, independently of the identity quarters. The x86-64 `gc-jit-0` job then runs runtime ABI, cache, GC and generated-code ASan controls. |
-| `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. `gc-aot-0` then runs the shared pytest example assertions. |
-| `dynany-optin-0` through `dynany-optin-2` | Three disjoint thirds of `tests/programs/`, opted into dynamic `Any`, compared with a fresh pinned-CPython oracle in JIT and AOT. `dynany-optin-0` then runs native thread-stack controls. |
+| `gc-aot-0`, `gc-aot-1`, `gc-aot-2` | Three disjoint thirds of the AOT suite with program GC stress, one case in 16 of each third with the compiler stressed too. `gc-aot-0` then runs the shared pytest example assertions, and `gc-aot-2` native thread-stack controls. |
+| `dynany-optin-0` through `dynany-optin-2` | Three disjoint thirds of `tests/programs/`, opted into dynamic `Any`, compared with a fresh pinned-CPython oracle in JIT and AOT. |
 | `python-int-optin-0` through `python-int-optin-2` | Three disjoint thirds of `tests/programs/`, opted into promoting ints, with a fresh pinned-CPython oracle in JIT and AOT and exact reviewed limitations. On x86-64, `python-int-optin-2` then runs the bounded Lean null/union proofs. |
 | `runtime-cache` | The cached runtime's rules with both compilers, the two runs side by side; annotation-widening parity with CPython, native JIT/AOT and focused GC checks; then native program-cache invalidation and execution. |
 | `contracts` | Runtime, IR, library and resource-bound checks, including 540 seeded dynamic-`Any` cases (90 typed/Any pairs) in JIT/AOT, normally and with program GC stress; independent steps run side by side. |
@@ -960,14 +960,14 @@ with no difference. It rejects GC suites without all four `gc-ir` quarters, even
 omits them. `tests/verify.sh gc-stress` still runs all GC checks locally with one bootstrap;
 `gc-ir` runs the four identity quarters, `gc-jit` those and the two JIT halves, and `gc-aot` the
 three AOT thirds.
-The native and opt-off suites run in thirds, Python-free in fifths, and UBSan in sixths
+The native and opt-off suites run in thirds, Python-free in sixths, and UBSan in sevenths
 (`tests/verify.sh`'s `shard_cases`). The gate requires each
 shard's identity and complete count, and that the shards together make as many checks as an
 unsharded suite: the JIT and AOT shards as many as `tests/verify.sh` counts in the whole corpus
 (each report's `sources.suite_checks`; opt-off's once per `PYSTACHY_OPT` setting), and the UBSan
-sixths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
-all three of their thirds, `python-free` rebuilds the compiler once and runs its five fifths,
-and `ubsan` builds the sanitized compiler once and runs its six sixths. Each such build is one
+sevenths, which run in each mode, twice `sources.mode_checks`. Locally, `native` and `opt-off` run
+all three of their thirds, `python-free` rebuilds the compiler once and runs its six sixths,
+and `ubsan` builds the sanitized compiler once and runs its seven sevenths. Each such build is one
 process at a time; in a group without `gc-self`, it starts as a background job right after the
 bootstrap, beside the group's earlier steps, and its first shard waits for it (in that step without
 `ps`). The shard's `seconds` then count the wait and its tests, and `rebuild_seconds` the build's
@@ -1013,7 +1013,9 @@ In [CI run 43263073296](https://github.com/den-run-ai/pystachy/actions/runs/4326
 full x86-64 UBSan jobs reached 13m14s and Python-free reached 12m57s, so UBSan moved to five
 shards and Python-free to four. In run 52929148566, UBSan fifths still took up to 13m24s and
 Python-free quarters 12m45s on slow runners, whose sanitized and Python-free rebuilds alone took
-329 and 278 s of each job: UBSan now uses six shards and Python-free five, retaining their
+329 and 278 s of each job, so UBSan moved to six shards and Python-free to five. In run
+52949927532 they still took up to 703 and 705 s, too close to the limit at the 1.8 times
+between runners that run showed: UBSan now uses seven shards and Python-free six, retaining their
 complete corpus and mode counts. The 15-minute job limit is unchanged.
 The CPython-hosted compiler is checked by identity rather than by executing its output again:
 `hosted` requires its IR (`rt` for `rtmode_*` cases, with the IR check on), every message and the

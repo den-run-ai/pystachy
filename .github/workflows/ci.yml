@@ -107,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' || '["x86_64","aarch64"]') }}
-        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","python-free-4","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","ubsan-5","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-ir-3","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7","backout-8","backout-9"]') }}
+        group: ${{ fromJSON(github.event_name == 'pull_request' && '["hosted","native-aot-0","native-aot-1","native-aot-2","native-aot-3","safety-0","safety-1","opt-in","contracts","gc-self","benchmarks"]' || '["hosted","hosted-1","native-0","native-1","native-2","opt-off-0","opt-off-1","opt-off-2","python-free-0","python-free-1","python-free-2","python-free-3","python-free-4","python-free-5","ubsan-0","ubsan-1","ubsan-2","ubsan-3","ubsan-4","ubsan-5","ubsan-6","gc-self","gc-ir-0","gc-ir-1","gc-ir-2","gc-ir-3","gc-jit-0","gc-jit-1","gc-aot-0","gc-aot-1","gc-aot-2","runtime-cache","dynany-optin-0","dynany-optin-1","dynany-optin-2","python-int-optin-0","python-int-optin-1","python-int-optin-2","contracts","benchmarks","scaling","backout-0","backout-1","backout-2","backout-3","backout-4","backout-5","backout-6","backout-7","backout-8","backout-9"]') }}
         # (the back-out checks compare the hosted frontend's IR and state, which no target changes:
         # x86-64 runs them alone, and the aarch64 merge leaves them out, merge_verification.X86_ONLY_GROUPS)
         exclude:
@@ -145,9 +145,9 @@ jobs:
         # New groups keep the full setup until their dependencies have been checked.
         run: |
           case "$VERIFY_GROUP" in
-            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0-4]|gc-self|gc-ir-[0123]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-9]|safety-0|opt-in)
+            hosted|hosted-1|native-[012]|native-aot-[0123]|opt-off-[012]|python-free-[0-5]|gc-self|gc-ir-[0123]|gc-jit-[01]|gc-aot-[012]|runtime-cache|dynany-optin-[012]|python-int-optin-[012]|contracts|scaling|backout-[0-9]|safety-0|opt-in)
               tools/setup.sh --minimal ;;
-            ubsan-[0-5]|safety-1) tools/setup.sh --sanitizer ;;
+            ubsan-[0-6]|safety-1) tools/setup.sh --sanitizer ;;
             *) tools/setup.sh --verify ;;
           esac
 
@@ -264,10 +264,11 @@ jobs:
         if: matrix.machine == 'aarch64' && matrix.group == 'opt-off-2'
         run: python3 -m unittest discover -s tools -p test_unwind_stop.py -v
 
-      # (PRs: the second variants worker, below; full runs: dynany-optin-0, 535 s on x86-64 in run
-      # 52929148566, since scaling with them and the Lean proofs took up to 863 s)
+      # (PRs: the second variants worker, below. Full runs: gc-aot-2, whose work without its former
+      # pytest steps took 403 to 484 s on x86-64 in runs 52929148566 to 52949927532; scaling with
+      # them and the Lean proofs took up to 863 s, and dynany-optin-0 841 in run 52949927532)
       - name: Native thread stack-size edge cases, the native stack's floor and ABI controls
-        if: matrix.group == 'dynany-optin-0'
+        if: matrix.group == 'gc-aot-2'
         run: |
           python3 -m unittest discover -s tools -p test_runtime_thread.py
           python3 -m unittest discover -s tools -p test_stack_floor.py

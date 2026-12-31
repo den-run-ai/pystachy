@@ -23,12 +23,12 @@
 #                  set back, or one made while it is built), keyed by the flags too, never left by a
 #                  failed build; ext's glue cached beside it; a run's own runtime while a tool is not
 #                  settled; PATH's rules
-#   python-free-0/-1/-2/-3/-4 PATH holds only symlinks to the LLVM tools, the linker and the POSIX tools
+#   python-free-0/-1/-2/-3/-4/-5 PATH holds only symlinks to the LLVM tools, the linker and the POSIX tools
 #                  that the driver and tests/run.sh call (no python3): the native compiler rebuilds
 #                  its runtime and itself, reproduces the same IR and passes the tests of the shard's
-#                  fifth of the corpus
-#   ubsan-0/-1/-2/-3/-4/-5 PYSTACHY_CFLAGS="$UBSAN" (private PYSTACHY_HOME, so a fresh runtime cache): the
-#                  compiler built that way reproduces the IR, and every test of the shard's sixth of the
+#                  sixth of the corpus
+#   ubsan-0/-1/-2/-3/-4/-5/-6 PYSTACHY_CFLAGS="$UBSAN" (private PYSTACHY_HOME, so a fresh runtime cache): the
+#                  compiler built that way reproduces the IR, and every test of the shard's seventh of the
 #                  corpus passes AOT-built with it and JIT-run on the sanitized runtime (lli gets the
 #                  UBSan runtime via LD_PRELOAD)
 #   check-ir       tools/check_ir.sh: the compiler's IR check (PYSTACHY_IRCHECK=1) and llvm-as accept the
@@ -162,7 +162,7 @@ ROOT=$(pwd)
 # this explicit profile and the independently reproduced sample; a PR report is never full evidence.
 PROFILE=${VERIFY_PROFILE:-full}
 case $PROFILE in
-  full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=5; UBSAN_SHARDS=6; OPTIN_SHARDS=3; BACKOUT_SHARDS=10 ;;
+  full) NATIVE_SHARDS=3; CONFIG_SHARDS=3; PYTHON_FREE_SHARDS=6; UBSAN_SHARDS=7; OPTIN_SHARDS=3; BACKOUT_SHARDS=10 ;;
   pr) NATIVE_SHARDS=4; CONFIG_SHARDS=1; PYTHON_FREE_SHARDS=1; UBSAN_SHARDS=1; OPTIN_SHARDS=1; BACKOUT_SHARDS=2 ;;
   *) echo "verify: unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
@@ -209,7 +209,7 @@ plan() {
     bootstrap) echo 'bootstrap' ;;
     # (in the order a run of all records them: the contracts' steps, as their lanes report them, after
     # the opt-in sweeps)
-    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 python-free-4 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 ubsan-5 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-ir-3 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9' ;;
+    all) echo 'bootstrap tests-cpython tests-cpython-1 tests-native-0 tests-native-1 tests-native-2 tests-opt-off-0 tests-opt-off-1 tests-opt-off-2 runtime-cache python-free-0 python-free-1 python-free-2 python-free-3 python-free-4 python-free-5 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 ubsan-5 ubsan-6 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-ir-3 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 benchmarks example-cli dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 annotation-widening check-ir runtime-table rtcheck re-fuzz dynany-fuzz re-probe rt-abi inherited-ast streaming ffi list-storage container-eq weakrefs box-slots file-buffers select-io dict-probes compile-limits jit-dead-code aot-dead-code unicode-audit scaling-0 scaling-1 backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9' ;;
     # (the IR oracle's halves have a job each: together they took 9.5 to 15.3 minutes of one job)
     hosted) echo 'bootstrap tests-cpython' ;;
     hosted-1) echo 'bootstrap tests-cpython-1' ;;
@@ -226,14 +226,16 @@ plan() {
     python-free-2) echo 'bootstrap python-free-2' ;;
     python-free-3) echo 'bootstrap python-free-3' ;;
     python-free-4) echo 'bootstrap python-free-4' ;;
-    python-free) echo 'bootstrap python-free-0 python-free-1 python-free-2 python-free-3 python-free-4' ;; # local alias (one rebuild for the five fifths)
+    python-free-5) echo 'bootstrap python-free-5' ;;
+    python-free) echo 'bootstrap python-free-0 python-free-1 python-free-2 python-free-3 python-free-4 python-free-5' ;; # local alias (one rebuild for the six sixths)
     ubsan-0) echo 'bootstrap ubsan-0' ;;
     ubsan-1) echo 'bootstrap ubsan-1' ;;
     ubsan-2) echo 'bootstrap ubsan-2' ;;
     ubsan-3) echo 'bootstrap ubsan-3' ;;
     ubsan-4) echo 'bootstrap ubsan-4' ;;
     ubsan-5) echo 'bootstrap ubsan-5' ;;
-    ubsan) echo 'bootstrap ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 ubsan-5' ;; # local alias (one sanitized build for the six sixths)
+    ubsan-6) echo 'bootstrap ubsan-6' ;;
+    ubsan) echo 'bootstrap ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 ubsan-5 ubsan-6' ;; # local alias (one sanitized build for the seven sevenths)
     gc-self) echo 'bootstrap gc-self' ;;
     gc-ir-0) echo 'bootstrap gc-ir-0' ;;
     gc-ir-1) echo 'bootstrap gc-ir-1' ;;
@@ -261,10 +263,10 @@ plan() {
     *) echo "verify: unknown group: $1" >&2; return 2 ;;
   esac
 }
-[ $# -le 1 ] || { echo 'usage: tests/verify.sh [all|hosted|hosted-1|native-0|native-1|native-2|native|opt-off-0|opt-off-1|opt-off-2|opt-off|python-free-0|python-free-1|python-free-2|python-free-3|python-free-4|python-free|ubsan-0|ubsan-1|ubsan-2|ubsan-3|ubsan-4|ubsan-5|ubsan|gc-self|gc-ir-0|gc-ir-1|gc-ir-2|gc-ir-3|gc-ir|gc-jit-0|gc-jit-1|gc-jit|gc-aot-0|gc-aot-1|gc-aot-2|gc-aot|gc-stress|runtime-cache|dynany-optin-0|dynany-optin-1|dynany-optin-2|dynany-optin|python-int-optin-0|python-int-optin-1|python-int-optin-2|python-int-optin|contracts|benchmarks|scaling|backout-0|backout-1|backout-2|backout-3|backout-4|backout-5|backout-6|backout-7|backout-8|backout-9|backout|--list]' >&2; exit 2; }
+[ $# -le 1 ] || { echo 'usage: tests/verify.sh [all|hosted|hosted-1|native-0|native-1|native-2|native|opt-off-0|opt-off-1|opt-off-2|opt-off|python-free-0|python-free-1|python-free-2|python-free-3|python-free-4|python-free-5|python-free|ubsan-0|ubsan-1|ubsan-2|ubsan-3|ubsan-4|ubsan-5|ubsan-6|ubsan|gc-self|gc-ir-0|gc-ir-1|gc-ir-2|gc-ir-3|gc-ir|gc-jit-0|gc-jit-1|gc-jit|gc-aot-0|gc-aot-1|gc-aot-2|gc-aot|gc-stress|runtime-cache|dynany-optin-0|dynany-optin-1|dynany-optin-2|dynany-optin|python-int-optin-0|python-int-optin-1|python-int-optin-2|python-int-optin|contracts|benchmarks|scaling|backout-0|backout-1|backout-2|backout-3|backout-4|backout-5|backout-6|backout-7|backout-8|backout-9|backout|--list]' >&2; exit 2; }
 GROUP=${1:-all}
 if [ "$GROUP" = --list ]; then
-  groups='all bootstrap hosted hosted-1 native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 python-free-4 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 ubsan-5 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-ir-3 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9'
+  groups='all bootstrap hosted hosted-1 native-0 native-1 native-2 opt-off-0 opt-off-1 opt-off-2 python-free-0 python-free-1 python-free-2 python-free-3 python-free-4 python-free-5 ubsan-0 ubsan-1 ubsan-2 ubsan-3 ubsan-4 ubsan-5 ubsan-6 gc-self gc-ir-0 gc-ir-1 gc-ir-2 gc-ir-3 gc-jit-0 gc-jit-1 gc-aot-0 gc-aot-1 gc-aot-2 runtime-cache dynany-optin-0 dynany-optin-1 dynany-optin-2 python-int-optin-0 python-int-optin-1 python-int-optin-2 contracts benchmarks scaling backout-0 backout-1 backout-2 backout-3 backout-4 backout-5 backout-6 backout-7 backout-8 backout-9'
   [ "$PROFILE" != pr ] || groups='all bootstrap hosted native-aot-0 native-aot-1 native-aot-2 native-aot-3 safety-0 safety-1 opt-in contracts gc-self benchmarks'
   for g in $groups; do
     printf '%s %s\n' "$g" "$(plan "$g")"
@@ -576,8 +578,8 @@ start_gc_self
 # bootstrap is. Unless gc-self runs (its bound wants its CPU to itself), each starts here as a
 # background job, beside the steps before its own, which keep every other CPU busy; its step waits for
 # it. Without bgjobs, or beside gc-self, each runs in its step. Each writes its status to a file.
-pf_wanted() { want python-free-0 || want python-free-1 || want python-free-2 || want python-free-3 || want python-free-4; }
-ub_wanted() { want ubsan-0 || want ubsan-1 || want ubsan-2 || want ubsan-3 || want ubsan-4 || want ubsan-5; }
+pf_wanted() { want python-free-0 || want python-free-1 || want python-free-2 || want python-free-3 || want python-free-4 || want python-free-5; }
+ub_wanted() { want ubsan-0 || want ubsan-1 || want ubsan-2 || want ubsan-3 || want ubsan-4 || want ubsan-5 || want ubsan-6; }
 tool() { # tool NAME [DIR]: symlink NAME into $NP, from DIR if given, else from $PATH
   for d in $2 $(echo "$PATH" | tr ':' ' '); do
     [ -x "$d/$1" ] && [ ! -d "$d/$1" ] && { ln -s "$d/$1" "$NP/$1"; return 0; }
@@ -832,7 +834,7 @@ fi
 
 # ---- python-free: the native compiler and the tests with only LLVM + POSIX tools on PATH
 # The compiler is rebuilt once (python_free_build, above, as a background job where it could start
-# early); each shard runs its quarter of the corpus with it.
+# early); each shard runs its sixth of the corpus with it.
 if pf_wanted; then
 PB=$V/python-free-build.log
 if [ -n "$pfpid" ]; then
@@ -844,7 +846,7 @@ else
 fi
 read -r built py pf_seconds < "$V/python-free.status" || { built=0; py=true; pf_seconds=0; }
 pft=$(ls "$NP" | while read -r t; do printf '"%s", ' "$t"; done | sed 's/, $//')
-for shard in 0 1 2 3 4; do
+for shard in 0 1 2 3 4 5; do
   want python-free-$shard || continue
   # (the first shard's time includes the rebuild, or what of it was left when the steps before it ended:
   # rebuild_seconds is the rebuild's own)
@@ -870,7 +872,7 @@ fi
 
 # ---- ubsan: sanitized runtime in every program, the compiler included
 # The sanitized compiler is built once (ubsan_build, above, as a background job where it could start
-# early); each shard runs its fifth of the corpus in both modes.
+# early); each shard runs its seventh of the corpus in both modes.
 if ub_wanted; then
 UB=$V/ubsan-build.log
 if [ -n "$ubpid" ]; then
@@ -879,7 +881,7 @@ else
   ubs=$(now); ubsan_build > "$UB" 2>&1
 fi
 read -r built ub_seconds < "$V/ubsan.status" || { built=0; ub_seconds=0; }
-for shard in 0 1 2 3 4 5; do
+for shard in 0 1 2 3 4 5 6; do
   want ubsan-$shard || continue
   # (the first shard's time includes the sanitized build, or what of it was left when the steps before
   # it ended: rebuild_seconds is the build's own)
@@ -1567,7 +1569,7 @@ sources = {str(p): {"lines": p.read_bytes().count(b"\n"),
                     "sha256": hashlib.sha256(p.read_bytes()).hexdigest()} for p in paths}
 # (suite_checks: the checks of the whole corpus in JIT and AOT, which the shards of each such suite
 # make together; mode_checks: its checks in one mode, which the shards of each GC suite make with
-# their samples, and the UBSan sixths once in each mode)
+# their samples, and the UBSan sevenths once in each mode)
 # (corpus_cases and syntax_cases: the cases tests-cpython, and the gc-ir quarters together, compile
 # with both compilers, and those they check with both; all of them counted in tests/corpus.sh's corpus)
 cases = [Path(p) for p in Path(os.environ["CORPUS_LIST"]).read_text().splitlines()]
