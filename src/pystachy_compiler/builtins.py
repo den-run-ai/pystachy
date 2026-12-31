@@ -227,6 +227,17 @@ def dict_keywords(self, args: list[Node], want: str, resultsoft: bool = False) -
     return self.expr(mk("dictstar", "", line, kids), want, resultsoft=resultsoft)
 
 
+def flat_tuple(t: Node) -> list[Node]:
+    # the items of tuple display t, those of the tuple displays among them in their place
+    out: list[Node] = []
+    for x in t.kids:
+        if x.kind == "tuple":
+            out += flat_tuple(x)
+        else:
+            out.append(x)
+    return out
+
+
 def dict_merge(self, args: list[Node], want: str, resultsoft: bool) -> Val:
     # dict(source, k=v, **d), as dict_keywords, with a ** of a dict d (of str keys, or an optional
     # one: CPython's TypeError for None), which calls.py's dict_dstar sends here: CPython
@@ -999,6 +1010,18 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             return self.dyn_isinst(v, args[1])  # (by its box's type: dynamic.py)
         if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and self.exc_classes(args[1]):
             return self.exc_isinst(v, args[1])
+        if (v.t == "exc" or (v.t in self.classes and self.classes[v.t].exc != "")) and args[1].kind == "tuple":
+            # (a tuple of exception classes and other types, (bytes, BaseException, type): the
+            # others decide by v's type alone, as for a tuple of them only; where they decide
+            # nothing, the exception classes are tested as without them)
+            flat = flat_tuple(args[1])  # (CPython's isinstance() takes nested tuples' items too)
+            excs = [x for x in flat if self.exc_classes(x)]
+            others = [x for x in flat if not self.exc_classes(x)]
+            decided = self.isinst(v.t, mk("tuple", "", args[1].line, others)) if len(excs) > 0 and len(others) > 0 else -1
+            if decided == 1:
+                return Val("true", "bool")
+            if decided == 0:
+                return self.exc_isinst(v, excs[0] if len(excs) == 1 else mk("tuple", "", args[1].line, excs))
         if v.t == "opt[exc]" and self.exc_classes(args[1]):
             # (__exit__'s exception, which may be None: not an instance)
             e0 = self.cur
