@@ -123,14 +123,10 @@ and a Protocol value
 variables, names that `del` or the end of an `except ... as` clause unbinds, a
 name's binding that a value of another type ends
 ([#2164](https://github.com/den-run-ai/pystachy/issues/2164),
-[lib_weakref_bound_rebind.py](../tests/programs/library/lib_weakref_bound_rebind.py)) are
-not kept: once code no longer reads them, their objects may be collected before CPython would
-collect them. A suspended generator keeps its bound locals, as CPython's frame does, until it
-finishes, is closed or is destroyed
-([#2154](https://github.com/den-run-ai/pystachy/issues/2154),
-[lib_weakref_generator_local.py](../tests/programs/library/lib_weakref_generator_local.py)); a
-binding that a later statement of the generator replaces or deletes is not kept across the
-yields before that statement, as for a function's binding above. A binding of a
+[lib_weakref_bound_rebind.py](../tests/programs/library/lib_weakref_bound_rebind.py)) and
+a generator function's locals
+([#2154](https://github.com/den-run-ai/pystachy/issues/2154)) are not kept: once code no longer reads them,
+their objects may be collected before CPython would collect them. A binding of a
 generator or an iterator is kept like any other, and a finished generator or an exhausted
 iterator holds nothing, as CPython's
 ([lib_weakref_iterator_done.py](../tests/programs/library/lib_weakref_iterator_done.py)). An

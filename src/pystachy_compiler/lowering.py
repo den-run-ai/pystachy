@@ -255,16 +255,11 @@ def gen_keep_bindings(self) -> list[IFn]:
     # them there (op keep, as Go's runtime.KeepAlive): a value live at the return is live, in a
     # register or spilled to the stack, at every call before it, and its loop phis carry it. A
     # program that makes no weak reference and takes no id() of an Any value keeps nothing.
-    # Runtime mode's functions keep nothing: no Python binding is theirs. A generator function
-    # keeps them where it finishes (gen.ret, #2154), by its slots' addresses: a slot that keep
-    # names stays in memory, its coroutine's frame, which the collector scans while the generator
-    # is suspended, and holds the binding until a rebinding or del changes it; once finished,
-    # closed or destroyed, release_frame clears that frame, as CPython clears a finished frame,
-    # and no register holds a copy of the object for the keep (a parameter that no slot holds is
-    # kept by its value, as a function's is). A
-    # binding of a generator or an iterator is kept as any other: a finished generator's frame and
-    # an exhausted iterator (lib/_pystachy_iterators.py) hold nothing, as CPython's. (The
-    # functions it changed: finalize_program verifies them.)
+    # Runtime mode's functions keep nothing: no Python binding is theirs. Nor does a generator
+    # function yet: its locals are kept to its end by #2154. A binding of a generator or an
+    # iterator is kept as any other: a finished generator's frame (release_frame) and an exhausted
+    # iterator (lib/_pystachy_iterators.py) hold nothing, as CPython's. (The functions it changed:
+    # finalize_program verifies them.)
     out: list[IFn] = []
     if self.rtmode or (len(self.weakcls) == 0 and len(self.idseen) == 0):
         return out
@@ -272,7 +267,7 @@ def gen_keep_bindings(self) -> list[IFn]:
     every = "id" in self.idseen  # (any object's address may be taken)
     collects = FXBIT["A"] | FXBIT["U"]
     for fn in self.fns:
-        if fn.fx & collects == 0 and not (fn.fx & FXBIT["R"] != 0 and len(fn.tries) > 0):
+        if fn.f.gen or (fn.fx & collects == 0 and not (fn.fx & FXBIT["R"] != 0 and len(fn.tries) > 0)):
             continue
         # (a local's slot, or under id() its identity box's; not the compiler's own slots, and not
         # those of names whose bindings end before a return: IFn.unkept, nor an old slot whose
@@ -308,20 +303,10 @@ def gen_keep_bindings(self) -> list[IFn]:
         clear_retired(fn, slots)
         for b in fn.blocks:
             last = b.code[len(b.code) - 1] if len(b.code) > 0 else None
-            if last is None or not (last.op == "ret" or last.op == "ret.none" or (fn.f.gen and last.op == "gen.ret")):
+            if last is None or not (last.op == "ret" or last.op == "ret.none"):
                 continue
             code: list[Ins] = b.code[: len(b.code) - 1]
             for s in slots:
-                if fn.f.gen:
-                    # (a generator keeps the slot itself, which then stays in its coroutine's frame
-                    # rather than in registers: no load of the object, whose register a later
-                    # prologue could copy onto the stack once the generator has finished and
-                    # cleared its frame, where the collector would find it, #2154)
-                    keep = Ins("keep", "", "")
-                    keep.line = last.line
-                    keep.a = [Val(slot_register(s), "&" + s.t)]
-                    code.append(keep)
-                    continue
                 load = Ins("mem.load", s.t, "")
                 load.line = last.line
                 load.a = [Val(slot_register(s), "&" + s.t)]
