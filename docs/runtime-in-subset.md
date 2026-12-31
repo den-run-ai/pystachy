@@ -89,7 +89,7 @@ they were split from, byte for byte. Each part is a run of the single file's sec
 
 | Part | Sections |
 |---|---|
-| `numbers.py` | Scalar `math`, checked integer arithmetic, the `math` module's integer functions, `any`, `all` and the sums, `math.fsum`, `math.prod`, `math.hypot`, `math.dist` and `math.fma` |
+| `scalars.py` | Scalar `math`, checked integer arithmetic, the `math` module's integer functions, `any`, `all` and the sums, `math.fsum`, `math.prod`, `math.hypot`, `math.dist` and `math.fma` |
 | `text.py` | str methods, `os.path`'s string functions, the hashes of strs and ints, `str(i)` and `int(s, base)`, formatting |
 | `bytes.py` | bytes, and a UTF-8 file's decoding |
 | `lists.py` | Lists, counted tuples and the sort |
@@ -101,7 +101,11 @@ they were split from, byte for byte. Each part is a run of the single file's sec
 
 The parts share one namespace. A part imports each name it uses from another part
 (`from runtime_py.NAME import f, g`), for ruff and for readers; the compiler and CPython skip
-those imports. [`tools/split_runtime.py`](../tools/split_runtime.py) holds the table of parts and
+those imports, which form cycles, so no part can be imported by itself: tools load the runtime
+through `load()` of `tools/rt_cpython/rt_heap.py`, or read it as one text through
+`whole_runtime()` of `tools/split_runtime.py`. The compiler reads a part beside `runtime.py`
+only, never through `PYSTACHY_PATH`, and no part is named as a standard-library module, which it
+would hide where `runtime_py/` is on `sys.path`. [`tools/split_runtime.py`](../tools/split_runtime.py) holds the table of parts and
 their sections, writes `runtime.py` and each part's header (its docstring and imports) from it,
 and joins the parts back into one file (`--join`). Put a new function in the section of its
 subject; after adding a section to the table or using a name of another part, run

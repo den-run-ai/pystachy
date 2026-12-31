@@ -14,12 +14,15 @@ The rules for the parts: functions, imports and docstrings only (nothing runs mo
 classes; no bools in a pys_* signature; and a function may not use the operation it implements
 (math.gcd() inside pys_m_gcd would call itself). The parts share one namespace: each imports the
 names it uses from another part, imports that the compiler and CPython skip, for ruff and for
-readers. tools/split_runtime.py writes this file and each part's docstring and imports from its
-table of sections; run it with --fix after adding a section or using a name of another part.
-CPython can run the runtime too (tools/rt_cpython/rt_heap.py's load() reads the parts into one
-module), where its strs hold bytes (as pystachy.py reads source files, as Latin-1).
+readers. So no part can be imported by itself, by CPython or a tool: those imports form cycles,
+and each part's code needs the others' names in its own namespace. CPython runs the runtime as
+tools/rt_cpython/rt_heap.py's load() reads it, the parts into one module, where its strs hold bytes
+(as pystachy.py reads source files, as Latin-1); a tool that reads the code as one text takes
+tools/split_runtime.py's whole_runtime(). That tool writes this file and each part's docstring and
+imports from its table of sections; run it with --fix after adding a section or using a name of
+another part.
 """
-from runtime_py.numbers import *
+from runtime_py.scalars import *
 from runtime_py.text import *
 from runtime_py.bytes import *
 from runtime_py.lists import *

@@ -12,7 +12,7 @@ sections; run it with --fix after adding a section or using a name of another pa
 """
 import _rt
 
-from runtime_py.numbers import pys_range_len
+from runtime_py.scalars import pys_range_len
 from runtime_py.text import pys_int_str, pys_str_contains
 from runtime_py.lists import (
     pys_alloc, pys_alloc_atomic, pys_dyn_big, pys_list_append, pys_list_append_identity,

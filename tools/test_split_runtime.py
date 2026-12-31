@@ -105,7 +105,21 @@ class Fixture(unittest.TestCase):
     def test_a_name_defined_in_two_parts_fails(self):
         with open(self.path("strs"), "a", encoding="latin-1") as f:
             f.write("\n\ndef pys_m_degrees(x: float) -> float:\n    return x\n")
-        self.assertIn("pys_m_degrees is defined twice: in numbers and in strs", split.check(self.root))
+        self.assertIn("pys_m_degrees is defined twice: in scalars and in strs", split.check(self.root))
+
+    def test_a_part_named_as_a_standard_library_module_fails(self):
+        # (numbers is one: a script run from inside runtime_py/ would import the part instead)
+        parts = list(split.PARTS)
+        try:
+            split.PARTS[0] = ("numbers",) + split.PARTS[0][1:]
+            self.assertIn("PARTS: 'numbers' is a standard-library module's name, which a part would hide where runtime_py/ is on sys.path",
+                          split.check(self.root))
+            split.PARTS.append(split.PARTS[1])
+            self.assertIn("PARTS: the part 'text' is given twice", split.table_problems())
+        finally:
+            split.PARTS[:] = parts
+        self.assertEqual(split.table_problems(), [])
+        self.assertFalse({name for name, _, _ in split.PARTS} & sys.stdlib_module_names)
 
     def test_the_split_of_the_joined_file_writes_the_tree(self):
         joined = split.join_files(split.read_tree(self.root))

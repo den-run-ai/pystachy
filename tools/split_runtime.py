@@ -31,9 +31,11 @@ PARTS_DIR = "runtime_py"  # (not runtime/: an editor resolves the package runtim
 
 # The parts, in order: (file name, title, the titles of its sections in order). Sections never
 # move between parts out of order: reading the parts in this order gives the functions in the
-# order of the single file, so that the runtime's IR stays byte-identical.
+# order of the single file, so that the runtime's IR stays byte-identical. No part is named as a
+# standard-library module (numbers is one): a script run from inside runtime_py/ has it first on
+# sys.path, where such a part would hide the module.
 PARTS: list[tuple[str, str, list[str]]] = [
-    ("numbers", "Numbers", [
+    ("scalars", "Scalars and integers", [
         "scalar math (native ABI, no heap allocations)",
         "checked integer arithmetic and unsigned range arithmetic",
         "the math module's integer functions",
@@ -101,10 +103,13 @@ The rules for the parts: functions, imports and docstrings only (nothing runs mo
 classes; no bools in a pys_* signature; and a function may not use the operation it implements
 (math.gcd() inside pys_m_gcd would call itself). The parts share one namespace: each imports the
 names it uses from another part, imports that the compiler and CPython skip, for ruff and for
-readers. tools/split_runtime.py writes this file and each part's docstring and imports from its
-table of sections; run it with --fix after adding a section or using a name of another part.
-CPython can run the runtime too (tools/rt_cpython/rt_heap.py's load() reads the parts into one
-module), where its strs hold bytes (as pystachy.py reads source files, as Latin-1).
+readers. So no part can be imported by itself, by CPython or a tool: those imports form cycles,
+and each part's code needs the others' names in its own namespace. CPython runs the runtime as
+tools/rt_cpython/rt_heap.py's load() reads it, the parts into one module, where its strs hold bytes
+(as pystachy.py reads source files, as Latin-1); a tool that reads the code as one text takes
+tools/split_runtime.py's whole_runtime(). That tool writes this file and each part's docstring and
+imports from its table of sections; run it with --fix after adding a section or using a name of
+another part.
 """
 '''
 
@@ -231,9 +236,27 @@ def manifest():
     return RUNTIME_DOC + "".join(f"from {PARTS_DIR}.{name} import *\n" for name, _, _ in PARTS)
 
 
+def table_problems():
+    # what is wrong with PARTS itself: a name that is no identifier, a standard-library module's
+    # name, or a name or section given twice
+    problems = []
+    names = [name for name, _, _ in PARTS]
+    titles = [t for _, _, ts in PARTS for t in ts]
+    for name in names:
+        if not name.isidentifier() or not name.isascii():
+            problems.append(f"PARTS: {name!r} is no module name")
+        elif name in sys.stdlib_module_names:
+            problems.append(f"PARTS: {name!r} is a standard-library module's name, which a part would hide where runtime_py/ is on sys.path")
+    problems += [f"PARTS: the part {n!r} is given twice" for n in sorted({n for n in names if names.count(n) > 1})]
+    problems += [f"PARTS: the section {t!r} is given twice" for t in sorted({t for t in titles if titles.count(t) > 1})]
+    return problems
+
+
 def build(bodies, modules):
     # runtime.py and each part, from each part's code (its sections' text) and the modules that
     # the runtime imports: {path relative to the root: text}
+    if table_problems():
+        raise SplitError("\n".join(table_problems()))
     defs = {}
     for i, body in enumerate(bodies):
         for n in defined(body, PARTS[i][0]):
@@ -392,8 +415,10 @@ def expected(files):
 
 
 def check(root):
+    problems = table_problems()
+    if problems:
+        return problems
     files = read_tree(root)
-    problems = []
     if manifest_parts(files["runtime.py"], "runtime.py") != [name for name, _, _ in PARTS]:
         problems.append("runtime.py does not include PARTS's parts, in order")
     try:
