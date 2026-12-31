@@ -1,0 +1,7 @@
+b'AB'
+bytearray(b'AB')
+b'AB'
+b'AB'
+ValueError __len__() should return >= 0
+done
+[exit 0]

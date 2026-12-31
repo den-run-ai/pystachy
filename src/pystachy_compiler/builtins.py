@@ -2982,7 +2982,7 @@ def gen_as_list(self, v: Val, name: str, into: Val | None = None, kind: str = ""
         # (the generator its __iter__ just made, which a loop over it owns, as the call that made
         # it is the last: closed where an exception leaves the loop, owned_node)
         node = self.owned_node(items) if into is not None and is_gen(items.t) else None
-        if name == "list" or name == "sorted" or name == "extend" or name == "tuple":
+        if name == "list" or name == "sorted" or name == "extend" or name == "tuple" or name == "bytes":
             self.obj_len_hint(v, f"{name}()")
         if into is not None and self.obj_into(items, into, kind, fill, node):
             return Val("null", "None")

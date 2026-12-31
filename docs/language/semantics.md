@@ -629,11 +629,12 @@ exception propagates.
 `__iter__` runs once before the loop, and `__next__` once per item. A comprehension also calls
 the iterator's own `__iter__`, as CPython 3.13 does. `any()`, `all()`, `sum()`, `min()`,
 `max()` and `in` take items as they come; `list()`, `tuple()`, `sorted()`, `str.join()` and
-`set()` take them all first. `list()`, `tuple()`, `sorted()`, `list.extend()` and a list or
-tuple display's `*x` call the iterable's `__len__`, if present, as a length hint, also that of an
-object a protocol value holds ([test](../../tests/programs/classes/obj_len_hint_protocol.py),
-[displays](../../tests/programs/classes/obj_len_hint_star.py)); a slice assignment and a starred
-assignment target do not, as in CPython.
+`set()` take them all first. `list()`, `tuple()`, `sorted()`, `list.extend()`, `bytes()` and a
+list or tuple display's `*x` call the iterable's `__len__`, if present, as a length hint, also
+that of an object a protocol value holds
+([test](../../tests/programs/classes/obj_len_hint_protocol.py),
+[displays](../../tests/programs/classes/obj_len_hint_star.py)); a slice assignment, a starred
+assignment target and `bytearray()` do not, as in CPython.
 These consumers ignore `TypeError` (including subclasses) from that optional hint, but
 preserve other exceptions and a negative length's `ValueError`. Direct `len()` calls and
 exceptions from iteration still propagate normally.
