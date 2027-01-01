@@ -1042,6 +1042,22 @@
       "issue": "https://github.com/den-run-ai/pystachy/issues/907"
     },
     {
+      "case": "tests/programs/library/lib_enum_intenum_to_bytes.py",
+      "mode": "jit",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/library/lib_enum_intenum_to_bytes.py:24: error: expected int, got Op (a member of Op is no promoting int: use its .value)",
+      "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
+      "case": "tests/programs/library/lib_enum_intenum_to_bytes.py",
+      "mode": "aot",
+      "category": "unsupported-storage",
+      "diagnostic": "tests/programs/library/lib_enum_intenum_to_bytes.py:24: error: expected int, got Op (a member of Op is no promoting int: use its .value)",
+      "reason": "A location annotated int that is given an IntEnum or IntFlag member holds an int | member union, but where ints promote it holds promoting ints, which no union with an object holds: the member is rejected, as before.",
+      "issue": "https://github.com/den-run-ai/pystachy/issues/907"
+    },
+    {
       "case": "tests/programs/library/lib_enum_int_records.py",
       "mode": "jit",
       "category": "unsupported-storage",
