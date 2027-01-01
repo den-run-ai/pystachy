@@ -19,6 +19,7 @@ from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import (
     BIG,
+    BIGOPT,
     EXCBASES,
     GENCLEAN,
     GENCLOSEC,
@@ -514,6 +515,13 @@ def gen_gen_ret(self, v: Val) -> None:
     i = Ins("gen.ret", "", "")
     if v.t == BIG:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
+    elif v.t == BIGOPT:
+        # (an int | None where ints promote: its box as it is, a promoting int's past 64 bits,
+        # which the reader takes so, gen_returned; to_slot would narrow it to a 64-bit int's)
+        p = Ins("slot.pack", "*" + BIGOPT, "")
+        p.a = [v]
+        self.put(p, 1)
+        i.a = [Val(tmpname(p.r[0]), "%slot")]
     elif v.t != "None":
         i.a = [Val(self.to_slot(v), "%slot")]
     if v.t != "None" and return_identity(v.t, self.idhere()):
