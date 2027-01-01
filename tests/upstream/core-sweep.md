@@ -222,12 +222,11 @@ The baseline's only such method is the unseeded
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891`; add another only with runs that
 show it varying.
 
-The [v0.15.0 baseline](core-baseline.txt) holds 918 `PASS`, 35 `DIFFERS` and one `UNSTABLE`
-method. Its gate passes the census reports of v0.15.0, v0.15.0-rc.1 and v0.15.0-alpha.3 and
-fails v0.14.0's (exit status 3), which lacks the 176 gains. The
-[v0.14.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.15.0/tests/upstream/core-baseline.txt)
-held 742 `PASS` methods; its gate reported for v0.15.0 only the
-[eleven methods](#v0140-to-v0150) that v0.14.0 rejected and v0.15.0 runs to a difference.
+The [v0.15.1 baseline](core-baseline.txt) holds 956 `PASS`, 35 `DIFFERS` and one `UNSTABLE`
+method. Its gate passes the census reports of v0.15.1 and of its release branch's head before
+the merge, and fails v0.15.0's (exit status 3), which lacks the 38 gains. The
+[v0.15.0 baseline](https://github.com/den-run-ai/pystachy/blob/v0.15.1/tests/upstream/core-baseline.txt)
+held 918 `PASS` methods; its gate passed v0.15.1 with [no method lost](#v0150-to-v0151).
 
 ### v0.6.0-alpha.2 to v0.7.0-alpha.1
 
@@ -535,6 +534,30 @@ The other 24 differences are unchanged. The unseeded
 `MersenneTwister_TestBasicOps.test_randrange_bug_1590891` differed with promoting integers
 in every run here. The release binaries of v0.15.0-alpha.3 (`36e2365e`) and v0.15.0-rc.1
 (`7b0139d8`) gave v0.15.0's outcome for every method.
+
+### v0.15.0 to v0.15.1
+
+The checksum-verified Linux x86-64 release binaries at `639695b7` (v0.15.0) and
+`3b26099d` (v0.15.1), each with its shipped library, ran in JIT mode with LLVM 18.1.3
+on the extractor, selection and qualification file of the v0.12.0 to v0.13.0 census.
+Both reproduced all 5,905 methods, which still passed CPython 3.13.18.
+
+| JIT outcome on the same 5,905 methods | v0.15.0 | v0.15.1 |
+| --- | ---: | ---: |
+| Matching, including promoting integers | 918 | 956 |
+| Matching only with promoting integers | 9 | 9 |
+| Compile rejection | 4,952 | 4,914 |
+| Runtime difference | 35 | 35 |
+| Timeout | 0 | 0 |
+
+No method stopped matching, and none newly runs to a difference. The 38 gains follow two
+fixes. v0.15.0 rejected 37 methods in `test_csv` because a file had no `seek()` method;
+text files now have `seek()` and `tell()`
+([#2299](https://github.com/den-run-ai/pystachy/issues/2299)). `BoolTest.test_from_bytes`
+in `test_bool` needed `bool.from_bytes()`
+([#2300](https://github.com/den-run-ai/pystachy/issues/2300)). The 35 differences are
+v0.15.0's. A local build of the release branch's head before the merge (`4a0d01f7`) gave
+v0.15.1's outcome for every method.
 
 ### Delivered programs
 

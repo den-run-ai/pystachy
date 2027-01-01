@@ -1,6 +1,6 @@
-# Methods of the 5,905-method selection that v0.15.0 passed (PASS, a match or a promoting-integer match)
+# Methods of the 5,905-method selection that v0.15.1 passed (PASS, a match or a promoting-integer match)
 # or ran with a different result (DIFFERS). UNSTABLE is unseeded and varies between runs; see core-sweep.md.
-# v0.15.0 (639695b7b): checksum-verified Linux x86-64 release binary, JIT, LLVM 18.1.3; CPython 3.13.18;
+# v0.15.1 (3b26099d8): checksum-verified Linux x86-64 release binary, JIT, LLVM 18.1.3; CPython 3.13.18;
 # qualified.json SHA-256 4181efaf26a347ef.
 PASS Lib/test/test_augassign.py AugAssignTest.testBasic
 PASS Lib/test/test_augassign.py AugAssignTest.testSequences
@@ -32,6 +32,7 @@ PASS Lib/test/test_bool.py BoolTest.test_boolean
 PASS Lib/test/test_bool.py BoolTest.test_callable
 PASS Lib/test/test_bool.py BoolTest.test_complex
 PASS Lib/test/test_bool.py BoolTest.test_format
+PASS Lib/test/test_bool.py BoolTest.test_from_bytes
 PASS Lib/test/test_bool.py BoolTest.test_isinstance
 PASS Lib/test/test_bool.py BoolTest.test_issubclass
 PASS Lib/test/test_bool.py BoolTest.test_str
@@ -144,6 +145,35 @@ PASS Lib/test/test_copy.py TestCopy.test_exceptions
 PASS Lib/test/test_copyreg.py CopyRegTestCase.test_bool
 PASS Lib/test/test_coroutines.py CoroutineTest.test_func_15
 PASS Lib/test/test_coroutines.py CoroutineTest.test_func_17
+PASS Lib/test/test_csv.py KeyOrderingTest.test_ordering_for_the_dict_reader_and_writer
+PASS Lib/test/test_csv.py TestArrayWrites.test_double_write
+PASS Lib/test/test_csv.py TestArrayWrites.test_float_write
+PASS Lib/test/test_csv.py TestArrayWrites.test_int_write
+PASS Lib/test/test_csv.py TestDialectExcel.test_dubious_quote
+PASS Lib/test/test_csv.py TestDialectExcel.test_empty_fields
+PASS Lib/test/test_csv.py TestDialectExcel.test_inline_quote
+PASS Lib/test/test_csv.py TestDialectExcel.test_inline_quotes
+PASS Lib/test/test_csv.py TestDialectExcel.test_lone_quote
+PASS Lib/test/test_csv.py TestDialectExcel.test_newlines
+PASS Lib/test/test_csv.py TestDialectExcel.test_quote_and_quote
+PASS Lib/test/test_csv.py TestDialectExcel.test_quote_fieldsep
+PASS Lib/test/test_csv.py TestDialectExcel.test_quoted
+PASS Lib/test/test_csv.py TestDialectExcel.test_quoted_nl
+PASS Lib/test/test_csv.py TestDialectExcel.test_quoted_quote
+PASS Lib/test/test_csv.py TestDialectExcel.test_quoted_quotes
+PASS Lib/test/test_csv.py TestDialectExcel.test_quotes
+PASS Lib/test/test_csv.py TestDialectExcel.test_quotes_and_more
+PASS Lib/test/test_csv.py TestDialectExcel.test_simple
+PASS Lib/test/test_csv.py TestDialectExcel.test_simple_writer
+PASS Lib/test/test_csv.py TestDialectExcel.test_single
+PASS Lib/test/test_csv.py TestDialectExcel.test_single_quoted_quote
+PASS Lib/test/test_csv.py TestDialectExcel.test_single_writer
+PASS Lib/test/test_csv.py TestDialectExcel.test_singlequoted
+PASS Lib/test/test_csv.py TestDialectExcel.test_singlequoted_left_empty
+PASS Lib/test/test_csv.py TestDialectExcel.test_singlequoted_right_empty
+PASS Lib/test/test_csv.py TestDialectExcel.test_space_and_quote
+PASS Lib/test/test_csv.py TestDialectUnix.test_simple_reader
+PASS Lib/test/test_csv.py TestDialectUnix.test_simple_writer
 PASS Lib/test/test_csv.py TestDictFields.test_dict_reader_fieldnames_accepts_list
 PASS Lib/test/test_csv.py TestDictFields.test_dict_reader_fieldnames_is_optional
 PASS Lib/test/test_csv.py TestDictFields.test_dict_writer_fieldnames_accepts_list
@@ -151,14 +181,22 @@ PASS Lib/test/test_csv.py TestDictFields.test_typo_in_extrasaction_raises_error
 PASS Lib/test/test_csv.py TestDictFields.test_write_field_not_in_field_names_ignore
 PASS Lib/test/test_csv.py TestDictFields.test_write_field_not_in_field_names_raise
 PASS Lib/test/test_csv.py TestDictFields.test_write_multiple_dict_rows
+PASS Lib/test/test_csv.py TestDictFields.test_write_simple_dict
 PASS Lib/test/test_csv.py TestDictFields.test_writeheader_return_value
+PASS Lib/test/test_csv.py TestUnicode.test_unicode_read
+PASS Lib/test/test_csv.py TestUnicode.test_unicode_write
 PASS Lib/test/test_csv.py Test_Csv.test_read_delimiter
 PASS Lib/test/test_csv.py Test_Csv.test_read_eol
 PASS Lib/test/test_csv.py Test_Csv.test_read_escape
 PASS Lib/test/test_csv.py Test_Csv.test_read_linenum
 PASS Lib/test/test_csv.py Test_Csv.test_read_nul
 PASS Lib/test/test_csv.py Test_Csv.test_read_space_delimiter
+PASS Lib/test/test_csv.py Test_Csv.test_roundtrip_escaped_unquoted_newlines
+PASS Lib/test/test_csv.py Test_Csv.test_roundtrip_quoteed_newlines
+PASS Lib/test/test_csv.py Test_Csv.test_write_bigfield
+PASS Lib/test/test_csv.py Test_Csv.test_write_escape
 PASS Lib/test/test_csv.py Test_Csv.test_write_lineterminator
+PASS Lib/test/test_csv.py Test_Csv.test_write_quoting
 PASS Lib/test/test_dataclasses/__init__.py TestEq.test_eq_field_by_field
 PASS Lib/test/test_dataclasses/__init__.py TestEq.test_eq_nan_field
 PASS Lib/test/test_dataclasses/__init__.py TestEq.test_eq_type_check
