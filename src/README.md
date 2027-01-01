@@ -42,7 +42,8 @@ produce ASTs; import qualification supplies module records. `Gen.program` calls
 `typed_program` to prepare declarations, discover reachable specializations,
 analyze effects, optimize and finalize typed IR. `lower_program` then builds an
 [`IRModule`](pystachy_compiler/ir_module.py) from the finalized tables, serializes
-LLVM through it and consumes the function bodies; the driver selects JIT
+LLVM through it and consumes the function bodies, releasing the syntax of those
+it compiled (`release_bodies`); the driver selects JIT
 execution, AOT linking or extension output. Each generator owns its stage state, and a failed
 stage cannot be resumed. The driver creates fresh state for inference retries.
 The [pipeline contracts](../docs/typed-ir.md#pipeline) describe these boundaries.

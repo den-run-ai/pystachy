@@ -1,7 +1,7 @@
 """Optimizations component of the self-hosting Pystachy compiler."""
 from __future__ import annotations
 from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, CheckFailed, check_begin, check_end, check_found, dynamic_program, fail, int_lists, int_program, ircheck_mode
-from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, rename_loops, tmp_number, tmpname, one_num
+from src.pystachy_compiler.ir import NONUMS, Blk, IFn, Ins, Lookup, Loop, Val, Values, cast_number, real_n, real_ops, rename_loops, slot_register, tmp_number, tmpname, one_num
 from src.pystachy_compiler.ircheck import EffectSummaries
 from src.pystachy_compiler.specs import CANON_DEPTH, FXALL, FXBIT, LOOKUPS, NONEVAR, OPTW, REACH
 from src.pystachy_compiler.utils import is_list, is_opt, is_tuple, is_union, umembers
@@ -333,6 +333,8 @@ def gen_recursionscope(self) -> int:
         base.r = one_num(fn.n)
         fn.blocks[0].code.insert(at + 1, base)
         for b in fn.blocks:
+            if not any_return(b.code):
+                continue  # (no list for a block without a return: #1181)
             code: list[Ins] = []
             for i in b.code:
                 if i.op == "ret" or i.op == "ret.none":
@@ -411,6 +413,13 @@ def gen_preds(self, fn: IFn) -> dict[str, list[int]]:
             add_pred(pl, h, j)
     return pl
 
+def any_return(code: list[Ins]) -> bool:
+    for i in code:
+        if i.op == "ret" or i.op == "ret.none":
+            return True
+    return False
+
+
 def add_pred(pl: dict[str, list[int]], l: str, j: int) -> None:
     # (gen_preds: block j branches to block l, which the list of l's predecessors gets once)
     ps = pl[l]
@@ -451,7 +460,7 @@ def gen_charslots(self, fn: IFn) -> int:
     # the work per function and skip suspendable frames and exception regions.
     if self.rtmode or fn.coro or fn.f.cmpops or fn.tries or real_n(fn) > 512 or len(fn.blocks) > 128:
         return 0
-    slots = {f"%{s.s or 'h'}.{s.r[0]}": s for s in fn.slots if s.k == 0 and s.t == "str"}
+    slots = {slot_register(s): s for s in fn.slots if s.k == 0 and s.t == "str"}
     if not slots:
         return 0
     size = 0
@@ -1515,7 +1524,7 @@ def gen_unionslots(self, fn: IFn) -> int:
                 uses[i.a[k].v].append([j, x, k])
     split: dict[str, Ins] = {}  # a slot that splits: its address -> its slot
     for s in cands:
-        addr = f"%{s.s or 'h'}.{s.r[0]}"
+        addr = slot_register(s)  # (k 0: a plain slot's register)
         ok = addr in uses
         for u in uses.get(addr, []):
             i = fn.blocks[u[0]].code[u[1]]
@@ -1651,7 +1660,7 @@ def gen_unionslots(self, fn: IFn) -> int:
     rename_loops(fn, ren)
     for j in range(len(packed)):
         packed[j].v = packs[j]
-    fn.slots = [s for s in fn.slots if s.k != 0 or f"%{s.s or 'h'}.{s.r[0]}" not in split]  # (its flag stays)
+    fn.slots = [s for s in fn.slots if s.k != 0 or slot_register(s) not in split]  # (its flag stays)
     gone = 1
     while gone > 0:
         # (what nothing uses any more, of what these ops make)
@@ -2080,7 +2089,7 @@ def gen_nullcheck(self, fn: IFn) -> int:
     slots: dict[str, int] = {}
     for s in fn.slots:
         if s.k == 0:
-            slots[f"%{s.s or 'h'}.{s.r[0]}"] = 0
+            slots[slot_register(s)] = 0  # (its register: made once, not for each pass)
     for j in range(nb):
         code = fn.blocks[j].code
         for x in range(len(code)):

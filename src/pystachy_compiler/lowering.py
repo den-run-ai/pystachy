@@ -713,7 +713,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             o.append(f"  {tmpname(i.r[0])} = load i64, ptr @pys_recursion_state, !tbaa !{TBAA_DEPTH}")
         else:
             ll = self.rtfns[i.s].ll
-            c = self.invoke(f"call {ll[0]} @pys.{i.s}({', '.join([ll[j + 1] + ' ' + i.a[j].v for j in range(len(i.a))])})", i)
+            c = self.invoke(f"call {ll[0]} @pys.{i.s}({', '.join([f'{ll[j + 1]} {i.a[j].v}' for j in range(len(i.a))])})", i)
             o.append("  " + c if ll[0] == "void" else f"  {tmpname(i.r[0])} = {c}")
             if i.s == "recursion.enter":
                 self.llvm.entries = True
@@ -726,7 +726,7 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
             # items (values), which no other type can reach (an open hole is not one of these)
             f = self.rtfns[self.runtime("pys_list_new_atomic" if i.s == "list.new" else "pys_dict_new_atomic")]
         ll = f.ll
-        vs = [ll[j + 1] + " " + i.a[j].v for j in range(len(i.a))]
+        vs = [f"{ll[j + 1]} {i.a[j].v}" for j in range(len(i.a))]  # (one str each, not two: #1181)
         if i.k > 0 and (i.s == "dict.new" or i.s == "set.new"):
             # the key kind of a dict (the element kind of a set) created empty: what its first
             # use showed (0 if nothing did; refine made a tuple key's descriptor a string constant),
@@ -745,23 +745,23 @@ def gen_lower_ins(self, fn: IFn, i: Ins) -> None:
         o.append("  " + c if ll[0] == "void" else f"  {tmpname(i.r[0])} = {c}")
     elif op == "call" and i.s in self.rdpass and fn.f.ll in self.rdpass:
         # (closed recursion: a call within the cycle gives the callee's body this function's depth)
-        c = self.invoke(f"call {lt(i.t)} @r.{i.s[1:]}({', '.join([lt(v.t) + ' ' + v.v for v in i.a] + ['i64 ' + fn.rdepth])})", i)
+        c = self.invoke(f"call {lt(i.t)} @r.{i.s[1:]}({', '.join([f'{lt(v.t)} {v.v}' for v in i.a] + ['i64 ' + fn.rdepth])})", i)
         o.append("  " + c if i.t == "None" else f"  {tmpname(i.r[0])} = {c}")
     elif op == "call" and len(i.r) == 1 and f"{fn.f.ll} {tmpname(i.r[0])}" in self.vcalls:
         # the slots of the tuple a function returns, by value, to tuple.loads alone (tupleret)
         agg = vagg(self.vrets[i.s], i.s in self.vconst)
-        args = ", ".join([lt(v.t) + " " + v.v for v in i.a])
+        args = ", ".join([f"{lt(v.t)} {v.v}" for v in i.a])
         inline = " alwaysinline" if i.x == "inline" else ""
         o.append(f"  {tmpname(i.r[0])} = {self.invoke(f'call {agg} @v.{i.s[1:]}({args}){inline}', i)}")
         self.llvm.function.vaggs[tmpname(i.r[0])] = agg
     elif op == "call":
         # (alwaysinline: listguard's copy of its callee's only call, which LLVM would inline)
         inline = " alwaysinline" if i.x == "inline" else ""
-        c = self.invoke(f"call {lt(i.t)} {i.s}({', '.join([lt(v.t) + ' ' + v.v for v in i.a])}){inline}", i)
+        c = self.invoke(f"call {lt(i.t)} {i.s}({', '.join([f'{lt(v.t)} {v.v}' for v in i.a])}){inline}", i)
         o.append("  " + c if i.t == "None" else f"  {tmpname(i.r[0])} = {c}")
     elif op == "icall":
         # a Callable's code (operand 0), called with its env and the arguments
-        c = self.invoke(f"call {lt(i.t)} {i.a[0].v}({', '.join([lt(v.t) + ' ' + v.v for v in i.a[1:]])})", i)
+        c = self.invoke(f"call {lt(i.t)} {i.a[0].v}({', '.join([f'{lt(v.t)} {v.v}' for v in i.a[1:]])})", i)
         o.append("  " + c if i.t == "None" else f"  {tmpname(i.r[0])} = {c}")
     elif op == "init":
         o.append("  " + self.invoke(f"call void @init.{i.s}()", i))
@@ -1010,14 +1010,13 @@ def gen_eh_ir(self, fn: IFn) -> None:
 
 
 def gen_lower_scalar(self, i: Ins) -> None:
+    # (each line one str, as every other op's: #1181)
     a = i.a[0]
     if i.op == "scalar.bin":
-        s = i.s + (" " + i.x if i.x != "" else "") + " " + lt(a.t) + " " + a.v
-        if len(i.a) == 2:
-            s += ", " + i.a[1].v
+        two = len(i.a) == 2
+        self.llvm.out.append(f"  {tmpname(i.r[0])} = {i.s}{' ' if i.x != '' else ''}{i.x} {lt(a.t)} {a.v}{', ' if two else ''}{i.a[1].v if two else ''}")
     elif i.op == "scalar.cast":
-        s = i.s + " " + lt(a.t) + " " + a.v + " to " + lt(i.t)
+        self.llvm.out.append(f"  {tmpname(i.r[0])} = {i.s} {lt(a.t)} {a.v} to {lt(i.t)}")
     else:
-        s = ("fcmp" if a.t == "float" else "icmp") + " " + i.s + " " + lt(a.t) + " " + a.v + ", " + i.a[1].v
-    self.llvm.out.append(f"  {tmpname(i.r[0])} = {s}")
+        self.llvm.out.append(f"  {tmpname(i.r[0])} = {'fcmp' if a.t == 'float' else 'icmp'} {i.s} {lt(a.t)} {a.v}, {i.a[1].v}")
 

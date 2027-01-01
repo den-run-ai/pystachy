@@ -39,7 +39,7 @@ from src.pystachy_compiler.analysis import (
 from src.pystachy_compiler.diagnostics import FILES, LINES, MODDUNDERS, Rejoin, dynamic_program, int_lists, where
 from src.pystachy_compiler.dynamic import DYN, DYNINT, DYNTESTED, XCMP, boxed_list_items, bytearray_byte, comparison_record_write, comparison_storage_key, dyn_number, number_type, written_bound
 from src.pystachy_compiler.frames import Frame, IterArg
-from src.pystachy_compiler.ir import Blk, Ins, Val, label_number, tmpname, one_num
+from src.pystachy_compiler.ir import Blk, Ins, Val, address_type, label_number, tmpname, one_num
 from src.pystachy_compiler.symbols import Closure, FnInfo
 from src.pystachy_compiler.names import ENUMCLASSES, local_class, own_name, owner, short
 from src.pystachy_compiler.specs import BIG, BIGOPT, BYTEARRAYC, COMPLEXC, HELD, INERT_DECOS, LATE, LATECELL, NONEVAR, NONE_ITEM, OPTTYPES, PYBUILTINS, RANGEC, RANGES, STALE, UNSUPPORTED, is_excname
@@ -149,7 +149,7 @@ def gen_load_name(self, name: str) -> Val:
                 return Val("null", "None")
         if name in self.owned and not self.appending:
             self.mem_store(Val(self.owned[name], "&int"), Val("0", "int"))  # (what reads it may keep it: str_append)
-        r = self.mem_load(Val(self.lreg[name], "&" + t)).v
+        r = self.mem_load(Val(self.lreg[name], address_type(t))).v
         if (name == self.selfname or (name in self.curfn.nnp and self.may_decline(self.curfn))) and name not in self.compvars:
             # (and, in a comparison method that may return NotImplemented, a parameter whose
             # object is known not to be None, which it may pass on: to super().__eq__(other))
@@ -168,7 +168,7 @@ def gen_load_name(self, name: str) -> Val:
                 # not survive the cache write or another closure reading the cell.
                 return self.dyn_unbox(Val(val.idfrom, "dyn"), self.narrowed[name]).identity(val)
             val = self.narrow_val(val, self.narrowed[name])  # known not to be None here, or a member
-        if HELD + name in self.narrowed and val.t in self.classes and self.derives(self.narrowed[HELD + name], val.t):
+        if val.t in self.classes and HELD + name in self.narrowed and self.derives(self.narrowed[HELD + name], val.t):
             val.held = self.narrowed[HELD + name]  # (the class of the object an assignment gave it: specs.py's HELD)
         return val
     self.read_ahead(name)
@@ -1229,7 +1229,9 @@ def gen_modchk(self, n: Node) -> None:
     # done flag, which is set from the start of the code and cleared if the code raises
     if n.kind == "attr":
         self.modchk(n.kids[0])  # builtin attributes and calls bypass expr() of their module
-    for c in n.mchk.split(";") if n.mchk != "" else []:
+    if n.mchk == "":
+        return  # (most reads: no list to go through, #1181)
+    for c in n.mchk.split(";"):
         p = c.split(" ")
         if p[2] == "E":
             # After a fresh import a bare read would return the module, not

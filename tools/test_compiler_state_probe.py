@@ -314,6 +314,49 @@ class StateProbeTests(unittest.TestCase):
     def test_restart_rewinds_known_globals_and_uses_fresh_gen(self):
         self.restart_contract(driver.compile_program)
 
+    def test_rejoin_after_lowering_released_the_tree_loads_again(self):
+        # A pass whose lowering released the bodies of the loaded tree (pipeline.release_bodies)
+        # leaves no tree for the next pass to reuse: a Rejoin then loads the program again, where
+        # one before lowering reuses the load (restart_contract)
+        loads = []
+        generations = []
+
+        class FakeLoader:
+            def __init__(self, dirs):
+                pass
+
+            def program(self, path, source):
+                loads.append(path)
+                return source
+
+        test = self
+
+        class FakeGen:
+            def __init__(self):
+                self.admitted_named = False
+                self.admitted_here = False
+                self.newhints = {}
+                self.newx = {}
+                self.newwant = {}
+                self.gtypes = {}
+                generations.append(self)
+
+            def program(self, source):
+                test.assertEqual(driver.RELEASED, [False])
+                if len(generations) == 1:
+                    driver.RELEASED[0] = True
+                    raise Rejoin()
+                return "clean pass"
+
+        saved = (driver.LAMBDAS[:], driver.WRITES[:], driver.WRITING[:], driver.RELEASED[:])
+        try:
+            with patch.dict(driver.compile_program.__globals__, Gen=FakeGen, Loader=FakeLoader):
+                self.assertEqual(driver.compile_program("released.py", "", [], ""), "clean pass")
+            self.assertEqual(loads, ["released.py", "released.py"])
+            self.assertEqual(len(generations), 2)
+        finally:
+            driver.LAMBDAS[:], driver.WRITES[:], driver.WRITING[:], driver.RELEASED[:] = saved
+
     def ctypes_link_restart_contract(self, compile_fn, prefix):
         # Exercise the real CDLL lowering and ffi.load_library builtin, including
         # an unused library: no @extern declaration can mask its link requirement.

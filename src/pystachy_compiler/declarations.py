@@ -130,9 +130,9 @@ def gen_ctype(self, base: str, ts: list[str], canon: bool = True) -> str:
     # tuple's items and the int | None of one (BIGOPT), whose box holds it; a tuple's int | None is
     # an opt[int]
     if base == "tuple":
-        ts = [x.replace(BIGOPT, "opt[int]") for x in ts]
+        ts = [x.replace(BIGOPT, "opt[int]") if BIGOPT in x else x for x in ts]
     elif not (base == "opt" and ts == [BIG]):
-        ts = [x.replace(BIG, "int") for x in ts]
+        ts = [x.replace(BIG, "int") if BIG in x else x for x in ts]  # (no copy of a type without one, #1181)
     if int_lists() and (base == "callable" or "callable[" in "".join(ts)):
         # (but for a Callable's parameters and result that are ints or int | None, in a program
         # whose containers hold promoting ints: promoting ints, one signature in every module and
@@ -157,7 +157,7 @@ def gen_ctype(self, base: str, ts: list[str], canon: bool = True) -> str:
         size += len(t)
         if size > TYPE_SIZE:
             self.err(f"type representation exceeds {TYPE_SIZE} bytes; simplify the type or annotate template parameters")
-    t = base + "[" + ",".join(ts) + "]"
+    t = f"{base}[{','.join(ts)}]"
     # Allocation and slot accesses derive a tuple's layout from its type string.
     # Reject a broken serialization before either can use a different item count.
     if base == "tuple" and targs(t) != ts:

@@ -11,7 +11,7 @@ from src.pystachy_compiler.ir import slot_register
 from src.pystachy_compiler.specs import NONE_ITEM, NONEVAR, OP_OPERAND_TYPES, OP_RESULT_TYPE, OP_TEMPS
 from src.pystachy_compiler.frames import Frame
 from src.pystachy_compiler.syntax import shared
-from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, labelname, rename_loops, tmpname, one_num, value_definitions
+from src.pystachy_compiler.ir import Blk, Data, IFn, Ins, Val, labelname, pointee_type, rename_loops, tmpname, one_num, value_definitions
 from src.pystachy_compiler.specs import BIGOPT, CHECKED, EMPTYFS, LIST_READS, LIST_WRITES, NARROWED, PATH_OPS, RTL, RTPTR, RTRECORDS, RTSYM, STR_HEADER_SIZE, TEXT_OPS
 from src.pystachy_compiler.unions import FLOATAT, MEMBERAT
 from src.pystachy_compiler.utils import (
@@ -34,7 +34,7 @@ from src.pystachy_compiler.utils import (
     rt_open,
     rt_operand_order,
     rt_subst,
-    rt_words,
+    rt_var_at,
     rtsym,
     same_kind,
     selem,
@@ -355,7 +355,7 @@ def gen_mem_load(self, a: Val) -> Val:
     # Read a native value through its typed address &T. LLVM alone selects its spelling.
     if not a.t.startswith("&"):
         fail(f"internal error: mem.load through {a.v} of type {a.t}, which is no address", 0)
-    i = Ins("mem.load", a.t[1:], "")
+    i = Ins("mem.load", pointee_type(a.t), "")
     i.a = [a]
     self.put(i, 1)
     if a.v.startswith("@g.") and placeholder(a.t):
@@ -532,7 +532,8 @@ def gen_rt(self, name: str, ret: str, args: list[str], x: str = "", t: str = "")
     i.x = x
     for j in range(len(args) if ok else 0):
         sp = args[j].find(" ")
-        ok = ok and args[j][:sp] == ll[j + 1]
+        # (its type as ll's, read in place: no slice of each argument, #1181)
+        ok = ok and (args[j][:sp] == ll[j + 1] if sp < 0 else sp == len(ll[j + 1]) and args[j].startswith(ll[j + 1]))
         v = args[j][sp + 1 :]
         i.a.append(Val(v, ts[j + 1]))
         if ts[j + 1] == "#":
@@ -613,8 +614,8 @@ def open_type(t: str, rt: bool, classes: dict[str, bool]) -> bool:
         return True
     if not rt_generic(t):
         return False
-    for w in rt_words(t):
-        if w in RT_VARS and (rt or w not in classes):
+    for j in range(len(t)):
+        if rt_var_at(t, j) and (rt or t[j] not in classes):
             return True
     return False
 
