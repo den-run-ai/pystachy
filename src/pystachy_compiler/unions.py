@@ -33,7 +33,9 @@ def gen_object_union(self, t: str) -> bool:
     # objects and files alone a reference member (complex | C), as optional() and union_type say
     if bfamily(self, t) != "":
         return True
-    ms = umembers(unopt(t)) if is_union(unopt(t)) else []
+    if not is_union(unopt(t)):
+        return False  # (no members: no lists, #1181)
+    ms = umembers(unopt(t))
     refs = [m for m in ms if m == "file" or (m in self.classes and m != COMPLEXC)]
     return 0 < len(refs) < len(ms) and all([m in refs or m in ["int", "float", "bool", "str"] for m in ms])
 
@@ -838,6 +840,8 @@ def gen_path_void(self) -> None:
 def gen_cell_void(self, names: dict[str, bool]) -> None:
     # code may run here that lets the functions owning a closure's variables names bind them
     # again: what a test narrowed each to is stale (specs.py's STALE), its reads take its own type
+    if len(names) == 0 or len(self.narrowed) == 0:
+        return  # (at most calls: no list, #1181)
     hit = [nm for nm in names if nm in self.narrowed]
     if len(hit) > 0:
         self.narrowed = dict(self.narrowed)
@@ -1191,8 +1195,9 @@ def gen_stable(self, s: str) -> str:
 def gen_fnkey(self, f: FnInfo) -> str:
     # function f's key for joins: its module, its def's line, its class and name and, for a
     # template's instance, its argument types (see stable)
-    k = f"{f.mod}:{f.node.line}:{self.stable(f.cls)}.{f.name}"
-    return k + "(" + self.stable(f.ikey) + ")" if f.inst else k
+    if f.inst:
+        return f"{f.mod}:{f.node.line}:{self.stable(f.cls)}.{f.name}({self.stable(f.ikey)})"
+    return f"{f.mod}:{f.node.line}:{self.stable(f.cls)}.{f.name}"
 
 
 def field_home(self, ci: ClassInfo, name: str) -> ClassInfo:

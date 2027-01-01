@@ -85,7 +85,9 @@ class GenericStateTests(unittest.TestCase):
 
     def test_lexical_bindings_belong_to_each_function_specialization(self):
         source = (ROOT / "tests/programs/generics/generic_lexical_bindings.py").read_text()
-        status, _, messages, generations = self.compile(source)
+        # (the tree as discovery left it: lowering releases the bodies, pipeline.release_bodies)
+        with patch("src.pystachy_compiler.pipeline.release_bodies"):
+            status, _, messages, generations = self.compile(source)
         self.assertEqual(status, 0, messages)
         g = generations[-1]
         instances = list(g.funcs["nested"].insts.values())

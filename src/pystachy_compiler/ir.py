@@ -5,19 +5,20 @@ from src.pystachy_compiler.symbols import FnBuild, FnInfo
 
 
 class Val:
+    # (its bools last, sharing a word: 88 bytes, not 96, #1181)
     def __init__(self, v: str, t: str):
         self.v = v
         self.t = t
         self.infer_from = ""  # direct recursive call whose inferred return still defaults to None
-        self.lit = False  # a numeric literal's own value, as gen_expr made it (dyn_box: its constant box)
         self.idslot = ""  # the box slot of the int or float variable it was read from (dyn_box: idbox)
         self.idheld = ""  # the box that slot held then, null where it held none yet (dyn_id_read)
         self.idgen = 0  # the stores into that slot that the compiler had emitted then (idstores)
         self.idcounter = ""  # local binding generation slot (possibly selected by a phi)
         self.idversion = ""  # that slot's generation at the read
-        self.idexact = False  # private call-result slot is null or this exact numeric object
         self.idfrom = ""  # the box of the Any value that an int or float was read from (dyn_box)
         self.held = ""  # the class, derived from t, of the object a local's read gives (held_class)
+        self.lit = False  # a numeric literal's own value, as gen_expr made it (dyn_box: its constant box)
+        self.idexact = False  # private call-result slot is null or this exact numeric object
 
     def identity(self, source: Val) -> Val:
         # A representation-only extraction keeps the binding that owns its number.
@@ -361,6 +362,7 @@ SLOT_NAMES: dict[str, dict[int, str]] = {}
 PARAMS: list[str] = []
 PARAM_IDS: list[str] = []
 ADDRESSES: dict[str, str] = {}
+POINTEES: dict[str, str] = {}
 
 
 def slot_register(i: Ins) -> str:
@@ -399,6 +401,14 @@ def address_type(t: str) -> str:
     if t not in ADDRESSES:
         ADDRESSES[t] = "&" + t
     return ADDRESSES[t]
+
+
+def pointee_type(t: str) -> str:
+    # u, the type of what an address of type t (&u) holds, made once: a load's result type,
+    # which its op then holds (#1181)
+    if t not in POINTEES:
+        POINTEES[t] = t[1:]
+    return POINTEES[t]
 
 
 class Blk:

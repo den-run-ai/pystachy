@@ -18,6 +18,13 @@ from src.pystachy_compiler.utils import disjoint_keys  # noqa: E402
 
 
 class ConcreteComparisonTests(unittest.TestCase):
+    def setUp(self):
+        # (these ask the finished Gen of a compilation, which reads its methods' bodies: as
+        # discovery left them, as lowering releases them, pipeline.release_bodies)
+        released = patch("src.pystachy_compiler.pipeline.release_bodies")
+        released.start()
+        self.addCleanup(released.stop)
+
     def compile(self, count, body="return self.items == other.items", fields="self.items = [3]", extra="", own_fields="self.items = [3]"):
         source = ("# pystachy: dynamic-any\nfrom typing import Any\n"
                   "class Strict:\n    def __init__(self):\n        " + own_fields.replace("\n", "\n        ") + "\n"

@@ -4,6 +4,8 @@ from src.pystachy_compiler.diagnostics import MAXNEST, TOODEEP, fail
 
 
 class Node:
+    # (its fields in this order: the words first, then the bools, which share the last word, so
+    # that each node is 88 bytes, not 104, of which every collection scans each word: #1181)
     def __init__(self, kind: str, s: str, line: int, kids: list[Node] | None = None):
         self.kind = kind
         self.s = s
@@ -13,7 +15,6 @@ class Node:
         self.tpsource = ""  # a def/class's type-parameter spellings, when lexical mangling changes them
         self.line = line
         self.kids: list[Node] = kids if kids is not None else []  # (mk's: no list made to replace)
-        self.chk = False  # a variable read that may find the variable unassigned
         # An import binding that may be unbound: "<its flag> <name> <L (a local) or G>" (see
         # Loader.import_binds); G may carry an attribute read in a handler hiding that import.
         # E reads the exception instead. M checks a source module attribute and I a from-import of it.
@@ -26,12 +27,13 @@ class Node:
         # reads first, so that the read is checked as one of C (Gen.fl_expr); else ""
         self.outer = ""
         self.depth = 1  # levels of nodes from this one down, as mk counted them
+        self.memo = 0  # where Gen.dmemo remembers facts of this node for its statement, + 1 (Gen.dyn_memo)
+        self.chk = False  # a variable read that may find the variable unassigned
         self.made = False  # a name the compiler makes (a comprehension's variable or f-string helper)
         # a read of a variable of the function around an inlined generator expression, from that
         # expression's own scope (gen_listcomp): where it is unbound, CPython's NameError for a
         # free variable rather than UnboundLocalError
         self.free = False
-        self.memo = 0  # where Gen.dmemo remembers facts of this node for its statement, + 1 (Gen.dyn_memo)
         # a tuple display that the source writes (the parser's, not one the compiler makes):
         # CPython's compiler makes one of literals a constant of its module (Gen.tuple_const)
         self.src = False
@@ -77,6 +79,9 @@ class Write:
 
 WRITING: list[bool] = [False]
 WRITES: list[Write] = []
+# the attempt's lowering released the bodies of the tree its loader built (pipeline.release_bodies):
+# no attempt after it may start from that tree, which the driver loads again
+RELEASED: list[bool] = [False]
 NOWRITE = Node("", "", 0, [])  # (a Write's node where it records none)
 
 

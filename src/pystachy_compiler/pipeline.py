@@ -10,12 +10,13 @@ import sys
 from src.pystachy_compiler.callbacks import specialize_callbacks
 from src.pystachy_compiler.diagnostics import IRCHECK_ERROR, IRCHECK_OFF, IRCHECK_WARN, check_found, fail, ircheck_mode
 from src.pystachy_compiler.interfaces import Iface
-from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, OPERANDS, one_nums_intact, operands_intact
+from src.pystachy_compiler.ir import NOLABELS, NONUMS, NOVALS, OPERANDS, IFn, one_nums_intact, operands_intact
 from src.pystachy_compiler.ircheck import gen_checked
 from src.pystachy_compiler.module import Mod
 from src.pystachy_compiler.names import RENAMED
 from src.pystachy_compiler.optimizations import call_counts
-from src.pystachy_compiler.syntax import NOKIDS, Node
+from src.pystachy_compiler.symbols import FnBuild
+from src.pystachy_compiler.syntax import NOKIDS, RELEASED, WRITES, Node, put_kids
 from src.pystachy_compiler.utils import fxs, safepoint, timing_end, timing_start
 
 
@@ -271,12 +272,30 @@ def gen_finalize_program(self) -> None:
     self.pipeline.complete("finalize")
 
 
+def release_bodies(fns: list[IFn]) -> None:
+    # What lowering reads no more of the frontend's work, released before it lowers the first
+    # function, so that no collection while it runs marks it (#1181): the statements of the
+    # bodies the program compiled (lowering reads a def's line, and an extern's parameters and
+    # result, its kids 0 and 1), the log that could undo the attempt's writes into its tree,
+    # and each function's build state (IFn.build). Of the compiler's own 1.14 million nodes,
+    # 0.75 million go. An attempt after this one loads the program again (syntax.RELEASED)
+    RELEASED[0] = True
+    done = FnBuild()
+    for fn in fns:
+        d = fn.f.node
+        if d.kind == "def" and len(d.kids) > 2 and len(d.kids[2].kids) > 0:
+            put_kids(d.kids[2], NOKIDS)
+        fn.build = done
+    WRITES.clear()
+
+
 def gen_lower_program(self) -> str:
     self.pipeline.begin("lower")
     phase = "runtime" if self.rtmode else "program"
     started = timing_start()
     # (lowering reads the finalized module, not the frontend: ir_module.py)
     m = self.ir_module()
+    release_bodies(m.fns)
     for fn in m.fns:
         m.lower(fn)
         # its LLVM text is all that is left to print: its IR goes (its summary, IFn.fx, stays)

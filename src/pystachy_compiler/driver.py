@@ -20,7 +20,7 @@ from src.pystachy_compiler.runtime_parts import runtime_parts
 from src.pystachy_compiler.source_lines import PROGRAM, SourceLines, wanted
 from src.pystachy_compiler.specs import JIT_INLINE, JOINS, LIBS, LINKDL, MODULES, OPTS, PLATFORM
 from src.pystachy_compiler.symbols import FnInfo
-from src.pystachy_compiler.syntax import LAMBDAS, WRITES, WRITING, Node, mk, put_kid, undo_writes, undo_writes_to
+from src.pystachy_compiler.syntax import LAMBDAS, RELEASED, WRITES, WRITING, Node, mk, put_kid, undo_writes, undo_writes_to
 from src.pystachy_compiler.utils import gelem, is_dict, is_gen, is_list, optimizations, timing_end, timing_start
 try:
     # A native-only primitive; the CPython-hosted compiler asks its signal module.
@@ -1986,6 +1986,7 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                 loaded = timing_start()
                 kept = len(facts.keeps)
                 mods = load_program(facts, dirs, ext, target, path, src)
+                RELEASED[0] = False  # (a tree of its own, whole)
                 # (backend is None wherever check is not: a backend's compilation, which the compiler
                 # compiles apart for the backend's result type, returns no str)
                 if backend is None and check is not None and not check.leave_out(mods):
@@ -2144,6 +2145,10 @@ def compile_program(path: str, src: str, dirs: list[str], ext: str,
                     admit_trial = True
                     diagnostics.TRIAL = True
                 around = g.normal  # (None where normalizing raised it, or took no mark)
+                if RELEASED[0]:
+                    # (lowering released the bodies of the tree: loaded again)
+                    reload = True
+                    around = None
         except Exception as failed:
             around = None
             WRITES.clear()
