@@ -255,24 +255,27 @@ def rtsym(k: str) -> str:
 RT_VARS: list[str] = ["T", "K", "V", "S", "U", "R"]
 
 
-def rt_words(t: str) -> list[str]:
-    # the names in type t: what lies between its brackets, commas, slot and address marks
-    words: list[str] = []
-    start = 0
-    for j in range(len(t) + 1):
-        if j == len(t) or t[j] == "[" or t[j] == "]" or t[j] == "," or t[j] == "*" or t[j] == "&" or t[j] == ":":
-            if j > start:
-                words.append(t[start:j])
-            start = j + 1
-    return words
+def rt_mark(c: str) -> bool:
+    # c parts the names of a type: a bracket, a comma, a slot or an address mark
+    return c == "[" or c == "]" or c == "," or c == "*" or c == "&" or c == ":"
+
+
+def rt_var_at(t: str, j: int) -> bool:
+    # is the name at t[j] one of RT_VARS: that letter alone between marks of type t. (A test in
+    # place, where a list of t's names was made for each question: the compiler asks it of every
+    # runtime op it instantiates, #1181)
+    c = t[j]
+    if c != "T" and c != "K" and c != "V" and c != "S" and c != "U" and c != "R":
+        return False
+    return (j == 0 or rt_mark(t[j - 1])) and (j + 1 == len(t) or rt_mark(t[j + 1]))
 
 
 def rt_generic(t: str) -> bool:
     # does type t name a runtime type variable (RT_VARS)
     if "T" not in t and "K" not in t and "V" not in t and "S" not in t and "U" not in t and "R" not in t:
         return False
-    for w in rt_words(t):
-        if w in RT_VARS:
+    for j in range(len(t)):
+        if rt_var_at(t, j):
             return True
     return False
 
@@ -361,8 +364,8 @@ def rt_bind(sig: str, t: str, bound: dict[str, str], strict: bool) -> bool:
 
 def rt_open(sig: str, bound: dict[str, str]) -> bool:
     # does runtime signature type sig name a type variable that bound does not bind
-    for w in rt_words(sig):
-        if w in RT_VARS and w not in bound:
+    for j in range(len(sig)):
+        if rt_var_at(sig, j) and sig[j] not in bound:
             return True
     return False
 

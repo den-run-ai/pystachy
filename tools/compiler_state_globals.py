@@ -126,6 +126,7 @@ RETAINED = {
     "specs.SPECSHOW": "specialization display names; currently retained across restarts",
     "specs.MODULES": "driver builtin-module configuration; runtime_parts_ir restores its temporary _rt entry on every exit",
     "source_lines.PROGRAM": "driver command configuration: main sets once, before compiling, whether the program's functions get line tables",
+    "syntax.RELEASED": "whether lowering released the loaded tree's bodies (pipeline.release_bodies): compile_program clears it with each load, and a Rejoin after it loads the program again",
     # Interned IR fragments: each entry is a pure function of its index, so retaining them across
     # dry runs, retries and compilations changes no output. one_num's lists are shared and must not
     # be mutated; ircheck verifies them after lowering.
@@ -147,6 +148,7 @@ RETAINED = {
     "ir.PARAMS": "process-lifetime memo of parameter names; entry j is always '%a' + str(j)",
     "ir.PARAM_IDS": "process-lifetime memo of identity companions' names; entry j is always '%aid' + str(j)",
     "ir.ADDRESSES": "process-lifetime memo of address types; entry t is always '&' + t",
+    "ir.POINTEES": "process-lifetime memo of the types addresses hold; entry t is always t[1:]",
     "ircheck.INNERS": "process-lifetime memo of the types-column constraints' inner parts of types, a pure function of both",
     "ircheck.FIXED_TUPLES": "process-lifetime memo of fixed tuple types; entry t is always whether t is one, a pure function of t",
     # One object per spelling (#1181): the compiler compares spellings by value, never by identity.
@@ -188,8 +190,10 @@ WRITERS = {
     "syntax.LAMBDAS": {"parser.Parser.test1", "driver.rewind_globals"},
     "syntax.WRITES": {"syntax.put_kids", "syntax.put_kid", "syntax.add_kid", "syntax.put_kind", "syntax.put_s",
                       "syntax.put_chk", "syntax.put_mchk", "syntax.put_memo",
-                      "syntax.undo_writes_to", "driver.compile_program", "driver.load_program"},
+                      "syntax.undo_writes_to", "driver.compile_program", "driver.load_program",
+                      "pipeline.release_bodies"},
     "syntax.WRITING": {"driver.compile_program"},
+    "syntax.RELEASED": {"pipeline.release_bodies", "driver.compile_program"},
     "names.RENAMED": {"program.gen_normalize_program", "pipeline.gen_lower_program", "driver.compile_program",
                      "driver.rewind_globals"},
     "names.ENUMCLASSES": {"loader.Loader.program", "loader.enum_classes", "loader.restore_tables"},
@@ -232,6 +236,7 @@ WRITERS = {
     "ir.PARAMS": {"ir.param_name"},
     "ir.PARAM_IDS": {"ir.param_name"},
     "ir.ADDRESSES": {"ir.address_type"},
+    "ir.POINTEES": {"ir.pointee_type"},
     "ircheck.INNERS": {"ircheck.constraint_inner"},
     "ircheck.FIXED_TUPLES": {"ircheck.fixed_tuple"},
     "syntax.SHARED": {"syntax.shared"},

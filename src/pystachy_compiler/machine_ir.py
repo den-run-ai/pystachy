@@ -117,6 +117,13 @@ def rekeyed(k: str, first: int, renum: list[int]) -> str:
     return renamed(k[:sp], first, renum) + k[sp:] if sp > 1 and k[0] == "L" and digits(k, 1, sp) else k
 
 
+def any_cast(code: list[Ins]) -> bool:
+    for i in code:
+        if i.op == "cast":
+            return True
+    return False
+
+
 def gen_erase_casts(self, fn: IFn) -> None:
     # the first stage of fn's lowering (IRModule.lower): a cast lowers to no instruction, so each goes,
     # and an operand that reads one reads what it casts, at its own type (a cast keeps its
@@ -130,6 +137,8 @@ def gen_erase_casts(self, fn: IFn) -> None:
     for n in fn.casts:
         numbered[n] = True  # (a pass may have dropped a cast that nothing read: its number goes too)
     for b in fn.blocks:
+        if not any_cast(b.code):
+            continue  # (no list for a block that keeps its code: #1181)
         kept: list[Ins] = []
         for i in b.code:
             if i.op == "cast":
@@ -137,8 +146,7 @@ def gen_erase_casts(self, fn: IFn) -> None:
                 numbered[i.r[0]] = True
             else:
                 kept.append(i)
-        if len(kept) < len(b.code):
-            b.code = kept
+        b.code = kept
     if len(numbered) == 0:
         return
     for v in [x for x in source]:
