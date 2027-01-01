@@ -1,0 +1,6 @@
+b'\x01\x02'
+b'\x02\x01' b'\xfe' b'\x00\x00\x01\x02'
+OverflowError int too big to convert
+OverflowError can't convert negative int to unsigned
+b'\x01\x02' b'\x00\x03'
+[exit 0]

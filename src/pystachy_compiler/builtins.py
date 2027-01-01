@@ -1228,7 +1228,7 @@ def gen_builtin(self, name: str, args: list[Node], want: str, resultsoft: bool =
             v0 = self.unwrap(v0, "TypeError: 'NoneType' object is not iterable")
         if name == "any" and v0.t == "file":
             # any(f) reads one line: lines are never empty
-            first = self.rt("pys_file_readline", "ptr", [f"ptr {v0.v}"])
+            first = self.rt("pys_file_next", "ptr", [f"ptr {v0.v}"])
             return self.num_cmp('!=', Val(self.mload('int', first), "int"), Val('0', "int"))
         if name == "math.fsum" and len(kws) == 0 and self.iter_object(v0.t):
             # (an iterator object's numbers too, as those of the generator expression over it)
@@ -3573,7 +3573,7 @@ def gen_next_(self, args: list[Node], want: str) -> Val:
         self.raise_("TypeError", self.sconst("'NoneType' object is not an iterator"))
         return Val("null", "None")
     if it.t == "file":
-        line = Val(self.rt("pys_file_readline", "ptr", [f"ptr {it.v}"]), "str")
+        line = Val(self.rt("pys_file_next", "ptr", [f"ptr {it.v}"]), "str")  # (as a loop's next line: statements.py)
         end = self.num_cmp('==', Val(self.mload('int', line.v), "int"), Val('0', "int")).v
         if len(args) == 1:
             stop = self.label()

@@ -205,6 +205,10 @@ def gen_ann(self, n: Node) -> str:
         # Iterator[X] or Iterable[X] in a Protocol's method: the stored interface (interfaces.py)
         t = self.ann(n.kids[0])
         return t if t.startswith("!") else self.iface_of(n.s, [t])
+    if k == "corotype":
+        # R of a Protocol's async method: the coroutine that returns it (interfaces.py)
+        t = self.ann(n.kids[0])
+        return t if t.startswith("!") else self.coro_type(t)
     if k == "None":
         return "None"
     if k == "str":
@@ -1949,7 +1953,7 @@ def gen_declare_fn(self, d: Node, cls: str, inherited: bool = False) -> FnInfo:
     # iter(x), its own object or another iterator object: its return is inferred, as an
     # unannotated one's is (an iterator class's __next__ gives the items)
     selfiter = cls != "" and d.s == "__iter__" and d.kids[1].kind != "noann" and self.iter_item(d.kids[1]) is not None and other_return(d.kids[2]) and not f.gen
-    protocol = cls != "" and (d.s == "__iter__" or d.s == "__next__") and d.kids[1].kind == "noann" and d not in held
+    protocol = cls != "" and (d.s == "__iter__" or d.s == "__next__" or (d.s == "__aiter__" and not is_async(d))) and d.kids[1].kind == "noann" and d not in held
     if not f.gen and ((d.kids[1].kind == "noann" and (cls == "" or tok)) or selfiter or protocol) and not f.extern and not f.export and not f.pyexport and has_value_return(d.kids[2]):
         # The declared parameter types still coerce every call. Reuse return
         # inference even when all parameter types are already concrete.
@@ -2556,7 +2560,7 @@ def gen_class_fields(self, ci: ClassInfo) -> None:
         elif st.kind == "augassign" and before is not None and not self.is_dc(ci.name) and fold_aug(self, ci, before, st):
             prev = before  # (folded into the statement that binds the name, which the next x += v may fold into too)
         elif st.kind != "def" and st.kind != "pass" and not (st.kind == "expr" and (st.kids[0].kind == "str" or st.kids[0].kind == "ellipsis")):
-            what = "an assignment to anything but one name (x = v)" if st.kind == "assign" else "an expression statement" if st.kind == "expr" else f"a{'n' if st.kind[0] in 'aeiou' else ''} {st.kind} statement"
+            what = "an assignment to anything but one name (x = v)" if st.kind == "assign" else "an expression statement" if st.kind == "expr" else AUGBODY if st.kind == "augassign" else f"a{'n' if st.kind[0] in 'aeiou' else ''} {st.kind} statement"
             self.err(f"a class body may only contain fields, methods, a docstring, pass and ..., not {what}")
     inherited = self.classes[cbase].roles if cbase in self.classes else []
     for r in ci.roles:
@@ -2789,6 +2793,10 @@ def class_store(n: Node, name: str, names: dict[str, bool]) -> bool:
             return True
     return False
 
+# (class_fields) an augmented assignment in a class body that fold_aug does not fold
+AUGBODY = "an augmented assignment (x op= v) other than one right after x = w that keeps the type of w, a number, a str or a bytes (x += 1, x *= 2)"
+
+
 def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
     # x op= w in class ci's body right after statement b, which binds class attribute x to a value
     # v of type t (b: x = v, as class_fields leaves it): b binds x = v op w instead, and st does
@@ -2808,7 +2816,9 @@ def fold_aug(self, ci: ClassInfo, b: Node, st: Node) -> bool:
     arith = op == "+" or op == "-" or op == "*"
     big = self.int_policy(st.line)
     ints = arith and (t == "int" or (big and t == BIG)) and (wt == "int" or wt == "bool" or (big and wt == BIG))
-    if not ((t == "str" or t == "bytes") and op == "+" and wt == t) and not ints and not (t == "float" and arith and (wt == "int" or wt == "bool" or wt == "float")):
+    # (str * int, bytes * int: repeated, a str or a bytes)
+    repeat = (t == "str" or t == "bytes") and op == "*" and (wt == "int" or wt == "bool")
+    if not ((t == "str" or t == "bytes") and op == "+" and wt == t) and not repeat and not ints and not (t == "float" and arith and (wt == "int" or wt == "bool" or wt == "float")):
         return False
     v = mk("binop", op, st.line, [b.kids[2], w])
     put_kid(b, 2, v)
@@ -4951,6 +4961,8 @@ def gen_field(self, o: Val, name: str, store: bool = False) -> Val:
             sub = [c for c in self.classes.values() if c.name != o.t and name in c.ftypes and self.derives(c.name, o.t)]
             if len(sub) > 0:
                 self.err(f"'{short(o.t)}' object has no attribute '{name}' (it is a field of {short(sub[0].name)}, which derives from {short(o.t)}: isinstance() does not change the type of a value)")
+            if name == "args" and store:
+                self.err("assigning an exception's args (e.args = ...) is not supported; reading them is")  # (as of an except clause's e)
             for b in EXCATTRS:
                 if name in EXCATTRS[b].split() and exc_derives(ci.exc, b):
                     self.err(f"'{short(o.t)}' object has no attribute '{name}': {b}'s attribute {name} is not supported (str(e) and repr(e) are)")

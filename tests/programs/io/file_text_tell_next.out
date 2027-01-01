@@ -1,0 +1,7 @@
+OSError telling position disabled by next() call
+OSError telling position disabled by next() call
+0 0 'a\n' 2
+b
+['c\n'] 6
+6
+[exit 0]

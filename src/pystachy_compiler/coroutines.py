@@ -17,7 +17,7 @@ from src.pystachy_compiler.generators import AGEN_CLOSE, AGEN_SENT, binds, stop_
 from src.pystachy_compiler.ir import Loop, Try, Val
 from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
-from src.pystachy_compiler.specs import BIG, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENRET, GENSTATE, GENVAL
+from src.pystachy_compiler.specs import BIG, BIGOPT, EXCEPTIONS, GENCLEAN, GENDONE, GENEXC, GENRET, GENSTATE, GENVAL
 from src.pystachy_compiler.syntax import Node, has_kind, mk
 from src.pystachy_compiler.utils import coro_is, cret, fbits, is_const, lib_source, meet, gelem, gsend, is_coro, is_dict, is_gen, is_list, is_opt, is_set, is_tuple, is_vtuple, return_identity, tname, typestr, unopt
 
@@ -328,8 +328,15 @@ def gen_coro_returned(self, h: Val, r: str, keep: bool = False) -> Val:
     # program where a module opts in to promoting ints, is read with its pointer (GENRETP: null
     # where it fits, as a coroutine of a module that does not opt in leaves it), and narrowed
     # where this module does not promote its ints, as a generator's value is (gen_value)
-    if r != "int" or not int_program():
+    if (r != "int" and r != "opt[int]") or not int_program():
         return self.gen_returned(h, r, keep)
+    if r == "opt[int]":
+        # (an int | None, which a coroutine's type names as a 64-bit one: the box that gen.ret
+        # keeps, a promoting int's past 64 bits (gen_ret), read as the 64-bit one's word, with its
+        # identity, and taken as the promoting one it is, which a 64-bit one's box is too)
+        v = self.gen_returned(h, r, keep)
+        w = Val(v.v, BIGOPT).identity(v)
+        return w if self.read_policy() else self.big_opt_narrow(w)
     v = self.gen_returned(h, BIG, keep)
     return v if self.read_policy() else self.big_narrow(v)
 

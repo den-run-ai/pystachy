@@ -3275,6 +3275,10 @@ typedef struct {
   char *pb, *buf; dev_t dev; ino_t ino;   /* the two buffers (malloc'd); the file that was opened */
   I bin;                               /* a binary file (see pys_bopen): CPython's BufferedReader 1, BufferedWriter 2,
                                           BufferedRandom 3 or FileIO 4; 0 for text */
+  I itr, whole, snap;                  /* text: a loop's next() read last (pys_file_next), which disables tell() until
+                                          a next() finds the end, or flush() or seek() runs; the last read was read() to
+                                          the end; CPython's decoder has a snapshot: a read took a chunk while tell()
+                                          was enabled, since the file was opened, sought or written (see pys_file_tell) */
 } File;
 /* GC_NO_ROOT(std_in, std_out, std_err): static streams; names/modes are static and buffers malloc-backed. */
 static File std_in, std_out, std_err;
@@ -3812,7 +3816,7 @@ static void use(File *f, int rd) {     /* check a read (rd) or write, and reposi
     int e = flush1(f);
     if (e) ioerr(e);
     if (f->last == 1) bposition(f);
-    f->rstart = ftell(f->f); f->rcons = 0;
+    f->rstart = ftell(f->f); f->rcons = 0; f->snap = 0;
     f->dend = f->dtail = f->dcr = 0; f->dfire = f->u8 == 1 ? 0 : INT64_MAX;   /* (a write reset CPython's decoder) */
   } else if (f->last == 2 && f->u8 == 1) {   /* after reading: where CPython's text layer's last chunk ended */
     fseek(f->f, f->rstart + f->dend, SEEK_SET);
@@ -3897,6 +3901,7 @@ static NOMERGE __attribute__((noinline)) void feed(File *f, I want) {   /* CPyth
   }
   I nbytes = k > have ? k - have : 0;
   f->dend += nbytes;
+  if (!f->itr) f->snap = 1;            /* (CPython's read_chunk snapshots where tell() is enabled) */
   I r = pys_rt_utf8_chunk(p, k, !nbytes, f->dcr | (f->nl < 2) << 1 | (f->nl == 0) << 2);
   if (r < 0) undecodable(f, p, k, -1 - r);
   I chars = r >> 3;
@@ -3911,8 +3916,18 @@ static I checked(File *f, const char *p, I n) {   /* (u8 2, and a read() to the 
   }
   return r >> 3;
 }
+static I text_chunks(File *f) {        /* (a Latin-1 file) the 8 KiB chunks CPython's text layer has taken */
+  return (f->rcons + 8191) / 8192;
+}
+static void snapped(File *f, I k0) {   /* after a read of a Latin-1 file that began with k0 of them: one it took
+                                          while tell() was enabled is a snapshot (a UTF-8 file's: feed) */
+  if (f->u8 != 1 && !f->itr && text_chunks(f) > k0) f->snap = 1;
+}
 static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (in a Latin-1 file, n bytes) */
   use(f, 1); Buf b = {0};
+  f->whole = n < 0;
+  if (n < 0) f->snap = 0;              /* (CPython's read() to the end leaves no snapshot) */
+  I k0 = text_chunks(f);
   if (n < 0) {
     char t[1 << 16]; I from = f->rcons, chars = -1;
     for (;;) {
@@ -3974,6 +3989,7 @@ static Str *read1(File *f, I n) {      /* n < 0: to the end; else n characters (
   if (b.n) put(&b, t, m);
   else b = (Buf){t, m, m};
   if (f->u8 == 2) checked(f, b.p, b.n);
+  snapped(f, k0);
   return decode(f, &b);
 }
 Str *pys_file_read(File *f, I n) {
@@ -3986,6 +4002,8 @@ Str *pys_file_readline(File *f) {      /* a line ends as newline= says: None "\n
   /* the bytes gather in t, and go to b only when t is full: a put() per byte took most of a
      line's time. A line that fits in t becomes its str without b */
   io_in(); use(f, 1); Buf b = {0}; int c; char t[256]; I k = 0, left = f->dfire - f->rcons;
+  f->whole = 0;
+  I k0 = text_chunks(f);
   while ((c = get(f, &left, 0)) != EOF) {
     char ch = getnl(f, c, &left, 0); t[k++] = ch;
     if (k == (I)sizeof t) { put(&b, t, k); k = 0; }
@@ -3999,6 +4017,7 @@ Str *pys_file_readline(File *f) {      /* a line ends as newline= says: None "\n
     }
   }
   io_out();
+  snapped(f, k0);
   if (b.n) put(&b, t, k);
   else b = (Buf){t, k, k};             /* the line fit in t: decode() reads it from there */
   if (f->u8 == 2) checked(f, b.p, b.n);
@@ -4007,7 +4026,15 @@ Str *pys_file_readline(File *f) {      /* a line ends as newline= says: None "\n
 List *pys_file_readlines(File *f) {
   List *l = pys_list_new(0);
   for (Str *s; (s = pys_file_readline(f))->len;) pys_list_append(l, (I)s);
+  f->itr = 0; f->snap = 0;             /* (CPython's readlines() takes the lines by next(), to the end) */
   return l;
+}
+Str *pys_file_next(File *f) {          /* next() of a text file, a loop's: readline(), with CPython's TextIOWrapper's
+                                          tell() disabled until a next() finds the end (or seek() runs) */
+  f->itr = 1;
+  Str *s = pys_file_readline(f);
+  if (!s->len) f->itr = f->snap = 0;   /* (the end: CPython's snapshot is dropped too) */
+  return s;
 }
 void pys_file_put(File *f, Str *s) {   /* f.write(s) whose result is not used. newline="\r" or "\r\n" writes
                                           "\n" as that. A Latin-1 file's text is encoded first, as CPython's (an
@@ -4041,6 +4068,7 @@ void pys_file_writelines(File *f, List *l) {
 }
 void pys_file_flush(File *f) {
   if (f->closed) closed_err();
+  f->itr = 0;                          /* (CPython's flush() enables tell() again: pys_file_next) */
   if (std_hook && f->std && f->wr && std_hook(0, -1, f == &std_err ? 2 : 1)) return;
   io_in(); int e = flush1(f); io_out();
   if (e) ioerr(e);
@@ -4058,6 +4086,64 @@ I pys_file_closed(File *f) { return f->closed; }
 I pys_file_fileno(File *f) {           /* the OS descriptor; a closed file raises FileIO's error, without the "." */
   if (f->closed) pys_fail("ValueError: I/O operation on closed file");
   return fileno(f->f);
+}
+static off_t bwhere(File *f);
+static off_t read_ahead(File *f) {     /* where CPython's text layer's read-ahead ended, as use() finds it for a write,
+                                          without moving stdio's position */
+  if (f->u8 == 1) return f->rstart + f->dend;
+  off_t end = f->rstart + (f->rcons + 8191) / 8192 * 8192;
+  char c;
+  if (f->nl < 2 && f->rcons && f->rcons % 8192 == 0 && pread(fileno(f->f), &c, 1, end - 1) == 1 && c == '\r') end += 8192;
+  struct stat st;
+  return !fstat(fileno(f->f), &st) && st.st_size < end ? st.st_size : end;
+}
+static void seekable1(File *f) {       /* TextIOWrapper's tell() and seek(): an open file, which the OS can seek */
+  if (f->closed) closed_err();
+  if (lseek(fileno(f->f), 0, SEEK_CUR) < 0) pys_fail("io.UnsupportedOperation: underlying stream is not seekable");
+}
+I pys_file_tell(File *f) {             /* tell(): the position as a number of bytes, after a flush, as CPython's cookie
+                                          is where its decoder holds nothing back. It holds a "\r" back after a read that
+                                          ended at one, with newline None or "", but for read() to the end: CPython's
+                                          cookie then carries the decoder's state too, which a 64-bit int cannot */
+  seekable1(f);
+  if (f->itr) pys_fail("OSError: telling position disabled by next() call");
+  io_in();
+  int e = f->wr ? flush1(f) : 0;
+  if (e) ioerr(e);
+  off_t r;
+  if (f->last == 1 || f->std) {
+    r = bwhere(f);
+    if (r < 0) ioerr(errno);
+  } else if (f->last == 2 && !f->snap) {
+    r = read_ahead(f);                 /* (no snapshot: CPython's tell() is its buffer's position, past its read-ahead) */
+  } else {
+    r = f->rstart + f->rcons;          /* (after reads: the byte of the next character; else where open or seek left it) */
+    char c;
+    if (f->last == 2 && f->nl < 2 && !f->whole && r > 0 && pread(fileno(f->f), &c, 1, r - 1) == 1 && c == '\r')
+      pys_fail("NotImplementedError: tell() of a text file right after a read that ended at a carriage return, with newline None or \"\", is not supported (CPython's position then holds its decoder's state)");
+  }
+  io_out();
+  return r;
+}
+I pys_file_seek(File *f, I pos, I whence) {   /* seek(cookie, whence): to a position that tell() gave (0, the start),
+                                                 or to the end; CPython's text layer takes no other offset */
+  seekable1(f);
+  if (whence == SEEK_CUR) {
+    if (pos) pys_fail("io.UnsupportedOperation: can't do nonzero cur-relative seeks");
+    pos = pys_file_tell(f);
+  } else if (whence == SEEK_END) {
+    if (pos) pys_fail("io.UnsupportedOperation: can't do nonzero end-relative seeks");
+  } else if (whence != SEEK_SET) failf("ValueError: invalid whence (%lld, should be 0, 1 or 2)", (long long)whence);
+  if (pos < 0) failf("ValueError: negative seek position %lld", (long long)pos);
+  io_in(); int e = flush1(f); if (e) ioerr(e);
+  bsync(f);
+  off_t r = lseek(fileno(f->f), whence == SEEK_END ? 0 : pos, whence == SEEK_END ? SEEK_END : SEEK_SET);
+  if (r < 0 || fseeko(f->f, r, SEEK_SET)) ioerr(errno);
+  f->last = 0; f->itr = 0; f->whole = 0; f->snap = 0;   /* reads start here, with CPython's decoder reset (as use() after a write) */
+  f->rstart = r; f->rcons = 0;
+  f->dend = f->dtail = f->dcr = 0; f->dfire = f->u8 == 1 ? 0 : INT64_MAX;
+  io_out();
+  return r;
 }
 Str *pys_file_name(File *f) { return f->name ? f->name : cstr(f == &std_in ? "<stdin>" : f == &std_out ? "<stdout>" : "<stderr>"); }
 Str *pys_file_mode(File *f) { return f->mode ? f->mode : cstr(f == &std_in ? "r" : "w"); }

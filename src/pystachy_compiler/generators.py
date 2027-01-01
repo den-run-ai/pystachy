@@ -19,6 +19,7 @@ from src.pystachy_compiler.symbols import FnInfo
 from src.pystachy_compiler.names import short
 from src.pystachy_compiler.specs import (
     BIG,
+    BIGOPT,
     EXCBASES,
     GENCLEAN,
     GENCLOSEC,
@@ -414,6 +415,10 @@ def gen_gen_end(self, f: FnInfo) -> None:
         self.gen_ret(Val("null", "None"))
     if f.ret == "" and not f.aio:
         f.ret = self.gen_type("None", f.gsend)  # (no yield is reached: it yields nothing)
+    if f.aio and fn.gnone and f.gretinfer and f.gret == BIG:
+        # (a coroutine that returns promoting ints and ends without a value too, whose returns
+        # so far are not an int | None's: the next pass returns one from the first, coro_none_hint)
+        coro_none_hint(self, f, f.gret)
     if f.gret == "":
         f.gret = "None"
     elif fn.gnone and f.gret != "None" and f.gretinfer and (not f.aio or self.optional(f.gret) == f.gret or f.ll not in self.retseen):
@@ -510,6 +515,13 @@ def gen_gen_ret(self, v: Val) -> None:
     i = Ins("gen.ret", "", "")
     if v.t == BIG:
         i.a = [Val(self.big_lo(v).v, "%slot"), Val(self.big_hi(v).v, "%ptr")]  # (GENRETP)
+    elif v.t == BIGOPT:
+        # (an int | None where ints promote: its box as it is, a promoting int's past 64 bits,
+        # which the reader takes so, gen_returned; to_slot would narrow it to a 64-bit int's)
+        p = Ins("slot.pack", "*" + BIGOPT, "")
+        p.a = [v]
+        self.put(p, 1)
+        i.a = [Val(tmpname(p.r[0]), "%slot")]
     elif v.t != "None":
         i.a = [Val(self.to_slot(v), "%slot")]
     if v.t != "None" and return_identity(v.t, self.idhere()):
@@ -530,10 +542,25 @@ def gen_gen_none_end(self) -> None:
     f = self.curfn
     r = f.gret
     if r != "" and r != "None" and self.optional(r) != r and (not f.gretinfer or not self.none_null(r)) and f.aio:
+        coro_none_hint(self, f, r)
         self.err(f"{short(f.name)}() returns {typestr(r)} and ends without a value elsewhere: annotate it async def {short(f.name)}(...) -> {typestr(r)} | None" if f.gretinfer else f"{short(f.name)}() is annotated to return {typestr(r)}, which cannot be None, and ends without a value here: return a value, or annotate it -> {typestr(r)} | None")
     if r != "" and r != "None" and self.optional(r) != r and (not f.gretinfer or not self.none_null(r)):
         self.err(f"{short(f.name)}() returns {typestr(r)} and ends without a value elsewhere: annotate it Generator[Y, {typestr(f.gsend)}, {typestr(r)} | None]" if not f.gretinfer else f"{short(f.name)}() returns {typestr(r)} and ends without a value elsewhere, which the value of yield from cannot hold: return a value on every path, or annotate it Generator[Y, {typestr(f.gsend)}, {typestr(r)} | None]")
     self.fn.gnone = True
+
+
+def coro_none_key(self, f: FnInfo) -> str:
+    # the hint by which coroutine f, whose return type its returns decide, returns R | None
+    return "coro-none:" + self.fnkey(f)
+
+
+def coro_none_hint(self, f: FnInfo, r: str) -> None:
+    # coroutine f, whose return type its returns decide, returns a number of type r and ends
+    # without a value elsewhere, which r | None holds in a box: the next pass compiles its first
+    # return of a value as an r | None (gen_return), as a def's returns join (the coroutines its
+    # calls made already return r). The error that follows reports it on the last pass
+    if f.gretinfer and self.drying == 0 and not self.last_pass() and self.optional(r) != "" and not self.hint_has(coro_none_key(self, f)):
+        self.newhints[coro_none_key(self, f)] = "1"
 
 
 def gen_none_null(self, t: str) -> bool:
@@ -558,7 +585,11 @@ def gen_gen_return(self, n: Node) -> None:
         elif r == "":
             if "?" in v.t:
                 self.err(f"cannot infer what {short(f.name)}() returns from {typestr(v.t)}; annotate it " + (f"async def {short(f.name)}(...) -> R" if f.aio else f"Generator[Y, {typestr(f.gsend)}, R]"))
+            if f.aio and self.optional(v.t) != v.t and self.optional(v.t) != "" and self.hint_has(coro_none_key(self, f)):
+                v = self.coerce(v, self.optional(v.t))  # (one that ends without a value too: coro_none_hint)
             if self.fn.gnone and self.optional(v.t) != v.t and not self.none_null(v.t):
+                if f.aio:
+                    coro_none_hint(self, f, v.t)
                 self.err(f"{short(f.name)}() returns {typestr(v.t)} and ends without a value elsewhere: return a value on every path, or annotate it async def {short(f.name)}(...) -> {typestr(v.t)} | None" if f.aio else f"{short(f.name)}() returns {typestr(v.t)} and ends without a value elsewhere, which the value of yield from cannot hold: return a value on every path, or annotate it Generator[Y, {typestr(f.gsend)}, {typestr(v.t)} | None]")
             f.gret = v.t
             if f.aio:

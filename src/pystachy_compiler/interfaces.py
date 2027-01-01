@@ -9,6 +9,7 @@ their table entry with the object, as a Callable's call calls its code with its 
 calls through the interface use (iface_finish): an implementation needs only what is called.
 """
 from __future__ import annotations
+from src.pystachy_compiler.coroutines import is_async
 from src.pystachy_compiler.diagnostics import Unmade, where
 from src.pystachy_compiler.ir import Data, Ins, Val
 from src.pystachy_compiler.names import MULTIRUN, own_name, short
@@ -125,6 +126,8 @@ def gen_protocol_problem(self, name: str, c: Node, tvs: list[str]) -> str:
         if d.kind != "def":
             return f"Protocol {short(name)}: a stored interface's members are its methods and properties (an attribute declaration is not supported yet: declare a property)"
         for x in d.kids[3:]:
+            if x is d.kids[3] and is_async(d) and len([y for y in d.kids[4:] if y.s == "property"]) == 0:
+                continue  # (an async method: one that returns a coroutine, protocol_class)
             if not (x.s == "property" and len(x.kids) == 0) and self.imported(x.s) != "abc.abstractmethod":
                 return f"Protocol {short(name)}: unsupported decorator @{short(x.s)} on {d.s}"
         if d.s in seen:
@@ -159,10 +162,13 @@ def gen_protocol_class(self, name: str, c: Node, tvs: list[str], mod: str) -> No
         if d.kind != "def":
             kept.append(d)
             continue
+        aio = is_async(d)
         put_kids(d, d.kids[:3] + [x for x in d.kids[3:] if x.s == "property"])
         for p in d.kids[0].kids[1:]:
             put_kid(p, 0, self.iface_ann(p.kids[0]))
-        put_kid(d, 1, self.iface_ann(d.kids[1]))
+        # (an async method's entry returns the coroutine that its implementation's call makes, as
+        # a method annotated Coroutine[None, None, R] does: declarations.py's corotype)
+        put_kid(d, 1, mk("corotype", "", d.line, [self.iface_ann(d.kids[1])]) if aio else self.iface_ann(d.kids[1]))
         ops.append(d.s)
         kept.append(stub_def(d))
     for m in IMPLICIT:

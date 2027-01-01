@@ -946,6 +946,7 @@ METHODS: dict[str, str] = {
     "vtuple.index": "int:*T,#,int=0,int=9223372036854775807", "vtuple.count": "int:*T,#",
     "file.read": "str:int=-1", "file.readline": "str:", "file.readlines": "list[str]:", "file.write": "int:str",
     "file.writelines": "None:list[str]", "file.close": "None:", "file.flush": "None:", "file.fileno": "int:",
+    "file.tell": "int:", "file.seek": "int:int,int=0",
     "float.hex": "str:", "float.is_integer": "bool:", "int.bit_length": "int:", "int.bit_count": "int:",
     # bytes (runtime.py's pys_bytes_*: their RUNTIME entries take strs, the Strs a bytes is)
     "bytes.decode": "str:str=null,str=null", "bytes.hex": "str:", "bytes.join": "bytes:list[bytes]",
@@ -1717,6 +1718,7 @@ RUNTIME: dict[str, str] = {
     "open": "file:str,str,opt[str],opt[str],int|R A I rF|", "std": "file:int||",
     "open_check": "None:str,str,opt[str],opt[str],int|R A I|", "open_fd": "file:int,str,str,opt[str],opt[str],int|R A I rF|",
     "file.read": "str:S,int|R A I rF wF|", "file.readline": "str:S|R A I rF wF|", "file.readlines": "list[str]:S|R A I rF wF|",
+    "file.next": "str:S|R A I rF wF|", "file.tell": "int:S|R I rF wF|", "file.seek": "int:S,int,int|R I rF wF|",
     "file.write": "int:S,str|R A I rF wF|", "file.put": "None:S,str|R A I rF wF|",
     "file.writelines": "None:S,list[str]|R A I rL rF wF|",
     "file.flush": "None:S|R I rF wF|", "file.close": "None:S|R I rF wF|", "file.drop": "None:S|R I rF wF|",

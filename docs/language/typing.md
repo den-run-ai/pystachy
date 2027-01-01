@@ -1342,7 +1342,9 @@ Where a protocol is expected, a conditional expression may give objects of such 
 object becomes the protocol's value ([test](../../tests/programs/classes/protocol_ifexp_arms.py)).
 
 A protocol's methods and properties need annotated parameters and results. Calls through the
-protocol pass and return these types for every implementation. A protocol method passes an
+protocol pass and return these types for every implementation. An `async def` method returns
+its coroutine, which `await` takes: each implementation's method is an `async def` with the same
+result type ([test](../../tests/programs/generators/async_protocol_method.py)). A protocol method passes an
 `object` argument as [`object` storage](#object-storage). Its implementations may annotate
 that parameter with `object` or `Any`, or leave it unannotated
 ([test](../../tests/programs/classes/protocol_object_param_impls.py)). A narrower parameter
