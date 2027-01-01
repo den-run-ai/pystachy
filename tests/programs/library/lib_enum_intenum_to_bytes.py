@@ -14,3 +14,10 @@ for m, n in [(Op.SUB, 1), (Op.NEG, 1)]:
         m.to_bytes(n)
     except OverflowError as e:
         print("OverflowError", e)
+
+
+def pack(n: int) -> bytes:
+    return n.to_bytes(2, "big")
+
+
+print(pack(Op.SUB), pack(3))

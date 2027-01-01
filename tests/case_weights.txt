@@ -1046,7 +1046,6 @@ default rejection 10
 9 tests/errors/generators/coro_await_union.py
 10 tests/errors/generators/coro_await_yields.py
 8 tests/errors/generators/coro_close_value.py
-10 tests/errors/generators/coro_none_end.py
 9 tests/errors/generators/coro_prim_peek_user.py
 8 tests/errors/generators/coro_prim_static_user.py
 8 tests/errors/generators/coro_prim_user.py
